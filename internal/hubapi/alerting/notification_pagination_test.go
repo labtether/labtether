@@ -11,6 +11,7 @@ import (
 )
 
 func TestNotificationChannelListPagesPastStoreCapAndRedactsSecrets(t *testing.T) {
+	t.Parallel()
 	store := newNotificationSecurityStore()
 	deps := newTestAlertingDeps(t)
 	deps.NotificationStore = store
@@ -64,6 +65,7 @@ func TestNotificationChannelListPagesPastStoreCapAndRedactsSecrets(t *testing.T)
 }
 
 func TestNotificationChannelListRejectsInvalidPagination(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	deps.NotificationStore = newNotificationSecurityStore()
 	for _, query := range []string{

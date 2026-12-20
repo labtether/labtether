@@ -32,6 +32,7 @@ func digestSuppressionFixture(t *testing.T) (*Deps, *durableDigestPushStoreStub,
 }
 
 func TestPushDigestFiltersCurrentSilenceAndMaintenancePerEntry(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"silence", "maintenance"} {
 		t.Run(kind, func(t *testing.T) {
 			d, store, adapter, claim := digestSuppressionFixture(t)
@@ -82,6 +83,7 @@ func TestPushDigestFiltersCurrentSilenceAndMaintenancePerEntry(t *testing.T) {
 }
 
 func TestPushDigestDefersUnknownIdentityAndPreservesBlockedRetryBudget(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"legacy", "error", "full_page", "exhausted"} {
 		t.Run(kind, func(t *testing.T) {
 			d, store, adapter, claim := digestSuppressionFixture(t)
@@ -122,6 +124,7 @@ func TestPushDigestDefersUnknownIdentityAndPreservesBlockedRetryBudget(t *testin
 }
 
 func TestAPNsInvalidDigestIdentityNeverFallsBackToImmediateSend(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"missing", "oversized", "empty_valid"} {
 		t.Run(kind, func(t *testing.T) {
 			d, store, adapter, _ := digestSuppressionFixture(t)

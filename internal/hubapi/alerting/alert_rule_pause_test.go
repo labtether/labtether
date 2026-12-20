@@ -13,6 +13,7 @@ import (
 // The evaluator skips paused rules, so pausing a rule must close every alert it
 // has open, beyond the first page; otherwise they stay firing for good.
 func TestPausingAlertRuleResolvesItsOpenAlerts(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	rule, err := deps.AlertStore.CreateAlertRule(alerts.CreateRuleRequest{
 		Name: "Disk full", Kind: alerts.RuleKindMetricThreshold, Severity: alerts.SeverityHigh,

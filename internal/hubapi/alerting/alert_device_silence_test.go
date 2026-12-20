@@ -33,6 +33,7 @@ func fireForDevices(t *testing.T, d *Deps, rule alerts.Rule, devices ...string) 
 // silenced from an alert, and a silence always muted the rule on every
 // device. A silence may name the rule and a device: it mutes that device only.
 func TestDeviceSilenceMutesOnlyThatDevice(t *testing.T) {
+	t.Parallel()
 	d, _ := firingScopeDeps(t)
 	rule := scopeRule(t, d, alerts.RuleKindHeartbeatStale, map[string]any{"max_stale_seconds": 60.0}, false)
 	runningSilence(t, d, map[string]string{"rule_id": rule.ID, "asset_id": "scope-a"})
@@ -55,6 +56,7 @@ func TestDeviceSilenceMutesOnlyThatDevice(t *testing.T) {
 // Old silences that match rule labels keep working, and a silence on the rule
 // alone mutes it everywhere.
 func TestLabelAndRuleSilencesStillMuteTheRule(t *testing.T) {
+	t.Parallel()
 	d, _ := firingScopeDeps(t)
 	labelled, err := d.AlertStore.CreateAlertRule(alerts.CreateRuleRequest{Name: "labelled", Kind: alerts.RuleKindHeartbeatStale, Severity: "high",
 		TargetScope: alerts.TargetScopeAsset, Targets: []alerts.RuleTargetInput{{AssetID: "scope-a"}}, Labels: map[string]string{"team": "ops"},

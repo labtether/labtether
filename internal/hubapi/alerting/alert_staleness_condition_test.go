@@ -23,6 +23,7 @@ func (stalenessDisconnectedAgents) IsConnected(string) bool { return false }
 // The real status decorator marks disconnected agents offline. That must not
 // hide a stale heartbeat, and unrelated telemetry must not satisfy a CPU rule.
 func TestStalenessRulesHonorUIConditionsAndLegacyFallback(t *testing.T) {
+	t.Parallel()
 	t.Run("heartbeat age with production offline view", func(t *testing.T) {
 		deps, raw := stalenessContractDeps(t)
 		rule := createStalenessRule(t, deps, alerts.RuleKindHeartbeatStale, 300, map[string]any{"max_stale_seconds": 60})

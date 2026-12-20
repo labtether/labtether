@@ -12,6 +12,7 @@ import (
 // What a person reads in an email, Slack, ntfy, Gotify or a push says which
 // device the alert is for, and carries no Hub-made IDs.
 func TestAlertNotificationNamesTheDeviceAndHidesHubIDs(t *testing.T) {
+	t.Parallel()
 	d := newTestAlertingDeps(t)
 	store := persistence.NewMemoryAssetStore()
 	d.AssetStore = store
@@ -55,6 +56,7 @@ func TestAlertNotificationNamesTheDeviceAndHidesHubIDs(t *testing.T) {
 // not break the email subject (the send refuses it, so the alert email would
 // never go out) or the ntfy Title header.
 func TestAlertNotificationCleansDeviceNames(t *testing.T) {
+	t.Parallel()
 	d := newTestAlertingDeps(t)
 	store := persistence.NewMemoryAssetStore()
 	d.AssetStore = store

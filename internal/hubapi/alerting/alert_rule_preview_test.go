@@ -17,6 +17,7 @@ import (
 )
 
 func TestManualAlertPreviewEvaluatesConditionWithoutChangingInstances(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, scope, ruleStatus, wantStatus string
 		metricValue                         float64

@@ -46,6 +46,7 @@ func scopedChannelRequest(method, target, body string, scopes ...string) *http.R
 // guard with alerts:write. A key with only notifications:write must not turn
 // it on (at create or later), or it could send every alert to its own server.
 func TestOnlyAlertsWriteMayTurnOnSendEveryAlert(t *testing.T) {
+	t.Parallel()
 	store := newNotificationSecurityStore()
 	deps := newTestAlertingDeps(t)
 	deps.NotificationStore = store
@@ -84,6 +85,7 @@ func TestOnlyAlertsWriteMayTurnOnSendEveryAlert(t *testing.T) {
 // names it, and keeps getting them after that route is deleted. A channel
 // with it off gets only what routes send it.
 func TestEveryAlertChannelGetsEachAlertOnceWithOrWithoutRoutes(t *testing.T) {
+	t.Parallel()
 	d, base, rule, instanceID := newSuppressionDelivery(t)
 	store := &routedNotificationStore{apnsRetryNotificationStore: base.apnsRetryNotificationStore}
 	d.NotificationStore = store
@@ -129,6 +131,7 @@ func (s staleChannelStore) GetNotificationChannel(id string) (notifications.Chan
 // wake a disabled one. On a channel that gets every alert, or that a route
 // names, those edits need alerts:write; a new name does not.
 func TestEditingAChannelThatGetsAlertsNeedsAlertsWrite(t *testing.T) {
+	t.Parallel()
 	base := &apnsRetryNotificationStore{newNotificationSecurityStore()}
 	store := &routedNotificationStore{apnsRetryNotificationStore: base}
 	deps := newTestAlertingDeps(t)

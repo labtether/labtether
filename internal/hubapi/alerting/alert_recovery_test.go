@@ -47,6 +47,7 @@ func (s *recoveryFailureStore) FireAlertInstance(ctx context.Context, id string,
 }
 
 func TestAlertRecoveryClearsActiveInstancesTruthfully(t *testing.T) {
+	t.Parallel()
 	for _, initial := range []string{alerts.InstanceStatusPending, alerts.InstanceStatusFiring, alerts.InstanceStatusAcknowledged, "write_failure"} {
 		t.Run(initial, func(t *testing.T) {
 			deps := newTestAlertingDeps(t)

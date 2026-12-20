@@ -22,6 +22,7 @@ import (
 // update must not implicate its successful target, and current group edits
 // must not retarget an old alert's immutable firing witness.
 func TestIncidentCorrelationScopesSourcesAndKnownFireHistory(t *testing.T) {
+	t.Parallel()
 	d := newTestAlertingDeps(t)
 	d.IncidentEventStore = &correlatedTimelineStore{}
 	links := &authorizationDependencyStore{incidentAssets: make(map[string][]incidents.IncidentAsset)}
@@ -166,6 +167,7 @@ func (failedCorrelationGroup) ReadGroupAssetIDsContext(context.Context, string, 
 }
 
 func TestIncidentCorrelationScopeFailureNeverFallsBackToGlobal(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"alert-links", "asset-links", "malformed-asset-link", "group-members"} {
 		t.Run(failure, func(t *testing.T) {
 			d := newTestAlertingDeps(t)

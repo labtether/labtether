@@ -6,6 +6,7 @@ import (
 )
 
 func TestNotificationAnyToStringAvoidsUnsafeFloatIntegerConversion(t *testing.T) {
+	t.Parallel()
 	if got := notificationAnyToString(1e100); got != "1e+100" {
 		t.Fatalf("notificationAnyToString(1e100) = %q, want 1e+100", got)
 	}
@@ -18,6 +19,7 @@ func TestNotificationAnyToStringAvoidsUnsafeFloatIntegerConversion(t *testing.T)
 }
 
 func TestBuildEmailNotificationPayloadUsesTitleWhenTestHasNoRuleName(t *testing.T) {
+	t.Parallel()
 	payload, err := buildEmailNotificationPayload(map[string]any{
 		"to":             "qa@example.invalid",
 		"subject_prefix": "[LabTether]",

@@ -20,6 +20,7 @@ import (
 // Windows tray lost an alert that was still firing. A connecting agent must
 // be told about its device's firing alerts, and only its device's.
 func TestReplayAlertsToAgentSendsItsFiringAlerts(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	ruleStore := persistence.NewMemoryAlertStore()
 	instanceStore := persistence.NewMemoryAlertInstanceStore()
@@ -67,6 +68,7 @@ func TestReplayAlertsToAgentSendsItsFiringAlerts(t *testing.T) {
 // "since" its last evaluation, not since it started. The resync must carry the
 // time the alert started firing, as the live "firing" message does.
 func TestReplayAlertsToAgentSendsWhenTheAlertStarted(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	ruleStore := persistence.NewMemoryAlertStore()
 	instanceStore := persistence.NewMemoryAlertInstanceStore()

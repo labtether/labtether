@@ -81,6 +81,7 @@ func (s *digestMaintenanceContextStore) ListGroupMaintenanceWindowsContext(ctx c
 // Exercise the real worker without sleeps. The clock moves at actual store
 // boundaries, where queued claims and slow reads can lose their send reserve.
 func TestPushDigestLeaseAndPolicyBoundsBeforeDelivery(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"expired", "reserve", "slow_policy", "expired_policy", "canceled_policy", "canceled_channel", "slow_channel", "repeated_groups"} {
 		t.Run(kind, func(t *testing.T) {
 			d, store, adapter, claim := digestSuppressionFixture(t)
@@ -165,6 +166,7 @@ func TestPushDigestLeaseAndPolicyBoundsBeforeDelivery(t *testing.T) {
 }
 
 func TestPushDigestCredentialCASUsesClaimContext(t *testing.T) {
+	t.Parallel()
 	d, store, adapter, claim := digestSuppressionFixture(t)
 	d.NotificationSecrets = testutil.TestSecretsManager(t)
 	base := d.NotificationStore.(*notificationSecurityStore)

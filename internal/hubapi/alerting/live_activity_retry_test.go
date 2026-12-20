@@ -16,6 +16,7 @@ import (
 )
 
 func TestIncidentLiveActivityTransientFailureRetriesAndResolvedCanReopenBeforeClose(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	store := newLiveActivityStoreStub()
 	secrets := liveActivitySecretsStub{}
@@ -96,6 +97,7 @@ func TestIncidentLiveActivityTransientFailureRetriesAndResolvedCanReopenBeforeCl
 }
 
 func TestDeletedIncidentTerminalStateRetriesFromEncryptedSnapshot(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	store := newLiveActivityStoreStub()
 	secrets := liveActivitySecretsStub{}
@@ -143,6 +145,7 @@ func TestDeletedIncidentTerminalStateRetriesFromEncryptedSnapshot(t *testing.T) 
 }
 
 func TestMissingIncidentRetryConvertsStaleOpenStateToPrivacySafeEnd(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	store := newLiveActivityStoreStub()
 	secrets := liveActivitySecretsStub{}
@@ -206,6 +209,7 @@ func TestMissingIncidentRetryConvertsStaleOpenStateToPrivacySafeEnd(t *testing.T
 }
 
 func TestLiveActivityGenerationFenceRejectsStaleRetryCompletion(t *testing.T) {
+	t.Parallel()
 	store := newLiveActivityStoreStub()
 	now := time.Now().UTC()
 	record := persistence.LiveActivityPushToken{ID: "lat-generation", ExpiresAt: now.Add(time.Hour)}
@@ -235,6 +239,7 @@ func TestLiveActivityGenerationFenceRejectsStaleRetryCompletion(t *testing.T) {
 }
 
 func TestTransientLiveActivityFailureRetainsValidTokenAtRetryCap(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	store := newLiveActivityStoreStub()
 	secrets := liveActivitySecretsStub{}
@@ -272,6 +277,7 @@ func TestTransientLiveActivityFailureRetainsValidTokenAtRetryCap(t *testing.T) {
 }
 
 func TestLiveActivityRetryClaimIsSingleWinnerAndGenerationFenced(t *testing.T) {
+	t.Parallel()
 	store := newLiveActivityStoreStub()
 	now := time.Now().UTC()
 	store.records["lat-claim"] = persistence.LiveActivityPushToken{

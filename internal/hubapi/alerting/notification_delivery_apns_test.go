@@ -132,6 +132,7 @@ func enabledPushDevice(token, bundleID, environment string) persistence.PushDevi
 }
 
 func TestAPNsNotificationTestReachesDefaultEligibleDevice(t *testing.T) {
+	t.Parallel()
 	store := &apnsFanoutStoreStub{devices: []persistence.PushDevice{
 		enabledPushDevice("default-device", "com.labtether.mobile", "sandbox"),
 	}}
@@ -165,6 +166,7 @@ func TestAPNsNotificationTestReachesDefaultEligibleDevice(t *testing.T) {
 }
 
 func TestAPNsNotificationTestFailsWhenNoEligibleDeviceExists(t *testing.T) {
+	t.Parallel()
 	adapter := &apnsFanoutAdapterStub{}
 	deps := &Deps{
 		PushDeviceStore: &apnsFanoutStoreStub{},
@@ -190,6 +192,7 @@ func TestAPNsNotificationTestFailsWhenNoEligibleDeviceExists(t *testing.T) {
 }
 
 func TestSendAPNsNotificationProvidesPermanentTokenCleanupHandler(t *testing.T) {
+	t.Parallel()
 	store := &apnsFanoutStoreStub{devices: []persistence.PushDevice{
 		enabledPushDevice("invalid-token", "com.labtether.mobile", "production"),
 	}}
@@ -215,6 +218,7 @@ func TestSendAPNsNotificationProvidesPermanentTokenCleanupHandler(t *testing.T) 
 }
 
 func TestSendAPNsNotificationPartitionsRegisteredDevicesByTopicAndEnvironment(t *testing.T) {
+	t.Parallel()
 	devices := []persistence.PushDevice{
 		enabledPushDevice("prod-main", "com.labtether.mobile", "production"),
 		enabledPushDevice("sandbox-main", "com.labtether.mobile", "sandbox"),
@@ -283,6 +287,7 @@ func TestSendAPNsNotificationPartitionsRegisteredDevicesByTopicAndEnvironment(t 
 }
 
 func TestSendAPNsNotificationRejectsUnconfiguredClientBundleTopic(t *testing.T) {
+	t.Parallel()
 	device := enabledPushDevice("attacker-token", "com.example.other-team-app", "production")
 	store := &apnsFanoutStoreStub{devices: []persistence.PushDevice{device}}
 	adapter := &apnsFanoutAdapterStub{}
@@ -311,6 +316,7 @@ func TestSendAPNsNotificationRejectsUnconfiguredClientBundleTopic(t *testing.T) 
 }
 
 func TestPushDeviceAllowsPayloadHonorsCategorySeverityAndEventToggles(t *testing.T) {
+	t.Parallel()
 	base := enabledPushDevice("token", "com.labtether.mobile", "production")
 	tests := []struct {
 		name    string
@@ -401,6 +407,7 @@ func TestPushDeviceAllowsPayloadHonorsCategorySeverityAndEventToggles(t *testing
 }
 
 func TestPushDeviceAllowsPayloadHonorsQuietHoursInDeviceTimezone(t *testing.T) {
+	t.Parallel()
 	device := enabledPushDevice("token", "com.labtether.mobile", "production")
 	device.QuietHoursEnabled = true
 	device.QuietHoursStartMinutes = 22 * 60
@@ -426,6 +433,7 @@ func TestPushDeviceAllowsPayloadHonorsQuietHoursInDeviceTimezone(t *testing.T) {
 }
 
 func TestAlertNotificationPayloadOnlyOffersActionsWhileFiring(t *testing.T) {
+	t.Parallel()
 	rule := alerts.Rule{ID: "rule-1", Name: "CPU", Severity: "high"}
 	firing := buildAlertNotificationPayload(rule, "instance-1", "firing", nil, nil)
 	if firing["apns_category"] != "LT_ALERT_ACTIONS" {

@@ -12,6 +12,8 @@ func TestHandleRestartSettings(t *testing.T) {
 	deps := newTestResourcesDeps(t)
 
 	originalRestartSelf := HubRestartSelf
+	originalRestartDelay := restartSelfDelay
+	restartSelfDelay = 0
 	called := make(chan struct{}, 1)
 	HubRestartSelf = func() error {
 		select {
@@ -22,6 +24,7 @@ func TestHandleRestartSettings(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		HubRestartSelf = originalRestartSelf
+		restartSelfDelay = originalRestartDelay
 	})
 
 	req := httptest.NewRequest(http.MethodPost, RestartSettingsRoute, nil)

@@ -6,6 +6,7 @@ import (
 	proxmoxpkg "github.com/labtether/labtether/internal/hubapi/proxmox"
 	"github.com/labtether/labtether/internal/hubapi/testutil"
 	"io"
+	"sync"
 	"testing"
 	"time"
 )
@@ -35,13 +36,21 @@ func TestBridgeWebSocketPairAdditionalLifecycleBranches(t *testing.T) {
 		upstreamServerConn, upstreamClientConn, upstreamCleanup := testutil.NewWebSocketPair(t)
 		defer upstreamCleanup()
 
-		go proxmoxpkg.BridgeWebSocketPair(browserServerConn, upstreamServerConn)
+		bridgeDone := make(chan struct{})
+		go func() {
+			defer close(bridgeDone)
+			proxmoxpkg.BridgeWebSocketPair(browserServerConn, upstreamServerConn)
+		}()
 
 		if err := browserClientConn.WriteMessage(websocket.TextMessage, []byte("first-frame")); err != nil {
 			t.Fatalf("failed to write first browser frame: %v", err)
 		}
 		_ = upstreamClientConn.Close()
-		time.Sleep(50 * time.Millisecond)
+		select {
+		case <-bridgeDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for bridge to exit after upstream close")
+		}
 	})
 
 	t.Run("browser write failure while forwarding upstream payload", func(t *testing.T) {
@@ -68,11 +77,14 @@ func TestBridgeWebSocketPairDeterministicRemainingBranches(t *testing.T) {
 
 		originalWrite := proxmoxpkg.ProxmoxWSWriteMessage
 		originalRead := proxmoxpkg.ProxmoxWSReadMessage
+		writeFailed := make(chan struct{})
+		var writeFailedOnce sync.Once
 		upstreamReads := 0
 		withProxmoxStreamHooks(
 			t,
 			func(conn *websocket.Conn, messageType int, payload []byte) error {
 				if conn == browserServerConn {
+					writeFailedOnce.Do(func() { close(writeFailed) })
 					return errors.New("forced browser write failure")
 				}
 				return originalWrite(conn, messageType, payload)
@@ -86,7 +98,7 @@ func TestBridgeWebSocketPairDeterministicRemainingBranches(t *testing.T) {
 					return 0, nil, io.EOF
 				}
 				if conn == browserServerConn {
-					time.Sleep(40 * time.Millisecond)
+					<-writeFailed
 					return 0, nil, io.EOF
 				}
 				return originalRead(conn)
@@ -146,13 +158,14 @@ func TestBridgeWebSocketPairDeterministicRemainingBranches(t *testing.T) {
 		defer upstreamCleanup()
 
 		originalRead := proxmoxpkg.ProxmoxWSReadMessage
+		browserDone := make(chan struct{})
 		browserReads := 0
 		withProxmoxStreamHooks(
 			t,
 			nil,
 			func(conn *websocket.Conn) (int, []byte, error) {
 				if conn == upstreamServerConn {
-					time.Sleep(100 * time.Millisecond)
+					<-browserDone
 					return 0, nil, io.EOF
 				}
 				if conn == browserServerConn {
@@ -160,6 +173,7 @@ func TestBridgeWebSocketPairDeterministicRemainingBranches(t *testing.T) {
 					if browserReads == 1 {
 						return websocket.PingMessage, []byte("ignored"), nil
 					}
+					close(browserDone)
 					return 0, nil, io.EOF
 				}
 				return originalRead(conn)
@@ -179,18 +193,21 @@ func TestBridgeWebSocketPairDeterministicRemainingBranches(t *testing.T) {
 
 		originalWrite := proxmoxpkg.ProxmoxWSWriteMessage
 		originalRead := proxmoxpkg.ProxmoxWSReadMessage
+		writeFailed := make(chan struct{})
+		var writeFailedOnce sync.Once
 		browserReads := 0
 		withProxmoxStreamHooks(
 			t,
 			func(conn *websocket.Conn, messageType int, payload []byte) error {
 				if conn == upstreamServerConn {
+					writeFailedOnce.Do(func() { close(writeFailed) })
 					return errors.New("forced upstream write failure")
 				}
 				return originalWrite(conn, messageType, payload)
 			},
 			func(conn *websocket.Conn) (int, []byte, error) {
 				if conn == upstreamServerConn {
-					time.Sleep(100 * time.Millisecond)
+					<-writeFailed
 					return 0, nil, io.EOF
 				}
 				if conn == browserServerConn {

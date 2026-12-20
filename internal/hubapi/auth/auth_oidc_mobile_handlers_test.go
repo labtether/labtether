@@ -34,15 +34,29 @@ type mobileOIDCTestProvider struct {
 	tokenForms    []url.Values
 }
 
+var (
+	mobileOIDCTestKeyOnce sync.Once
+	mobileOIDCTestKey     *rsa.PrivateKey
+	mobileOIDCTestKeyErr  error
+)
+
+func getMobileOIDCTestKey(t *testing.T) *rsa.PrivateKey {
+	t.Helper()
+	mobileOIDCTestKeyOnce.Do(func() {
+		mobileOIDCTestKey, mobileOIDCTestKeyErr = rsa.GenerateKey(rand.Reader, 2048)
+	})
+	if mobileOIDCTestKeyErr != nil {
+		t.Fatalf("generate test oidc key: %v", mobileOIDCTestKeyErr)
+	}
+	return mobileOIDCTestKey
+}
+
 func newMobileOIDCTestProvider(t *testing.T) (*internalauth.OIDCProvider, *mobileOIDCTestProvider) {
 	t.Helper()
 	t.Setenv("LABTETHER_ALLOW_INSECURE_TRANSPORT", "true")
 	t.Setenv("LABTETHER_OUTBOUND_ALLOW_LOOPBACK", "true")
 	t.Setenv("LABTETHER_OIDC_ALLOW_LOOPBACK", "true")
-	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatalf("generate test oidc key: %v", err)
-	}
+	privateKey := getMobileOIDCTestKey(t)
 	mock := &mobileOIDCTestProvider{key: privateKey}
 	var issuer string
 	mock.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

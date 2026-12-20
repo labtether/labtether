@@ -158,15 +158,8 @@ func TestConnectorExecuteServiceCallUsesSafeServicePath(t *testing.T) {
 func TestConnectorExecuteServiceCallRejectsUnsafeServicePath(t *testing.T) {
 	t.Setenv("LABTETHER_OUTBOUND_ALLOW_LOOPBACK", "true")
 
-	called := false
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		called = true
-		t.Fatalf("unexpected request to %s", r.URL.EscapedPath())
-	}))
-	defer server.Close()
-
 	connector := NewWithConfig(Config{
-		BaseURL:    server.URL,
+		BaseURL:    "https://127.0.0.1:1",
 		Token:      "token-1",
 		SkipVerify: true,
 		Timeout:    2 * time.Second,
@@ -185,9 +178,6 @@ func TestConnectorExecuteServiceCallRejectsUnsafeServicePath(t *testing.T) {
 	}
 	if !strings.Contains(result.Message, "service domain/action") {
 		t.Fatalf("expected unsafe service validation error, got %q", result.Message)
-	}
-	if called {
-		t.Fatal("unsafe service should be rejected before making a request")
 	}
 }
 
@@ -256,16 +246,10 @@ func TestValidateTokenRejectsEmptyOversizeAndControlCharacters(t *testing.T) {
 }
 
 func TestConnectorRejectsInvalidTokenBeforeOutboundRequest(t *testing.T) {
-	called := false
-	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-		called = true
-	}))
-	defer server.Close()
-
-	connector := NewWithConfig(Config{BaseURL: server.URL, Token: "token\nforged-header"})
+	connector := NewWithConfig(Config{BaseURL: "http://127.0.0.1:1", Token: "token\nforged-header"})
 	result, err := connector.ExecuteAction(context.Background(), "entity.toggle", connectorsdk.ActionRequest{TargetID: "light.qa"})
-	if err != nil || result.Status != "failed" || !strings.Contains(result.Message, "invalid home assistant token") || called {
-		t.Fatalf("invalid token was not rejected before network use: result=%+v err=%v called=%v", result, err, called)
+	if err != nil || result.Status != "failed" || !strings.Contains(result.Message, "invalid home assistant token") {
+		t.Fatalf("invalid token was not rejected before network use: result=%+v err=%v", result, err)
 	}
 }
 

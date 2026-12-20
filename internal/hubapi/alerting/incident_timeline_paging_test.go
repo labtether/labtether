@@ -25,6 +25,7 @@ func (s *timelinePagingStore) ListIncidentEventPage(ctx context.Context, id stri
 }
 
 func TestIncidentTimelineCursorStaysBoundToIncidentAndCurrentAccess(t *testing.T) {
+	t.Parallel()
 	d := newTestAlertingDeps(t)
 	incident := createTimelineTestIncident(t, d)
 	other := createTimelineTestIncident(t, d)

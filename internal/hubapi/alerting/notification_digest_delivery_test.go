@@ -102,6 +102,7 @@ func digestChannel() notifications.Channel {
 }
 
 func TestAPNsNonUrgentAlertQueuesDurableDigestAndHighRemainsImmediate(t *testing.T) {
+	t.Parallel()
 	store := &durableDigestPushStoreStub{
 		devices:       []persistence.PushDevice{digestEnabledDevice()},
 		enqueueResult: persistence.PushDigestEnqueueResult{Inserted: 1},
@@ -152,6 +153,7 @@ func TestAPNsNonUrgentAlertQueuesDurableDigestAndHighRemainsImmediate(t *testing
 }
 
 func TestAPNsNonUrgentAlertQueuesDuringQuietHours(t *testing.T) {
+	t.Parallel()
 	device := digestEnabledDevice()
 	device.QuietHoursEnabled = true
 	device.TimeZone = "UTC"
@@ -186,6 +188,7 @@ func TestAPNsNonUrgentAlertQueuesDuringQuietHours(t *testing.T) {
 }
 
 func TestPushDigestLeaseCoversClaimedWorkerQueue(t *testing.T) {
+	t.Parallel()
 	waves := (pushDigestClaimLimit + pushDigestWorkerLimit - 1) / pushDigestWorkerLimit
 	minimum := time.Duration(waves) * notificationDispatchTimeout
 	if pushDigestLeaseDuration <= minimum {
@@ -194,6 +197,7 @@ func TestPushDigestLeaseCoversClaimedWorkerQueue(t *testing.T) {
 }
 
 func TestAPNsFullDigestQueueReturnsTargetedRetryWithoutImmediateLeak(t *testing.T) {
+	t.Parallel()
 	device := digestEnabledDevice()
 	store := &durableDigestPushStoreStub{
 		devices: []persistence.PushDevice{device},
@@ -230,6 +234,7 @@ func TestAPNsFullDigestQueueReturnsTargetedRetryWithoutImmediateLeak(t *testing.
 }
 
 func TestProcessDuePushDigestSendsOnePrivacySafePerDeviceSummary(t *testing.T) {
+	t.Parallel()
 	device := digestEnabledDevice()
 	device.MinimumSeverity = "info"
 	store := &durableDigestPushStoreStub{claims: []persistence.PushDigestClaim{{
@@ -280,6 +285,7 @@ func TestProcessDuePushDigestSendsOnePrivacySafePerDeviceSummary(t *testing.T) {
 }
 
 func TestProcessDuePushDigestRechecksPreferencesQuietHoursAndMaintenance(t *testing.T) {
+	t.Parallel()
 	baseClaim := func(device persistence.PushDevice) persistence.PushDigestClaim {
 		return persistence.PushDigestClaim{
 			Device: device, ChannelID: digestChannel().ID, DeliveryGeneration: 1,
@@ -346,6 +352,7 @@ func TestProcessDuePushDigestRechecksPreferencesQuietHoursAndMaintenance(t *test
 }
 
 func TestProcessDuePushDigestRetriesBoundedlyOnAPNsFailure(t *testing.T) {
+	t.Parallel()
 	device := digestEnabledDevice()
 	claim := persistence.PushDigestClaim{
 		Device: device, ChannelID: digestChannel().ID, DeliveryGeneration: 7,
@@ -370,6 +377,7 @@ func TestProcessDuePushDigestRetriesBoundedlyOnAPNsFailure(t *testing.T) {
 }
 
 func TestPushDigestCollapseIDIsStableAcrossLeaseReclaim(t *testing.T) {
+	t.Parallel()
 	device := digestEnabledDevice()
 	events := []persistence.PushDigestEvent{{
 		ID: "oldest-event", Severity: "warning", MaintenanceScopeComplete: true,

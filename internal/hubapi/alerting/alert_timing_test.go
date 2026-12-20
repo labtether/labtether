@@ -16,6 +16,7 @@ import (
 // Manual Test updates history but must not postpone automatic attempts. Invalid
 // stored conditions still consume one due attempt, rather than a hot retry loop.
 func TestAlertTimingCreateAndAutomaticCadence(t *testing.T) {
+	t.Parallel()
 	d := newTestAlertingDeps(t)
 	create := func(extra map[string]any) alerts.Rule {
 		body := map[string]any{"name": "timing", "kind": "metric_threshold", "severity": "high", "target_scope": "global", "condition": map[string]any{"metric": "cpu_used_percent", "operator": ">", "value": 90}}
@@ -126,6 +127,7 @@ func (unavailableAlertTiming) AlertFingerprintTiming(context.Context, string, st
 // Real instance transitions protect both holdoff anchors, exact fingerprint
 // isolation, acknowledgement and maintenance placeholders without time sleeps.
 func TestAlertTimingHoldoffUsesOnlyGenuineFires(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := persistence.NewMemoryAlertInstanceStore()
 	d := &Deps{AlertInstanceStore: store}

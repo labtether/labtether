@@ -2,17 +2,20 @@ package proxmox_test
 
 import (
 	"crypto/cipher"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	proxmoxpkg "github.com/labtether/labtether/internal/hubapi/proxmox"
 	"github.com/labtether/labtether/internal/hubapi/testutil"
 	"github.com/labtether/labtether/internal/hubapi/testutil/hubdeps"
 	"github.com/labtether/labtether/internal/hubcollector"
 	"math/big"
+	"sync"
 	"testing"
 	"time"
 )
@@ -158,30 +161,44 @@ func configureProxmoxStreamCollector(t *testing.T, sut *hubdeps.Hub, baseURL, co
 	}
 }
 
+var (
+	testCAPEMOnce sync.Once
+	testCAPEMData string
+	testCAPEMErr  error
+)
+
 func testCAPEM(t *testing.T) string {
 	t.Helper()
 
-	privateKey, err := rsa.GenerateKey(rand.Reader, 1024)
-	if err != nil {
-		t.Fatalf("failed to generate test CA key: %v", err)
-	}
+	testCAPEMOnce.Do(func() {
+		privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			testCAPEMErr = fmt.Errorf("failed to generate test CA key: %w", err)
+			return
+		}
 
-	template := &x509.Certificate{
-		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "LabTether Test CA"},
-		NotBefore:             time.Now().Add(-time.Hour),
-		NotAfter:              time.Now().Add(time.Hour),
-		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
-		BasicConstraintsValid: true,
-		IsCA:                  true,
-	}
-	derBytes, err := x509.CreateCertificate(rand.Reader, template, template, &privateKey.PublicKey, privateKey)
-	if err != nil {
-		t.Fatalf("failed to create test CA certificate: %v", err)
-	}
+		template := &x509.Certificate{
+			SerialNumber:          big.NewInt(1),
+			Subject:               pkix.Name{CommonName: "LabTether Test CA"},
+			NotBefore:             time.Now().Add(-time.Hour),
+			NotAfter:              time.Now().Add(time.Hour),
+			KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+			BasicConstraintsValid: true,
+			IsCA:                  true,
+		}
+		derBytes, err := x509.CreateCertificate(rand.Reader, template, template, &privateKey.PublicKey, privateKey)
+		if err != nil {
+			testCAPEMErr = fmt.Errorf("failed to create test CA certificate: %w", err)
+			return
+		}
 
-	return string(pem.EncodeToMemory(&pem.Block{
-		Type:  "CERTIFICATE",
-		Bytes: derBytes,
-	}))
+		testCAPEMData = string(pem.EncodeToMemory(&pem.Block{
+			Type:  "CERTIFICATE",
+			Bytes: derBytes,
+		}))
+	})
+	if testCAPEMErr != nil {
+		t.Fatal(testCAPEMErr)
+	}
+	return testCAPEMData
 }

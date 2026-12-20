@@ -301,21 +301,18 @@ func TestHandleWebRTCStreamIgnoresMalformedAndUnknownBrowserSignals(t *testing.T
 	if err := browserConn.WriteMessage(websocket.TextMessage, []byte("{")); err != nil {
 		t.Fatalf("write malformed signal: %v", err)
 	}
-	assertNoAgentMessageWithin(t, agentClientConn, 150*time.Millisecond)
-
 	if err := browserConn.WriteJSON(map[string]any{"type": "bogus", "data": map[string]any{"ignored": true}}); err != nil {
 		t.Fatalf("write unknown signal: %v", err)
 	}
-	assertNoAgentMessageWithin(t, agentClientConn, 150*time.Millisecond)
-
 	if err := browserConn.WriteJSON(map[string]any{"type": "stop"}); err != nil {
 		t.Fatalf("write stop: %v", err)
 	}
-	// assertNoAgentMessageWithin() intentionally expires this test websocket's
-	// read deadline, after which gorilla/websocket cannot perform another read.
-	// Give the handler time to consume stop, then inject the agent acknowledgement
-	// directly through the same production handler.
-	time.Sleep(50 * time.Millisecond)
+	// HandleWebRTCStream processes browser frames sequentially, so reading
+	// webrtc.stop next confirms both earlier frames were ignored and stop was read.
+	stopMsg := readWebRTCAgentMessage(t, agentClientConn)
+	if stopMsg.Type != agentmgr.MsgWebRTCStop {
+		t.Fatalf("expected %q after ignored signals, got %q", agentmgr.MsgWebRTCStop, stopMsg.Type)
+	}
 	stoppedAck, err := json.Marshal(agentmgr.WebRTCStoppedData{SessionID: start.SessionID})
 	if err != nil {
 		t.Fatalf("marshal stopped acknowledgement: %v", err)
@@ -485,24 +482,9 @@ func waitForWebRTCBridgeRemoval(t *testing.T, srv *hubdeps.Hub, sessionID string
 		if _, ok := srv.WebRTCBridges.Load(sessionID); !ok {
 			return
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(time.Millisecond)
 	}
 	t.Fatalf("expected webrtc bridge %s to be removed", sessionID)
-}
-
-func assertNoAgentMessageWithin(t *testing.T, conn *websocket.Conn, timeout time.Duration) {
-	t.Helper()
-
-	_ = conn.SetReadDeadline(time.Now().Add(timeout))
-	var msg agentmgr.Message
-	err := conn.ReadJSON(&msg)
-	if err == nil {
-		t.Fatalf("expected no agent message, got %+v", msg)
-	}
-	var netErr net.Error
-	if !errors.As(err, &netErr) || !netErr.Timeout() {
-		t.Fatalf("expected timeout waiting for agent message, got %v", err)
-	}
 }
 
 func assertNoBrowserMessageWithin(t *testing.T, conn *websocket.Conn, timeout time.Duration) {

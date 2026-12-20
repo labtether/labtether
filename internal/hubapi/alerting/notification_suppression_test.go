@@ -92,6 +92,7 @@ func waitDelivery(t *testing.T, d *Deps) {
 }
 
 func TestQueuedAlertDispatchChecksCurrentSilence(t *testing.T) {
+	t.Parallel()
 	for _, condition := range []string{"matching", "unrelated", "read_error", "full_page"} {
 		t.Run(condition, func(t *testing.T) {
 			d, history, rule, instanceID := newSuppressionDelivery(t, "channel-1")
@@ -127,6 +128,7 @@ func TestQueuedAlertDispatchChecksCurrentSilence(t *testing.T) {
 }
 
 func TestAlertRetryDefersSilenceWithoutConsumingAttempt(t *testing.T) {
+	t.Parallel()
 	for _, condition := range []string{"matching", "read_error", "full_page", "missing_identity"} {
 		t.Run(condition, func(t *testing.T) {
 			d, history, rule, instanceID := newSuppressionDelivery(t, "channel-1")
@@ -195,6 +197,7 @@ func TestAlertRetryDefersSilenceWithoutConsumingAttempt(t *testing.T) {
 }
 
 func TestAlertDispatchRechecksMaintenanceBetweenChannels(t *testing.T) {
+	t.Parallel()
 	d, history, rule, instanceID := newSuppressionDelivery(t, "channel-1", "channel-2")
 	release := make(chan struct{})
 	adapter := &incidentNotificationAdapterStub{typ: notifications.ChannelTypeWebhook, started: make(chan struct{}), release: release}

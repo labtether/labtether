@@ -10,6 +10,7 @@ import (
 )
 
 func TestHandleAlertInstanceActionsDeleteRemovesInstance(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 
 	inst, err := deps.AlertInstanceStore.CreateAlertInstance(alerts.CreateInstanceRequest{
@@ -48,6 +49,7 @@ func TestHandleAlertInstanceActionsDeleteRemovesInstance(t *testing.T) {
 }
 
 func TestHandleAlertInstanceActionsDeleteNotFound(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 
 	req := httptest.NewRequest(http.MethodDelete, "/alerts/instances/ainst-missing", nil)
@@ -60,6 +62,7 @@ func TestHandleAlertInstanceActionsDeleteNotFound(t *testing.T) {
 }
 
 func TestHandleAlertInstanceActionsRejectsUnsupportedMethodOnInstance(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 
 	inst, err := deps.AlertInstanceStore.CreateAlertInstance(alerts.CreateInstanceRequest{

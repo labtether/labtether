@@ -15,6 +15,7 @@ import (
 // A down HTTP check read `Get "http://…": dial tcp …: connect: connection
 // refused`. Each failure is said in words with the host.
 func TestSyntheticErrorWordsSayWhatHappened(t *testing.T) {
+	t.Parallel()
 	dial := func(errno error) error {
 		return &url.Error{Op: "Get", URL: "http://192.0.2.10:18999/", Err: &net.OpError{Op: "dial", Net: "tcp",
 			Err: &os.SyscallError{Syscall: "connect", Err: errno}}}

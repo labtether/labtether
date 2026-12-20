@@ -12,6 +12,7 @@ import (
 // was deleted, though the stored message still had the rule name. History
 // gives that name, on one line.
 func TestNotificationHistoryNamesTheAlertAfterItsRuleIsGone(t *testing.T) {
+	t.Parallel()
 	store := newNotificationSecurityStore()
 	deps := newTestAlertingDeps(t)
 	deps.NotificationStore = store
