@@ -1,0 +1,15 @@
+[package]
+name = "labtether-protocol"
+version = "2.0.1"
+edition.workspace = true
+description = "Wire messages the LabTether hub and its agents exchange over their WebSocket connection"
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+
+[lints]
+workspace = true

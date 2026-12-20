@@ -1,0 +1,25 @@
+[package]
+name = "labtether-cli-rs"
+description = "The LabTether command-line tool in Rust"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "labtether-cli-rs"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+labtether-cli-client.workspace = true
+labtether-cli-platform.workspace = true
+
+jiff.workspace = true
+rpassword.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["arbitrary_precision"] }
+
+[lints]
+workspace = true

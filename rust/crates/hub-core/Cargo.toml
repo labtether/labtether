@@ -1,0 +1,17 @@
+[package]
+name = "labtether-hub-core"
+description = "Core Hub domain logic: token verification, enrollment, heartbeat ingestion, and alert evaluation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+labtether-hub-db.workspace = true
+labtether-protocol.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,16 @@
+[package]
+name = "labtether-hub-db"
+description = "Database schema migrations and persistence traits for the LabTether Rust hub"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

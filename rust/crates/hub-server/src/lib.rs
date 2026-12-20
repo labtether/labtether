@@ -1,0 +1,179 @@
+//! Axum HTTP API server and in-process loopback harness for the LabTether Rust hub.
+
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::sync::{Arc, RwLock};
+
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use labtether_client_core::{HeartbeatAck, HubHealth, NodeSummary};
+use labtether_hub_core::{HubEngine, HubError};
+use labtether_hub_db::{MIGRATIONS, MigrationError, plan_migrations};
+use labtether_protocol::HeartbeatData;
+use tokio::net::TcpListener;
+use tokio::sync::oneshot;
+
+/// Plans and records built-in schema migrations during Hub startup.
+pub fn apply_builtin_migrations() -> Result<BTreeMap<u32, String>, MigrationError> {
+    let mut applied = BTreeMap::new();
+    for migration in plan_migrations(MIGRATIONS, &applied)? {
+        applied.insert(migration.version, migration.checksum_hex());
+    }
+    Ok(applied)
+}
+
+#[derive(Clone)]
+pub struct AppState {
+    engine: Arc<RwLock<HubEngine>>,
+    applied_migrations: Arc<BTreeMap<u32, String>>,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self::with_tokens("", "")
+    }
+}
+
+impl AppState {
+    pub fn with_tokens(api_token: &str, agent_token: &str) -> Self {
+        let applied_migrations =
+            apply_builtin_migrations().expect("built-in hub migrations must plan cleanly");
+        let mut engine = HubEngine::default();
+        if !api_token.is_empty() {
+            engine.api_tokens.allow(api_token);
+        }
+        if !agent_token.is_empty() {
+            engine.agent_tokens.allow(agent_token);
+        }
+        Self {
+            engine: Arc::new(RwLock::new(engine)),
+            applied_migrations: Arc::new(applied_migrations),
+        }
+    }
+
+    pub fn applied_migrations(&self) -> &BTreeMap<u32, String> {
+        &self.applied_migrations
+    }
+
+    pub fn revoke_agent_token(&self, token: &str) {
+        if let Ok(mut guard) = self.engine.write() {
+            guard.agent_tokens.revoke(token);
+        }
+    }
+}
+
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/healthz", get(healthz))
+        .route("/api/v2/nodes", get(list_nodes))
+        .route("/api/v2/agents/heartbeat", post(post_heartbeat))
+        .with_state(state)
+}
+
+async fn healthz() -> Json<HubHealth> {
+    Json(HubHealth {
+        status: "ok".to_owned(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+    })
+}
+
+async fn list_nodes(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<NodeSummary>>, StatusCode> {
+    let token = bearer_token(&headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    let guard = state
+        .engine
+        .read()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let assets = guard.list_assets(token).map_err(map_hub_error)?;
+    let nodes = assets
+        .into_iter()
+        .map(|asset| NodeSummary {
+            asset_id: asset.asset_id,
+            name: asset.name,
+            status: asset.status,
+            platform: asset.platform,
+            capabilities: asset.capabilities,
+            last_seen_unix: asset.last_seen_unix,
+        })
+        .collect();
+    Ok(Json(nodes))
+}
+
+async fn post_heartbeat(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(heartbeat): Json<HeartbeatData>,
+) -> Result<Json<HeartbeatAck>, StatusCode> {
+    let token = bearer_token(&headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    let mut guard = state
+        .engine
+        .write()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let outcome = guard
+        .ingest_heartbeat(token, &heartbeat)
+        .map_err(map_hub_error)?;
+    Ok(Json(HeartbeatAck {
+        asset_id: outcome.asset_id,
+        accepted: true,
+        status: outcome.status,
+    }))
+}
+
+fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    let raw = headers.get(http::header::AUTHORIZATION)?.to_str().ok()?;
+    raw.strip_prefix("Bearer ").filter(|s| !s.is_empty())
+}
+
+fn map_hub_error(err: HubError) -> StatusCode {
+    match err {
+        HubError::Unauthorized => StatusCode::UNAUTHORIZED,
+        HubError::InvalidAsset => StatusCode::BAD_REQUEST,
+    }
+}
+
+/// Ephemeral in-process Hub server for real HTTP/protocol integration tests with zero mocks.
+pub struct TestHub {
+    pub addr: SocketAddr,
+    pub state: AppState,
+    shutdown: Option<oneshot::Sender<()>>,
+}
+
+impl TestHub {
+    pub async fn start(api_token: &str, agent_token: &str) -> Self {
+        let state = AppState::with_tokens(api_token, agent_token);
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral loopback port");
+        let addr = listener.local_addr().expect("local addr");
+        let app = router(state.clone());
+        let (tx, rx) = oneshot::channel();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app)
+                .with_graceful_shutdown(async {
+                    let _ = rx.await;
+                })
+                .await;
+        });
+        Self {
+            addr,
+            state,
+            shutdown: Some(tx),
+        }
+    }
+
+    pub fn base_url(&self) -> String {
+        format!("http://{}", self.addr)
+    }
+}
+
+impl Drop for TestHub {
+    fn drop(&mut self) {
+        if let Some(tx) = self.shutdown.take() {
+            let _ = tx.send(());
+        }
+    }
+}

@@ -1,0 +1,30 @@
+[package]
+name = "labtether-agent-security"
+description = "Command rules for the LabTether Rust agent: exec and shell allowlists, read-only readers, child environment, bounded output"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+autotests = false
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+[dependencies]
+labtether-agent-config.workspace = true
+thiserror.workspace = true
+
+# Command execution and process-group helpers are Linux only; outbound URL
+# policy and log sanitization compile on every platform without subprocesses.
+[target.'cfg(target_os = "linux")'.dependencies]
+labtether-agent-platform.workspace = true
+portable-pty.workspace = true
+
+[dev-dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

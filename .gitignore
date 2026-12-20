@@ -32,6 +32,10 @@ go.work.sum
 # Swift
 .build/
 
+# Rust
+rust/target/
+*.rs.bk
+
 # Node
 node_modules/
 web/console/.next/
@@ -117,6 +121,8 @@ dump.rdb
 *.dmp
 core
 core.*
+!rust/crates/agent/core/
+!rust/crates/agent/core/**
 
 # Task scratch folders (workspace rule: throwaway files live in work/)
 work/

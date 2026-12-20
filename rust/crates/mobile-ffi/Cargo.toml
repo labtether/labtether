@@ -1,0 +1,19 @@
+[package]
+name = "labtether-mobile-ffi"
+description = "Thin synchronous FFI boundary over labtether-client-core for the iOS SwiftUI shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+labtether-client-core.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt"] }
+
+[lints]
+workspace = true

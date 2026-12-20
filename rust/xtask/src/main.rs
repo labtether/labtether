@@ -1,0 +1,275 @@
+//! Workspace task runner (`cargo xtask`) replacing bash/Python CI glue for Rust + GPUI.
+
+mod gpui_version;
+mod graph;
+
+use std::env;
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+use graph::{AffectedPlan, CargoMetadata, WorkspaceGraph};
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(msg) => {
+            eprintln!("xtask error: {msg}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<(), String> {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let Some(cmd) = args.first().map(String::as_str) else {
+        print_usage();
+        return Err("missing subcommand".to_owned());
+    };
+    let rest = &args[1..];
+
+    match cmd {
+        "verify-workspace" => cmd_verify_workspace(),
+        "check-latest-gpui" => gpui_version::check_latest_gpui(&rust_root()),
+        "affected" => cmd_affected(rest),
+        "check" => cmd_check(rest),
+        "-h" | "--help" | "help" => {
+            print_usage();
+            Ok(())
+        }
+        other => {
+            print_usage();
+            Err(format!("unknown subcommand: {other}"))
+        }
+    }
+}
+
+fn print_usage() {
+    println!(
+        "Usage:\n  \
+         cargo xtask verify-workspace\n  \
+         cargo xtask check-latest-gpui\n  \
+         cargo xtask affected [--base <ref>] [--head <ref>] [--all] [--github-output <path>]\n  \
+         cargo xtask check [--base <ref>] [--head <ref>] [--all] [--include-gpui]"
+    );
+}
+
+fn rust_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("xtask lives inside rust/")
+        .to_path_buf()
+}
+
+fn repo_root() -> PathBuf {
+    rust_root()
+        .parent()
+        .expect("rust/ lives inside repo root")
+        .to_path_buf()
+}
+
+fn load_graph() -> Result<WorkspaceGraph, String> {
+    let out = Command::new("cargo")
+        .args(["metadata", "--no-deps", "--format-version", "1"])
+        .current_dir(rust_root())
+        .output()
+        .map_err(|e| format!("failed to run cargo metadata: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "cargo metadata failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let meta: CargoMetadata =
+        serde_json::from_slice(&out.stdout).map_err(|e| format!("parse metadata: {e}"))?;
+    Ok(WorkspaceGraph::from_metadata(meta))
+}
+
+fn git_changed_files(base: &str, head: &str) -> Result<Vec<String>, String> {
+    let out = Command::new("git")
+        .args([
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "--diff-filter=ACDMRTUXB",
+            base,
+            head,
+        ])
+        .current_dir(repo_root())
+        .output()
+        .map_err(|e| format!("failed to run git diff: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "git diff {base} {head} failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+fn cmd_verify_workspace() -> Result<(), String> {
+    let graph = load_graph()?;
+    let errors = graph.verify_invariants();
+    if errors.is_empty() {
+        println!("workspace invariants ok");
+        return Ok(());
+    }
+    for err in &errors {
+        eprintln!("  - {err}");
+    }
+    Err(format!("{} workspace invariant violation(s)", errors.len()))
+}
+
+fn resolve_plan(
+    graph: &WorkspaceGraph,
+    args: &[String],
+) -> Result<(AffectedPlan, Option<PathBuf>, bool), String> {
+    let mut base: Option<String> = None;
+    let mut head = "HEAD".to_owned();
+    let mut all = false;
+    let mut include_gpui = false;
+    let mut github_output: Option<PathBuf> = None;
+
+    let mut idx = 0;
+    while idx < args.len() {
+        match args[idx].as_str() {
+            "--all" => {
+                all = true;
+                idx += 1;
+            }
+            "--include-gpui" => {
+                include_gpui = true;
+                idx += 1;
+            }
+            "--base" => {
+                base = Some(next_value(args, &mut idx, "--base")?);
+            }
+            "--head" => {
+                head = next_value(args, &mut idx, "--head")?;
+            }
+            "--github-output" => {
+                github_output = Some(PathBuf::from(next_value(
+                    args,
+                    &mut idx,
+                    "--github-output",
+                )?));
+            }
+            other => return Err(format!("unknown flag: {other}")),
+        }
+    }
+
+    let plan = if all || base.is_none() {
+        graph.select_all(include_gpui || all)
+    } else {
+        let changed = git_changed_files(base.as_deref().unwrap_or("origin/main"), &head)?;
+        graph.select_affected(&changed)
+    };
+    Ok((plan, github_output, include_gpui))
+}
+
+fn next_value(args: &[String], idx: &mut usize, flag: &str) -> Result<String, String> {
+    let val = args
+        .get(*idx + 1)
+        .ok_or_else(|| format!("missing value for {flag}"))?
+        .clone();
+    *idx += 2;
+    Ok(val)
+}
+
+fn cmd_affected(args: &[String]) -> Result<(), String> {
+    let graph = load_graph()?;
+    let (plan, github_output, _) = resolve_plan(&graph, args)?;
+
+    println!("headless: {}", plan.headless_packages.join(" "));
+    println!("gpui: {}", plan.gpui_packages.join(" "));
+    println!("macos: {}", plan.run_macos);
+    println!("windows: {}", plan.run_windows);
+
+    if let Some(path) = github_output {
+        write_github_outputs(&path, &plan)?;
+    }
+    Ok(())
+}
+
+fn write_github_outputs(path: &Path, plan: &AffectedPlan) -> Result<(), String> {
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|e| format!("open {}: {e}", path.display()))?;
+    let lines = [
+        format!("run_headless={}", !plan.headless_packages.is_empty()),
+        format!("run_gpui={}", !plan.gpui_packages.is_empty()),
+        format!("run_macos={}", plan.run_macos),
+        format!("run_windows={}", plan.run_windows),
+        format!("headless_packages={}", plan.headless_packages.join(" ")),
+        format!("gpui_packages={}", plan.gpui_packages.join(" ")),
+    ];
+    for line in lines {
+        writeln!(file, "{line}").map_err(|e| format!("write {}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn cmd_check(args: &[String]) -> Result<(), String> {
+    cmd_verify_workspace()?;
+    let graph = load_graph()?;
+    let (plan, _, include_gpui) = resolve_plan(&graph, args)?;
+
+    let mut packages = plan.headless_packages;
+    if include_gpui {
+        packages.extend(plan.gpui_packages);
+    }
+    if packages.is_empty() {
+        println!("no affected Rust crates");
+        return Ok(());
+    }
+
+    run_cargo(&["fmt", "--all", "--", "--check"])?;
+
+    let mut clippy_args = vec!["clippy", "--all-targets"];
+    for pkg in &packages {
+        clippy_args.push("-p");
+        clippy_args.push(pkg);
+    }
+    clippy_args.extend(["--", "-D", "warnings"]);
+    run_cargo(&clippy_args)?;
+
+    let has_nextest = Command::new("cargo")
+        .args(["nextest", "--version"])
+        .current_dir(rust_root())
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+
+    let mut test_args: Vec<&str> = if has_nextest {
+        vec!["nextest", "run", "--no-tests=pass"]
+    } else {
+        vec!["test"]
+    };
+    for pkg in &packages {
+        test_args.push("-p");
+        test_args.push(pkg);
+    }
+    run_cargo(&test_args)
+}
+
+fn run_cargo(args: &[&str]) -> Result<(), String> {
+    println!("+ cargo {}", args.join(" "));
+    let status = Command::new("cargo")
+        .args(args)
+        .current_dir(rust_root())
+        .status()
+        .map_err(|e| format!("spawn cargo {}: {e}", args.join(" ")))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("cargo {} exited with {status}", args.join(" ")))
+    }
+}

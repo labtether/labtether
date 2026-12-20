@@ -1,0 +1,136 @@
+[workspace]
+resolver = "3"
+members = [
+  "crates/protocol",
+  "crates/agent/capabilities",
+  "crates/agent/config",
+  "crates/agent/core",
+  "crates/agent/local-api",
+  "crates/agent/macos-sys",
+  "crates/agent/platform",
+  "crates/agent/security",
+  "crates/cli/client",
+  "crates/cli/platform",
+  "crates/client-core",
+  "crates/mobile-ffi",
+  "crates/hub-db",
+  "crates/hub-core",
+  "crates/hub-server",
+  "crates/ui-state",
+  "crates/ui-kit",
+  "crates/ui-desktop",
+  "apps/labtether-agent",
+  "apps/labtether-cli",
+  "apps/labtether-hub",
+  "apps/labtether-desktop",
+  "xtask",
+]
+# Headless crates compile and test without desktop display libraries (X11/Wayland/Metal).
+# Use `cargo check -p labtether-desktop` or `cargo xtask check --all` to include GPUI crates.
+default-members = [
+  "crates/protocol",
+  "crates/agent/capabilities",
+  "crates/agent/config",
+  "crates/agent/core",
+  "crates/agent/local-api",
+  "crates/agent/macos-sys",
+  "crates/agent/platform",
+  "crates/agent/security",
+  "crates/cli/client",
+  "crates/cli/platform",
+  "crates/client-core",
+  "crates/mobile-ffi",
+  "crates/hub-db",
+  "crates/hub-core",
+  "crates/hub-server",
+  "crates/ui-state",
+  "crates/ui-kit",
+  "apps/labtether-agent",
+  "apps/labtether-cli",
+  "apps/labtether-hub",
+  "xtask",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/labtether/labtether"
+publish = false
+
+[workspace.dependencies]
+# Internal workspace crates (single source, no cross-repo git-rev pins).
+labtether-protocol = { path = "crates/protocol" }
+labtether-agent-capabilities = { path = "crates/agent/capabilities" }
+labtether-agent-config = { path = "crates/agent/config" }
+labtether-agent-core = { path = "crates/agent/core" }
+labtether-agent-local-api = { path = "crates/agent/local-api" }
+labtether-agent-macos-sys = { path = "crates/agent/macos-sys" }
+labtether-agent-platform = { path = "crates/agent/platform" }
+labtether-agent-security = { path = "crates/agent/security" }
+labtether-cli-client = { path = "crates/cli/client" }
+labtether-cli-platform = { path = "crates/cli/platform" }
+labtether-client-core = { path = "crates/client-core" }
+labtether-mobile-ffi = { path = "crates/mobile-ffi" }
+labtether-hub-db = { path = "crates/hub-db" }
+labtether-hub-core = { path = "crates/hub-core" }
+labtether-hub-server = { path = "crates/hub-server" }
+labtether-ui-state = { path = "crates/ui-state" }
+labtether-ui-kit = { path = "crates/ui-kit" }
+labtether-ui-desktop = { path = "crates/ui-desktop" }
+
+# Shared runtime, crypto, HTTP, and serialization dependencies.
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
+data-encoding = "2.11"
+ed25519-dalek = "3.0"
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+getrandom = "0.4"
+# Always track the latest non-yanked stable gpui release from crates.io.
+gpui = "0.3.0"
+gpui_platform = "0.3.0"
+http = "1.5"
+http-body-util = "0.1.5"
+hyper = { version = "1.12", default-features = false, features = ["client", "http1", "server"] }
+hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
+jiff = "0.2.45"
+libc = "0.2.191"
+log = "0.4.35"
+portable-pty = "0.9.0"
+rpassword = "7.5.5"
+rustix = { version = "1.1.6", default-features = false, features = ["event", "std", "fs", "net", "param", "process", "thread"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8.5"
+rustls-pki-types = { version = "1.16.0", features = ["std"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["raw_value"] }
+sha2 = "0.11"
+thiserror = "2.0"
+tokio = { version = "1.54", default-features = false }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+ureq = { version = "3.5.2", default-features = false, features = ["rustls-no-provider", "socks-proxy"] }
+url = "2.5.8"
+windows-sys = "0.61.2"
+
+# Test-only dependencies.
+rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "pem", "ring"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+# Lab VMs and CI build without debuginfo or incremental artifacts to keep target/ small and link fast.
+[profile.dev]
+debug = false
+incremental = false
+
+[profile.test]
+debug = false
+incremental = false
+
+[profile.release]
+debug = false
+incremental = false
+strip = true
+lto = "thin"
+codegen-units = 4

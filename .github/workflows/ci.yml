@@ -229,7 +229,8 @@ jobs:
 
   perf-gate:
     needs: qa-select
-    if: needs.qa-select.outputs.perf_gate != 'false' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
+    # Heavy legacy perf gate runs on manual/release CI; skipped satisfies PR branch protection.
+    if: needs.qa-select.outputs.perf_gate != 'false' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -450,7 +451,8 @@ jobs:
 
   web-visual-https:
     needs: [qa-select, web-build]
-    if: needs.qa-select.outputs.web_checks != 'false' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
+    # Legacy visual snapshot diff runs on manual/release CI during the Rust + GPUI transition.
+    if: needs.qa-select.outputs.web_checks != 'false' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -480,7 +482,8 @@ jobs:
 
   stack-checks:
     needs: qa-select
-    if: github.event_name != 'merge_group' && needs.qa-select.outputs.hub_installed_system == 'true'
+    # Run the heavy Compose stack only on manual/release CI or deploy/build changes.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name != 'merge_group' && needs.qa-select.outputs.deploy_hardening == 'true' && needs.qa-select.outputs.hub_installed_system == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:

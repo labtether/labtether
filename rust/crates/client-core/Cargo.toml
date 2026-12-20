@@ -1,0 +1,22 @@
+[package]
+name = "labtether-client-core"
+description = "Shared typed Hub API client for the LabTether CLI, GPUI desktop app, and iOS FFI layer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+http.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util = { workspace = true, features = ["client-legacy", "http1", "tokio"] }
+labtether-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+url.workspace = true
+
+[lints]
+workspace = true
