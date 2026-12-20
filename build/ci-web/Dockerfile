@@ -16,8 +16,6 @@ ARG CLOC_SHA256=bf59272455172108072a0a106379f7509fd4349bdcfd85203bac038ccd286d83
 ENV DEBIAN_FRONTEND=noninteractive \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
-# xfonts-cyrillic matches the sole font package present in Playwright's
-# ubuntu24.04 dependency list that debian12 omits.
 # fontconfig provides fc-list for font checks; openssl is used by start-playwright-https.mjs.
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
@@ -28,8 +26,7 @@ RUN apt-get update && \
       jq \
       openssl \
       perl \
-      python3 \
-      xfonts-cyrillic && \
+      python3 && \
     rm -rf /var/lib/apt/lists/*
 
 RUN curl -fsSL "https://raw.githubusercontent.com/AlDanial/cloc/${CLOC_COMMIT}/cloc" -o /usr/local/bin/cloc && \
