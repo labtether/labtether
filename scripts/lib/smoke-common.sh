@@ -222,6 +222,7 @@ run_request() {
 
   printf -v "$__body_var" '%s' "$parsed_body"
   printf -v "$__status_var" '%s' "$parsed_status"
+  smoke_prune_completed_cleanup "$method" "$url" "$parsed_status"
 }
 
 smoke_cleanup_tasks=()
@@ -230,6 +231,35 @@ SMOKE_CLEANUP_FAILURES=0
 smoke_init_cleanup() {
   smoke_cleanup_tasks=()
   SMOKE_CLEANUP_FAILURES=0
+}
+
+smoke_prune_completed_cleanup() {
+  local method=$1
+  local url=$2
+  local status=$3
+
+  if [[ "${SMOKE_IN_CLEANUP:-0}" == "1" || "$method" != "DELETE" ]]; then
+    return 0
+  fi
+  if [[ "$status" != "200" && "$status" != "204" ]]; then
+    return 0
+  fi
+  if [[ -z "${API_BASE:-}" || ${#smoke_cleanup_tasks[@]} -eq 0 ]]; then
+    return 0
+  fi
+
+  local -a remaining=()
+  local cleanup_entry
+  local task_method
+  local task_path
+  for cleanup_entry in "${smoke_cleanup_tasks[@]}"; do
+    IFS='|' read -r task_method task_path _ <<< "$cleanup_entry"
+    if [[ "$task_method" == "DELETE" && "${API_BASE}${task_path}" == "$url" ]]; then
+      continue
+    fi
+    remaining+=("$cleanup_entry")
+  done
+  smoke_cleanup_tasks=("${remaining[@]+"${remaining[@]}"}")
 }
 
 smoke_register_cleanup() {
@@ -245,6 +275,7 @@ smoke_register_cleanup() {
 }
 
 smoke_run_cleanup() {
+  local SMOKE_IN_CLEANUP=1
   local index
   local cleanup_entry
   local method
