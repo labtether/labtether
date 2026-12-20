@@ -11,6 +11,7 @@ import (
 // answers unchanged. One said "valid single-use device identity continuity
 // proof is required". Every refusal must say what to do, in plain words.
 func TestEnrollmentRefusalsArePlainAndSayWhatToDo(t *testing.T) {
+	t.Parallel()
 	refused := []error{
 		persistence.ErrEnrollmentTokenUsed, persistence.ErrEnrollmentTokenExpired,
 		persistence.ErrEnrollmentTokenRevoked, persistence.ErrEnrollmentTokenInvalid,

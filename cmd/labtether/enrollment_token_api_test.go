@@ -56,6 +56,7 @@ func mustCreateEnrollmentTokenWithRequest(t *testing.T, sut *apiServer, createRe
 }
 
 func TestEnrollmentTokenCreateAndList(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	rawToken, tok := mustCreateEnrollmentToken(t, sut)
@@ -94,6 +95,7 @@ func TestEnrollmentTokenCreateAndList(t *testing.T) {
 }
 
 func TestEnrollmentTokenCreationRejectsUnsafeScopesBeforePersisting(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		payload string
@@ -127,6 +129,7 @@ func TestEnrollmentTokenCreationRejectsUnsafeScopesBeforePersisting(t *testing.T
 }
 
 func TestEnrollmentTokenCreationPersistsScopeAndWritesRedactedAudit(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	payload := []byte(`{"label":"one host","ttl_hours":24,"max_uses":1,"scope":"asset","asset_id":"Expected Host"}`)
 	req := httptest.NewRequest(http.MethodPost, "/settings/enrollment", bytes.NewReader(payload))
@@ -195,6 +198,7 @@ func TestAssetScopedEnrollmentTokenCannotEnrollAnotherHostname(t *testing.T) {
 }
 
 func TestEnrollmentTokenDefaultTTL(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	// TTL=0 should default to 24h
@@ -223,6 +227,7 @@ func TestEnrollmentTokenDefaultTTL(t *testing.T) {
 }
 
 func TestEnrollmentTokenDefaultMaxUsesIsOne(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	payload := []byte(`{"label":"default-max-uses","ttl_hours":24,"scope":"unplaced"}`)
@@ -246,6 +251,7 @@ func TestEnrollmentTokenDefaultMaxUsesIsOne(t *testing.T) {
 }
 
 func TestEnrollmentTokenZeroMaxUsesIsClampedToOne(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	payload := []byte(`{"label":"zero-max-uses","ttl_hours":24,"max_uses":0,"scope":"unplaced"}`)
@@ -288,6 +294,7 @@ func TestEnrollmentTokenMaxUsesRejectsConfiguredCeilingAndNegativeValues(t *test
 }
 
 func TestRevokeEnrollmentToken(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	_, tok := mustCreateEnrollmentToken(t, sut)
 
@@ -310,6 +317,7 @@ func TestRevokeEnrollmentToken(t *testing.T) {
 }
 
 func TestEnrollmentTokenActions_EmptyID(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	req := httptest.NewRequest(http.MethodDelete, "/settings/enrollment/", nil)

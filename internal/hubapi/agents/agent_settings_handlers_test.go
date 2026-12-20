@@ -16,6 +16,7 @@ import (
 )
 
 func TestAgentSettingGlobalDefaultKeyServiceDiscoveryMappings(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		key  string
 		want string
@@ -46,6 +47,7 @@ func TestAgentSettingGlobalDefaultKeyServiceDiscoveryMappings(t *testing.T) {
 }
 
 func TestHandleAgentSettingsUpdateAgentInvalidPayload(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	sut.AgentMgr = agentmgr.NewManager()
 
@@ -59,6 +61,7 @@ func TestHandleAgentSettingsUpdateAgentInvalidPayload(t *testing.T) {
 }
 
 func TestHandleAgentSettingsUpdateAgentRequiresConnectedAgent(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	sut.AgentMgr = agentmgr.NewManager()
 
@@ -75,6 +78,7 @@ func TestHandleAgentSettingsUpdateAgentRequiresConnectedAgent(t *testing.T) {
 }
 
 func TestHandleAgentSettingsUpdateAgentRequiresAgentManager(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	sut.AgentMgr = nil
 
@@ -88,6 +92,7 @@ func TestHandleAgentSettingsUpdateAgentRequiresAgentManager(t *testing.T) {
 }
 
 func TestHandleAgentSettingsRoutesRejectsExtraPathSegments(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	sut.AgentMgr = agentmgr.NewManager()
 
@@ -101,6 +106,7 @@ func TestHandleAgentSettingsRoutesRejectsExtraPathSegments(t *testing.T) {
 }
 
 func TestDetermineAgentVersionStatus(t *testing.T) {
+	t.Parallel()
 	if got := agentspkg.DetermineAgentVersionStatus("", "v1.2.3"); got != "unknown" {
 		t.Fatalf("expected unknown when current is empty, got %q", got)
 	}
@@ -116,6 +122,7 @@ func TestDetermineAgentVersionStatus(t *testing.T) {
 }
 
 func TestNormalizeAgentReleaseOS(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"linux":   "linux",
 		"darwin":  "darwin",
@@ -132,6 +139,7 @@ func TestNormalizeAgentReleaseOS(t *testing.T) {
 }
 
 func TestNormalizeAgentReleaseArch(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"amd64":   "amd64",
 		"x86_64":  "amd64",
@@ -149,6 +157,7 @@ func TestNormalizeAgentReleaseArch(t *testing.T) {
 }
 
 func TestAgentVersionFromBuildInfo(t *testing.T) {
+	t.Parallel()
 	t.Run("prefers semantic version", func(t *testing.T) {
 		got := agentspkg.AgentVersionFromBuildInfo("v1.2.3", nil)
 		if got != "v1.2.3" {

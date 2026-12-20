@@ -8,6 +8,7 @@ import (
 )
 
 func TestInstallScriptSummaryRequiresPrivateNonemptyRegularAgentToken(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name         string
 		prepareToken func(t *testing.T, tokenPath string)
@@ -66,6 +67,7 @@ func TestInstallScriptSummaryRequiresPrivateNonemptyRegularAgentToken(t *testing
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root, env := newAgentScriptHarness(t, strings.Repeat("7", 64))
 			tokenPath := filepath.Join(root, "etc/labtether/agent-token")
 			if err := os.MkdirAll(filepath.Dir(tokenPath), 0o755); err != nil {
@@ -95,6 +97,7 @@ func TestInstallScriptSummaryRequiresPrivateNonemptyRegularAgentToken(t *testing
 // enrollment token must never be printed, and output to a pipe or log must
 // carry no terminal escape codes.
 func TestInstallScriptSummaryIsPlainTextWithWholeFingerprint(t *testing.T) {
+	t.Parallel()
 	longFingerprint := "LT-WJHN-I4WG-VI7N-6TM6-A636-J6ZP-EAPV-WWXV-VLNW-GKZR-TU4M-JTCB-PX3A"
 	longHostname := "dockerhost1-northserver-with-a-very-long-hostname-for-summary-tests"
 	// With a token the new agent enrolls and writes its agent token within
@@ -120,6 +123,7 @@ func TestInstallScriptSummaryIsPlainTextWithWholeFingerprint(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root, env := newAgentScriptHarness(t, strings.Repeat("9", 64))
 			writeExecutable(t, filepath.Join(root, "bin", "hostname"), "#!/bin/bash\nset -euo pipefail\nprintf '%s\\n' \""+longHostname+"\"\n")
 			writeExecutable(t, filepath.Join(root, "bin", "systemctl"), `#!/bin/bash

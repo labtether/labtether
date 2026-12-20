@@ -6,6 +6,7 @@ import "testing"
 // shows the console's update notice. Text comparison marked a newer agent as
 // needing the Hub's older release, and v1.10.0 sorts below v1.9.0 as text.
 func TestDetermineAgentVersionStatusComparesReleasesByNumber(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		current, latest, want string
 	}{

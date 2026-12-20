@@ -3,6 +3,7 @@ package agents
 import "testing"
 
 func TestSafeAgentSettingsApplyError(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		raw  string
@@ -23,6 +24,7 @@ func TestSafeAgentSettingsApplyError(t *testing.T) {
 }
 
 func TestLatestAgentVersionForPlatformHandlesMissingCache(t *testing.T) {
+	t.Parallel()
 	d := &Deps{}
 	if _, _, err := d.LatestAgentVersionForPlatform("linux", "amd64"); err == nil {
 		t.Fatal("expected missing agent cache error")

@@ -27,6 +27,7 @@ func (s *trackingGroupAssetStore) ListAssetsByGroup(groupID string) ([]assets.As
 }
 
 func TestAssetResponseIncludesCanonicalFields(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	payload := []byte(`{"asset_id":"docker-ct-agent-01-abc123","type":"docker-container","name":"nginx","source":"docker","status":"online","metadata":{"cpu_percent":"12.5","memory_percent":"41.0","container_id":"abc123"}}`)
@@ -74,6 +75,7 @@ func TestAssetResponseIncludesCanonicalFields(t *testing.T) {
 }
 
 func TestGetAssetByID(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	payload := []byte(`{"asset_id":"ha-main","type":"home-assistant","name":"HA Main","source":"homeassistant","status":"online","platform":"linux"}`)
@@ -95,6 +97,7 @@ func TestGetAssetByID(t *testing.T) {
 }
 
 func TestGroupsCreateListAndAssignAsset(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	groupID := mustCreateGroup(t, sut, "Garage Lab", "garage")
@@ -135,6 +138,7 @@ func TestGroupsCreateListAndAssignAsset(t *testing.T) {
 }
 
 func TestHandleAssetsUsesGroupedStorePathWhenFilteringByGroup(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	trackingStore := &trackingGroupAssetStore{MemoryAssetStore: persistence.NewMemoryAssetStore()}
 	sut.assetStore = trackingStore
@@ -191,6 +195,7 @@ func TestHandleAssetsUsesGroupedStorePathWhenFilteringByGroup(t *testing.T) {
 }
 
 func TestUpdateAssetNameAndGroup(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	createGroup := func(name, slug string) string {
@@ -279,6 +284,7 @@ func TestUpdateAssetNameAndGroup(t *testing.T) {
 }
 
 func TestUpdateAssetRejectsUnknownGroup(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	assetPayload := []byte(`{"asset_id":"lab-host-update-unknown-group","type":"host","name":"Host","source":"agent","status":"online","platform":"linux"}`)
@@ -298,6 +304,7 @@ func TestUpdateAssetRejectsUnknownGroup(t *testing.T) {
 }
 
 func TestDeleteGroupUnlinksAssets(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	groupID := mustCreateGroup(t, sut, "Office Lab", "office")
@@ -345,6 +352,7 @@ func TestDeleteGroupUnlinksAssets(t *testing.T) {
 }
 
 func TestGroupGeoFieldsPersist(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	payload := []byte(`{"name":"Geo Lab","slug":"geo","location":"Austin","latitude":30.2672,"longitude":-97.7431}`)
@@ -374,6 +382,7 @@ func TestGroupGeoFieldsPersist(t *testing.T) {
 }
 
 func TestAssetsAndMetricsFilterByGroup(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	createGroup := func(name, slug string) string {
@@ -433,6 +442,7 @@ func TestAssetsAndMetricsFilterByGroup(t *testing.T) {
 }
 
 func TestAssetsFilterByTag(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	recordHeartbeat := func(payload []byte) {
@@ -480,6 +490,7 @@ func TestAssetsFilterByTag(t *testing.T) {
 }
 
 func TestAssetsGroupOperationsReturnServiceUnavailableWithoutGroupStore(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	heartbeatPayload := []byte(`{"asset_id":"group-store-guard-node","type":"host","name":"Group Store Guard Node","source":"agent","status":"online","platform":"linux"}`)

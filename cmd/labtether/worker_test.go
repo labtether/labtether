@@ -48,6 +48,7 @@ func TestExecuteCommandFailure(t *testing.T) {
 }
 
 func TestExecuteActionCommand(t *testing.T) {
+	t.Parallel()
 	result := executeActionInProcess(actions.Job{
 		JobID:   "job_action_1",
 		RunID:   "actrun_1",
@@ -62,6 +63,7 @@ func TestExecuteActionCommand(t *testing.T) {
 }
 
 func TestExecuteUpdateDryRun(t *testing.T) {
+	t.Parallel()
 	result := executeUpdate(updates.Job{
 		JobID:  "job_update_1",
 		RunID:  "uprun_1",
@@ -83,6 +85,7 @@ func TestExecuteUpdateDryRun(t *testing.T) {
 }
 
 func TestExecuteUpdateWithExecutorAggregatesFailures(t *testing.T) {
+	t.Parallel()
 	job := updates.Job{
 		JobID:  "job_update_2",
 		RunID:  "uprun_2",
@@ -121,6 +124,7 @@ func TestExecuteUpdateWithExecutorAggregatesFailures(t *testing.T) {
 }
 
 func TestParseSSHTargetUserHostPort(t *testing.T) {
+	t.Parallel()
 	target, err := parseSSHTarget("alice@lab-host-01:2222", "", 22)
 	if err != nil {
 		t.Fatalf("unexpected parse error: %v", err)
@@ -137,6 +141,7 @@ func TestParseSSHTargetUserHostPort(t *testing.T) {
 }
 
 func TestParseSSHTargetURL(t *testing.T) {
+	t.Parallel()
 	target, err := parseSSHTarget("ssh://bob@10.0.0.5:2200", "root", 22)
 	if err != nil {
 		t.Fatalf("unexpected parse error: %v", err)
@@ -153,6 +158,7 @@ func TestParseSSHTargetURL(t *testing.T) {
 }
 
 func TestParseSSHTargetRequiresUser(t *testing.T) {
+	t.Parallel()
 	_, err := parseSSHTarget("10.0.0.5:22", "", 22)
 	if err == nil {
 		t.Fatalf("expected error when ssh user is missing")
@@ -160,6 +166,7 @@ func TestParseSSHTargetRequiresUser(t *testing.T) {
 }
 
 func TestResolveJobSSHConfigUsesJobConfig(t *testing.T) {
+	t.Parallel()
 	job := terminal.CommandJob{
 		Target: "ignored-target",
 		SSHConfig: &terminal.SSHConfig{
@@ -206,6 +213,7 @@ func TestResolveJobSSHConfigFallsBackToTarget(t *testing.T) {
 }
 
 func TestTruncateOutput(t *testing.T) {
+	t.Parallel()
 	payload := []byte(strings.Repeat("x", 256))
 	out := truncateOutput(payload, 64)
 	if !strings.Contains(out, "output truncated") {
@@ -214,6 +222,7 @@ func TestTruncateOutput(t *testing.T) {
 }
 
 func TestRefreshWorkerRuntimeSettingsDirectWiresQueueMaxDeliveries(t *testing.T) {
+	t.Parallel()
 	store := persistence.NewMemoryRuntimeSettingsStore()
 	if _, err := store.SaveRuntimeSettingOverrides(map[string]string{
 		runtimesettings.KeyWorkerQueueMaxDeliveries: "9",

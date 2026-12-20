@@ -18,6 +18,7 @@ import (
 )
 
 func TestLegacyRoutesEnforceAPIKeyScopes(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	key := createLegacyRouteAPIKey(t, sut, []string{"assets:read"}, []string{"srv1"})
 	handlers := sut.buildHTTPHandlers(nil, nil, nil)
@@ -71,6 +72,7 @@ func TestLegacyRoutesEnforceAPIKeyScopes(t *testing.T) {
 }
 
 func TestLegacyPackageRoutesUseExactReadWriteScopesAndAssetBinding(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	handlers := sut.buildHTTPHandlers(nil, nil, nil)
 	readKey := createLegacyRouteAPIKey(t, sut, []string{"packages:read"}, []string{"srv1"})
@@ -95,6 +97,7 @@ func TestLegacyPackageRoutesUseExactReadWriteScopesAndAssetBinding(t *testing.T)
 }
 
 func TestLegacyAssetRoutesEnforceAllowedAssets(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	key := createLegacyRouteAPIKey(t, sut, []string{"assets:read"}, []string{"srv1"})
 	handlers := sut.buildHTTPHandlers(nil, nil, nil)
@@ -138,6 +141,7 @@ func TestLegacyAssetRoutesEnforceAllowedAssets(t *testing.T) {
 }
 
 func TestLogsQueryFiltersAPIKeyAssetAllowlist(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	key := createLegacyRouteAPIKey(t, sut, []string{"logs:read"}, []string{"srv1"})
 	handlers := sut.buildHTTPHandlers(nil, nil, nil)
@@ -167,6 +171,7 @@ func TestLogsQueryFiltersAPIKeyAssetAllowlist(t *testing.T) {
 }
 
 func TestPrometheusMetricsRequiresMetricsRead(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	if _, err := sut.runtimeStore.SaveRuntimeSettingOverrides(map[string]string{
 		runtimesettings.KeyPrometheusScrapeEnabled: "true",
@@ -203,6 +208,7 @@ func TestPrometheusMetricsRequiresMetricsRead(t *testing.T) {
 }
 
 func TestAssetRestrictedKeysCannotAccessGlobalRoutes(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	handlers := sut.buildHTTPHandlers(nil, nil, nil)
 
@@ -238,6 +244,7 @@ func TestAssetRestrictedKeysCannotAccessGlobalRoutes(t *testing.T) {
 }
 
 func TestAssetRestrictedOperatorKeyCanReachMCPScopedToolSurface(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	handlers := sut.buildHTTPHandlers(nil, nil, nil)
 	key := createLegacyRouteAPIKey(t, sut, []string{"assets:read"}, []string{"srv1"})
@@ -253,6 +260,7 @@ func TestAssetRestrictedOperatorKeyCanReachMCPScopedToolSurface(t *testing.T) {
 }
 
 func TestAssetRestrictedViewerKeyCanReadMCPButCannotMutateOrReadGlobalData(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	for _, heartbeat := range []assets.HeartbeatRequest{
 		{AssetID: "srv1", Name: "allowed-mcp-asset", Status: "online", Platform: "linux"},
@@ -320,6 +328,7 @@ func TestAssetRestrictedViewerKeyCanReadMCPButCannotMutateOrReadGlobalData(t *te
 }
 
 func TestTelemetryIngestRequiresLogsWrite(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	handlers := sut.buildHTTPHandlers(nil, nil, nil)
 	tests := []struct {
@@ -348,6 +357,7 @@ func TestTelemetryIngestRequiresLogsWrite(t *testing.T) {
 }
 
 func TestAssetRestrictedAPIKeyCannotSubscribeToGlobalEvents(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	key := createLegacyRouteAPIKey(t, sut, []string{"events:subscribe"}, []string{"srv1"})
 	handlers := sut.buildHTTPHandlers(nil, nil, nil)
@@ -362,6 +372,7 @@ func TestAssetRestrictedAPIKeyCannotSubscribeToGlobalEvents(t *testing.T) {
 }
 
 func TestViewerCanMintReadOnlyEventSubscriptionTicket(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	viewer, err := sut.authStore.CreateUserWithRole("viewer-events", "unused", auth.RoleViewer, "local", "")
 	if err != nil {
@@ -386,6 +397,7 @@ func TestViewerCanMintReadOnlyEventSubscriptionTicket(t *testing.T) {
 }
 
 func TestViewerAPIKeyCanMintScopedReadOnlyEventSubscriptionTicket(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	key := createLegacyRouteAPIKeyWithRole(t, sut, auth.RoleViewer, []string{"events:subscribe"}, nil)
 	handlers := sut.buildHTTPHandlers(nil, nil, nil)
@@ -400,6 +412,7 @@ func TestViewerAPIKeyCanMintScopedReadOnlyEventSubscriptionTicket(t *testing.T) 
 }
 
 func TestConsumeEventTicketRejectsRestrictedLegacyTicket(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.streamTicketStore.Tickets = map[string]streamTicket{
 		"restricted": {
@@ -418,6 +431,7 @@ func TestConsumeEventTicketRejectsRestrictedLegacyTicket(t *testing.T) {
 }
 
 func TestAdminRoutesEnforceAPIKeyScopes(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	key := createLegacyRouteAPIKeyWithRole(t, sut, auth.RoleAdmin, []string{"assets:read"}, nil)
 	handlers := sut.buildHTTPHandlers(nil, nil, nil)
@@ -453,6 +467,7 @@ func TestAdminRoutesEnforceAPIKeyScopes(t *testing.T) {
 }
 
 func TestManagedDatabaseRevealRequiresCredentialUseScope(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	handlers := sut.buildHTTPHandlers(nil, nil, nil)
 	readOnlyKey := createLegacyRouteAPIKeyWithRole(t, sut, auth.RoleAdmin, []string{"settings:read"}, nil)

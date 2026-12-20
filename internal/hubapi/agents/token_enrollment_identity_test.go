@@ -11,6 +11,7 @@ import (
 )
 
 func TestVerifyTokenEnrollmentIdentityBindsProofToTokenAndHostname(t *testing.T) {
+	t.Parallel()
 	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("generate identity: %v", err)
@@ -45,6 +46,7 @@ func TestVerifyTokenEnrollmentIdentityBindsProofToTokenAndHostname(t *testing.T)
 }
 
 func TestVerifyTokenEnrollmentIdentityDistinguishesAbsentAndPartialProof(t *testing.T) {
+	t.Parallel()
 	if fingerprint, version, provided, err := verifyTokenEnrollmentIdentity(enrollment.EnrollRequest{}, "node"); err != nil || provided || fingerprint != "" || version != "" {
 		t.Fatalf("absent proof result: fingerprint=%q provided=%v err=%v", fingerprint, provided, err)
 	}
@@ -56,6 +58,7 @@ func TestVerifyTokenEnrollmentIdentityDistinguishesAbsentAndPartialProof(t *test
 }
 
 func TestVerifyTokenEnrollmentIdentityV2BindsCanonicalAssetID(t *testing.T) {
+	t.Parallel()
 	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("generate identity: %v", err)

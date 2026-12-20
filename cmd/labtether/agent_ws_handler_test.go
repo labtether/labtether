@@ -41,6 +41,7 @@ type browserEventEnvelope struct {
 }
 
 func TestKnownMessageTypes(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	router := sut.buildWSRouter()
 
@@ -136,6 +137,7 @@ func TestKnownMessageTypes(t *testing.T) {
 }
 
 func TestWithAuthReturnsUnauthorizedWithoutAuthValidator(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	called := false
@@ -157,6 +159,7 @@ func TestWithAuthReturnsUnauthorizedWithoutAuthValidator(t *testing.T) {
 }
 
 func TestHandleBrowserEventsReturnsUnauthorizedWithoutAuthValidator(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	req := httptest.NewRequest(http.MethodGet, "/ws/events", nil)
@@ -169,6 +172,7 @@ func TestHandleBrowserEventsReturnsUnauthorizedWithoutAuthValidator(t *testing.T
 }
 
 func TestHandleAgentWebSocketReturnsUnauthorizedWithoutAuthValidator(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	req := httptest.NewRequest(http.MethodGet, "/ws/agent", nil)
@@ -182,6 +186,7 @@ func TestHandleAgentWebSocketReturnsUnauthorizedWithoutAuthValidator(t *testing.
 }
 
 func TestHandleAgentWebSocketRejectsSharedOwnerTokenByDefault(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.authValidator = auth.NewTokenValidator("owner-token")
 	if _, err := sut.assetStore.UpsertAssetHeartbeat(assets.HeartbeatRequest{
@@ -200,6 +205,7 @@ func TestHandleAgentWebSocketRejectsSharedOwnerTokenByDefault(t *testing.T) {
 }
 
 func TestLegacyOwnerWebSocketCannotReconnectRetiredIdentity(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.authValidator = auth.NewTokenValidator("owner-token")
 	sut.allowLegacySharedAgentAuth = true
@@ -264,6 +270,7 @@ func TestConfiguredAgentWSCredentialLeaseIsHardBounded(t *testing.T) {
 }
 
 func TestAgentWSMessageTypeIsBoundedBeforeDispatchOrLogging(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		value string
@@ -286,6 +293,7 @@ func TestAgentWSMessageTypeIsBoundedBeforeDispatchOrLogging(t *testing.T) {
 }
 
 func TestHandleAgentWebSocketRequiresAssetIDHeader(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.authValidator = auth.NewTokenValidator("owner-token")
 
@@ -300,6 +308,7 @@ func TestHandleAgentWebSocketRequiresAssetIDHeader(t *testing.T) {
 }
 
 func TestHandleAgentWebSocketRejectsUnboundedOrUnsafeHeaders(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		header  string
@@ -351,6 +360,7 @@ func TestBuildHTTPHandlers_DevModePprofRequiresAuth(t *testing.T) {
 }
 
 func TestHandleAgentWebSocketUsesTokenBoundAssetForStaleHeader(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.agentMgr = agentmgr.NewManager()
 
@@ -399,6 +409,7 @@ func TestHandleAgentWebSocketUsesTokenBoundAssetForStaleHeader(t *testing.T) {
 }
 
 func TestHandleAgentWebSocketRejectsInvalidAgentToken(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	req := httptest.NewRequest(http.MethodGet, "/ws/agent", nil)

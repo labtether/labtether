@@ -10,6 +10,7 @@ import (
 )
 
 func TestHandleCACert_ReturnsPEM(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.tlsState.CACertPEM = []byte("-----BEGIN CERTIFICATE-----\ntest\n-----END CERTIFICATE-----\n")
 
@@ -38,6 +39,7 @@ func TestHandleCACert_ReturnsPEM(t *testing.T) {
 }
 
 func TestHandleCACert_NoCert(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	// caCertPEM is nil by default
 
@@ -59,6 +61,7 @@ func TestHandleCACert_NoCert(t *testing.T) {
 }
 
 func TestHandleCACert_MethodNotAllowed(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.tlsState.CACertPEM = []byte("-----BEGIN CERTIFICATE-----\ntest\n-----END CERTIFICATE-----\n")
 
@@ -72,6 +75,7 @@ func TestHandleCACert_MethodNotAllowed(t *testing.T) {
 }
 
 func TestHandleTLSInfo(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.tlsState.Enabled = true
 	sut.tlsState.CACertPEM = []byte("-----BEGIN CERTIFICATE-----\ntest\n-----END CERTIFICATE-----\n")
@@ -101,6 +105,7 @@ func TestHandleTLSInfo(t *testing.T) {
 }
 
 func TestHandleTLSInfo_NoTLS(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	// tlsEnabled=false, caCertPEM=nil (defaults)
 
@@ -129,6 +134,7 @@ func TestHandleTLSInfo_NoTLS(t *testing.T) {
 }
 
 func TestHandleTLSInfo_ExternalCert(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.tlsState.Enabled = true
 	// caCertPEM is nil — external certs
@@ -158,6 +164,7 @@ func TestHandleTLSInfo_ExternalCert(t *testing.T) {
 }
 
 func TestHandleTLSInfo_WithRealCert(t *testing.T) {
+	t.Parallel()
 	ca, err := certmgr.GenerateCA()
 	if err != nil {
 		t.Fatalf("generate CA: %v", err)
@@ -191,6 +198,7 @@ func TestHandleTLSInfo_WithRealCert(t *testing.T) {
 }
 
 func TestHandleTLSInfo_MethodNotAllowed(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/tls/info", nil)
@@ -203,6 +211,7 @@ func TestHandleTLSInfo_MethodNotAllowed(t *testing.T) {
 }
 
 func TestHandleTLSInfo_IncludesPortFields(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.tlsState.Enabled = true
 	sut.tlsState.HttpsPort = 8443
@@ -234,6 +243,7 @@ func TestHandleTLSInfo_IncludesPortFields(t *testing.T) {
 }
 
 func TestHandleTLSInfo_DisabledIncludesPortFields(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.tlsState.HttpPort = 8080
 

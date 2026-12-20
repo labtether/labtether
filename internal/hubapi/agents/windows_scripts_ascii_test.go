@@ -13,6 +13,7 @@ import (
 // system code page. One em dash in uninstall-agent.ps1 ended a string early,
 // so uninstall never removed the Hub SSH key or the install folder.
 func TestDeployPowerShellScriptsAreASCII(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join("..", "..", "..", "deploy")
 	checked := 0
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {

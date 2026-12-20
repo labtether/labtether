@@ -11,6 +11,7 @@ import (
 )
 
 func TestHandleAPIKeys_Create(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	s.apiKeyStore = persistence.NewMemoryAPIKeyStore()
 	handler := s.handleAPIKeys
@@ -42,6 +43,7 @@ func TestHandleAPIKeys_Create(t *testing.T) {
 }
 
 func TestHandleAPIKeys_List(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	s.apiKeyStore = persistence.NewMemoryAPIKeyStore()
 	handler := s.handleAPIKeys
@@ -58,6 +60,7 @@ func TestHandleAPIKeys_List(t *testing.T) {
 }
 
 func TestHandleAPIKeys_InvalidRole(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	s.apiKeyStore = persistence.NewMemoryAPIKeyStore()
 	handler := s.handleAPIKeys
@@ -76,6 +79,7 @@ func TestHandleAPIKeys_InvalidRole(t *testing.T) {
 }
 
 func TestHandleAPIKeys_InvalidScopes(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	s.apiKeyStore = persistence.NewMemoryAPIKeyStore()
 	handler := s.handleAPIKeys
@@ -94,6 +98,7 @@ func TestHandleAPIKeys_InvalidScopes(t *testing.T) {
 }
 
 func TestHandleAPIKeys_AllowedAssetsAreNormalizedAndBounded(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		assetsJSON string
@@ -136,6 +141,7 @@ func TestHandleAPIKeys_AllowedAssetsAreNormalizedAndBounded(t *testing.T) {
 }
 
 func TestHandleAPIKeyActions_GetByID(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	// Create a key first
@@ -175,6 +181,7 @@ func TestHandleAPIKeyActions_GetByID(t *testing.T) {
 }
 
 func TestHandleAPIKeyActions_GetNotFound(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest("GET", "/api/v2/keys/nonexistent", nil)
 	req = req.WithContext(contextWithPrincipal(req.Context(), "admin", "admin"))
@@ -187,6 +194,7 @@ func TestHandleAPIKeyActions_GetNotFound(t *testing.T) {
 }
 
 func TestHandleAPIKeyActions_PatchNotFound(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodPatch, "/api/v2/keys/nonexistent", strings.NewReader(`{"name":"still-missing"}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -200,6 +208,7 @@ func TestHandleAPIKeyActions_PatchNotFound(t *testing.T) {
 }
 
 func TestHandleAPIKeyActions_Delete(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	// Create a key
@@ -237,6 +246,7 @@ func TestHandleAPIKeyActions_Delete(t *testing.T) {
 }
 
 func TestHandleAPIKeyActions_Patch(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	// Create
@@ -265,6 +275,7 @@ func TestHandleAPIKeyActions_Patch(t *testing.T) {
 }
 
 func TestHandleAPIKeyActions_PatchRejectsOversizedSecurityLists(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	createReq := httptest.NewRequest(http.MethodPost, "/api/v2/keys", strings.NewReader(
 		`{"name":"patch-bounds","role":"operator","scopes":["assets:read"]}`,
@@ -304,6 +315,7 @@ func TestHandleAPIKeyActions_PatchRejectsOversizedSecurityLists(t *testing.T) {
 }
 
 func TestHandleAPIKeyActions_PatchCanExplicitlyClearExpiry(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	createReq := httptest.NewRequest(http.MethodPost, "/api/v2/keys", strings.NewReader(
 		`{"name":"clear-expiry","role":"viewer","scopes":["assets:read"],"expires_at":"2026-08-15T00:00:00Z"}`,
@@ -342,6 +354,7 @@ func TestHandleAPIKeyActions_PatchCanExplicitlyClearExpiry(t *testing.T) {
 }
 
 func TestHandleAPIKeyActions_PatchRejectsInvalidExpiry(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	createReq := httptest.NewRequest(http.MethodPost, "/api/v2/keys", strings.NewReader(
 		`{"name":"invalid-expiry","role":"viewer","scopes":["assets:read"]}`,

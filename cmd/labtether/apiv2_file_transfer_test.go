@@ -72,6 +72,7 @@ func (s *v2FileTransferListStore) ListActiveFileTransfers(context.Context) ([]pe
 }
 
 func TestHandleV2FileTransfers_GetScopeDenied(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/v2/file-transfers", nil)
 	ctx := contextWithPrincipal(req.Context(), "apikey:k1", "operator")
@@ -85,6 +86,7 @@ func TestHandleV2FileTransfers_GetScopeDenied(t *testing.T) {
 }
 
 func TestHandleV2FileTransfers_GetDelegatesActorScopedFilteredPage(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	store := &v2FileTransferListStore{transfers: []persistence.FileTransfer{
 		{ID: "ftx_500", ActorID: "actor-b", Status: "completed"},
@@ -130,6 +132,7 @@ func TestHandleV2FileTransfers_GetDelegatesActorScopedFilteredPage(t *testing.T)
 }
 
 func TestHandleV2FileTransfers_GetRejectsOutOfBoundsPagination(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	store := &v2FileTransferListStore{}
 	s.fileTransferStore = store
@@ -148,6 +151,7 @@ func TestHandleV2FileTransfers_GetRejectsOutOfBoundsPagination(t *testing.T) {
 }
 
 func TestHandleV2FileTransfers_PostScopeDenied(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	body := `{"source_type":"connection","source_id":"x","source_path":"/x","dest_type":"connection","dest_id":"y","dest_path":"/y"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v2/file-transfers", strings.NewReader(body))
@@ -163,6 +167,7 @@ func TestHandleV2FileTransfers_PostScopeDenied(t *testing.T) {
 }
 
 func TestHandleV2FileTransfers_MethodNotAllowed(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodPut, "/api/v2/file-transfers", nil)
 	req = req.WithContext(contextWithPrincipal(req.Context(), "admin", "admin"))
@@ -176,6 +181,7 @@ func TestHandleV2FileTransfers_MethodNotAllowed(t *testing.T) {
 // ─── GET /api/v2/file-transfers/{id} ──────────────────────────────────────
 
 func TestHandleV2FileTransferActions_MissingID(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/v2/file-transfers/", nil)
 	req = req.WithContext(contextWithPrincipal(req.Context(), "admin", "admin"))
@@ -187,6 +193,7 @@ func TestHandleV2FileTransferActions_MissingID(t *testing.T) {
 }
 
 func TestHandleV2FileTransferActions_GetScopeDenied(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/v2/file-transfers/ft_abc", nil)
 	ctx := contextWithPrincipal(req.Context(), "apikey:k1", "operator")
@@ -200,6 +207,7 @@ func TestHandleV2FileTransferActions_GetScopeDenied(t *testing.T) {
 }
 
 func TestHandleV2FileTransferActions_MethodNotAllowed(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodPut, "/api/v2/file-transfers/ft_abc", nil)
 	req = req.WithContext(contextWithPrincipal(req.Context(), "admin", "admin"))
@@ -213,6 +221,7 @@ func TestHandleV2FileTransferActions_MethodNotAllowed(t *testing.T) {
 // ─── POST /api/v2/bulk/file-push ──────────────────────────────────────────
 
 func TestHandleV2BulkFilePush_ScopeDenied(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	body := `{"source_connection_id":"c1","source_path":"/x","targets":[]}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v2/bulk/file-push", strings.NewReader(body))
@@ -228,6 +237,7 @@ func TestHandleV2BulkFilePush_ScopeDenied(t *testing.T) {
 }
 
 func TestHandleV2BulkFilePush_MethodNotAllowed(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/v2/bulk/file-push", nil)
 	req = req.WithContext(contextWithPrincipal(req.Context(), "admin", "admin"))
@@ -239,6 +249,7 @@ func TestHandleV2BulkFilePush_MethodNotAllowed(t *testing.T) {
 }
 
 func TestHandleV2BulkFilePush_RejectsTooManyTargets(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	targets := make([]map[string]string, 0, maxBulkFilePushTargets+1)
 	for i := 0; i < maxBulkFilePushTargets+1; i++ {
@@ -270,6 +281,7 @@ func TestHandleV2BulkFilePush_RejectsTooManyTargets(t *testing.T) {
 }
 
 func TestHandleV2BulkFilePush_ValidationErrors(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	cases := []struct {

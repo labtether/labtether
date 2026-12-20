@@ -159,6 +159,7 @@ func (c *countingLogStore) LogEventsWatermark() (time.Time, error) {
 }
 
 func TestStatusLoadDeadLettersCachesByWatermark(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	logCounter := &countingLogStore{LogStore: sut.logStore}
@@ -203,6 +204,7 @@ func TestStatusLoadDeadLettersCachesByWatermark(t *testing.T) {
 }
 
 func TestHandleDeadLettersUsesSingleQuery(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	logCounter := &countingLogStore{LogStore: sut.logStore}
@@ -243,6 +245,7 @@ func TestHandleDeadLettersUsesSingleQuery(t *testing.T) {
 }
 
 func TestStatusLogSourcesUsesWatermarkCache(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	logCounter := &countingLogStore{LogStore: sut.logStore}
@@ -274,6 +277,7 @@ func TestStatusLogSourcesUsesWatermarkCache(t *testing.T) {
 }
 
 func TestStatusLogSourcesSiteFilterUsesProjectedSiteField(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	logCounter := &countingLogStore{LogStore: sut.logStore}
@@ -318,6 +322,7 @@ func TestStatusLogSourcesSiteFilterUsesProjectedSiteField(t *testing.T) {
 }
 
 func TestHandleLogSourcesGroupFilterUsesExactSourceAggregation(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	logCounter := &countingLogStore{LogStore: sut.logStore}
@@ -365,6 +370,7 @@ func TestHandleLogSourcesGroupFilterUsesExactSourceAggregation(t *testing.T) {
 }
 
 func TestHandleLogSourcesPrefersRecentWindowAggregationByDefault(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	logCounter := &countingLogStore{LogStore: sut.logStore}
@@ -401,6 +407,7 @@ func TestHandleLogSourcesPrefersRecentWindowAggregationByDefault(t *testing.T) {
 }
 
 func TestHandleLogSourcesAllModeUsesAllTimeAggregation(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	logCounter := &countingLogStore{LogStore: sut.logStore}

@@ -8,6 +8,7 @@ import (
 )
 
 func TestLoadAgentManifest_ValidFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	data := `{
 		"schema_version": 1,
@@ -82,6 +83,7 @@ func TestLoadAgentManifest_ValidFile(t *testing.T) {
 }
 
 func TestLoadAgentManifest_MissingFile(t *testing.T) {
+	t.Parallel()
 	_, err := LoadAgentManifest(t.TempDir())
 	if err == nil {
 		t.Fatal("expected error for missing manifest")
@@ -89,6 +91,7 @@ func TestLoadAgentManifest_MissingFile(t *testing.T) {
 }
 
 func TestLoadAgentManifest_RejectsSymlinkEscape(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink creation may require elevated privileges on Windows")
 	}
@@ -108,6 +111,7 @@ func TestLoadAgentManifest_RejectsSymlinkEscape(t *testing.T) {
 }
 
 func TestAgentManifest_LookupBinary(t *testing.T) {
+	t.Parallel()
 	m := &AgentManifest{
 		Agents: map[string]AgentEntry{
 			"labtether-agent": {
@@ -133,6 +137,7 @@ func TestAgentManifest_LookupBinary(t *testing.T) {
 }
 
 func TestAgentManifest_GoAgentVersion(t *testing.T) {
+	t.Parallel()
 	m := &AgentManifest{
 		Agents: map[string]AgentEntry{
 			"labtether-agent": {Version: "v2026.1"},

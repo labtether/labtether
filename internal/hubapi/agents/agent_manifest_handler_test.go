@@ -12,6 +12,7 @@ import (
 )
 
 func TestHandleAgentManifest_ReturnsManifest(t *testing.T) {
+	t.Parallel()
 	cache := &AgentCache{}
 	cache.SetManifest(&AgentManifest{
 		SchemaVersion: 1,
@@ -39,6 +40,7 @@ func TestHandleAgentManifest_ReturnsManifest(t *testing.T) {
 }
 
 func TestHandleAgentManifest_NoManifest(t *testing.T) {
+	t.Parallel()
 	cache := &AgentCache{}
 	d := &Deps{AgentCache: cache}
 
@@ -52,6 +54,7 @@ func TestHandleAgentManifest_NoManifest(t *testing.T) {
 }
 
 func TestHandleAgentCacheRefresh_Success(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeManifestFile(t, dir, "v2026.1")
 	cache := &AgentCache{RuntimeDir: dir, BakedInDir: dir, refreshCooldown: 0}
@@ -70,6 +73,7 @@ func TestHandleAgentCacheRefresh_Success(t *testing.T) {
 }
 
 func TestHandleAgentCacheRefresh_Cooldown(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeManifestFile(t, dir, "v2026.1")
 	cache := &AgentCache{RuntimeDir: dir, BakedInDir: dir, refreshCooldown: 1 * time.Hour}

@@ -28,6 +28,7 @@ func seedSavedActionAsset(t *testing.T, s *apiServer, assetID string) {
 }
 
 func TestHandleV2SavedActions_Create(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	seedSavedActionAsset(t, s, "host-01")
 
@@ -64,6 +65,7 @@ func TestHandleV2SavedActions_Create(t *testing.T) {
 }
 
 func TestHandleV2SavedActions_Create_MissingName(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	body := `{"steps":[{"name":"restart nginx","command":"systemctl restart nginx","target":"host-01"}]}`
@@ -80,6 +82,7 @@ func TestHandleV2SavedActions_Create_MissingName(t *testing.T) {
 }
 
 func TestHandleV2SavedActions_Create_MissingSteps(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	body := `{"name":"restart-web","steps":[]}`
@@ -96,6 +99,7 @@ func TestHandleV2SavedActions_Create_MissingSteps(t *testing.T) {
 }
 
 func TestHandleV2SavedActions_List(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	seedSavedActionAsset(t, s, "host-01")
 
@@ -134,6 +138,7 @@ func TestHandleV2SavedActions_List(t *testing.T) {
 }
 
 func TestHandleV2SavedActions_ListScopesToActor(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	seedSavedActionAsset(t, s, "host-01")
 
@@ -176,6 +181,7 @@ func TestHandleV2SavedActions_ListScopesToActor(t *testing.T) {
 }
 
 func TestHandleV2SavedActions_ListSupportsLimitAndOffset(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	seedSavedActionAsset(t, s, "host-01")
 
@@ -224,6 +230,7 @@ func TestHandleV2SavedActions_ListSupportsLimitAndOffset(t *testing.T) {
 }
 
 func TestHandleV2SavedActions_Create_ValidatesSteps(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	body := `{"name":"bad-action","steps":[{"name":"step1","command":"uptime","target":"   "}]}` // blank target after trim
@@ -239,6 +246,7 @@ func TestHandleV2SavedActions_Create_ValidatesSteps(t *testing.T) {
 }
 
 func TestHandleV2SavedActionActions_Delete(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	seedSavedActionAsset(t, s, "host-01")
 
@@ -291,6 +299,7 @@ func TestHandleV2SavedActionActions_Delete(t *testing.T) {
 }
 
 func TestHandleV2SavedActionActions_DeleteOtherActorReturnsNotFound(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	seedSavedActionAsset(t, s, "host-01")
 
@@ -322,6 +331,7 @@ func TestHandleV2SavedActionActions_DeleteOtherActorReturnsNotFound(t *testing.T
 }
 
 func TestHandleV2SavedActionActions_GetOtherActorReturnsNotFound(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	seedSavedActionAsset(t, s, "host-01")
 
@@ -353,6 +363,7 @@ func TestHandleV2SavedActionActions_GetOtherActorReturnsNotFound(t *testing.T) {
 }
 
 func TestHandleV2SavedActionActions_RunAppliesPolicyChecksPerStep(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	seedSavedActionAsset(t, s, "host-01")
 

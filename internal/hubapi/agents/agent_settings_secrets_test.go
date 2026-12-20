@@ -12,6 +12,7 @@ import (
 )
 
 func TestAgentSettingsPatchEncryptsTURNPasswordAndRedactsViews(t *testing.T) {
+	t.Parallel()
 	store := testutil.NewRuntimeSettingsStore()
 	deps := &Deps{
 		RuntimeStore:     store,
@@ -70,6 +71,7 @@ func TestAgentSettingsPatchEncryptsTURNPasswordAndRedactsViews(t *testing.T) {
 }
 
 func TestCollectEffectiveAgentSettingsMigratesLegacyTURNPassword(t *testing.T) {
+	t.Parallel()
 	store := testutil.NewRuntimeSettingsStore()
 	storeKey := AgentSettingStoreKey("asset-legacy", agentsettings.SettingKeyWebRTCTURNPass)
 	if _, err := store.SaveRuntimeSettingOverrides(map[string]string{storeKey: "legacy-turn-secret"}); err != nil {
@@ -93,6 +95,7 @@ func TestCollectEffectiveAgentSettingsMigratesLegacyTURNPassword(t *testing.T) {
 }
 
 func TestAgentSettingsPatchFailsClosedWithoutSecretManager(t *testing.T) {
+	t.Parallel()
 	store := testutil.NewRuntimeSettingsStore()
 	deps := &Deps{RuntimeStore: store, EnforceRateLimit: testutil.NoopRateLimit}
 	req := httptest.NewRequest(http.MethodPatch, "/api/v1/agents/asset-1/settings", bytes.NewBufferString(`{"values":{"webrtc_turn_pass":"must-not-store"}}`))

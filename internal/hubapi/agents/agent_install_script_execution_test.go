@@ -8,6 +8,7 @@ import (
 )
 
 func TestInstallScriptExecutesInstallFlow(t *testing.T) {
+	t.Parallel()
 	root, env := newAgentScriptHarness(t, strings.Repeat("a", 64))
 
 	caPath := filepath.Join(root, "fixtures", "hub-ca.crt")
@@ -95,6 +96,7 @@ func TestInstallScriptExecutesInstallFlow(t *testing.T) {
 }
 
 func TestInstallScriptForceUpdateUsesPrivateLog(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name     string
 		exitCode string
@@ -103,6 +105,7 @@ func TestInstallScriptForceUpdateUsesPrivateLog(t *testing.T) {
 		{name: "failure", exitCode: "1"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			root, env := newAgentScriptHarness(t, strings.Repeat("a", 64))
 			env = append(env, "LABTETHER_TEST_FORCE_UPDATE_EXIT="+tt.exitCode)
 			script := rewriteAgentScriptForHarness(GenerateInstallScript("https://hub.example.com", "wss://hub.example.com/ws/agent"), root)
@@ -134,6 +137,7 @@ func TestInstallScriptForceUpdateUsesPrivateLog(t *testing.T) {
 }
 
 func TestBootstrapScriptExecutesPinnedInstallFlow(t *testing.T) {
+	t.Parallel()
 	expectedFingerprint := strings.Repeat("b", 64)
 	root, env := newAgentScriptHarness(t, expectedFingerprint)
 	enrollmentTokenSource := filepath.Join(root, "bootstrap-enrollment-token")
@@ -168,6 +172,7 @@ func TestBootstrapScriptExecutesPinnedInstallFlow(t *testing.T) {
 }
 
 func TestInstallScriptRejectsWorldReadableEnrollmentTokenFile(t *testing.T) {
+	t.Parallel()
 	root, env := newAgentScriptHarness(t, strings.Repeat("f", 64))
 	tokenFile := filepath.Join(root, "enrollment-token")
 	if err := os.WriteFile(tokenFile, []byte("enroll-123\n"), 0o644); err != nil {
@@ -185,6 +190,7 @@ func TestInstallScriptRejectsWorldReadableEnrollmentTokenFile(t *testing.T) {
 }
 
 func TestInstallScriptEnrollmentTokenFileLineEndings(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		content string
@@ -194,6 +200,7 @@ func TestInstallScriptEnrollmentTokenFileLineEndings(t *testing.T) {
 		{name: "terminal CRLF", content: "enroll-123\r\n"},
 	} {
 		t.Run("accepts "+tc.name, func(t *testing.T) {
+			t.Parallel()
 			root, env := newAgentScriptHarness(t, strings.Repeat("f", 64))
 			tokenFile := filepath.Join(root, "enrollment-token")
 			if err := os.WriteFile(tokenFile, []byte(tc.content), 0o600); err != nil {
@@ -221,6 +228,7 @@ func TestInstallScriptEnrollmentTokenFileLineEndings(t *testing.T) {
 		{name: "terminal CR", content: "enroll-123\r"},
 	} {
 		t.Run("rejects "+tc.name, func(t *testing.T) {
+			t.Parallel()
 			root, env := newAgentScriptHarness(t, strings.Repeat("f", 64))
 			tokenFile := filepath.Join(root, "enrollment-token")
 			if err := os.WriteFile(tokenFile, []byte(tc.content), 0o600); err != nil {
@@ -240,6 +248,7 @@ func TestInstallScriptEnrollmentTokenFileLineEndings(t *testing.T) {
 }
 
 func TestGeneratedScriptsShellQuoteInterpolatedLiterals(t *testing.T) {
+	t.Parallel()
 	hubURL := `https://hub.example.com/path/$(touch injected)'suffix`
 	wsURL := `wss://hub.example.com/path/$(touch injected)'suffix/ws/agent`
 
@@ -273,6 +282,7 @@ func TestGeneratedScriptsShellQuoteInterpolatedLiterals(t *testing.T) {
 // went offline. The agent re-enrolls with the staged token only if the Hub
 // refuses its token.
 func TestInstallScriptReinstallPreservesPersistedToken(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		args  []string
@@ -283,6 +293,7 @@ func TestInstallScriptReinstallPreservesPersistedToken(t *testing.T) {
 			extra: "used only if LabTether no longer accepts this agent"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root, env := newAgentScriptHarness(t, strings.Repeat("c", 64))
 
 			tokenPath := filepath.Join(root, "etc/labtether/agent-token")
@@ -323,6 +334,7 @@ func TestInstallScriptReinstallPreservesPersistedToken(t *testing.T) {
 }
 
 func TestInstallScriptDesktopPrereqsInstallIncludesGStreamerAndInputTools(t *testing.T) {
+	t.Parallel()
 	root, env := newAgentScriptHarness(t, strings.Repeat("f", 64))
 
 	script := rewriteAgentScriptForHarness(GenerateInstallScript("https://hub.example.com", "wss://hub.example.com/ws/agent"), root)
@@ -354,7 +366,9 @@ func TestInstallScriptDesktopPrereqsInstallIncludesGStreamerAndInputTools(t *tes
 }
 
 func TestInstallScriptUninstallAndPurgeLifecycle(t *testing.T) {
+	t.Parallel()
 	t.Run("uninstall preserves identity material", func(t *testing.T) {
+		t.Parallel()
 		root, env := newAgentScriptHarness(t, strings.Repeat("d", 64))
 		seedInstalledAgentState(t, root)
 
@@ -392,6 +406,7 @@ func TestInstallScriptUninstallAndPurgeLifecycle(t *testing.T) {
 	})
 
 	t.Run("purge removes identity material", func(t *testing.T) {
+		t.Parallel()
 		root, env := newAgentScriptHarness(t, strings.Repeat("e", 64))
 		seedInstalledAgentState(t, root)
 		// The pinned bootstrap leaves a system-trust copy of the hub CA and the

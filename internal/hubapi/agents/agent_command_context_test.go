@@ -16,6 +16,7 @@ import (
 // A queue claim may be retried on the same agent socket after cancellation.
 // Only the fresh attempt may complete the logical job, including updates.
 func TestAgentContextAttemptRejectsLateSameSocketResult(t *testing.T) {
+	t.Parallel()
 	for _, update := range []bool{false, true} {
 		name := "command"
 		if update {

@@ -17,6 +17,7 @@ import (
 )
 
 func TestHandleDesktopSessionsRejectsUnknownAssetTarget(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	req := httptest.NewRequest(http.MethodPost, "/desktop/sessions", bytes.NewBufferString(`{"target":"unknown-node"}`))
@@ -32,6 +33,7 @@ func TestHandleDesktopSessionsRejectsUnknownAssetTarget(t *testing.T) {
 }
 
 func TestHandleDesktopSessionsAcceptsManagedAssetTarget(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	if _, err := sut.assetStore.UpsertAssetHeartbeat(assets.HeartbeatRequest{
 		AssetID: "desktop-node-01",
@@ -53,6 +55,7 @@ func TestHandleDesktopSessionsAcceptsManagedAssetTarget(t *testing.T) {
 }
 
 func TestHandleDesktopSessionsDesktopCredentialRequiresScopeForAPIKey(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	const assetID = "desktop-node-saved-credential"
 	if _, err := sut.assetStore.UpsertAssetHeartbeat(assets.HeartbeatRequest{
@@ -88,6 +91,7 @@ func TestHandleDesktopSessionsDesktopCredentialRequiresScopeForAPIKey(t *testing
 }
 
 func TestHandleDesktopSessionsCreatesCanonicalDirectSessionWithoutPersistingCredentials(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	secret := "synthetic-direct-rdp-secret"
 	req := httptest.NewRequest(http.MethodPost, "/desktop/sessions", bytes.NewBufferString(
@@ -117,6 +121,7 @@ func TestHandleDesktopSessionsCreatesCanonicalDirectSessionWithoutPersistingCred
 }
 
 func TestHandleDesktopSessionsDirectCredentialsRequireScopeForAPIKey(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodPost, "/desktop/sessions", bytes.NewBufferString(
 		`{"protocol":"rdp","direct_target":{"host":"192.0.2.51","port":3389,"password":"secret"}}`,
@@ -137,6 +142,7 @@ func TestHandleDesktopSessionsDirectCredentialsRequireScopeForAPIKey(t *testing.
 }
 
 func TestHandleDesktopSessionsRejectsAssetRestrictedDirectTarget(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodPost, "/desktop/sessions", bytes.NewBufferString(
 		`{"protocol":"vnc","direct_target":{"host":"192.0.2.52","port":5900}}`,
@@ -150,6 +156,7 @@ func TestHandleDesktopSessionsRejectsAssetRestrictedDirectTarget(t *testing.T) {
 }
 
 func TestHandleDesktopSessionsRejectsInvalidOptionsBeforeCreatingSession(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		body string
@@ -186,6 +193,7 @@ func TestHandleDesktopSessionsRejectsInvalidOptionsBeforeCreatingSession(t *test
 }
 
 func TestHandleDesktopSessionsAppliesInteractivePolicy(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	cfg := policy.DefaultEvaluatorConfig()
 	cfg.InteractiveEnabled = false
@@ -213,6 +221,7 @@ func TestHandleDesktopSessionsAppliesInteractivePolicy(t *testing.T) {
 }
 
 func TestHandleDesktopStreamTicketIssuesAgentVNCPasswordWithoutQueryLeak(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.agentMgr = agentmgr.NewManager()
 	sut.agentMgr.Register(&agentmgr.AgentConn{AssetID: "desktop-node-01"})
@@ -263,6 +272,7 @@ func TestHandleDesktopStreamTicketIssuesAgentVNCPasswordWithoutQueryLeak(t *test
 }
 
 func TestHandleDesktopSessionActionsRejectCrossActorAccess(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	if _, err := sut.assetStore.UpsertAssetHeartbeat(assets.HeartbeatRequest{
 		AssetID: "desktop-node-authz",
@@ -303,6 +313,7 @@ func TestHandleDesktopSessionActionsRejectCrossActorAccess(t *testing.T) {
 }
 
 func TestHandleDesktopSessionActionsRejectNonDesktopSessionID(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	terminalSessionID := mustCreateSession(t, sut)
 
@@ -316,6 +327,7 @@ func TestHandleDesktopSessionActionsRejectNonDesktopSessionID(t *testing.T) {
 }
 
 func TestHandleDesktopSessionActionsDeleteCleansUpSessionState(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	if _, err := sut.assetStore.UpsertAssetHeartbeat(assets.HeartbeatRequest{
 		AssetID: "desktop-node-cleanup",
@@ -401,6 +413,7 @@ func TestHandleDesktopSessionActionsDeleteCleansUpSessionState(t *testing.T) {
 }
 
 func TestHandleDesktopStreamKeepsSessionOptionsForReconnect(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.ensureDesktopDeps().SetDesktopSessionOptions("sess-reconnect", desktoppkg.DesktopSessionOptions{
 		Protocol: "vnc",

@@ -7,6 +7,7 @@ import (
 )
 
 func TestAgentCommandTimeoutFromSecondsBoundsBeforeDurationConversion(t *testing.T) {
+	t.Parallel()
 	if got := agentCommandTimeoutFromSeconds(0, 30*time.Second); got != 30*time.Second {
 		t.Fatalf("agentCommandTimeoutFromSeconds(0) = %s, want 30s", got)
 	}
@@ -19,6 +20,7 @@ func TestAgentCommandTimeoutFromSecondsBoundsBeforeDurationConversion(t *testing
 }
 
 func TestAgentCommandTimeoutFromSecondsCapsFallback(t *testing.T) {
+	t.Parallel()
 	got := agentCommandTimeoutFromSeconds(0, 10*time.Minute)
 	if got != maxAgentCommandTimeout {
 		t.Fatalf("agentCommandTimeoutFromSeconds(fallback) = %s, want %s", got, maxAgentCommandTimeout)

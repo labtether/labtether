@@ -104,6 +104,7 @@ func TestPersistentSessionCreateAttachAndDeleteLifecycle(t *testing.T) {
 }
 
 func TestPersistentSessionCreateAppliesInteractivePolicy(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	cfg := policy.DefaultEvaluatorConfig()
 	cfg.InteractiveEnabled = false
@@ -120,6 +121,7 @@ func TestPersistentSessionCreateAppliesInteractivePolicy(t *testing.T) {
 }
 
 func TestCreatePersistentSessionRejectsConnectedAgentWithoutTmux(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.agentMgr = agentmgr.NewManager()
 
@@ -150,6 +152,7 @@ func TestCreatePersistentSessionRejectsConnectedAgentWithoutTmux(t *testing.T) {
 }
 
 func TestAttachPersistentSessionAppliesInteractivePolicy(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	createReq := httptest.NewRequest(http.MethodPost, "/terminal/persistent-sessions", bytes.NewReader([]byte(`{"target":"lab-host-01","title":"Ops Shell"}`)))
@@ -183,6 +186,7 @@ func TestAttachPersistentSessionAppliesInteractivePolicy(t *testing.T) {
 }
 
 func TestAttachPersistentSessionRejectsConnectedAgentWithoutTmuxAndStaysDetached(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	createReq := httptest.NewRequest(http.MethodPost, "/terminal/persistent-sessions", bytes.NewReader([]byte(`{"target":"lab-host-01","title":"Ops Shell"}`)))
@@ -234,6 +238,7 @@ func TestAttachPersistentSessionRejectsConnectedAgentWithoutTmuxAndStaysDetached
 }
 
 func TestAttachPersistentSessionReturnsUpdatedAttachedState(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	createPayload := []byte(`{"target":"lab-host-01","title":"Ops Shell"}`)
@@ -279,6 +284,7 @@ func TestAttachPersistentSessionReturnsUpdatedAttachedState(t *testing.T) {
 }
 
 func TestAttachPersistentSessionDoesNotMarkAttachedWhenSessionCreateFails(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	createPayload := []byte(`{"target":"lab-host-01","title":"Ops Shell"}`)
@@ -327,6 +333,7 @@ func TestAttachPersistentSessionDoesNotMarkAttachedWhenSessionCreateFails(t *tes
 }
 
 func TestPersistentSessionListFiltersByAuthenticatedActor(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	createAs := func(actor, target string) {

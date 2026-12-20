@@ -12,6 +12,7 @@ import (
 )
 
 func TestMethodAllowedForRole(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		role   string
@@ -33,6 +34,7 @@ func TestMethodAllowedForRole(t *testing.T) {
 }
 
 func TestSelfServiceAuthAllowsViewerMutationButRejectsNonSessionCredentials(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	viewer, err := sut.authStore.CreateUserWithRole("viewer-self-service", "unused", auth.RoleViewer, "local", "")
 	if err != nil {
@@ -84,6 +86,7 @@ func TestSelfServiceAuthAllowsViewerMutationButRejectsNonSessionCredentials(t *t
 }
 
 func TestSanitizeNextPath(t *testing.T) {
+	t.Parallel()
 	if got := sanitizeNextPath("/console?tab=home"); got != "/console?tab=home" {
 		t.Fatalf("expected valid path to pass through, got %q", got)
 	}
@@ -95,6 +98,7 @@ func TestSanitizeNextPath(t *testing.T) {
 }
 
 func TestNormalizeUsername(t *testing.T) {
+	t.Parallel()
 	if got := normalizeUsername(" Jane.Doe@example.com "); got != "jane.doe" {
 		t.Fatalf("unexpected normalized username: %q", got)
 	}
@@ -104,6 +108,7 @@ func TestNormalizeUsername(t *testing.T) {
 }
 
 func TestOIDCStateStoreAndConsume(t *testing.T) {
+	t.Parallel()
 	sut := &apiServer{}
 	if !sut.storeOIDCState("state-1", oidcAuthState{
 		Nonce:       "nonce-1",
@@ -126,6 +131,7 @@ func TestOIDCStateStoreAndConsume(t *testing.T) {
 }
 
 func TestResolveOIDCUserBlocksAutoProvisionBeforeInitialSetup(t *testing.T) {
+	t.Parallel()
 	store := &fakeBootstrapAuthStore{fakeAdminBootstrapStore: &fakeAdminBootstrapStore{}}
 	sut := &apiServer{
 		authStore: store,
@@ -146,6 +152,7 @@ func TestResolveOIDCUserBlocksAutoProvisionBeforeInitialSetup(t *testing.T) {
 }
 
 func TestOIDCAssignableRoleDowngradesOwnerToAdmin(t *testing.T) {
+	t.Parallel()
 	if got := oidcAssignableRole(auth.RoleOwner); got != auth.RoleAdmin {
 		t.Fatalf("expected owner oidc role to downgrade to admin, got %q", got)
 	}

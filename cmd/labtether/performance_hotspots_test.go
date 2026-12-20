@@ -154,6 +154,7 @@ func (c *countingTelemetryStore) AssetsWithSamples(assetIDs []string, start, end
 }
 
 func TestStatusAggregateSkipsFingerprintPrecomputeWithoutConditionalRequest(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	canonicalCounter := &canonicalStoreWithWatermarkCounter{CanonicalModelStore: sut.canonicalStore}
@@ -176,6 +177,7 @@ func TestStatusAggregateSkipsFingerprintPrecomputeWithoutConditionalRequest(t *t
 }
 
 func TestStatusAggregateConditionalRequestUsesPrecomputeAfterCacheWarmup(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	canonicalCounter := &canonicalStoreWithWatermarkCounter{CanonicalModelStore: sut.canonicalStore}
@@ -224,6 +226,7 @@ func TestStatusAggregateConditionalRequestUsesPrecomputeAfterCacheWarmup(t *test
 }
 
 func TestStatusAggregateCanonicalPayloadCacheReusesCanonicalQueries(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	canonicalCounter := &canonicalStoreWithWatermarkCounter{CanonicalModelStore: sut.canonicalStore}
@@ -241,6 +244,7 @@ func TestStatusAggregateCanonicalPayloadCacheReusesCanonicalQueries(t *testing.T
 }
 
 func TestStatusAggregateCanonicalPayloadCacheInvalidatesOnAssetSetChange(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	canonicalCounter := &canonicalStoreWithWatermarkCounter{CanonicalModelStore: sut.canonicalStore}
@@ -256,6 +260,7 @@ func TestStatusAggregateCanonicalPayloadCacheInvalidatesOnAssetSetChange(t *test
 }
 
 func TestMetricsOverviewUsesBatchTelemetrySnapshots(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	telemetryCounter := &countingTelemetryStore{TelemetryStore: sut.telemetryStore}
@@ -280,6 +285,7 @@ func TestMetricsOverviewUsesBatchTelemetrySnapshots(t *testing.T) {
 }
 
 func TestStatusTelemetryOverviewUsesBatchTelemetrySnapshots(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	telemetryCounter := &countingTelemetryStore{TelemetryStore: sut.telemetryStore}
@@ -298,6 +304,7 @@ func TestStatusTelemetryOverviewUsesBatchTelemetrySnapshots(t *testing.T) {
 }
 
 func TestStatusTelemetryOverviewBatchCacheReusesSnapshots(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	telemetryCounter := &countingTelemetryStore{TelemetryStore: sut.telemetryStore}
@@ -318,6 +325,7 @@ func TestStatusTelemetryOverviewBatchCacheReusesSnapshots(t *testing.T) {
 }
 
 func TestStatusTelemetryOverviewBatchCacheInvalidatesOnAssetSetChange(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	telemetryCounter := &countingTelemetryStore{TelemetryStore: sut.telemetryStore}
@@ -335,6 +343,7 @@ func TestStatusTelemetryOverviewBatchCacheInvalidatesOnAssetSetChange(t *testing
 }
 
 func TestStatusRoutingBaseURLsUsesShortLivedCache(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	runtimeCounter := &countingRuntimeSettingsStore{

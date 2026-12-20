@@ -29,12 +29,12 @@ func newAgentScriptHarness(t *testing.T, expectedFingerprint string) (string, []
 		}
 	}
 
-	writeExecutable(t, filepath.Join(binDir, "curl"), `#!/bin/bash
-set -euo pipefail
+	writeExecutable(t, filepath.Join(binDir, "curl"), `#!/bin/sh
+set -eu
 
 out=""
 url=""
-while [[ $# -gt 0 ]]; do
+while [ "$#" -gt 0 ]; do
   case "$1" in
     --output|-o)
       out="$2"
@@ -58,31 +58,29 @@ done
 
 printf '%s\n' "${url}" >> "${LABTETHER_TEST_LOG_DIR}/curl-urls.log"
 
-if [[ -n "${out}" ]]; then
+if [ -n "${out}" ]; then
   case "${url}" in
     *"/api/v1/agent/binary?arch="*)
-      cat > "${out}" <<'BIN'
-#!/bin/bash
-set -euo pipefail
-printf '%s\n' "$*" >> "${LABTETHER_TEST_LOG_DIR}/agent-binary.log"
-if [[ "${1:-}" == "update" && "${2:-}" == "self" ]]; then
-  printf 'update signing key: %s\n' "${LABTETHER_AUTO_UPDATE_TRUSTED_PUBLIC_KEY:-missing}" >> "${LABTETHER_TEST_LOG_DIR}/agent-binary.log"
-  printf 'test update output\n'
-  exit "${LABTETHER_TEST_FORCE_UPDATE_EXIT:-0}"
-fi
-exit 0
-BIN
+      printf '%s\n' \
+        '#!/bin/sh' \
+        'set -eu' \
+        'printf '\''%s\n'\'' "$*" >> "${LABTETHER_TEST_LOG_DIR}/agent-binary.log"' \
+        'if [ "${1:-}" = "update" ] && [ "${2:-}" = "self" ]; then' \
+        '  printf '\''update signing key: %s\n'\'' "${LABTETHER_AUTO_UPDATE_TRUSTED_PUBLIC_KEY:-missing}" >> "${LABTETHER_TEST_LOG_DIR}/agent-binary.log"' \
+        '  printf '\''test update output\n'\' \
+        '  exit "${LABTETHER_TEST_FORCE_UPDATE_EXIT:-0}"' \
+        'fi' \
+        'exit 0' > "${out}"
       chmod 755 "${out}"
       ;;
     *"/api/v1/ca.crt")
       printf 'fake-ca\n' > "${out}"
       ;;
     *"/install.sh")
-      cat > "${out}" <<'INSTALL'
-#!/bin/bash
-set -euo pipefail
-printf '%s\n' "$@" > "${LABTETHER_TEST_LOG_DIR}/bootstrap-install-args.txt"
-INSTALL
+      printf '%s\n' \
+        '#!/bin/sh' \
+        'set -eu' \
+        'printf '\''%s\n'\'' "$@" > "${LABTETHER_TEST_LOG_DIR}/bootstrap-install-args.txt"' > "${out}"
       chmod 755 "${out}"
       ;;
     *)
@@ -92,47 +90,49 @@ INSTALL
   exit 0
 fi
 
-if [[ "${url}" == "http://localhost:${LABTETHER_TEST_AGENT_PORT:-8090}/agent/status" ]]; then
+if [ "${url}" = "http://localhost:${LABTETHER_TEST_AGENT_PORT:-8090}/agent/status" ]; then
   status_json='{"status":"ok","connected":true}'
   printf '%s\n' "${LABTETHER_TEST_AGENT_STATUS:-${status_json}}"
   exit 0
 fi
 
-if [[ "${url}" == *"/api/v1/agent/releases/latest?arch="* ]]; then
-  printf '{"sha256":"%s"}\n' "${LABTETHER_TEST_BINARY_SHA256}"
-  exit 0
-fi
+case "${url}" in
+  *"/api/v1/agent/releases/latest?arch="*)
+    printf '{"sha256":"%s"}\n' "${LABTETHER_TEST_BINARY_SHA256}"
+    exit 0
+    ;;
+esac
 
 exit 1
 `)
 
-	writeExecutable(t, filepath.Join(binDir, "systemctl"), `#!/bin/bash
-set -euo pipefail
+	writeExecutable(t, filepath.Join(binDir, "systemctl"), `#!/bin/sh
+set -eu
 printf '%s\n' "$*" >> "${LABTETHER_TEST_LOG_DIR}/systemctl.log"
-if [[ "${1:-}" == "is-active" ]]; then
+if [ "${1:-}" = "is-active" ]; then
   exit 1
 fi
-if [[ "${1:-}" == "show" ]]; then
+if [ "${1:-}" = "show" ]; then
   printf '%s\n' "${LABTETHER_TEST_SERVICE_ENV:-}"
 fi
 exit 0
 `)
 
-	writeExecutable(t, filepath.Join(binDir, "apt-get"), `#!/bin/bash
-set -euo pipefail
+	writeExecutable(t, filepath.Join(binDir, "apt-get"), `#!/bin/sh
+set -eu
 printf '%s\n' "$*" >> "${LABTETHER_TEST_LOG_DIR}/apt-get.log"
 exit 0
 `)
 
-	writeExecutable(t, filepath.Join(binDir, "uname"), `#!/bin/bash
-set -euo pipefail
+	writeExecutable(t, filepath.Join(binDir, "uname"), `#!/bin/sh
+set -eu
 printf 'x86_64\n'
 `)
 
-	writeExecutable(t, filepath.Join(binDir, "openssl"), `#!/bin/bash
-set -euo pipefail
+	writeExecutable(t, filepath.Join(binDir, "openssl"), `#!/bin/sh
+set -eu
 infile=""
-while [[ $# -gt 0 ]]; do
+while [ "$#" -gt 0 ]; do
   case "$1" in
     -in)
       infile="$2"
@@ -146,9 +146,9 @@ done
 cat "${infile}"
 `)
 
-	writeExecutable(t, filepath.Join(binDir, "sha256sum"), `#!/bin/bash
-set -euo pipefail
-if [[ $# -gt 0 ]]; then
+	writeExecutable(t, filepath.Join(binDir, "sha256sum"), `#!/bin/sh
+set -eu
+if [ "$#" -gt 0 ]; then
   printf '%s  %s\n' "${LABTETHER_TEST_BINARY_SHA256}" "$1"
   exit 0
 fi
@@ -156,13 +156,13 @@ cat >/dev/null
 printf '%s  -\n' "${LABTETHER_TEST_CA_FINGERPRINT}"
 `)
 
-	writeExecutable(t, filepath.Join(binDir, "update-ca-certificates"), `#!/bin/bash
-set -euo pipefail
+	writeExecutable(t, filepath.Join(binDir, "update-ca-certificates"), `#!/bin/sh
+set -eu
 printf 'update-ca-certificates\n' >> "${LABTETHER_TEST_LOG_DIR}/ca-tools.log"
 `)
 
-	writeExecutable(t, filepath.Join(binDir, "update-ca-trust"), `#!/bin/bash
-set -euo pipefail
+	writeExecutable(t, filepath.Join(binDir, "update-ca-trust"), `#!/bin/sh
+set -eu
 printf 'update-ca-trust %s\n' "$*" >> "${LABTETHER_TEST_LOG_DIR}/ca-tools.log"
 `)
 

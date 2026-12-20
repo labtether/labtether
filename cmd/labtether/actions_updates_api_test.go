@@ -73,6 +73,7 @@ func (m *maintenanceOnlyGroupMaintenanceStore) DeleteGroupMaintenanceWindow(grou
 }
 
 func TestActionRunQueueUnavailable(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	payload := []byte(`{"type":"command","actor_id":"owner","target":"lab-host-01","command":"uptime"}`)
@@ -117,6 +118,7 @@ func TestActionRunQueueUnavailable(t *testing.T) {
 }
 
 func TestActionPolicyAuditDoesNotPersistRawCommand(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	secretCommand := "printf LTQA_ACTION_SECRET_b92d"
 	payload, err := json.Marshal(map[string]any{
@@ -155,6 +157,7 @@ func TestActionPolicyAuditDoesNotPersistRawCommand(t *testing.T) {
 }
 
 func TestActionRunGetByID(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	actionStore := sut.actionStore.(*persistence.MemoryActionStore)
 
@@ -176,6 +179,7 @@ func TestActionRunGetByID(t *testing.T) {
 }
 
 func TestActionRunDeleteByID(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	actionStore := sut.actionStore.(*persistence.MemoryActionStore)
 
@@ -204,6 +208,7 @@ func TestActionRunDeleteByID(t *testing.T) {
 }
 
 func TestActionExecuteUsesAuthenticatedActor(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	payload := []byte(`{"type":"command","actor_id":"spoofed","target":"lab-host-01","command":"uptime"}`)
@@ -229,6 +234,7 @@ func TestActionExecuteUsesAuthenticatedActor(t *testing.T) {
 }
 
 func TestActionExecuteRejectsDuplicateNormalizedParamKeys(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	payload := []byte(`{"type":"command","target":"lab-host-01","command":"uptime","params":{"group_id":"one"," group_id ":"two"}}`)
@@ -245,6 +251,7 @@ func TestActionExecuteRejectsDuplicateNormalizedParamKeys(t *testing.T) {
 }
 
 func TestActionExecuteNormalizesActionParamKeysBeforeQueueing(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	payload := []byte(`{"type":"command","target":"lab-host-01","command":"uptime","params":{" timeout ":" 15 "}}`)
@@ -272,6 +279,7 @@ func TestActionExecuteNormalizesActionParamKeysBeforeQueueing(t *testing.T) {
 }
 
 func TestActionExecuteReturnsLockedWhenGroupMaintenanceBlocksActions(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.groupMaintenanceStore = &maintenanceOnlyGroupMaintenanceStore{}
 
@@ -310,6 +318,7 @@ func TestActionExecuteReturnsLockedWhenGroupMaintenanceBlocksActions(t *testing.
 }
 
 func TestActionAndUpdateGroupFiltersReturnServiceUnavailableWithoutGroupStore(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.groupStore = nil
 

@@ -12,6 +12,7 @@ import (
 )
 
 func TestHandleV2Webhooks_Create(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	handler := s.handleV2Webhooks
 
@@ -69,6 +70,7 @@ func TestHandleV2Webhooks_Create(t *testing.T) {
 }
 
 func TestHandleV2Webhooks_PreservesSecretBytesAndOmitsEndpointFromAudit(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	secretValue := "  exact hmac bytes  "
 	endpoint := "https://example.com/hooks/opaque-path-value"
@@ -124,6 +126,7 @@ func TestHandleV2Webhooks_PreservesSecretBytesAndOmitsEndpointFromAudit(t *testi
 }
 
 func TestHandleV2Webhooks_Create_MissingName(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	handler := s.handleV2Webhooks
 
@@ -141,6 +144,7 @@ func TestHandleV2Webhooks_Create_MissingName(t *testing.T) {
 }
 
 func TestHandleV2Webhooks_Create_MissingURL(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	handler := s.handleV2Webhooks
 
@@ -158,6 +162,7 @@ func TestHandleV2Webhooks_Create_MissingURL(t *testing.T) {
 }
 
 func TestHandleV2Webhooks_List(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	handler := s.handleV2Webhooks
 
@@ -181,6 +186,7 @@ func TestHandleV2Webhooks_List(t *testing.T) {
 }
 
 func TestHandleV2Webhooks_ScopeDenied(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest("GET", "/api/v2/webhooks", nil)
 	ctx := contextWithPrincipal(req.Context(), "apikey:k1", "operator")
@@ -194,6 +200,7 @@ func TestHandleV2Webhooks_ScopeDenied(t *testing.T) {
 }
 
 func TestHandleV2Webhooks_CreateInvalidURLScheme(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	body := `{"name":"bad-scheme","url":"ftp://evil.internal/hook","events":["alert.fired"]}`
 	req := httptest.NewRequest("POST", "/api/v2/webhooks", strings.NewReader(body))
@@ -208,6 +215,7 @@ func TestHandleV2Webhooks_CreateInvalidURLScheme(t *testing.T) {
 }
 
 func TestHandleV2WebhookActions_Delete(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	// Create one first.
@@ -254,6 +262,7 @@ func TestHandleV2WebhookActions_Delete(t *testing.T) {
 }
 
 func TestHandleV2WebhookActions_UpdateMissingReturnsNotFound(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	req := httptest.NewRequest(http.MethodPatch, "/api/v2/webhooks/wh_missing", strings.NewReader(`{"name":"new-name"}`))
@@ -268,6 +277,7 @@ func TestHandleV2WebhookActions_UpdateMissingReturnsNotFound(t *testing.T) {
 }
 
 func TestHandleV2WebhookActions_DeleteMissingReturnsNotFound(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	req := httptest.NewRequest(http.MethodDelete, "/api/v2/webhooks/wh_missing", nil)
@@ -281,6 +291,7 @@ func TestHandleV2WebhookActions_DeleteMissingReturnsNotFound(t *testing.T) {
 }
 
 func TestHandleV2WebhookActions_PatchRejectsTooManyEvents(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	webhookID := createWebhookForTest(t, s, `{"name":"limit-test","url":"https://example.com/hook","events":[]}`)
 
@@ -305,6 +316,7 @@ func TestHandleV2WebhookActions_PatchRejectsTooManyEvents(t *testing.T) {
 }
 
 func TestHandleV2WebhookActions_PutUpdatesSecretAndReturnsWebhook(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	webhookID := createWebhookForTest(t, s, `{"name":"rotate","url":"https://example.com/hook","events":["asset.online"]}`)
 

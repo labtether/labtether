@@ -16,6 +16,7 @@ import (
 // ─── GET /api/v2/assets/{id}/metrics/latest ───────────────────────────────
 
 func TestHandleV2AssetMetricsLatest_ScopeDenied(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/v2/assets/host-01/metrics/latest", nil)
 	ctx := contextWithPrincipal(req.Context(), "apikey:k1", "operator")
@@ -29,6 +30,7 @@ func TestHandleV2AssetMetricsLatest_ScopeDenied(t *testing.T) {
 }
 
 func TestHandleV2AssetMetricsLatest_MethodNotAllowed(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodPost, "/api/v2/assets/host-01/metrics/latest", nil)
 	req = req.WithContext(contextWithPrincipal(req.Context(), "admin", "admin"))
@@ -40,6 +42,7 @@ func TestHandleV2AssetMetricsLatest_MethodNotAllowed(t *testing.T) {
 }
 
 func TestHandleV2AssetMetricsLatest_OK(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/v2/assets/host-01/metrics/latest", nil)
 	req = req.WithContext(contextWithPrincipal(req.Context(), "admin", "admin"))
@@ -59,6 +62,7 @@ func TestHandleV2AssetMetricsLatest_OK(t *testing.T) {
 
 // Routes metrics/latest through the asset actions handler.
 func TestHandleV2AssetActions_MetricsLatestSubPath(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	_, err := s.assetStore.UpsertAssetHeartbeat(assets.HeartbeatRequest{
 		AssetID: "host-ml-01",
@@ -79,6 +83,7 @@ func TestHandleV2AssetActions_MetricsLatestSubPath(t *testing.T) {
 // ─── GET /api/v2/metrics/query ────────────────────────────────────────────
 
 func TestHandleV2MetricsQuery_ScopeDenied(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/v2/metrics/query?asset_ids=x&metric=cpu_percent", nil)
 	ctx := contextWithPrincipal(req.Context(), "apikey:k1", "operator")
@@ -92,6 +97,7 @@ func TestHandleV2MetricsQuery_ScopeDenied(t *testing.T) {
 }
 
 func TestHandleV2MetricsQuery_MissingAssetIDs(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/v2/metrics/query?metric=cpu_percent", nil)
 	req = req.WithContext(contextWithPrincipal(req.Context(), "admin", "admin"))
@@ -103,6 +109,7 @@ func TestHandleV2MetricsQuery_MissingAssetIDs(t *testing.T) {
 }
 
 func TestHandleV2MetricsQuery_MissingMetric(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/v2/metrics/query?asset_ids=host-01", nil)
 	req = req.WithContext(contextWithPrincipal(req.Context(), "admin", "admin"))
@@ -114,6 +121,7 @@ func TestHandleV2MetricsQuery_MissingMetric(t *testing.T) {
 }
 
 func TestHandleV2MetricsQuery_InvalidTimeRange(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodGet,
 		"/api/v2/metrics/query?asset_ids=host-01&metric=cpu_percent&from=2024-01-02T00:00:00Z&to=2024-01-01T00:00:00Z", nil)
@@ -126,6 +134,7 @@ func TestHandleV2MetricsQuery_InvalidTimeRange(t *testing.T) {
 }
 
 func TestHandleV2MetricsQuery_OK(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/v2/metrics/query?asset_ids=host-01&metric=cpu_percent", nil)
 	req = req.WithContext(contextWithPrincipal(req.Context(), "admin", "admin"))
@@ -144,6 +153,7 @@ func TestHandleV2MetricsQuery_OK(t *testing.T) {
 }
 
 func TestHandleV2MetricsQuery_MethodNotAllowed(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodPost, "/api/v2/metrics/query", nil)
 	req = req.WithContext(contextWithPrincipal(req.Context(), "admin", "admin"))
@@ -155,6 +165,7 @@ func TestHandleV2MetricsQuery_MethodNotAllowed(t *testing.T) {
 }
 
 func TestHandleV2MetricsQueryRejectsExcessiveAssetsAndWindow(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	ids := make([]string, 0, maxMetricsQueryAssets+1)
 	for i := 0; i < maxMetricsQueryAssets+1; i++ {
@@ -176,6 +187,7 @@ func TestHandleV2MetricsQueryRejectsExcessiveAssetsAndWindow(t *testing.T) {
 }
 
 func TestHandleV2MetricsQueryClampsStepToBoundResponsePoints(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/v2/metrics/query?asset_ids=asset-1&metric=cpu_percent&from=2026-07-13T00:00:00Z&to=2026-07-14T00:00:00Z&step=1s", nil)
 	req = req.WithContext(contextWithPrincipal(req.Context(), "admin", "admin"))
@@ -205,6 +217,7 @@ func TestHandleV2MetricsQueryClampsStepToBoundResponsePoints(t *testing.T) {
 // ─── metricsQueryAutoStep helper ──────────────────────────────────────────
 
 func TestMetricsQueryAutoStep(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		window time.Duration
 		max    time.Duration

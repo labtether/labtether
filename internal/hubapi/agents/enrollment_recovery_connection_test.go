@@ -8,6 +8,7 @@ import (
 )
 
 func TestDisconnectRevokedAgentConnectionClosesMatchingGeneration(t *testing.T) {
+	t.Parallel()
 	manager, oldConn, _ := newDockerEndpointTestAgentConn(t, "recovered-node", "linux")
 	oldConn.SetMeta("auth.agent_token_id", "old-token")
 
@@ -23,6 +24,7 @@ func TestDisconnectRevokedAgentConnectionClosesMatchingGeneration(t *testing.T) 
 }
 
 func TestDisconnectRevokedAgentConnectionKeepsNewerGeneration(t *testing.T) {
+	t.Parallel()
 	manager, oldConn, _ := newDockerEndpointTestAgentConn(t, "recovered-node", "linux")
 	oldConn.SetMeta("auth.agent_token_id", "old-token")
 

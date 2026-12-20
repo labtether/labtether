@@ -7,6 +7,7 @@ import (
 )
 
 func TestDemoMiddleware_AllowsGET(t *testing.T) {
+	t.Parallel()
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
@@ -20,6 +21,7 @@ func TestDemoMiddleware_AllowsGET(t *testing.T) {
 }
 
 func TestDemoMiddleware_AllowsHEAD(t *testing.T) {
+	t.Parallel()
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	handler := demoReadOnlyMiddleware(inner)
 	req := httptest.NewRequest("HEAD", "/api/v2/assets", nil)
@@ -31,6 +33,7 @@ func TestDemoMiddleware_AllowsHEAD(t *testing.T) {
 }
 
 func TestDemoMiddleware_AllowsOPTIONS(t *testing.T) {
+	t.Parallel()
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	handler := demoReadOnlyMiddleware(inner)
 	req := httptest.NewRequest("OPTIONS", "/api/v2/assets", nil)
@@ -42,6 +45,7 @@ func TestDemoMiddleware_AllowsOPTIONS(t *testing.T) {
 }
 
 func TestDemoMiddleware_BlocksPOST(t *testing.T) {
+	t.Parallel()
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	handler := demoReadOnlyMiddleware(inner)
 	req := httptest.NewRequest("POST", "/api/v2/assets/srv1/exec", nil)
@@ -53,6 +57,7 @@ func TestDemoMiddleware_BlocksPOST(t *testing.T) {
 }
 
 func TestDemoMiddleware_BlocksPUT(t *testing.T) {
+	t.Parallel()
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	handler := demoReadOnlyMiddleware(inner)
 	req := httptest.NewRequest("PUT", "/api/v2/alerts/rule1", nil)
@@ -64,6 +69,7 @@ func TestDemoMiddleware_BlocksPUT(t *testing.T) {
 }
 
 func TestDemoMiddleware_BlocksDELETE(t *testing.T) {
+	t.Parallel()
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	handler := demoReadOnlyMiddleware(inner)
 	req := httptest.NewRequest("DELETE", "/api/v2/assets/srv1", nil)
@@ -75,6 +81,7 @@ func TestDemoMiddleware_BlocksDELETE(t *testing.T) {
 }
 
 func TestDemoMiddleware_AllowsDemoSessionPOST(t *testing.T) {
+	t.Parallel()
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	handler := demoReadOnlyMiddleware(inner)
 	req := httptest.NewRequest("POST", "/api/demo/session", nil)
@@ -86,6 +93,7 @@ func TestDemoMiddleware_AllowsDemoSessionPOST(t *testing.T) {
 }
 
 func TestDemoMiddleware_BlocksPATCH(t *testing.T) {
+	t.Parallel()
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	handler := demoReadOnlyMiddleware(inner)
 	req := httptest.NewRequest("PATCH", "/api/v2/assets/srv1", nil)
@@ -100,6 +108,7 @@ func TestDemoMiddleware_BlocksPATCH(t *testing.T) {
 // signs out with a POST. In demo mode both must pass, or the app shows
 // "Disconnected" and leaves the session open; neither changes shared data.
 func TestDemoMiddleware_AllowsAppSessionPOSTs(t *testing.T) {
+	t.Parallel()
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	handler := demoReadOnlyMiddleware(next)
 	for _, path := range []string{"/ws/events/ticket", "/auth/logout", "/api/auth/logout"} {

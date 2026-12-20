@@ -19,6 +19,7 @@ import (
 )
 
 func TestHandleApproveAgentRequiresIdentityVerified(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	sut.PendingAgents = agentspkg.NewPendingAgents()
 	sut.PendingAgents.Add(&agentspkg.PendingAgent{
@@ -38,6 +39,7 @@ func TestHandleApproveAgentRequiresIdentityVerified(t *testing.T) {
 }
 
 func TestHandleApproveAgentRejectsRetiredIdentity(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	transactions, ok := sut.EnrollmentStore.(persistence.AgentEnrollmentTransactionStore)
 	if !ok {
@@ -77,6 +79,7 @@ func TestHandleApproveAgentRejectsRetiredIdentity(t *testing.T) {
 }
 
 func TestDecodePendingEnrollmentAssetID(t *testing.T) {
+	t.Parallel()
 	t.Run("rejects malformed body", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/approve", bytes.NewReader([]byte(`{`)))
 		rec := httptest.NewRecorder()
@@ -103,6 +106,7 @@ func TestDecodePendingEnrollmentAssetID(t *testing.T) {
 }
 
 func TestResolveApprovedAssetID(t *testing.T) {
+	t.Parallel()
 	if got := agentspkg.ResolveApprovedAssetID(agentspkg.PendingAgentInfo{Hostname: "lab-host-01"}, "pending-lab-host-01"); got != "lab-host-01" {
 		t.Fatalf("expected hostname to become stable asset id, got %q", got)
 	}
@@ -115,6 +119,7 @@ func TestResolveApprovedAssetID(t *testing.T) {
 }
 
 func TestHandleApproveAgentErrorPaths(t *testing.T) {
+	t.Parallel()
 	t.Run("rejects non-POST method", func(t *testing.T) {
 		sut := hubdeps.New(t)
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/agents/approve", nil)
@@ -157,6 +162,7 @@ func TestHandleApproveAgentErrorPaths(t *testing.T) {
 }
 
 func TestHandleApproveAgentSuccess(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	sut.PendingAgents = agentspkg.NewPendingAgents()
 
@@ -238,6 +244,7 @@ func TestHandleApproveAgentSuccess(t *testing.T) {
 }
 
 func TestHandleApproveAgentFinalizesWithIndependentContext(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	sut.PendingAgents = agentspkg.NewPendingAgents()
 	underlyingEnrollment := sut.EnrollmentStore
@@ -291,6 +298,7 @@ func TestHandleApproveAgentFinalizesWithIndependentContext(t *testing.T) {
 }
 
 func TestHandleRejectAgentSuccess(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	sut.PendingAgents = agentspkg.NewPendingAgents()
 

@@ -14,6 +14,7 @@ import (
 )
 
 func TestScopesFromContext(t *testing.T) {
+	t.Parallel()
 	ctx := apiv2.ContextWithScopes(context.Background(), []string{"assets:read", "files:*"})
 	scopes := apiv2.ScopesFromContext(ctx)
 	if len(scopes) != 2 {
@@ -22,6 +23,7 @@ func TestScopesFromContext(t *testing.T) {
 }
 
 func TestAllowedAssetsFromContext(t *testing.T) {
+	t.Parallel()
 	ctx := apiv2.ContextWithAllowedAssets(context.Background(), []string{"server1"})
 	assets := apiv2.AllowedAssetsFromContext(ctx)
 	if len(assets) != 1 || assets[0] != "server1" {
@@ -35,6 +37,7 @@ func TestAllowedAssetsFromContext(t *testing.T) {
 }
 
 func TestAPIKeyIDFromContext(t *testing.T) {
+	t.Parallel()
 	ctx := apiv2.ContextWithAPIKeyID(context.Background(), "key_abc123")
 	if apiv2.APIKeyIDFromContext(ctx) != "key_abc123" {
 		t.Error("should return stored key ID")
@@ -42,6 +45,7 @@ func TestAPIKeyIDFromContext(t *testing.T) {
 }
 
 func TestWithAuth_NoAuth_Unauthorized(t *testing.T) {
+	t.Parallel()
 	s := &apiServer{}
 	handler := s.withAuth(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("ok"))
@@ -56,6 +60,7 @@ func TestWithAuth_NoAuth_Unauthorized(t *testing.T) {
 }
 
 func TestWithAuth_APIKey_RejectPlainHTTP(t *testing.T) {
+	t.Parallel()
 	s := &apiServer{tlsState: TLSState{Enabled: false}}
 	handler := s.withAuth(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -72,6 +77,7 @@ func TestWithAuth_APIKey_RejectPlainHTTP(t *testing.T) {
 }
 
 func TestWithAuth_APIKey_InvalidKey_Returns401(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	handler := s.withAuth(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -90,6 +96,7 @@ func TestWithAuth_APIKey_InvalidKey_Returns401(t *testing.T) {
 }
 
 func TestWithAuthAPIKeyRejectsInvalidPersistedScopes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		scopes []string
@@ -138,6 +145,7 @@ func TestWithAuthAPIKeyRejectsInvalidPersistedScopes(t *testing.T) {
 }
 
 func TestWithAuth_APIKey_StoreNil_Returns503(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	s.apiKeyStore = nil // simulate unconfigured store
 	handler := s.withAuth(func(w http.ResponseWriter, r *http.Request) {
@@ -158,6 +166,7 @@ func TestWithAuth_APIKey_StoreNil_Returns503(t *testing.T) {
 // A key must not outlive or outrank the user who made it: deleting the
 // creator stops the key, and demoting the creator caps the key's role.
 func TestWithAuthAPIKeyFollowsCreatorAccount(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	creator, err := s.authStore.CreateUserWithRole("key-creator", "unused", auth.RoleAdmin, "local", "")
 	if err != nil {

@@ -14,6 +14,7 @@ import (
 // --- Unified Search ---
 
 func TestHandleV2Search_ReturnsMatchingAssets(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	// Seed an asset.
@@ -50,6 +51,7 @@ func TestHandleV2Search_ReturnsMatchingAssets(t *testing.T) {
 }
 
 func TestHandleV2Search_RequiresQuery(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v2/search", nil)
@@ -63,6 +65,7 @@ func TestHandleV2Search_RequiresQuery(t *testing.T) {
 }
 
 func TestHandleV2Search_EmptyQueryReturnsError(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v2/search?q=", nil)
@@ -78,6 +81,7 @@ func TestHandleV2Search_EmptyQueryReturnsError(t *testing.T) {
 // --- Bulk Operations ---
 
 func TestHandleV2BulkServiceAction_ScopeDenied(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	body := `{"action":"restart","service":"nginx","targets":["host-01"]}`
@@ -96,6 +100,7 @@ func TestHandleV2BulkServiceAction_ScopeDenied(t *testing.T) {
 }
 
 func TestHandleV2BulkServiceAction_MissingFields(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	// No targets
@@ -112,6 +117,7 @@ func TestHandleV2BulkServiceAction_MissingFields(t *testing.T) {
 }
 
 func TestHandleV2BulkServiceAction_MethodNotAllowed(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v2/bulk/service-action", nil)
@@ -127,6 +133,7 @@ func TestHandleV2BulkServiceAction_MethodNotAllowed(t *testing.T) {
 // ─── POST /api/v2/settings/prometheus/test ────────────────────────────────
 
 func TestHandleV2PrometheusTest_ScopeDenied(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	body := `{"url":"http://localhost:9090/api/v1/write"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v2/settings/prometheus/test", strings.NewReader(body))
@@ -142,6 +149,7 @@ func TestHandleV2PrometheusTest_ScopeDenied(t *testing.T) {
 }
 
 func TestHandleV2PrometheusTest_MethodNotAllowed(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/v2/settings/prometheus/test", nil)
 	req = req.WithContext(contextWithPrincipal(req.Context(), "admin", "admin"))
@@ -153,6 +161,7 @@ func TestHandleV2PrometheusTest_MethodNotAllowed(t *testing.T) {
 }
 
 func TestHandleV2PrometheusTest_EmptyURL(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	body := `{"url":""}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v2/settings/prometheus/test", strings.NewReader(body))
@@ -180,6 +189,7 @@ func TestHandleV2PrometheusTest_EmptyURL(t *testing.T) {
 // ─── POST /api/v2/hub/tls/renew ───────────────────────────────────────────
 
 func TestHandleV2HubTLSRenew_ScopeDenied(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodPost, "/api/v2/hub/tls/renew", nil)
 	ctx := contextWithPrincipal(req.Context(), "apikey:k1", "operator")
@@ -193,6 +203,7 @@ func TestHandleV2HubTLSRenew_ScopeDenied(t *testing.T) {
 }
 
 func TestHandleV2HubTLSRenew_MethodNotAllowed(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/v2/hub/tls/renew", nil)
 	req = req.WithContext(contextWithPrincipal(req.Context(), "admin", "admin"))
@@ -204,6 +215,7 @@ func TestHandleV2HubTLSRenew_MethodNotAllowed(t *testing.T) {
 }
 
 func TestHandleV2HubTLSRenew_TLSDisabled_Returns422(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	// Default test server has tlsSource == "" (disabled).
 	req := httptest.NewRequest(http.MethodPost, "/api/v2/hub/tls/renew", nil)
@@ -216,6 +228,7 @@ func TestHandleV2HubTLSRenew_TLSDisabled_Returns422(t *testing.T) {
 }
 
 func TestHandleV2HubTLSRenew_UploadedSource_Returns422(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	s.tlsState.Source = tlsSourceUIUploaded
 	req := httptest.NewRequest(http.MethodPost, "/api/v2/hub/tls/renew", nil)
@@ -228,6 +241,7 @@ func TestHandleV2HubTLSRenew_UploadedSource_Returns422(t *testing.T) {
 }
 
 func TestHandleV2HubTLSRenew_BuiltIn_NilReloader(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	s.tlsState.Source = tlsSourceBuiltIn
 	s.tlsState.CertReloader = nil
@@ -241,6 +255,7 @@ func TestHandleV2HubTLSRenew_BuiltIn_NilReloader(t *testing.T) {
 }
 
 func TestHandleV2HubTLSDeleteRequiresAdminScope(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodDelete, "/api/v2/hub/tls", nil)
 	ctx := contextWithPrincipal(req.Context(), "admin", "admin")

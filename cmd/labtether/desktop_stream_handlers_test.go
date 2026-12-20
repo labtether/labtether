@@ -17,6 +17,7 @@ import (
 )
 
 func TestDesktopBridgeCloseReasonRoundTrip(t *testing.T) {
+	t.Parallel()
 	bridge := &desktoppkg.DesktopBridge{
 		OutputCh: make(chan []byte, 1),
 		ClosedCh: make(chan struct{}),
@@ -33,6 +34,7 @@ func TestDesktopBridgeCloseReasonRoundTrip(t *testing.T) {
 }
 
 func TestNormalizeWebSocketCloseReasonTruncatesToProtocolLimit(t *testing.T) {
+	t.Parallel()
 	longReason := strings.Repeat("x", desktoppkg.MaxWebSocketCloseReasonBytes+64)
 	got := desktoppkg.NormalizeWebSocketCloseReason(longReason)
 	if got == "" {
@@ -44,6 +46,7 @@ func TestNormalizeWebSocketCloseReasonTruncatesToProtocolLimit(t *testing.T) {
 }
 
 func TestSafeWriteCloseHandlesOversizedReason(t *testing.T) {
+	t.Parallel()
 	serverConnCh := make(chan *websocket.Conn, 1)
 	serverErrCh := make(chan error, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -90,6 +93,7 @@ func TestSafeWriteCloseHandlesOversizedReason(t *testing.T) {
 }
 
 func TestHandleDesktopStreamRejectsDirectProxyWhenDisabled(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	if _, err := sut.assetStore.UpsertAssetHeartbeat(assets.HeartbeatRequest{
 		AssetID: "desktop-offline-node",
@@ -124,6 +128,7 @@ func TestHandleDesktopStreamRejectsDirectProxyWhenDisabled(t *testing.T) {
 }
 
 func TestHandleDesktopStreamRejectsWaylandVNCFallbackWhenWebRTCUnavailable(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.agentMgr = agentmgr.NewManager()
 
@@ -155,6 +160,7 @@ func TestHandleDesktopStreamRejectsWaylandVNCFallbackWhenWebRTCUnavailable(t *te
 }
 
 func TestProcessAgentDesktopClosedStoresReasonAndSignalsBridge(t *testing.T) {
+	t.Parallel()
 	var srv apiServer
 	bridge := &desktoppkg.DesktopBridge{
 		OutputCh:        make(chan []byte, 1),
@@ -184,6 +190,7 @@ func TestProcessAgentDesktopClosedStoresReasonAndSignalsBridge(t *testing.T) {
 }
 
 func TestProcessAgentDesktopAudioDataRoutesBinaryToBridge(t *testing.T) {
+	t.Parallel()
 	var srv apiServer
 	bridge := &desktoppkg.DesktopBridge{
 		AudioCh:         make(chan desktoppkg.DesktopAudioOutbound, 1),
@@ -219,6 +226,7 @@ func TestProcessAgentDesktopAudioDataRoutesBinaryToBridge(t *testing.T) {
 }
 
 func TestProcessAgentDesktopAudioStateRoutesTextToBridge(t *testing.T) {
+	t.Parallel()
 	var srv apiServer
 	bridge := &desktoppkg.DesktopBridge{
 		AudioCh:         make(chan desktoppkg.DesktopAudioOutbound, 1),
@@ -254,6 +262,7 @@ func TestProcessAgentDesktopAudioStateRoutesTextToBridge(t *testing.T) {
 }
 
 func TestBridgeDesktopInputIdleNoPanicAndClosesOnSessionEnd(t *testing.T) {
+	t.Parallel()
 	var srv apiServer
 
 	serverConn, clientConn, cleanup := newTerminalBridgeWebSocketPair(t)
@@ -296,6 +305,7 @@ func TestBridgeDesktopInputIdleNoPanicAndClosesOnSessionEnd(t *testing.T) {
 }
 
 func TestShouldUseWebRTCReadsAgentCapabilities(t *testing.T) {
+	t.Parallel()
 	srv := apiServer{agentMgr: agentmgr.NewManager()}
 
 	if srv.ensureDesktopDeps().ShouldUseWebRTC("node-1") {
@@ -321,6 +331,7 @@ func TestShouldUseWebRTCReadsAgentCapabilities(t *testing.T) {
 }
 
 func TestProcessAgentDesktopHandlersIgnoreNonBridgeEntries(t *testing.T) {
+	t.Parallel()
 	var srv apiServer
 	srv.desktopBridges.Store("sess-non-bridge", "ignore-me")
 
@@ -349,6 +360,7 @@ func TestProcessAgentDesktopHandlersIgnoreNonBridgeEntries(t *testing.T) {
 }
 
 func TestHandleAgentDesktopStreamClosesBeforeReadyWhenAgentCloses(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.agentMgr = agentmgr.NewManager()
 

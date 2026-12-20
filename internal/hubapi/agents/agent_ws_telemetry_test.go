@@ -29,6 +29,7 @@ func (c *countingBatchLogStore) AppendEvents(events []logs.Event) error {
 }
 
 func TestProcessAgentTelemetryIgnoresPayloadAssetID(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	conn := &agentmgr.AgentConn{AssetID: "trusted-node"}
 
@@ -62,6 +63,7 @@ func TestProcessAgentTelemetryIgnoresPayloadAssetID(t *testing.T) {
 }
 
 func TestProcessAgentTelemetryRejectsOversizedPayload(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	conn := &agentmgr.AgentConn{AssetID: "trusted-node"}
 
@@ -79,6 +81,7 @@ func TestProcessAgentTelemetryRejectsOversizedPayload(t *testing.T) {
 }
 
 func TestProcessAgentLogHandlersIgnorePayloadAssetID(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	conn := &agentmgr.AgentConn{AssetID: "trusted-node"}
 
@@ -139,6 +142,7 @@ func TestProcessAgentLogHandlersIgnorePayloadAssetID(t *testing.T) {
 }
 
 func TestProcessAgentLogBatchUsesBatchAppenderWhenAvailable(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	counter := &countingBatchLogStore{LogStore: sut.LogStore}
 	sut.LogStore = counter
@@ -164,6 +168,7 @@ func TestProcessAgentLogBatchUsesBatchAppenderWhenAvailable(t *testing.T) {
 }
 
 func TestProcessAgentCommandResultRejectsMismatchedSender(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	resultCh := make(chan agentmgr.CommandResultData, 1)
 	sut.PendingAgentCmds.Store("job-1", shared.PendingAgentCommand{

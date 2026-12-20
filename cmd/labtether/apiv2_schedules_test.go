@@ -30,6 +30,7 @@ type scheduleListResponse struct {
 }
 
 func TestHandleV2Schedules_Create(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	body := `{"name":"nightly-cleanup","cron_expr":"0 2 * * *","command":"rm -rf /tmp/cache","targets":["srv1","srv2"]}`
@@ -71,6 +72,7 @@ func TestHandleV2Schedules_Create(t *testing.T) {
 }
 
 func TestHandleV2Schedules_Create_ValidationErrors(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	cases := []struct {
@@ -103,6 +105,7 @@ func TestHandleV2Schedules_Create_ValidationErrors(t *testing.T) {
 }
 
 func TestHandleV2Schedules_DisabledAPIKeyDefinitionCannotBeEnabledWithoutActionScope(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	body := `{"name":"disabled","cron_expr":"@hourly","command":"uptime","targets":["node-1"],"enabled":false}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v2/schedules", strings.NewReader(body))
@@ -136,6 +139,7 @@ func TestHandleV2Schedules_DisabledAPIKeyDefinitionCannotBeEnabledWithoutActionS
 }
 
 func TestHandleV2Schedules_Create_ScopeDenied(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	body := `{"name":"task","cron_expr":"0 2 * * *","command":"uptime"}`
@@ -154,6 +158,7 @@ func TestHandleV2Schedules_Create_ScopeDenied(t *testing.T) {
 }
 
 func TestHandleV2Schedules_List(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	// Create two tasks first.
@@ -194,6 +199,7 @@ func TestHandleV2Schedules_List(t *testing.T) {
 }
 
 func TestHandleV2SchedulesListIsPaginatedAndBounded(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	now := time.Now().UTC()
 	for i := 0; i < 105; i++ {
@@ -231,6 +237,7 @@ func TestHandleV2SchedulesListIsPaginatedAndBounded(t *testing.T) {
 }
 
 func TestHandleV2SchedulesCreateReturnsConflictAtPrincipalCapacity(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	for i := 0; i < schedules.MaxScheduledTasksPerPrincipal; i++ {
 		err := s.scheduleStore.CreateScheduledTask(context.Background(), schedules.ScheduledTask{
@@ -256,6 +263,7 @@ func TestHandleV2SchedulesCreateReturnsConflictAtPrincipalCapacity(t *testing.T)
 }
 
 func TestHandleV2ScheduleActions_Delete(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	// Create a task.
@@ -301,6 +309,7 @@ func TestHandleV2ScheduleActions_Delete(t *testing.T) {
 }
 
 func TestHandleV2ScheduleActions_Patch(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	// Create a task.
@@ -349,6 +358,7 @@ func TestHandleV2ScheduleActions_Patch(t *testing.T) {
 }
 
 func TestHandleV2ScheduleActions_PutSupportsGroupUpdate(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	createReq := httptest.NewRequest(http.MethodPost, "/api/v2/schedules", strings.NewReader(`{"name":"grouped","cron_expr":"@hourly","command":"echo hi","targets":[" srv1 ","srv1","srv2"]}`))
@@ -389,6 +399,7 @@ func TestHandleV2ScheduleActions_PutSupportsGroupUpdate(t *testing.T) {
 }
 
 func TestHandleV2ScheduleActions_MissingScheduleReturnsNotFound(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	for _, tc := range []struct {
@@ -416,6 +427,7 @@ func TestHandleV2ScheduleActions_MissingScheduleReturnsNotFound(t *testing.T) {
 }
 
 func TestHandleV2ScheduleActions_MethodNotAllowed(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v2/schedules/some-id", nil)

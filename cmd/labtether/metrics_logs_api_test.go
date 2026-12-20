@@ -16,6 +16,7 @@ import (
 )
 
 func TestMetricsOverview(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	payload := []byte(`{"asset_id":"lab-host-01","type":"host","name":"Lab Host 01","source":"agent","status":"online","platform":"linux","metadata":{"cpu_percent":"17.2","memory_percent":"22.3","disk_percent":"41.0","temp_celsius":"52.1","network_rx_bytes_per_sec":"1024","network_tx_bytes_per_sec":"2048"}}`)
@@ -37,6 +38,7 @@ func TestMetricsOverview(t *testing.T) {
 }
 
 func TestAssetMetricsSeries(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	payload := []byte(`{"asset_id":"lab-host-01","type":"host","name":"Lab Host 01","source":"agent","status":"online","platform":"linux","metadata":{"cpu_percent":"17.2","memory_percent":"22.3","disk_percent":"41.0","temp_celsius":"52.1","network_rx_bytes_per_sec":"1024","network_tx_bytes_per_sec":"2048"}}`)
@@ -58,6 +60,7 @@ func TestAssetMetricsSeries(t *testing.T) {
 }
 
 func TestLogsQuery(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	payload := []byte(`{"asset_id":"lab-host-logs","type":"host","name":"Lab Host Logs","source":"agent","status":"online","platform":"linux"}`)
@@ -77,6 +80,7 @@ func TestLogsQuery(t *testing.T) {
 }
 
 func TestLogsQueryIncludeFieldsFalseOmitsFields(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	if err := sut.logStore.AppendEvent(logs.Event{
@@ -115,6 +119,7 @@ func TestLogsQueryIncludeFieldsFalseOmitsFields(t *testing.T) {
 }
 
 func TestLogsQueryGroupFilterIncludeFieldsFalseStillFiltersByFieldGroupID(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	groupEntry, err := sut.groupStore.CreateGroup(groups.CreateRequest{
@@ -157,6 +162,7 @@ func TestLogsQueryGroupFilterIncludeFieldsFalseStillFiltersByFieldGroupID(t *tes
 }
 
 func TestLogViewsCreateAndList(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	createPayload := []byte(`{"name":"Errors Last Hour","level":"error","window":"1h"}`)
@@ -176,6 +182,7 @@ func TestLogViewsCreateAndList(t *testing.T) {
 }
 
 func TestLogViewsAreScopedToAuthenticatedActor(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	createReq := httptest.NewRequest(http.MethodPost, "/logs/views", bytes.NewReader([]byte(`{"name":"Actor A View","level":"error","window":"1h"}`)))
@@ -240,6 +247,7 @@ func TestLogViewsAreScopedToAuthenticatedActor(t *testing.T) {
 }
 
 func TestLogViewsCreateRejectsClientSuppliedID(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	createReq := httptest.NewRequest(http.MethodPost, "/logs/views", bytes.NewReader([]byte(`{"name":"Original","level":"error","window":"1h"}`)))
@@ -286,6 +294,7 @@ func TestLogViewsCreateRejectsClientSuppliedID(t *testing.T) {
 }
 
 func TestLogSourcesGroupFilterCountsBeyondThousandEventsExactly(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	groupID := mustCreateGroup(t, sut, "Logs Exact", "logs-exact")
@@ -327,6 +336,7 @@ func TestLogSourcesGroupFilterCountsBeyondThousandEventsExactly(t *testing.T) {
 }
 
 func TestGroupedLogReadsUseGroupedAssetStorePath(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	trackingStore := &trackingGroupAssetStore{MemoryAssetStore: persistence.NewMemoryAssetStore()}
 	sut.assetStore = trackingStore
@@ -370,6 +380,7 @@ func TestGroupedLogReadsUseGroupedAssetStorePath(t *testing.T) {
 }
 
 func TestMetricsOverviewGroupFilterReturnsServiceUnavailableWithoutGroupStore(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.groupStore = nil
 
@@ -386,6 +397,7 @@ func TestMetricsOverviewGroupFilterReturnsServiceUnavailableWithoutGroupStore(t 
 }
 
 func TestLogsQueryGroupFilterReturnsServiceUnavailableWithoutGroupStore(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.groupStore = nil
 
@@ -402,6 +414,7 @@ func TestLogsQueryGroupFilterReturnsServiceUnavailableWithoutGroupStore(t *testi
 }
 
 func TestLogSourcesGroupFilterReturnsServiceUnavailableWithoutGroupStore(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.groupStore = nil
 
@@ -418,6 +431,7 @@ func TestLogSourcesGroupFilterReturnsServiceUnavailableWithoutGroupStore(t *test
 }
 
 func TestMetricsHandlersReturnServiceUnavailableWithoutStores(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	sut.assetStore = nil

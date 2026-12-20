@@ -92,6 +92,7 @@ func dockerEndpointResultMessage(t *testing.T, envelopeID string, result agentmg
 }
 
 func TestRunDockerEndpointTestRequiresExactAgentEnvelopeAssetAndEndpoint(t *testing.T) {
+	t.Parallel()
 	manager, conn, peer := newDockerEndpointTestAgentConn(t, "node-1", "linux")
 	deps := &Deps{AgentMgr: manager, DockerEndpointTestTimeout: time.Second}
 	done := make(chan dockerEndpointTestOutcome, 1)
@@ -157,6 +158,7 @@ func assertDockerEndpointTestStillPending(
 }
 
 func TestRunDockerEndpointTestTimesOutBoundedly(t *testing.T) {
+	t.Parallel()
 	manager, _, peer := newDockerEndpointTestAgentConn(t, "node-1", "linux")
 	deps := &Deps{AgentMgr: manager, DockerEndpointTestTimeout: 20 * time.Millisecond}
 	done := make(chan error, 1)
@@ -181,6 +183,7 @@ func TestRunDockerEndpointTestTimesOutBoundedly(t *testing.T) {
 // Fault: the agent's connection closes during the probe and the person waits
 // out the whole probe timeout. The probe ends at once, as a failed send does.
 func TestRunDockerEndpointTestEndsWhenTheAgentDisconnects(t *testing.T) {
+	t.Parallel()
 	manager, conn, peer := newDockerEndpointTestAgentConn(t, "node-1", "linux")
 	deps := &Deps{AgentMgr: manager, DockerEndpointTestTimeout: 3 * time.Second}
 	done := make(chan error, 1)
@@ -204,6 +207,7 @@ func TestRunDockerEndpointTestEndsWhenTheAgentDisconnects(t *testing.T) {
 }
 
 func TestHandleAgentSettingsDockerTestUsesTypedProbeAndMapsClosedResult(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		status     agentmgr.DockerEndpointTestStatus
