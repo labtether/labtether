@@ -4,7 +4,6 @@ import {
 type Edge,
 type Node
 } from "@xyflow/react";
-import "@xyflow/react/dist/style.css";
 import type { Asset } from "../../../console/models";
 import { isInfraHost } from "../../../console/taxonomy";
 import type { ContainmentCardData,ContainmentLayerData } from "./ContainmentCard";

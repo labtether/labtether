@@ -1,0 +1,19 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": ".next/cache/tsconfig.build.tsbuildinfo"
+  },
+  "exclude": [
+    "node_modules",
+    "playwright-report",
+    "test-results",
+    "tmp",
+    ".next/cache",
+    ".next/server",
+    ".next/standalone",
+    ".next/static",
+    "**/__tests__/**",
+    "**/*.test.*",
+    "e2e/**"
+  ]
+}

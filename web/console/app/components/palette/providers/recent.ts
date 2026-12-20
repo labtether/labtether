@@ -1,6 +1,6 @@
 import { Clock } from "lucide-react";
 import type { PaletteItem, PaletteProvider } from "../../../contexts/PaletteContext";
-import { loadRecentTargets } from "../../terminal/TerminalPane";
+import { loadRecentTargets } from "../../terminal/terminalRecentTargets";
 
 function timeAgo(isoString: string): string {
   if (!isoString) return "";

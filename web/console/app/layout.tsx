@@ -1,4 +1,3 @@
-import "@xterm/xterm/css/xterm.css";
 import "./globals.css";
 import type { Metadata } from "next";
 import { getLocale } from "next-intl/server";

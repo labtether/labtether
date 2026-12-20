@@ -8,6 +8,7 @@ import {
   type Edge,
   type Node,
 } from "@xyflow/react";
+import "@xyflow/react/dist/style.css";
 import { useTranslations } from "next-intl";
 import type { Asset } from "../../../../console/models";
 import { friendlyTypeLabel } from "../../../../console/taxonomy";
