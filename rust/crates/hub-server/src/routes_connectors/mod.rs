@@ -1,0 +1,315 @@
+//! Authenticated connector API sub-router for Proxmox VE, Docker, Portainer,
+//! TrueNAS, Proxmox Backup Server, Home Assistant, and SSRF-safe web probes.
+
+mod errors;
+mod handlers;
+mod models;
+
+#[cfg(test)]
+mod test_support;
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::{Arc, RwLock};
+
+use axum::body::{Body, to_bytes};
+use axum::http::{HeaderMap, StatusCode};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use labtether_connector_docker::{DockerClient, PortainerClient};
+use labtether_connector_integrations::{HomeAssistantClient, ProbeConfig, WebServiceProbe};
+use labtether_connector_proxmox::ProxmoxClient;
+use labtether_connector_storage::{PbsClient, TrueNasClient};
+use labtether_hub_core::TokenRegistry;
+use serde::de::DeserializeOwned;
+
+use errors::ApiError;
+use handlers::{
+    docker_container_action, docker_containers, homeassistant_states, list_connectors,
+    pbs_datastores, probe_service, proxmox_node_guests, proxmox_nodes, truenas_pools,
+};
+use models::{normalize_registration, sanitize_summary_url};
+
+pub use models::{
+    ConnectorKind, ConnectorSummary, DockerActionResponse, ErrorBody, ProbeRequest,
+    ProxmoxGuestSummary,
+};
+
+pub(super) const MAX_REQUEST_BYTES: usize = 64 * 1024;
+
+pub(super) struct Registered<T> {
+    pub(super) name: String,
+    pub(super) client: T,
+}
+
+pub(super) struct ConnectorRegistry {
+    pub(super) proxmox: BTreeMap<String, Registered<ProxmoxClient>>,
+    pub(super) docker: BTreeMap<String, Registered<DockerClient>>,
+    pub(super) portainer: BTreeMap<String, Registered<PortainerClient>>,
+    pub(super) truenas: BTreeMap<String, Registered<TrueNasClient>>,
+    pub(super) pbs: BTreeMap<String, Registered<PbsClient>>,
+    pub(super) home_assistant: BTreeMap<String, Registered<HomeAssistantClient>>,
+    pub(super) probe: Option<WebServiceProbe>,
+}
+
+impl Default for ConnectorRegistry {
+    fn default() -> Self {
+        Self {
+            proxmox: BTreeMap::new(),
+            docker: BTreeMap::new(),
+            portainer: BTreeMap::new(),
+            truenas: BTreeMap::new(),
+            pbs: BTreeMap::new(),
+            home_assistant: BTreeMap::new(),
+            probe: WebServiceProbe::new(ProbeConfig::default()).ok(),
+        }
+    }
+}
+
+/// Thread-safe state backing [`connectors_router`].
+#[derive(Clone, Default)]
+pub struct ConnectorsApiState {
+    api_tokens: Arc<TokenRegistry>,
+    inner: Arc<RwLock<ConnectorRegistry>>,
+}
+
+impl fmt::Debug for ConnectorsApiState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ConnectorsApiState")
+            .field("connectors", &self.list_configured_connectors())
+            .finish()
+    }
+}
+
+impl ConnectorsApiState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_token(api_token: &str) -> Self {
+        let state = Self::new();
+        if !api_token.is_empty() {
+            state.allow_token(api_token);
+        }
+        state
+    }
+
+    pub fn with_tokens(api_tokens: Arc<TokenRegistry>) -> Self {
+        Self {
+            api_tokens,
+            inner: Arc::new(RwLock::new(ConnectorRegistry::default())),
+        }
+    }
+
+    pub fn allow_token(&self, token: &str) {
+        self.api_tokens.allow(token);
+    }
+
+    pub fn revoke_token(&self, token: &str) {
+        self.api_tokens.revoke(token);
+    }
+
+    pub fn register_proxmox(
+        &self,
+        id: impl Into<String>,
+        name: impl Into<String>,
+        client: ProxmoxClient,
+    ) -> Result<(), String> {
+        let (id, name) = normalize_registration(id, name)?;
+        self.write_registry(|reg| {
+            reg.proxmox.insert(id, Registered { name, client });
+        })
+    }
+
+    pub fn register_docker(
+        &self,
+        id: impl Into<String>,
+        name: impl Into<String>,
+        client: DockerClient,
+    ) -> Result<(), String> {
+        let (id, name) = normalize_registration(id, name)?;
+        self.write_registry(|reg| {
+            reg.docker.insert(id, Registered { name, client });
+        })
+    }
+
+    pub fn register_portainer(
+        &self,
+        id: impl Into<String>,
+        name: impl Into<String>,
+        client: PortainerClient,
+    ) -> Result<(), String> {
+        let (id, name) = normalize_registration(id, name)?;
+        self.write_registry(|reg| {
+            reg.portainer.insert(id, Registered { name, client });
+        })
+    }
+
+    pub fn register_truenas(
+        &self,
+        id: impl Into<String>,
+        name: impl Into<String>,
+        client: TrueNasClient,
+    ) -> Result<(), String> {
+        let (id, name) = normalize_registration(id, name)?;
+        self.write_registry(|reg| {
+            reg.truenas.insert(id, Registered { name, client });
+        })
+    }
+
+    pub fn register_pbs(
+        &self,
+        id: impl Into<String>,
+        name: impl Into<String>,
+        client: PbsClient,
+    ) -> Result<(), String> {
+        let (id, name) = normalize_registration(id, name)?;
+        self.write_registry(|reg| {
+            reg.pbs.insert(id, Registered { name, client });
+        })
+    }
+
+    pub fn register_home_assistant(
+        &self,
+        id: impl Into<String>,
+        name: impl Into<String>,
+        client: HomeAssistantClient,
+    ) -> Result<(), String> {
+        let (id, name) = normalize_registration(id, name)?;
+        self.write_registry(|reg| {
+            reg.home_assistant.insert(id, Registered { name, client });
+        })
+    }
+
+    /// Replaces the [`WebServiceProbe`] used by `POST /api/v2/connectors/probe`.
+    pub fn set_probe(&self, probe: WebServiceProbe) {
+        let _ = self.write_registry(|reg| {
+            reg.probe = Some(probe);
+        });
+    }
+
+    /// Returns non-secret summaries for all configured connectors.
+    pub fn list_configured_connectors(&self) -> Vec<ConnectorSummary> {
+        let reg = self
+            .inner
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut out = Vec::with_capacity(
+            reg.proxmox.len()
+                + reg.docker.len()
+                + reg.portainer.len()
+                + reg.truenas.len()
+                + reg.pbs.len()
+                + reg.home_assistant.len(),
+        );
+        push_summaries(&mut out, ConnectorKind::Proxmox, &reg.proxmox, |c| {
+            c.base_url().as_str()
+        });
+        push_summaries(&mut out, ConnectorKind::Docker, &reg.docker, |c| {
+            c.base_url().as_str()
+        });
+        push_summaries(&mut out, ConnectorKind::Portainer, &reg.portainer, |c| {
+            c.base_url().as_str()
+        });
+        push_summaries(&mut out, ConnectorKind::Truenas, &reg.truenas, |c| {
+            c.base_url().as_str()
+        });
+        push_summaries(&mut out, ConnectorKind::Pbs, &reg.pbs, |c| {
+            c.base_url().as_str()
+        });
+        push_summaries(
+            &mut out,
+            ConnectorKind::HomeAssistant,
+            &reg.home_assistant,
+            |c| c.base_url().as_str(),
+        );
+        out
+    }
+
+    fn read_registry<T>(&self, f: impl FnOnce(&ConnectorRegistry) -> T) -> Result<T, ApiError> {
+        let guard = self
+            .inner
+            .read()
+            .map_err(|_| ApiError::internal("connector registry unavailable"))?;
+        Ok(f(&guard))
+    }
+
+    fn write_registry(&self, f: impl FnOnce(&mut ConnectorRegistry)) -> Result<(), String> {
+        let mut guard = self
+            .inner
+            .write()
+            .map_err(|_| "connector registry unavailable".to_owned())?;
+        f(&mut guard);
+        Ok(())
+    }
+}
+
+/// Returns an authenticated Axum [`Router`] for `/api/v2/connectors` endpoints.
+pub fn connectors_router(state: ConnectorsApiState) -> Router {
+    Router::new()
+        .route("/api/v2/connectors", get(list_connectors))
+        .route("/api/v2/connectors/proxmox/{id}/nodes", get(proxmox_nodes))
+        .route(
+            "/api/v2/connectors/proxmox/{id}/nodes/{node}/guests",
+            get(proxmox_node_guests),
+        )
+        .route(
+            "/api/v2/connectors/docker/{id}/containers",
+            get(docker_containers),
+        )
+        .route(
+            "/api/v2/connectors/docker/{id}/containers/{container_id}/{action}",
+            post(docker_container_action),
+        )
+        .route("/api/v2/connectors/truenas/{id}/pools", get(truenas_pools))
+        .route(
+            "/api/v2/connectors/pbs/{id}/datastores",
+            get(pbs_datastores),
+        )
+        .route(
+            "/api/v2/connectors/homeassistant/{id}/states",
+            get(homeassistant_states),
+        )
+        .route("/api/v2/connectors/probe", post(probe_service))
+        .with_state(state)
+}
+
+fn push_summaries<T>(
+    out: &mut Vec<ConnectorSummary>,
+    kind: ConnectorKind,
+    entries: &BTreeMap<String, Registered<T>>,
+    base_url: impl Fn(&T) -> &str,
+) {
+    for (id, entry) in entries {
+        out.push(ConnectorSummary {
+            id: id.clone(),
+            kind,
+            name: entry.name.clone(),
+            base_url: sanitize_summary_url(base_url(&entry.client)),
+        });
+    }
+}
+
+fn require_bearer(state: &ConnectorsApiState, headers: &HeaderMap) -> Result<(), ApiError> {
+    let token = headers
+        .get(http::header::AUTHORIZATION)
+        .and_then(|val| val.to_str().ok())
+        .and_then(|raw| raw.strip_prefix("Bearer "))
+        .filter(|s| !s.is_empty())
+        .ok_or_else(ApiError::unauthorized)?;
+    state
+        .api_tokens
+        .verify(token)
+        .map_err(|_| ApiError::unauthorized())
+}
+
+async fn read_json_body<T: DeserializeOwned>(body: Body, limit: usize) -> Result<T, ApiError> {
+    let bytes = to_bytes(body, limit)
+        .await
+        .map_err(|_| ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "request body too large"))?;
+    let Json(parsed) =
+        Json::<T>::from_bytes(&bytes).map_err(|err| ApiError::bad_request(err.to_string()))?;
+    Ok(parsed)
+}

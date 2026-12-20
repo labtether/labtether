@@ -18,7 +18,7 @@ pub use remote_view::{
 pub use terminal::{
     DEFAULT_TERMINAL_INPUT_CAPACITY, DEFAULT_TERMINAL_OUTPUT_CAPACITY, MAX_TERMINAL_CHUNK_BYTES,
     MAX_TERMINAL_DIMENSION, MIN_TERMINAL_DIMENSION, TerminalEvent, TerminalSessionBroker,
-    TerminalSessionHandle, TerminalSize,
+    TerminalSessionHandle, TerminalSessionInfo, TerminalSize,
 };
 pub use websocket::{
     BrokerFrame, DEFAULT_OUTBOUND_CAPACITY, MAX_WS_FRAME_BYTES, REGISTER_TIMEOUT, WRITE_TIMEOUT,

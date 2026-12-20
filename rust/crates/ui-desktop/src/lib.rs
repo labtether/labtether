@@ -1,6 +1,8 @@
 //! GPUI desktop shell for LabTether wired to `labtether-ui-state` and `labtether-ui-kit`.
 
 mod live;
+pub mod live_full;
+pub mod live_ws;
 mod views;
 
 use gpui::{Context, IntoElement, ParentElement, Render, Styled, Task, Window, div, px};
@@ -8,6 +10,7 @@ use labtether_client_core::ClientError;
 use labtether_ui_kit::{DARK_PALETTE, to_gpui_rgb};
 use labtether_ui_state::{
     AccessUiEvent, AdminUiEvent, AutomationUiEvent, DesktopState, InfraUiEvent, Page,
+    PaletteTarget, PaletteUiEvent,
 };
 
 pub use live::LiveHubConfig;
@@ -152,13 +155,35 @@ impl DesktopShell {
         }
     }
 
+    pub(crate) fn handle_palette_event(&mut self, event: PaletteUiEvent, cx: &mut Context<Self>) {
+        if let Some(target) = self
+            .state
+            .palette
+            .apply_event(event, &Page::ALL, &self.state.nodes)
+        {
+            match target {
+                PaletteTarget::Page(page) => self.state.select_page(page),
+                PaletteTarget::Device(asset_id) => {
+                    self.state.select_page(Page::Devices);
+                    self.state.select_node(Some(asset_id));
+                }
+            }
+        }
+        cx.notify();
+    }
+
     fn apply_hub_update(&mut self, update: HubUpdate, cx: &mut Context<Self>) {
         match update {
-            HubUpdate::Synced { nodes, alerts } => {
+            HubUpdate::Synced {
+                nodes,
+                alerts,
+                full,
+            } => {
                 self.state.mark_connected();
                 self.state.clear_error();
                 self.state.set_nodes(nodes);
                 self.state.set_alerts(alerts);
+                live_full::apply_full_sync_snapshot(&mut self.state, *full);
                 cx.notify();
             }
             HubUpdate::SyncFailed { message } => {
@@ -252,7 +277,22 @@ impl Render for DesktopShell {
             content = content.child(render_error_banner(err, cx));
         }
 
+        let palette_entries = if self.state.palette.open {
+            self.state
+                .palette
+                .filter_entries(&Page::ALL, &self.state.nodes)
+        } else {
+            Vec::new()
+        };
+        let palette_overlay = views::command_palette::render(
+            &self.state.palette,
+            &palette_entries,
+            cx,
+            Self::handle_palette_event,
+        );
+
         div()
+            .relative()
             .flex()
             .flex_row()
             .size_full()
@@ -260,6 +300,7 @@ impl Render for DesktopShell {
             .text_color(to_gpui_rgb(palette.text_primary))
             .child(sidebar)
             .child(content.child(page_view))
+            .child(palette_overlay)
     }
 }
 

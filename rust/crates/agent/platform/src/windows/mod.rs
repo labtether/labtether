@@ -14,6 +14,10 @@ mod live;
 #[cfg(target_os = "windows")]
 pub use live::*;
 
+mod runtime;
+#[cfg(target_os = "windows")]
+pub use runtime::*;
+
 /// Default Windows shared state directory parent.
 pub const DEFAULT_WINDOWS_PROGRAM_DATA: &str = r"C:\ProgramData";
 /// Default Windows Service Control Manager name for the LabTether agent.

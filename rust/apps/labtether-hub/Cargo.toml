@@ -14,10 +14,11 @@ test = false
 
 [dependencies]
 axum.workspace = true
+labtether-hub-core.workspace = true
 labtether-hub-db.workspace = true
 labtether-hub-server.workspace = true
 labtether-pq-crypto.workspace = true
-tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal"] }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync"] }
 
 [lints]
 workspace = true

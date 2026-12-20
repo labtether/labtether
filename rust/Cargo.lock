@@ -3334,6 +3334,7 @@ dependencies = [
 name = "labtether-cli-client"
 version = "0.1.0"
 dependencies = [
+ "labtether-client-core",
  "labtether-pq-crypto",
  "rcgen",
  "rustls",
@@ -3341,6 +3342,7 @@ dependencies = [
  "rustls-pki-types",
  "serde",
  "serde_json",
+ "tokio",
  "ureq",
  "url",
 ]
@@ -3502,6 +3504,7 @@ name = "labtether-hub-rs"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "labtether-hub-core",
  "labtether-hub-db",
  "labtether-hub-server",
  "labtether-pq-crypto",
@@ -3517,10 +3520,16 @@ dependencies = [
  "data-encoding",
  "futures-util",
  "http",
+ "http-body-util",
  "hyper",
+ "hyper-rustls",
  "hyper-util",
  "labtether-cli-client",
  "labtether-client-core",
+ "labtether-connector-docker",
+ "labtether-connector-integrations",
+ "labtether-connector-proxmox",
+ "labtether-connector-storage",
  "labtether-hub-core",
  "labtether-hub-db",
  "labtether-mobile-ffi",
@@ -3573,7 +3582,9 @@ dependencies = [
 name = "labtether-ui-desktop"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "gpui",
+ "http",
  "labtether-client-core",
  "labtether-hub-db",
  "labtether-hub-server",
@@ -3584,7 +3595,12 @@ dependencies = [
  "rcgen",
  "rustls",
  "rustls-pki-types",
+ "serde",
+ "serde_json",
  "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "url",
 ]
 
 [[package]]

@@ -36,6 +36,14 @@ pub enum TerminalEvent {
     Closed { reason: String },
 }
 
+/// Snapshot metadata for an active interactive terminal session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalSessionInfo {
+    pub session_id: String,
+    pub asset_id: String,
+    pub size: TerminalSize,
+}
+
 /// Channel endpoints returned when opening a new terminal session.
 #[derive(Debug)]
 pub struct TerminalSessionHandle {
@@ -272,6 +280,21 @@ impl TerminalSessionBroker {
     /// Returns the current PTY dimensions for an active session.
     pub fn session_size(&self, session_id: &str) -> Option<TerminalSize> {
         self.lock_sessions().get(session_id).map(|entry| entry.size)
+    }
+
+    /// Lists active terminal sessions sorted deterministically by session ID.
+    pub fn list_sessions(&self) -> Vec<TerminalSessionInfo> {
+        let mut sessions: Vec<TerminalSessionInfo> = self
+            .lock_sessions()
+            .iter()
+            .map(|(session_id, entry)| TerminalSessionInfo {
+                session_id: session_id.clone(),
+                asset_id: entry.asset_id.clone(),
+                size: entry.size,
+            })
+            .collect();
+        sessions.sort_by(|a, b| a.session_id.cmp(&b.session_id));
+        sessions
     }
 
     fn lock_sessions(&self) -> std::sync::MutexGuard<'_, HashMap<String, TerminalEntry>> {

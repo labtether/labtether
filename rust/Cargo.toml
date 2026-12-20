@@ -86,6 +86,10 @@ labtether-mobile-ffi = { path = "crates/mobile-ffi" }
 labtether-hub-db = { path = "crates/hub-db" }
 labtether-hub-core = { path = "crates/hub-core" }
 labtether-hub-server = { path = "crates/hub-server" }
+labtether-connector-proxmox = { path = "crates/connectors/proxmox" }
+labtether-connector-docker = { path = "crates/connectors/docker" }
+labtether-connector-storage = { path = "crates/connectors/storage" }
+labtether-connector-integrations = { path = "crates/connectors/integrations" }
 labtether-ui-state = { path = "crates/ui-state" }
 labtether-ui-kit = { path = "crates/ui-kit" }
 labtether-ui-desktop = { path = "crates/ui-desktop" }

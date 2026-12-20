@@ -4,6 +4,7 @@ mod access;
 mod admin_ui;
 mod automation_ui;
 mod infra;
+mod palette;
 mod settings;
 
 pub use access::{
@@ -25,6 +26,7 @@ pub use infra::{
     ServiceItem, StatusCounts, TopologyEdgeItem, TopologyNodeItem,
 };
 pub use labtether_client_core::{AlertSummary, NodeSummary};
+pub use palette::{CommandPaletteState, PaletteEntry, PaletteTarget, PaletteUiEvent};
 pub use settings::{SettingsDraft, validate_hub_url};
 
 const MAX_RECONNECT_BACKOFF_SECS: u32 = 30;
@@ -135,6 +137,7 @@ pub struct DesktopState {
     pub access: AccessState,
     pub automation: AutomationUiState,
     pub admin: AdminUiState,
+    pub palette: CommandPaletteState,
     pub last_error: Option<String>,
 }
 
@@ -153,6 +156,7 @@ impl Default for DesktopState {
             access: AccessState::default(),
             automation: AutomationUiState::default(),
             admin: AdminUiState::default(),
+            palette: CommandPaletteState::default(),
             last_error: None,
         }
     }

@@ -3,6 +3,7 @@
 pub(crate) mod actions;
 pub(crate) mod alerts;
 pub(crate) mod audit_log;
+pub(crate) mod command_palette;
 pub(crate) mod containers;
 pub(crate) mod dashboard;
 pub(crate) mod devices;
@@ -25,7 +26,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, px,
 };
 use labtether_ui_kit::{DARK_PALETTE, Rgb, action_button, nav_button, status_badge, to_gpui_rgb};
-use labtether_ui_state::{ConnectionState, DesktopState, Page};
+use labtether_ui_state::{ConnectionState, DesktopState, Page, PaletteUiEvent};
 
 use crate::DesktopShell;
 
@@ -91,7 +92,21 @@ pub(crate) fn render_sidebar(state: &DesktopState, cx: &Context<DesktopShell>) -
                         }))
                 })),
         )
-        .child(div().px(px(4.0)).child(status_badge(status, status_color)))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .px(px(4.0))
+                .child(
+                    action_button("open-command-palette", "Quick Jump")
+                        .debug_selector(|| "open-command-palette".to_owned())
+                        .on_click(cx.listener(|shell, _event: &ClickEvent, _window, cx| {
+                            shell.handle_palette_event(PaletteUiEvent::Open, cx);
+                        })),
+                )
+                .child(status_badge(status, status_color)),
+        )
 }
 
 pub(crate) fn render_error_banner(message: &str, cx: &Context<DesktopShell>) -> Div {
