@@ -48,6 +48,7 @@ func restrictedRequest(path string) *http.Request {
 }
 
 func TestHandleConnectedAgentsFiltersAssetAllowlist(t *testing.T) {
+	t.Parallel()
 	mgr := agentmgr.NewManager()
 	mgr.Register(&agentmgr.AgentConn{AssetID: "srv1", Platform: "linux"})
 	mgr.Register(&agentmgr.AgentConn{AssetID: "srv2", Platform: "windows"})
@@ -75,6 +76,7 @@ func TestHandleConnectedAgentsFiltersAssetAllowlist(t *testing.T) {
 }
 
 func TestHandleAgentPresenceFiltersAssetAllowlist(t *testing.T) {
+	t.Parallel()
 	d := &Deps{PresenceStore: &staticPresenceStore{records: []persistence.AgentPresence{
 		{AssetID: "srv1", SessionID: "allowed"},
 		{AssetID: "srv2", SessionID: "denied"},

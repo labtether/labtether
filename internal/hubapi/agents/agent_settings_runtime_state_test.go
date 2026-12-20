@@ -18,6 +18,7 @@ import (
 )
 
 func TestNormalizeAgentSettingValuesRejectsLocalOnlyForHubApply(t *testing.T) {
+	t.Parallel()
 	if _, err := agentspkg.NormalizeAgentSettingValues(map[string]string{
 		agentsettings.SettingKeyTLSSkipVerify: "true",
 	}, true); err == nil {
@@ -36,6 +37,7 @@ func TestNormalizeAgentSettingValuesRejectsLocalOnlyForHubApply(t *testing.T) {
 }
 
 func TestPushAgentSettingsApplyIncludesStoredFingerprint(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	sut.AgentMgr = agentmgr.NewManager()
 
@@ -112,6 +114,7 @@ func TestPushAgentSettingsApplyIncludesStoredFingerprint(t *testing.T) {
 }
 
 func TestAgentSettingsPatchAndResetExcludeLocalOnlyValuesFromApply(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	sut.AgentMgr = agentmgr.NewManager()
 
@@ -178,6 +181,7 @@ func TestAgentSettingsPatchAndResetExcludeLocalOnlyValuesFromApply(t *testing.T)
 // Agents save pushed values over their install-time settings, so the push on
 // every connect must carry only operator-set values, never built-in defaults.
 func TestAgentSettingsConnectPushSendsOnlyOperatorSetValues(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	sut.AgentMgr = agentmgr.NewManager()
 	if _, err := sut.RuntimeStore.SaveRuntimeSettingOverrides(map[string]string{
@@ -210,6 +214,7 @@ func TestAgentSettingsConnectPushSendsOnlyOperatorSetValues(t *testing.T) {
 }
 
 func TestProcessAgentSettingsStatePreservesApplyLifecycleForMatchingRevision(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	assetID := "node-lifecycle"
 	appliedAt := time.Date(2026, 3, 8, 10, 0, 0, 0, time.UTC)
@@ -299,6 +304,7 @@ func TestProcessAgentSettingsStatePreservesApplyLifecycleForMatchingRevision(t *
 }
 
 func TestBuildAgentSettingsPayloadMarksDriftWhenAgentReportsEmptyValue(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	assetID := "node-drift"
 	wantTURNURL := "turn:turn.example.com:3478"
@@ -345,6 +351,7 @@ func TestBuildAgentSettingsPayloadMarksDriftWhenAgentReportsEmptyValue(t *testin
 // A setting the Hub never set must show what the agent runs with, such as
 // docker_enabled=true from the installer, not the Hub's "auto" default.
 func TestBuildAgentSettingsPayloadShowsAgentValueForHubUnsetSetting(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	sut.AgentsDeps().SetAgentSettingsRuntimeState("node-installed", agentspkg.AgentSettingsRuntimeState{
 		Status: "reported",
@@ -368,6 +375,7 @@ func TestBuildAgentSettingsPayloadShowsAgentValueForHubUnsetSetting(t *testing.T
 }
 
 func TestHandleAgentSettingsHistoryPreservesApplyFailureAfterStateReport(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	appliedAt := time.Date(2026, 3, 8, 10, 0, 0, 0, time.UTC)
 	reportedAt := time.Date(2026, 3, 8, 10, 1, 0, 0, time.UTC)

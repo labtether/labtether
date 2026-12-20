@@ -21,6 +21,7 @@ func marshalAgentMessage(t *testing.T, payload any) agentmgr.Message {
 }
 
 func TestProcessAgentProcessListedRejectsMismatchedSender(t *testing.T) {
+	t.Parallel()
 	var srv apiServer
 	replies := testutil.AwaitReply(t, &srv.processReplies, "req-asset-bound", "node-1")
 
@@ -45,6 +46,7 @@ func TestProcessAgentProcessListedRejectsMismatchedSender(t *testing.T) {
 }
 
 func TestProcessAgentProcessKillResultRejectsMismatchedSender(t *testing.T) {
+	t.Parallel()
 	var srv apiServer
 	replies := testutil.AwaitReply(t, &srv.processReplies, "req-kill-asset-bound", "node-1")
 
@@ -71,6 +73,7 @@ func TestProcessAgentProcessKillResultRejectsMismatchedSender(t *testing.T) {
 }
 
 func TestProcessAgentCronListedRejectsMismatchedSender(t *testing.T) {
+	t.Parallel()
 	var srv apiServer
 	replies := testutil.AwaitReply(t, &srv.cronReplies, "req-cron-asset-bound", "node-1")
 
@@ -95,6 +98,7 @@ func TestProcessAgentCronListedRejectsMismatchedSender(t *testing.T) {
 }
 
 func TestProcessAgentUsersListedRejectsMismatchedSender(t *testing.T) {
+	t.Parallel()
 	var srv apiServer
 	replies := testutil.AwaitReply(t, &srv.usersReplies, "req-users-asset-bound", "node-1")
 
@@ -119,6 +123,7 @@ func TestProcessAgentUsersListedRejectsMismatchedSender(t *testing.T) {
 }
 
 func TestProcessAgentDiskListedRejectsMismatchedSender(t *testing.T) {
+	t.Parallel()
 	var srv apiServer
 	replies := testutil.AwaitReply(t, &srv.diskReplies, "req-disk-asset-bound", "node-1")
 
@@ -143,6 +148,7 @@ func TestProcessAgentDiskListedRejectsMismatchedSender(t *testing.T) {
 }
 
 func TestProcessAgentServiceListedRejectsMismatchedSender(t *testing.T) {
+	t.Parallel()
 	var srv apiServer
 	replies := testutil.AwaitReply(t, &srv.serviceReplies, "req-svc-asset-bound", "node-1")
 
@@ -167,6 +173,7 @@ func TestProcessAgentServiceListedRejectsMismatchedSender(t *testing.T) {
 }
 
 func TestProcessAgentServiceResultRejectsMismatchedSender(t *testing.T) {
+	t.Parallel()
 	var srv apiServer
 	replies := testutil.AwaitReply(t, &srv.serviceReplies, "req-svc-result-asset-bound", "node-1")
 
@@ -191,6 +198,7 @@ func TestProcessAgentServiceResultRejectsMismatchedSender(t *testing.T) {
 }
 
 func TestProcessAgentNetworkListedRejectsMismatchedSender(t *testing.T) {
+	t.Parallel()
 	var srv apiServer
 	replies := testutil.AwaitReply(t, &srv.networkReplies, "req-net-asset-bound", "node-1")
 
@@ -217,6 +225,7 @@ func TestProcessAgentNetworkListedRejectsMismatchedSender(t *testing.T) {
 }
 
 func TestProcessAgentNetworkResultRejectsMismatchedSender(t *testing.T) {
+	t.Parallel()
 	var srv apiServer
 	replies := testutil.AwaitReply(t, &srv.networkReplies, "req-net-result-asset-bound", "node-1")
 
@@ -241,6 +250,7 @@ func TestProcessAgentNetworkResultRejectsMismatchedSender(t *testing.T) {
 }
 
 func TestProcessAgentPackageListedRejectsMismatchedSender(t *testing.T) {
+	t.Parallel()
 	var srv apiServer
 	replies := testutil.AwaitReply(t, &srv.packageReplies, "req-pkg-asset-bound", "node-1")
 
@@ -274,6 +284,7 @@ func TestProcessAgentPackageListedRejectsMismatchedSender(t *testing.T) {
 }
 
 func TestProcessAgentPackageResultRejectsMismatchedSender(t *testing.T) {
+	t.Parallel()
 	var srv apiServer
 	replies := testutil.AwaitReply(t, &srv.packageReplies, "req-pkg-result-asset-bound", "node-1")
 
@@ -307,6 +318,7 @@ func TestProcessAgentPackageResultRejectsMismatchedSender(t *testing.T) {
 }
 
 func TestProcessAgentDesktopDisplaysRejectsMismatchedSender(t *testing.T) {
+	t.Parallel()
 	var srv apiServer
 	replies := testutil.AwaitReply(t, &srv.displayReplies, "req-display-asset-bound", "node-1")
 
@@ -357,6 +369,7 @@ func TestProcessAgentFileDataRejectsMismatchedSender(t *testing.T) {
 }
 
 func TestProcessAgentJournalEntriesRejectsMismatchedSender(t *testing.T) {
+	t.Parallel()
 	var srv apiServer
 	replies := testutil.AwaitReply(t, &srv.journalReplies, "req-journal-bound", "node-1")
 
@@ -395,6 +408,7 @@ func TestParseProcessListLimitClamp(t *testing.T) {
 }
 
 func TestProcessAgentNodeOpsHandlersIgnoreNonBridgeEntries(t *testing.T) {
+	t.Parallel()
 	// The reply registries are typed now, so a non-bridge entry can no
 	// longer be stored; each handler still gets a reply with no waiter and
 	// no connection and must drop it without a panic.
@@ -467,6 +481,7 @@ func TestProcessAgentNodeOpsHandlersIgnoreNonBridgeEntries(t *testing.T) {
 }
 
 func TestProcessAgentFileHandlersIgnoreNonBridgeEntries(t *testing.T) {
+	t.Parallel()
 	var srv apiServer
 	srv.fileBridges.Store("req-file", "ignore-me")
 

@@ -12,6 +12,7 @@ import (
 )
 
 func TestHandleV2Assets_List(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	_, err := s.assetStore.UpsertAssetHeartbeat(assets.HeartbeatRequest{
 		AssetID: "srv1", Name: "Server 1", Status: "online", Platform: "linux",
@@ -42,6 +43,7 @@ func TestHandleV2Assets_List(t *testing.T) {
 }
 
 func TestHandleV2Assets_Get(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	_, err := s.assetStore.UpsertAssetHeartbeat(assets.HeartbeatRequest{
 		AssetID: "srv1", Name: "Server 1", Status: "online", Platform: "linux",
@@ -64,6 +66,7 @@ func TestHandleV2Assets_Get(t *testing.T) {
 }
 
 func TestHandleV2Assets_NotFound(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	req := httptest.NewRequest("GET", "/api/v2/assets/nonexistent", nil)
@@ -79,6 +82,7 @@ func TestHandleV2Assets_NotFound(t *testing.T) {
 }
 
 func TestHandleV2Assets_ScopeDenied(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	req := httptest.NewRequest("GET", "/api/v2/assets", nil)
@@ -95,6 +99,7 @@ func TestHandleV2Assets_ScopeDenied(t *testing.T) {
 }
 
 func TestHandleV2Assets_AssetDenied(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	_, err := s.assetStore.UpsertAssetHeartbeat(assets.HeartbeatRequest{
 		AssetID: "srv1", Name: "Server 1", Status: "online", Platform: "linux",
@@ -119,6 +124,7 @@ func TestHandleV2Assets_AssetDenied(t *testing.T) {
 }
 
 func TestHandleV2Assets_Create(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	s.broadcaster = newEventBroadcaster()
 	s.webhookEventCh = make(chan webhookDispatchEvent, 1)
@@ -140,6 +146,7 @@ func TestHandleV2Assets_Create(t *testing.T) {
 }
 
 func TestHandleV2Assets_Delete(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	s.broadcaster = newEventBroadcaster()
 	s.webhookEventCh = make(chan webhookDispatchEvent, 1)
@@ -166,6 +173,7 @@ func TestHandleV2Assets_Delete(t *testing.T) {
 }
 
 func TestHandleV2Assets_UpdatePublishesAdvertisedWebhookEvent(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	s.broadcaster = newEventBroadcaster()
 	s.webhookEventCh = make(chan webhookDispatchEvent, 1)
@@ -189,6 +197,7 @@ func TestHandleV2Assets_UpdatePublishesAdvertisedWebhookEvent(t *testing.T) {
 }
 
 func TestV1AndV2AssetUpdatesShareRateLimit(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	const sharedAssetUpdateLimit = 240
 	if _, err := sut.assetStore.UpsertAssetHeartbeat(assets.HeartbeatRequest{
@@ -237,6 +246,7 @@ func assertQueuedWebhookEvent(t *testing.T, events <-chan webhookDispatchEvent, 
 }
 
 func TestHandleV2Assets_UpdateMissingAssetReturnsNotFound(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	req := httptest.NewRequest("PATCH", "/api/v2/assets/missing", strings.NewReader(`{"name":"Renamed"}`))
@@ -253,6 +263,7 @@ func TestHandleV2Assets_UpdateMissingAssetReturnsNotFound(t *testing.T) {
 }
 
 func TestHandleV2Assets_DeleteMissingAssetReturnsNotFound(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	req := httptest.NewRequest("DELETE", "/api/v2/assets/missing", nil)

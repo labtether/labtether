@@ -117,6 +117,7 @@ func powerRequest(method, path string, scopes, allowed []string) *http.Request {
 }
 
 func TestV2PowerActionRequiresAgentAcceptanceAndAudits(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	installPowerResponder(t, sut, agentmgr.PowerResultAccepted, "")
 
@@ -150,6 +151,7 @@ func TestV2PowerActionRequiresAgentAcceptanceAndAudits(t *testing.T) {
 }
 
 func TestV2PowerActionMapsTypedFailuresToNon2xx(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		status     agentmgr.PowerResultStatus
@@ -178,6 +180,7 @@ func TestV2PowerActionMapsTypedFailuresToNon2xx(t *testing.T) {
 // An offline device says its agent is not connected (409); an ID that names
 // no device says so (404) instead of blaming an agent that never existed.
 func TestV2PowerActionOfflineDeliveryAndTimeoutNeverSucceed(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		device     string
@@ -220,6 +223,7 @@ func TestV2PowerActionOfflineDeliveryAndTimeoutNeverSucceed(t *testing.T) {
 }
 
 func TestV2PowerActionReturnsTooManyRequestsAtGlobalAdmissionLimit(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sender := connectedPowerSender(t, make(chan agentmgr.Message, 1))
 	coordinator := powercontrol.NewWithLimit(sender, time.Second, 1)
@@ -256,6 +260,7 @@ func TestV2PowerActionReturnsTooManyRequestsAtGlobalAdmissionLimit(t *testing.T)
 }
 
 func TestV2PowerActionEnforcesScopeAssetAllowlistAndRateLimit(t *testing.T) {
+	t.Parallel()
 	t.Run("scope", func(t *testing.T) {
 		sut := newTestAPIServer(t)
 		sender := installPowerResponder(t, sut, agentmgr.PowerResultAccepted, "")
@@ -295,6 +300,7 @@ func TestV2PowerActionEnforcesScopeAssetAllowlistAndRateLimit(t *testing.T) {
 }
 
 func TestV2PowerActionMaintenanceBlockPreventsAgentDispatch(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.groupMaintenanceStore = &maintenanceOnlyGroupMaintenanceStore{}
 	sender := installPowerResponder(t, sut, agentmgr.PowerResultAccepted, "")
@@ -341,6 +347,7 @@ func TestV2PowerActionMaintenanceBlockPreventsAgentDispatch(t *testing.T) {
 }
 
 func TestPowerResultIsRegisteredInWebSocketRouter(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	if _, ok := sut.buildWSRouter()[agentmgr.MsgPowerResult]; !ok {
 		t.Fatal("power.result handler missing from websocket router")

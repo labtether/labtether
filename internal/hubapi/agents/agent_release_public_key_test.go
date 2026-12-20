@@ -12,6 +12,7 @@ import (
 // Auto-update was enabled by the installer but could never succeed: agents
 // refuse unsigned updates and the installer never wrote the trusted key.
 func TestInstallScriptWritesReleaseSigningKeyForAutoUpdate(t *testing.T) {
+	t.Parallel()
 	key := AgentReleasePublicKey()
 	decoded, err := base64.StdEncoding.DecodeString(key)
 	if err != nil || len(decoded) != ed25519.PublicKeySize {
@@ -33,6 +34,7 @@ func TestInstallScriptWritesReleaseSigningKeyForAutoUpdate(t *testing.T) {
 
 // The embedded copy must stay identical to the release tooling's key.
 func TestEmbeddedReleaseKeyMatchesReleaseScripts(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "scripts", "release", "agent-release-public-key.b64"))
 	if err != nil {
 		t.Fatal(err)

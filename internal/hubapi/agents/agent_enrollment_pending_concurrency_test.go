@@ -8,6 +8,7 @@ import (
 )
 
 func TestPendingAgentsTryAddEnforcesCapsAtomically(t *testing.T) {
+	t.Parallel()
 	registry := NewPendingAgents()
 	const attempts = 100
 	var admitted atomic.Int32
@@ -37,6 +38,7 @@ func TestPendingAgentsTryAddEnforcesCapsAtomically(t *testing.T) {
 }
 
 func TestPendingAgentsDecisionClaimIsExclusive(t *testing.T) {
+	t.Parallel()
 	registry := NewPendingAgents()
 	registry.Add(&PendingAgent{AssetID: "pending-node", IdentityVerified: true})
 	const attempts = 32
@@ -70,6 +72,7 @@ func TestPendingAgentsDecisionClaimIsExclusive(t *testing.T) {
 }
 
 func TestEnrollmentHostnameBounds(t *testing.T) {
+	t.Parallel()
 	if got, ok := validEnrollmentHostname(string(make([]byte, maxEnrollmentHostnameBytes)), false); ok || got != "" {
 		t.Fatal("NUL-filled hostname must be rejected")
 	}

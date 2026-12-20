@@ -163,6 +163,7 @@ func newTestAPIServerWithEdgeStore(t *testing.T) (*apiServer, *mockEdgeStore) {
 // TestDetectLinkSuggestionsHostnameMatch verifies that two assets from different
 // sources sharing a hostname produce an edge via the discovery engine.
 func TestDetectLinkSuggestionsHostnameMatch(t *testing.T) {
+	t.Parallel()
 	sut, store := newTestAPIServerWithEdgeStore(t)
 
 	// Proxmox VM named "vaultnas" and TrueNAS host named "vaultnas" from different sources.
@@ -214,6 +215,7 @@ func TestDetectLinkSuggestionsHostnameMatch(t *testing.T) {
 // TestDetectLinkSuggestionsIPMatch verifies that assets from different sources
 // sharing an IP address produce an edge.
 func TestDetectLinkSuggestionsIPMatch(t *testing.T) {
+	t.Parallel()
 	sut, store := newTestAPIServerWithEdgeStore(t)
 
 	if _, err := sut.assetStore.UpsertAssetHeartbeat(assets.HeartbeatRequest{
@@ -255,6 +257,7 @@ func TestDetectLinkSuggestionsIPMatch(t *testing.T) {
 // TestDetectLinkSuggestionsSameSourceNoMatch verifies that two assets from the
 // same source sharing an IP do not produce a cross-source edge.
 func TestDetectLinkSuggestionsSameSourceNoMatch(t *testing.T) {
+	t.Parallel()
 	sut, store := newTestAPIServerWithEdgeStore(t)
 
 	if _, err := sut.assetStore.UpsertAssetHeartbeat(assets.HeartbeatRequest{
@@ -292,6 +295,7 @@ func TestDetectLinkSuggestionsSameSourceNoMatch(t *testing.T) {
 // TestDetectLinkSuggestionsSkipsExistingEdge verifies that running the detector
 // a second time does not duplicate edges that already exist in the store.
 func TestDetectLinkSuggestionsSkipsExistingEdge(t *testing.T) {
+	t.Parallel()
 	sut, store := newTestAPIServerWithEdgeStore(t)
 
 	if _, err := sut.assetStore.UpsertAssetHeartbeat(assets.HeartbeatRequest{
@@ -334,6 +338,7 @@ func TestDetectLinkSuggestionsSkipsExistingEdge(t *testing.T) {
 // TestDetectLinkSuggestionsNilStoresNoPanic verifies that a nil assetStore or
 // edgeStore causes early return without panic.
 func TestDetectLinkSuggestionsNilStoresNoPanic(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.assetStore = nil
 
@@ -345,6 +350,7 @@ func TestDetectLinkSuggestionsNilStoresNoPanic(t *testing.T) {
 // TestDetectLinkSuggestionsNilEdgeStoreNoPanic verifies that nil edgeStore
 // causes early return without panic.
 func TestDetectLinkSuggestionsNilEdgeStoreNoPanic(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	// edgeStore is nil by default in newTestAPIServer.
 
@@ -358,6 +364,7 @@ func TestDetectLinkSuggestionsNilEdgeStoreNoPanic(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestNormalizeMACAddress(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		input string
 		want  string

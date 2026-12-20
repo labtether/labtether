@@ -12,6 +12,7 @@ import (
 )
 
 func TestCheckSameOrigin_AllowsEmptyOrigin(t *testing.T) {
+	t.Parallel()
 	req := httptest.NewRequest("GET", "https://hub.local/terminal/sessions/session-1/stream?ticket=t", nil)
 	req.Host = "hub.local:8080"
 
@@ -21,6 +22,7 @@ func TestCheckSameOrigin_AllowsEmptyOrigin(t *testing.T) {
 }
 
 func TestCheckSameOrigin_AllowsExactNetworkOrigin(t *testing.T) {
+	t.Parallel()
 	req := httptest.NewRequest("GET", "https://hub.local:8443/terminal/sessions/session-1/stream?ticket=t", nil)
 	req.Host = "hub.local:8443"
 	req.Header.Set("Origin", "https://hub.local:8443")
@@ -31,6 +33,7 @@ func TestCheckSameOrigin_AllowsExactNetworkOrigin(t *testing.T) {
 }
 
 func TestCheckSameOrigin_DeniesSameHostDifferentPort(t *testing.T) {
+	t.Parallel()
 	req := httptest.NewRequest("GET", "https://hub.local/terminal/sessions/session-1/stream?ticket=t", nil)
 	req.Host = "hub.local:8080"
 	req.Header.Set("Origin", "https://hub.local:3000")
@@ -52,6 +55,7 @@ func TestCheckSameOrigin_AllowsExplicitCrossPortOrigin(t *testing.T) {
 }
 
 func TestCheckSameOrigin_DeniesCrossPortLoopbackAliasOrigin(t *testing.T) {
+	t.Parallel()
 	req := httptest.NewRequest("GET", "https://127.0.0.1:8080/terminal/sessions/session-1/stream?ticket=t", nil)
 	req.Host = "127.0.0.1:8080"
 	req.Header.Set("Origin", "http://localhost:3000")
@@ -62,6 +66,7 @@ func TestCheckSameOrigin_DeniesCrossPortLoopbackAliasOrigin(t *testing.T) {
 }
 
 func TestCheckSameOrigin_DeniesDifferentLoopbackAlias(t *testing.T) {
+	t.Parallel()
 	req := httptest.NewRequest("GET", "http://127.0.0.1:8080/ws/events", nil)
 	req.Host = "127.0.0.1:8080"
 	req.Header.Set("Origin", "http://localhost:8080")
@@ -72,6 +77,7 @@ func TestCheckSameOrigin_DeniesDifferentLoopbackAlias(t *testing.T) {
 }
 
 func TestCheckSameOrigin_DeniesCrossPortIPv6LoopbackAliasOrigin(t *testing.T) {
+	t.Parallel()
 	req := httptest.NewRequest("GET", "https://[::1]:8080/ws/events", nil)
 	req.Host = "[::1]:8080"
 	req.Header.Set("Origin", "http://127.0.0.1:3000")
@@ -82,6 +88,7 @@ func TestCheckSameOrigin_DeniesCrossPortIPv6LoopbackAliasOrigin(t *testing.T) {
 }
 
 func TestCheckSameOrigin_DeniesMismatchedHost(t *testing.T) {
+	t.Parallel()
 	req := httptest.NewRequest("GET", "https://hub.local/terminal/sessions/session-1/stream?ticket=t", nil)
 	req.Host = "hub.local:8080"
 	req.Header.Set("Origin", "https://evil.example")
@@ -92,6 +99,7 @@ func TestCheckSameOrigin_DeniesMismatchedHost(t *testing.T) {
 }
 
 func TestCheckSameOrigin_AllowsTrustedForwardedHost(t *testing.T) {
+	t.Parallel()
 	req := httptest.NewRequest("GET", "https://labtether:8080/terminal/sessions/session-1/stream?ticket=t", nil)
 	req.Host = "labtether:8080"
 	req.RemoteAddr = "127.0.0.1:40000"
@@ -105,6 +113,7 @@ func TestCheckSameOrigin_AllowsTrustedForwardedHost(t *testing.T) {
 }
 
 func TestCheckSameOrigin_DeniesUntrustedForwardedHost(t *testing.T) {
+	t.Parallel()
 	req := httptest.NewRequest("GET", "https://labtether:8080/terminal/sessions/session-1/stream?ticket=t", nil)
 	req.Host = "labtether:8080"
 	req.RemoteAddr = "198.51.100.25:40000"
@@ -131,6 +140,7 @@ func TestCheckSameOrigin_AllowsTrustedForwardedHeaderHost(t *testing.T) {
 }
 
 func TestCheckSameOrigin_DeniesForwardedHostFromUnconfiguredPrivateSource(t *testing.T) {
+	t.Parallel()
 	req := httptest.NewRequest("GET", "https://labtether:8080/ws/events", nil)
 	req.Host = "labtether:8080"
 	req.RemoteAddr = "10.0.0.15:40000"
@@ -157,6 +167,7 @@ func TestCheckSameOrigin_DeniesForwardedHostOutsideConfiguredProxyCIDR(t *testin
 }
 
 func TestCheckSameOrigin_AllowsNullOriginForNativeStreamPath(t *testing.T) {
+	t.Parallel()
 	req := httptest.NewRequest("GET", "https://hub.local/terminal/sessions/session-1/stream?ticket=t", nil)
 	req.Host = "hub.local:8080"
 	req.Header.Set("Origin", "null")
@@ -167,6 +178,7 @@ func TestCheckSameOrigin_AllowsNullOriginForNativeStreamPath(t *testing.T) {
 }
 
 func TestCheckSameOrigin_DeniesNullOriginOutsideNativeStreamPath(t *testing.T) {
+	t.Parallel()
 	req := httptest.NewRequest("GET", "https://hub.local/ws/events", nil)
 	req.Host = "hub.local:8080"
 	req.Header.Set("Origin", "null")
@@ -177,6 +189,7 @@ func TestCheckSameOrigin_DeniesNullOriginOutsideNativeStreamPath(t *testing.T) {
 }
 
 func TestCheckSameOrigin_AllowsFileOriginForNativeStreamPath(t *testing.T) {
+	t.Parallel()
 	req := httptest.NewRequest("GET", "https://hub.local/desktop/sessions/session-1/stream?ticket=t", nil)
 	req.Host = "hub.local:8080"
 	req.Header.Set("Origin", "file://")
@@ -187,6 +200,7 @@ func TestCheckSameOrigin_AllowsFileOriginForNativeStreamPath(t *testing.T) {
 }
 
 func TestCheckSameOrigin_AllowsLabTetherLocalOriginForNativeStreamPath(t *testing.T) {
+	t.Parallel()
 	req := httptest.NewRequest("GET", "https://hub.local/desktop/sessions/session-1/stream?ticket=t", nil)
 	req.Host = "hub.local:8080"
 	req.Header.Set("Origin", "labtether-local://bundle")
@@ -197,6 +211,7 @@ func TestCheckSameOrigin_AllowsLabTetherLocalOriginForNativeStreamPath(t *testin
 }
 
 func TestCheckSameOrigin_DeniesLabTetherLocalOriginOutsideNativeStreamPath(t *testing.T) {
+	t.Parallel()
 	req := httptest.NewRequest("GET", "https://hub.local/ws/events", nil)
 	req.Host = "hub.local:8080"
 	req.Header.Set("Origin", "labtether-local://bundle")
@@ -207,6 +222,7 @@ func TestCheckSameOrigin_DeniesLabTetherLocalOriginOutsideNativeStreamPath(t *te
 }
 
 func TestCheckSameOrigin_DeniesUnknownCustomOriginForNativeStreamPath(t *testing.T) {
+	t.Parallel()
 	req := httptest.NewRequest("GET", "https://hub.local/desktop/sessions/session-1/stream?ticket=t", nil)
 	req.Host = "hub.local:8080"
 	req.Header.Set("Origin", "chrome-extension://abc123")
@@ -217,6 +233,7 @@ func TestCheckSameOrigin_DeniesUnknownCustomOriginForNativeStreamPath(t *testing
 }
 
 func TestWithAuthNativeStreamOriginRequiresValidOneTimeTicket(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	user, _, err := sut.authStore.BootstrapFirstUser("stream-owner", "unused-test-hash")
 	if err != nil {
@@ -264,6 +281,7 @@ func TestWithAuthNativeStreamOriginRequiresValidOneTimeTicket(t *testing.T) {
 }
 
 func TestWithAuthNativeStreamOriginAcceptsValidOneTimeTicket(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	ctx := signedInStreamContext(t, sut, "native-stream-user", auth.RoleOperator)
 	ticket, _, err := sut.issueStreamTicket(ctx, "session-1")
@@ -293,6 +311,7 @@ func TestWithAuthNativeStreamOriginAcceptsValidOneTimeTicket(t *testing.T) {
 }
 
 func TestCORSMiddlewareBlocksCrossPortCookieMutation(t *testing.T) {
+	t.Parallel()
 	called := false
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		called = true
@@ -320,6 +339,7 @@ func TestCORSMiddlewareBlocksCrossPortCookieMutation(t *testing.T) {
 }
 
 func TestCORSMiddlewareBlocksCrossOriginUnauthenticatedMutation(t *testing.T) {
+	t.Parallel()
 	called := false
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		called = true
@@ -343,6 +363,7 @@ func TestCORSMiddlewareBlocksCrossOriginUnauthenticatedMutation(t *testing.T) {
 }
 
 func TestCORSMiddlewareAllowsExactOriginCookieMutation(t *testing.T) {
+	t.Parallel()
 	called := false
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		called = true
@@ -367,6 +388,7 @@ func TestCORSMiddlewareAllowsExactOriginCookieMutation(t *testing.T) {
 }
 
 func TestCORSMiddlewareRejectsMissingOriginCrossSiteBrowserMutation(t *testing.T) {
+	t.Parallel()
 	called := false
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		called = true

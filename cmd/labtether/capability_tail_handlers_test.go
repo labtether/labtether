@@ -16,6 +16,7 @@ import (
 )
 
 func TestHandleCronListBridgesAgentInventory(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.agentMgr = agentmgr.NewManager()
 
@@ -81,6 +82,7 @@ func TestHandleCronListBridgesAgentInventory(t *testing.T) {
 }
 
 func TestHandleUsersListBridgesAgentInventory(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.agentMgr = agentmgr.NewManager()
 
@@ -146,6 +148,7 @@ func TestHandleUsersListBridgesAgentInventory(t *testing.T) {
 }
 
 func TestHandleDiskListBridgesAgentInventory(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.agentMgr = agentmgr.NewManager()
 
@@ -214,6 +217,7 @@ func TestHandleDiskListBridgesAgentInventory(t *testing.T) {
 }
 
 func TestSendSSHKeyInstallAndRemoveEmitHubKey(t *testing.T) {
+	t.Parallel()
 	var sut apiServer
 	sut.hubIdentity = &hubSSHIdentity{
 		ProfileID: "cred-hub",
@@ -263,6 +267,7 @@ func TestSendSSHKeyInstallAndRemoveEmitHubKey(t *testing.T) {
 // address the Hub saw, not a hostname the agent chose, so a compromised agent
 // cannot point the Hub's key at another machine.
 func TestProcessAgentSSHKeyInstalledSavesTerminalConfigWhenMissing(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.hubIdentity = &hubSSHIdentity{ProfileID: "cred-hub"}
 	enableTestHubSSHKey(t, sut, "node-ssh")
@@ -296,6 +301,7 @@ func TestProcessAgentSSHKeyInstalledSavesTerminalConfigWhenMissing(t *testing.T)
 }
 
 func TestProcessAgentSSHKeyInstalledPreservesExistingTerminalConfig(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.hubIdentity = &hubSSHIdentity{ProfileID: "cred-hub"}
 	enableTestHubSSHKey(t, sut, "node-ssh")
@@ -391,6 +397,7 @@ func TestHandleWakeOnLANUsesFirstValidMACCandidate(t *testing.T) {
 }
 
 func TestHandleWakeOnLANRejectsInvalidMACWhenNoValidFallbackExists(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	mustSeedWakeAsset(t, sut, "sleepy-node", map[string]string{"mac_address": "not-a-mac"})
 
@@ -404,6 +411,7 @@ func TestHandleWakeOnLANRejectsInvalidMACWhenNoValidFallbackExists(t *testing.T)
 }
 
 func TestHandleWakeOnLANPrefersAgentRelayWhenAvailable(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.agentMgr = agentmgr.NewManager()
 
@@ -464,6 +472,7 @@ func TestHandleWakeOnLANPrefersAgentRelayWhenAvailable(t *testing.T) {
 }
 
 func TestHandleWakeOnLANPrefersLinuxRelayOverOtherPlatforms(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.agentMgr = agentmgr.NewManager()
 
@@ -502,6 +511,7 @@ func TestHandleWakeOnLANPrefersLinuxRelayOverOtherPlatforms(t *testing.T) {
 }
 
 func TestHandleWakeOnLANUsesStableRelayIDOrderingWithinPlatform(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.agentMgr = agentmgr.NewManager()
 

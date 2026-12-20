@@ -101,6 +101,7 @@ func readHubSSHKeyMessage(t *testing.T, conn *websocket.Conn, wantType string) s
 }
 
 func TestSSHHubKeyInfoAndRestartDerivePersistedType(t *testing.T) {
+	t.Parallel()
 	server := newTestAPIServer(t)
 	created := initializeTestHubSSHIdentity(t, server)
 	if created.KeyType != "ed25519" {
@@ -154,6 +155,7 @@ func TestSSHHubKeyRestartDerivesPersistedRSATypeInsteadOfEnvironmentDefault(t *t
 }
 
 func TestSSHHubKeyRestartNeverDeletesIdentityOnDecryptionFailure(t *testing.T) {
+	t.Parallel()
 	server := newTestAPIServer(t)
 	created := initializeTestHubSSHIdentity(t, server)
 	alternateKey := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x42}, 32))
@@ -173,6 +175,7 @@ func TestSSHHubKeyRestartNeverDeletesIdentityOnDecryptionFailure(t *testing.T) {
 }
 
 func TestSSHHubKeyRotationStagesBeforePersistAndRemovesOldKeyAfterward(t *testing.T) {
+	t.Parallel()
 	server := newTestAPIServer(t)
 	oldIdentity := initializeTestHubSSHIdentity(t, server)
 
@@ -226,6 +229,7 @@ func TestSSHHubKeyRotationStagesBeforePersistAndRemovesOldKeyAfterward(t *testin
 }
 
 func TestSSHHubKeyRotationPersistenceFailureKeepsOldIdentity(t *testing.T) {
+	t.Parallel()
 	server := newTestAPIServer(t)
 	oldIdentity := initializeTestHubSSHIdentity(t, server)
 	baseStore := server.credentialStore
@@ -266,6 +270,7 @@ func TestSSHHubKeyRotationPersistenceFailureKeepsOldIdentity(t *testing.T) {
 }
 
 func TestSSHHubKeyRotationSerializesConcurrentRequests(t *testing.T) {
+	t.Parallel()
 	server := newTestAPIServer(t)
 	identity := initializeTestHubSSHIdentity(t, server)
 
@@ -305,6 +310,7 @@ func TestSSHHubKeyRotationSerializesConcurrentRequests(t *testing.T) {
 }
 
 func TestSSHHubKeyRotationRejectsUnboundedOrUnconfirmedInput(t *testing.T) {
+	t.Parallel()
 	server := newTestAPIServer(t)
 	initializeTestHubSSHIdentity(t, server)
 
@@ -335,6 +341,7 @@ func TestSSHHubKeyRotationRejectsUnboundedOrUnconfirmedInput(t *testing.T) {
 }
 
 func TestSSHHubKeyRoutesEnforceGlobalAdminAuthorization(t *testing.T) {
+	t.Parallel()
 	server := newTestAPIServer(t)
 	initializeTestHubSSHIdentity(t, server)
 	handlers := server.buildHTTPHandlers(nil, nil, nil)

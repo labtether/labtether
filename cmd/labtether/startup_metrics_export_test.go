@@ -21,6 +21,7 @@ import (
 )
 
 func TestMetricsExportStartupRegistersEveryBoundedProductionBridge(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.agentMgr = agentmgr.NewManager()
 	sut.dockerCoordinator = docker.NewCoordinator(sut.agentMgr)
@@ -120,6 +121,7 @@ func TestProcessMetricsRequireDynamicOptInAndEnforceTopN(t *testing.T) {
 }
 
 func TestCollectAgentAssetsUsesSharedBoundAndContainsCollectorPanic(t *testing.T) {
+	t.Parallel()
 	assetIDs := []string{"one", "two", "panic", "three", "four", "five"}
 	sem := make(chan struct{}, 2)
 	var current atomic.Int32
@@ -148,6 +150,7 @@ func TestCollectAgentAssetsUsesSharedBoundAndContainsCollectorPanic(t *testing.T
 }
 
 func TestNetworkMetricsDeriveRatesFromCumulativeCounters(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.agentMgr = agentmgr.NewManager()
 	serverConn, clientConn, cleanup := createWSPairForNetworkTest(t)
@@ -190,6 +193,7 @@ func TestNetworkMetricsDeriveRatesFromCumulativeCounters(t *testing.T) {
 }
 
 func TestDiskMetricsUseBoundedValidatedMountData(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.agentMgr = agentmgr.NewManager()
 	serverConn, clientConn, cleanup := createWSPairForNetworkTest(t)
@@ -222,6 +226,7 @@ func TestDiskMetricsUseBoundedValidatedMountData(t *testing.T) {
 }
 
 func TestServiceHealthMetricsUseStableIDWithoutURLLabel(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	report, _ := json.Marshal(agentmgr.WebServiceReportData{
 		HostAssetID: "node-service-metrics",
@@ -244,6 +249,7 @@ func TestServiceHealthMetricsUseStableIDWithoutURLLabel(t *testing.T) {
 }
 
 func TestSyntheticMetricsUseHubScopeAndNeverExportTarget(t *testing.T) {
+	t.Parallel()
 	store := persistence.NewMemorySyntheticStore()
 	enabled := true
 	check, err := store.CreateSyntheticCheck(synthetic.CreateCheckRequest{
@@ -272,6 +278,7 @@ func TestSyntheticMetricsUseHubScopeAndNeverExportTarget(t *testing.T) {
 }
 
 func TestPrometheusSnapshotKeepsHubMetricsSeparateFromCollidingRealAssetID(t *testing.T) {
+	t.Parallel()
 	assetStore := persistence.NewMemoryAssetStore()
 	telemetryStore := persistence.NewMemoryTelemetryStore()
 	now := time.Now().UTC()
@@ -323,6 +330,7 @@ func TestPrometheusSnapshotKeepsHubMetricsSeparateFromCollidingRealAssetID(t *te
 }
 
 func TestPrometheusProductionAdapterPreservesLabeledSubseriesOverHTTP(t *testing.T) {
+	t.Parallel()
 	assetStore := persistence.NewMemoryAssetStore()
 	telemetryStore := persistence.NewMemoryTelemetryStore()
 	if _, err := assetStore.UpsertAssetHeartbeat(assets.HeartbeatRequest{
@@ -379,6 +387,7 @@ func TestPrometheusProductionAdapterPreservesLabeledSubseriesOverHTTP(t *testing
 }
 
 func TestPrometheusProductionAdapterExportsAssetInfoWithoutFreshSamples(t *testing.T) {
+	t.Parallel()
 	assetStore := persistence.NewMemoryAssetStore()
 	telemetryStore := persistence.NewMemoryTelemetryStore()
 	if _, err := assetStore.UpsertAssetHeartbeat(assets.HeartbeatRequest{
@@ -424,6 +433,7 @@ func (r *recordingReliabilityMetricSnapshotStore) LatestReliabilityMetricSnapsho
 }
 
 func TestSiteReliabilityAdapterUsesSingleBoundedDeadlineSnapshot(t *testing.T) {
+	t.Parallel()
 	store := &recordingReliabilityMetricSnapshotStore{snapshots: []persistence.ReliabilityMetricSnapshot{
 		{GroupID: "group-a", GroupName: "Primary", Score: 97},
 		{GroupID: "group-b", GroupName: "DR", Score: 88},
@@ -439,6 +449,7 @@ func TestSiteReliabilityAdapterUsesSingleBoundedDeadlineSnapshot(t *testing.T) {
 }
 
 func TestSiteReliabilityAdapterFailsClosedOnSnapshotError(t *testing.T) {
+	t.Parallel()
 	store := &recordingReliabilityMetricSnapshotStore{err: errors.New("forced reliability snapshot failure")}
 	adapter := &siteReliabilityAdapter{snapshotStore: store}
 	if got := adapter.AllSiteReliabilityMetrics(); got != nil {

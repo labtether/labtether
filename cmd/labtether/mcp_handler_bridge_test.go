@@ -28,6 +28,7 @@ import (
 )
 
 func TestMCPListServicesUsesCorrelatedTypedProtocol(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.agentMgr = agentmgr.NewManager()
 	serverConn, clientConn, cleanup := createWSPairForNetworkTest(t)
@@ -79,6 +80,7 @@ func TestMCPListServicesUsesCorrelatedTypedProtocol(t *testing.T) {
 }
 
 func TestMCPHTTPRejectsOversizedRequestBeforeParsing(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	body := bytes.Repeat([]byte("x"), maxMCPRequestBodyBytes+1)
 	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(body))
@@ -91,6 +93,7 @@ func TestMCPHTTPRejectsOversizedRequestBeforeParsing(t *testing.T) {
 }
 
 func TestMCPListCredentialProfilesRedactsLegacyMetadataURLUserinfo(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	const metadataSecret = "credential-bearing-secret"
 	profile, err := sut.credentialStore.CreateCredentialProfile(credentials.Profile{
@@ -128,6 +131,7 @@ func TestMCPListCredentialProfilesRedactsLegacyMetadataURLUserinfo(t *testing.T)
 }
 
 func TestMCPMetricsOverviewUsesProductionStoresAndAllowlist(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	for _, assetID := range []string{"allowed", "hidden"} {
 		if _, err := sut.assetStore.UpsertAssetHeartbeat(assets.HeartbeatRequest{
@@ -176,6 +180,7 @@ func TestMCPWakeAssetSendsMagicPacketThroughProductionHandler(t *testing.T) {
 }
 
 func TestMCPMutationPolicyRateLimitsByPrincipalAndTarget(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	ctx := contextWithPrincipal(context.Background(), "operator", "admin")
 	authorize := sut.mcpAuthorizeMutation()
@@ -194,6 +199,7 @@ func TestMCPMutationPolicyRateLimitsByPrincipalAndTarget(t *testing.T) {
 }
 
 func TestMCPMutationPolicyRejectsMissingAndViewerPrincipalsBeforeTargetResolution(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	// Leaving the Docker coordinator unset proves that role enforcement happens
 	// before an indirect target is resolved or any mutation dependency is used.
@@ -209,6 +215,7 @@ func TestMCPMutationPolicyRejectsMissingAndViewerPrincipalsBeforeTargetResolutio
 }
 
 func TestMCPDockerAuthorizationFiltersHostsAndHidesRestrictedContainerExistence(t *testing.T) {
+	t.Parallel()
 	coord := dockerconnector.NewCoordinator(nil)
 	coord.HandleDiscovery("host-allowed", makeDockerDiscovery(agentmgr.DockerDiscoveryData{
 		HostID: "host-allowed",
@@ -262,6 +269,7 @@ func TestMCPDockerAuthorizationFiltersHostsAndHidesRestrictedContainerExistence(
 }
 
 func TestMCPAuditRedactsUnexpectedDetails(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	ctx := contextWithPrincipal(context.Background(), "operator", "admin")
 	sut.mcpAuditMutation()(ctx, "exec", "srv1", "succeeded", "", map[string]any{
@@ -286,6 +294,7 @@ func TestMCPAuditRedactsUnexpectedDetails(t *testing.T) {
 }
 
 func TestMCPDockerStatsResolvesNameAndBindsHost(t *testing.T) {
+	t.Parallel()
 	coord := dockerconnector.NewCoordinator(nil)
 	coord.HandleDiscovery("agent-01", makeDockerDiscovery(agentmgr.DockerDiscoveryData{
 		HostID: "agent-01",
@@ -315,6 +324,7 @@ func TestMCPDockerStatsResolvesNameAndBindsHost(t *testing.T) {
 }
 
 func TestMCPAlertReadAndAcknowledgeEnforceCurrentAssetAllowlist(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	allowedRule, err := sut.alertStore.CreateAlertRule(alerts.CreateRuleRequest{
 		Name: "allowed", Targets: []alerts.RuleTargetInput{{AssetID: "asset-a"}},
@@ -379,6 +389,7 @@ func TestMCPAlertReadAndAcknowledgeEnforceCurrentAssetAllowlist(t *testing.T) {
 }
 
 func TestMCPRestrictedOperationalCollectionsFilterEveryAssetReference(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	actorID := "apikey:restricted"
 	ctx := contextWithPrincipal(context.Background(), actorID, "operator")

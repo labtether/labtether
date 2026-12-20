@@ -45,6 +45,7 @@ func (s failingTerminalStore) DeleteTerminalSession(id string) error {
 }
 
 func TestCreateSession(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	body := map[string]any{
@@ -65,6 +66,7 @@ func TestCreateSession(t *testing.T) {
 }
 
 func TestBlockedCommandIsDenied(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	sessionID := mustCreateSession(t, sut)
@@ -86,6 +88,7 @@ func TestBlockedCommandIsDenied(t *testing.T) {
 }
 
 func TestStreamTicketLifecycle(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sessionID := mustCreateSession(t, sut)
 
@@ -126,6 +129,7 @@ func TestStreamTicketLifecycle(t *testing.T) {
 }
 
 func TestSessionStreamTicketEndpoint(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sessionID := mustCreateSession(t, sut)
 
@@ -158,6 +162,7 @@ func TestSessionStreamTicketEndpoint(t *testing.T) {
 }
 
 func TestTerminalCommandAuditDoesNotPersistRawCommand(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sessionID := mustCreateSession(t, sut)
 	secretCommand := "uptime"
@@ -270,6 +275,7 @@ func TestQuickSessionCredentialsRemainEphemeralAndResolveAfterPersistentReload(t
 }
 
 func TestCreateSessionUsesAuthenticatedActor(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	body := map[string]any{
@@ -303,6 +309,7 @@ func TestCreateSessionUsesAuthenticatedActor(t *testing.T) {
 }
 
 func TestCreateCommandUsesAuthenticatedActor(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	createPayload := []byte(`{"actor_id":"ignored","target":"lab-host-01","mode":"interactive"}`)
 	createReq := httptest.NewRequest(http.MethodPost, "/terminal/sessions", bytes.NewReader(createPayload))
@@ -353,6 +360,7 @@ func TestCreateCommandUsesAuthenticatedActor(t *testing.T) {
 }
 
 func TestSessionActionsDenyNonOwnerCrossActorAccess(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	createPayload := []byte(`{"actor_id":"ignored","target":"lab-host-01","mode":"interactive"}`)
@@ -387,6 +395,7 @@ func TestSessionActionsDenyNonOwnerCrossActorAccess(t *testing.T) {
 }
 
 func TestHandleSessionsFiltersListForNonOwnerActor(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	createAs := func(actor string) {
@@ -427,6 +436,7 @@ func TestHandleSessionsFiltersListForNonOwnerActor(t *testing.T) {
 }
 
 func TestCreateSessionWithoutAuditStoreStillSucceeds(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.auditStore = nil
 
@@ -440,6 +450,7 @@ func TestCreateSessionWithoutAuditStoreStillSucceeds(t *testing.T) {
 }
 
 func TestSessionDeleteRemovesSession(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sessionID := mustCreateSession(t, sut)
 

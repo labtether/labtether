@@ -13,6 +13,7 @@ import (
 )
 
 func TestEnrollRejectsInvalidToken(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 
 	enrollPayload := []byte(`{"enrollment_token":"invalid-token","hostname":"bad-node","platform":"linux"}`)
@@ -27,6 +28,7 @@ func TestEnrollRejectsInvalidToken(t *testing.T) {
 }
 
 func TestEnrollRejectsRevokedToken(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	rawToken, tok := mustCreateEnrollmentToken(t, sut)
 
@@ -51,6 +53,7 @@ func TestEnrollRejectsRevokedToken(t *testing.T) {
 }
 
 func TestEnrollRejectsMissingFields(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 
 	tests := []struct {
@@ -77,6 +80,7 @@ func TestEnrollRejectsMissingFields(t *testing.T) {
 }
 
 func TestAgentTokenValidationRejectsExpiredToken(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 
 	_, tokenHash, err := auth.GenerateSessionToken()
@@ -98,6 +102,7 @@ func TestAgentTokenValidationRejectsExpiredToken(t *testing.T) {
 }
 
 func TestAgentTokenActions_EmptyID(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 
 	req := httptest.NewRequest(http.MethodDelete, "/settings/agent-tokens/", nil)

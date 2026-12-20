@@ -35,6 +35,7 @@ func sha256Hex(data []byte) string {
 }
 
 func TestAgentCache_ResolveBinaryPath_RuntimeCacheFirst(t *testing.T) {
+	t.Parallel()
 	runtime := t.TempDir()
 	bakedIn := t.TempDir()
 	if err := os.WriteFile(filepath.Join(runtime, "labtether-agent-linux-amd64"), []byte("runtime"), 0755); err != nil {
@@ -55,6 +56,7 @@ func TestAgentCache_ResolveBinaryPath_RuntimeCacheFirst(t *testing.T) {
 }
 
 func TestAgentCache_ResolveBinaryPath_FallbackToBakedIn(t *testing.T) {
+	t.Parallel()
 	runtime := t.TempDir()
 	bakedIn := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bakedIn, "labtether-agent-linux-amd64"), []byte("baked"), 0755); err != nil {
@@ -72,6 +74,7 @@ func TestAgentCache_ResolveBinaryPath_FallbackToBakedIn(t *testing.T) {
 }
 
 func TestAgentCache_ResolveBinaryPath_NotFound(t *testing.T) {
+	t.Parallel()
 	cache := &AgentCache{RuntimeDir: t.TempDir(), BakedInDir: t.TempDir()}
 	_, err := cache.ResolveBinaryPath("labtether-agent-linux-amd64")
 	if err == nil {
@@ -80,6 +83,7 @@ func TestAgentCache_ResolveBinaryPath_NotFound(t *testing.T) {
 }
 
 func TestAgentCache_ResolveBinaryPath_RejectsPathTraversal(t *testing.T) {
+	t.Parallel()
 	cache := &AgentCache{RuntimeDir: t.TempDir(), BakedInDir: t.TempDir()}
 	_, err := cache.ResolveBinaryPath("../../../etc/passwd")
 	if err == nil {
@@ -88,6 +92,7 @@ func TestAgentCache_ResolveBinaryPath_RejectsPathTraversal(t *testing.T) {
 }
 
 func TestAgentCache_LoadManifestPrefersNewerBakedImageOverStaleRuntimeCache(t *testing.T) {
+	t.Parallel()
 	runtime := t.TempDir()
 	bakedIn := t.TempDir()
 	writeAgentCacheManifest(t, runtime, "2026-07-13T22:31:00Z", "qa-r8")
@@ -103,6 +108,7 @@ func TestAgentCache_LoadManifestPrefersNewerBakedImageOverStaleRuntimeCache(t *t
 }
 
 func TestAgentCache_LoadManifestAllowsNewerRuntimeRefresh(t *testing.T) {
+	t.Parallel()
 	runtime := t.TempDir()
 	bakedIn := t.TempDir()
 	writeAgentCacheManifest(t, runtime, "2026-07-15T00:00:00Z", "qa-r10")
@@ -118,6 +124,7 @@ func TestAgentCache_LoadManifestAllowsNewerRuntimeRefresh(t *testing.T) {
 }
 
 func TestAgentCache_LoadManifestPrefersValidTimestamp(t *testing.T) {
+	t.Parallel()
 	runtime := t.TempDir()
 	bakedIn := t.TempDir()
 	writeAgentCacheManifest(t, runtime, "invalid", "stale-runtime")
@@ -133,6 +140,7 @@ func TestAgentCache_LoadManifestPrefersValidTimestamp(t *testing.T) {
 }
 
 func TestAgentCache_OpenVerifiedBinarySkipsStaleRuntimeArtifact(t *testing.T) {
+	t.Parallel()
 	runtime := t.TempDir()
 	bakedIn := t.TempDir()
 	name := "labtether-agent-linux-amd64"
@@ -156,6 +164,7 @@ func TestAgentCache_OpenVerifiedBinarySkipsStaleRuntimeArtifact(t *testing.T) {
 }
 
 func TestAgentCache_OpenVerifiedBinaryFailsClosedOnMismatch(t *testing.T) {
+	t.Parallel()
 	runtime := t.TempDir()
 	bakedIn := t.TempDir()
 	name := "labtether-agent-linux-amd64"
@@ -173,6 +182,7 @@ func TestAgentCache_OpenVerifiedBinaryFailsClosedOnMismatch(t *testing.T) {
 }
 
 func TestAgentCache_OpenVerifiedBinaryStreamsTheVerifiedDescriptorAfterPathSwap(t *testing.T) {
+	t.Parallel()
 	runtimeDir := t.TempDir()
 	bakedIn := t.TempDir()
 	name := "labtether-agent-linux-amd64"
@@ -207,6 +217,7 @@ func TestAgentCache_OpenVerifiedBinaryStreamsTheVerifiedDescriptorAfterPathSwap(
 }
 
 func TestAgentCache_VerifiedBinaryContentKeepsVerifiedBytes(t *testing.T) {
+	t.Parallel()
 	runtimeDir := t.TempDir()
 	name := "labtether-agent-linux-amd64"
 	trusted := []byte("trusted-release-binary")
@@ -245,6 +256,7 @@ func TestAgentCache_VerifiedBinaryContentKeepsVerifiedBytes(t *testing.T) {
 }
 
 func TestAgentCache_VerifiedBinaryContentAcceptsReleaseSizeAbove64MiB(t *testing.T) {
+	t.Parallel()
 	runtimeDir := t.TempDir()
 	name := "labtether-agent-linux-amd64"
 	data := make([]byte, (64<<20)+1)
@@ -259,6 +271,7 @@ func TestAgentCache_VerifiedBinaryContentAcceptsReleaseSizeAbove64MiB(t *testing
 }
 
 func TestAgentCache_VerifiedBinaryContentRechecksPreservedTimeRepair(t *testing.T) {
+	t.Parallel()
 	runtimeDir := t.TempDir()
 	name := "labtether-agent-linux-amd64"
 	path := filepath.Join(runtimeDir, name)
@@ -288,6 +301,7 @@ func TestAgentCache_VerifiedBinaryContentRechecksPreservedTimeRepair(t *testing.
 }
 
 func TestHandleAgentBinaryRangeUsesVerifiedSnapshot(t *testing.T) {
+	t.Parallel()
 	runtimeDir := t.TempDir()
 	name := "labtether-agent-linux-amd64"
 	trusted := []byte("trusted-release-binary")

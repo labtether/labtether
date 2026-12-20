@@ -9,6 +9,7 @@ import (
 )
 
 func TestHandleV2Updates_ScopeDenied(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest("GET", "/api/v2/updates/plans", nil)
 	ctx := contextWithPrincipal(req.Context(), "apikey:k1", "operator")
@@ -22,6 +23,7 @@ func TestHandleV2Updates_ScopeDenied(t *testing.T) {
 }
 
 func TestHandleV2Updates_ScopeAllowed(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest("GET", "/api/v2/updates/plans", nil)
 	ctx := contextWithPrincipal(req.Context(), "apikey:k1", "operator")
@@ -35,6 +37,7 @@ func TestHandleV2Updates_ScopeAllowed(t *testing.T) {
 }
 
 func TestHandleV2Groups_ScopeDenied(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest("GET", "/api/v2/groups", nil)
 	ctx := contextWithPrincipal(req.Context(), "apikey:k1", "operator")
@@ -48,6 +51,7 @@ func TestHandleV2Groups_ScopeDenied(t *testing.T) {
 }
 
 func TestHandleV2Alerts_ScopeDenied(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest("GET", "/api/v2/alerts", nil)
 	ctx := contextWithPrincipal(req.Context(), "apikey:k1", "operator")
@@ -61,6 +65,7 @@ func TestHandleV2Alerts_ScopeDenied(t *testing.T) {
 }
 
 func TestHandleV2Connectors_ScopeDenied(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest("GET", "/api/v2/connectors", nil)
 	ctx := contextWithPrincipal(req.Context(), "apikey:k1", "operator")
@@ -74,6 +79,7 @@ func TestHandleV2Connectors_ScopeDenied(t *testing.T) {
 }
 
 func TestHandleV2Incidents_ScopeDenied(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest("GET", "/api/v2/incidents", nil)
 	ctx := contextWithPrincipal(req.Context(), "apikey:k1", "operator")

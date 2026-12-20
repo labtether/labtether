@@ -15,6 +15,7 @@ import (
 )
 
 func TestProcessAgentLogStreamEnforcesTypeAndEventBounds(t *testing.T) {
+	t.Parallel()
 	store := persistence.NewMemoryLogStore()
 	deps := &Deps{LogStore: store}
 	conn := &agentmgr.AgentConn{AssetID: "trusted-agent"}
@@ -146,6 +147,7 @@ func TestProcessAgentUpdateProgressRequiresMatchingLiveRequest(t *testing.T) {
 }
 
 func TestProcessAgentLogPayloadTypeLimitsExactAndOver(t *testing.T) {
+	t.Parallel()
 	store := persistence.NewMemoryLogStore()
 	deps := &Deps{LogStore: store}
 	conn := &agentmgr.AgentConn{AssetID: "trusted-agent"}
@@ -194,6 +196,7 @@ func TestProcessAgentLogPayloadTypeLimitsExactAndOver(t *testing.T) {
 }
 
 func TestProcessAgentLogBatchIsBoundedAndAtomic(t *testing.T) {
+	t.Parallel()
 	store := persistence.NewMemoryLogStore()
 	deps := &Deps{LogStore: store}
 	conn := &agentmgr.AgentConn{AssetID: "trusted-agent"}

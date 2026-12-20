@@ -30,6 +30,7 @@ func (s *trackingEnrollmentAssetStore) GetAsset(id string) (assets.Asset, bool, 
 }
 
 func TestHandleEnrollmentTokenActionsReturnsNotFoundForMissingToken(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 
 	req := httptest.NewRequest(http.MethodDelete, "/settings/enrollment/missing-token", nil)
@@ -42,6 +43,7 @@ func TestHandleEnrollmentTokenActionsReturnsNotFoundForMissingToken(t *testing.T
 }
 
 func TestHandleAgentTokenActionsReturnsNotFoundForMissingToken(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 
 	req := httptest.NewRequest(http.MethodDelete, "/settings/agent-tokens/missing-token", nil)
@@ -54,6 +56,7 @@ func TestHandleAgentTokenActionsReturnsNotFoundForMissingToken(t *testing.T) {
 }
 
 func TestHandleAgentTokensUsesSingleAssetListLookup(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	trackingStore := &trackingEnrollmentAssetStore{MemoryAssetStore: persistence.NewMemoryAssetStore()}
 	sut.AssetStore = trackingStore

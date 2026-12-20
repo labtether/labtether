@@ -10,6 +10,7 @@ import (
 )
 
 func TestRestrictedAgentSettingsAndEnrollmentRoutesFailClosed(t *testing.T) {
+	t.Parallel()
 	ctx := apiv2.ContextWithAllowedAssets(context.Background(), []string{"asset-allowed"})
 	d := &Deps{}
 

@@ -30,6 +30,7 @@ func (s *cancelOnFinalizeEnrollmentStore) FinalizeAgentApproval(ctx context.Cont
 }
 
 func TestBuildPendingEnrollmentAssetID(t *testing.T) {
+	t.Parallel()
 	id := agentspkg.BuildPendingEnrollmentAssetID(" Lab Host/01 ")
 	if !strings.HasPrefix(id, "pending-lab-host-01-") {
 		t.Fatalf("expected normalized host prefix, got %q", id)
@@ -60,6 +61,7 @@ func TestBuildPendingEnrollmentAssetID(t *testing.T) {
 
 // TestPendingAgents exercises Add, List, Get, and Remove on the registry.
 func TestPendingAgents(t *testing.T) {
+	t.Parallel()
 	t.Run("empty registry returns empty list", func(t *testing.T) {
 		p := agentspkg.NewPendingAgents()
 		got := p.List()
@@ -201,6 +203,7 @@ func TestPendingAgents(t *testing.T) {
 
 // TestHandleListPendingAgents tests the GET /api/v1/agents/pending handler.
 func TestHandleListPendingAgents(t *testing.T) {
+	t.Parallel()
 	t.Run("returns empty list when no pending agents", func(t *testing.T) {
 		sut := hubdeps.New(t)
 		sut.PendingAgents = agentspkg.NewPendingAgents()
@@ -302,6 +305,7 @@ func TestHandleListPendingAgents(t *testing.T) {
 }
 
 func TestHandlePendingEnrollmentGuards(t *testing.T) {
+	t.Parallel()
 	t.Run("rejects when pending capacity is full", func(t *testing.T) {
 		sut := hubdeps.New(t)
 		sut.PendingAgents = agentspkg.NewPendingAgents()
@@ -345,6 +349,7 @@ func TestHandlePendingEnrollmentGuards(t *testing.T) {
 }
 
 func TestHandlePendingEnrollmentSendsChallengeAndCleansUpOnDisconnect(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	sut.PendingAgents = agentspkg.NewPendingAgents()
 

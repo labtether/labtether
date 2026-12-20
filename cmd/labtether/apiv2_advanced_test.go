@@ -255,6 +255,7 @@ func TestHandleV2Advanced_ScopeDenied(t *testing.T) {
 // TestHandleV2HAEntities_ScopeWriteDenied verifies that a POST with only read
 // scope is correctly rejected.
 func TestHandleV2HAEntities_ScopeWriteDenied(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodPost, "/api/v2/homeassistant/entities", nil)
 	ctx := contextWithPrincipal(req.Context(), "apikey:k1", "operator")
@@ -270,6 +271,7 @@ func TestHandleV2HAEntities_ScopeWriteDenied(t *testing.T) {
 // TestHandleV2HAEntities_ScopeAllowed verifies that a GET with read scope
 // passes the scope gate.
 func TestHandleV2HAEntities_ScopeAllowed(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/v2/homeassistant/entities", nil)
 	ctx := contextWithPrincipal(req.Context(), "apikey:k1", "operator")
@@ -285,6 +287,7 @@ func TestHandleV2HAEntities_ScopeAllowed(t *testing.T) {
 // TestHandleV2HubStatus_ScopeAllowed verifies the hub status endpoint returns
 // 200 when hub:read scope is present.
 func TestHandleV2HubStatus_ScopeAllowed(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/v2/hub/status", nil)
 	ctx := contextWithPrincipal(req.Context(), "apikey:k1", "operator")
@@ -300,6 +303,7 @@ func TestHandleV2HubStatus_ScopeAllowed(t *testing.T) {
 // TestHandleV2Credentials_ScopeAllowed verifies that credentials:read scope
 // passes the scope gate on GET.
 func TestHandleV2Credentials_ScopeAllowed(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/v2/credentials/profiles", nil)
 	ctx := contextWithPrincipal(req.Context(), "apikey:k1", "operator")
@@ -315,6 +319,7 @@ func TestHandleV2Credentials_ScopeAllowed(t *testing.T) {
 // TestHandleV2DeadLetters_WriteScope verifies that a DELETE without write
 // scope is rejected.
 func TestHandleV2DeadLetters_WriteScope(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodDelete, "/api/v2/dead-letters", nil)
 	ctx := contextWithPrincipal(req.Context(), "apikey:k1", "operator")
@@ -330,6 +335,7 @@ func TestHandleV2DeadLetters_WriteScope(t *testing.T) {
 // TestHandleV2PrometheusSettings_WriteScope verifies that a PATCH without
 // write scope is rejected.
 func TestHandleV2PrometheusSettings_WriteScope(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodPatch, "/api/v2/settings/prometheus", nil)
 	ctx := contextWithPrincipal(req.Context(), "apikey:k1", "operator")
@@ -343,6 +349,7 @@ func TestHandleV2PrometheusSettings_WriteScope(t *testing.T) {
 }
 
 func TestHandleV2NotificationChannelsRequiresWriteScopeForMutation(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	req := httptest.NewRequest(http.MethodPost, "/api/v2/notifications/channels", nil)
 	ctx := contextWithPrincipal(req.Context(), "apikey:k1", "operator")
@@ -356,6 +363,7 @@ func TestHandleV2NotificationChannelsRequiresWriteScopeForMutation(t *testing.T)
 }
 
 func TestV2AdminSettingsRejectOperatorDespiteRecognizedScopes(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	for _, tc := range []struct {
 		name   string

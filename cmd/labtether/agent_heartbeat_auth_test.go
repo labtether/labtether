@@ -32,6 +32,7 @@ func (s *blockingAuthenticatedHeartbeatStore) CommitAuthenticatedAgentHeartbeat(
 }
 
 func TestAgentHeartbeatAuthBindsTokenToExactAssetAndRoute(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.tlsState.Enabled = true
 
@@ -105,6 +106,7 @@ func TestAgentHeartbeatAuthBindsTokenToExactAssetAndRoute(t *testing.T) {
 }
 
 func TestAgentHeartbeatAuthRejectsOrphanActiveToken(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.tlsState.Enabled = true
 	raw, hash, _ := auth.GenerateSessionToken()
@@ -125,6 +127,7 @@ func TestAgentHeartbeatAuthRejectsOrphanActiveToken(t *testing.T) {
 }
 
 func TestAgentHeartbeatAuthIgnoresStaleClientGroup(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.tlsState.Enabled = true
 	raw, hash, err := auth.GenerateSessionToken()
@@ -163,6 +166,7 @@ func TestAgentHeartbeatAuthIgnoresStaleClientGroup(t *testing.T) {
 }
 
 func TestAgentHeartbeatDeleteRaceCannotResurrectAsset(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.tlsState.Enabled = true
 	underlying := sut.enrollmentStore
@@ -209,6 +213,7 @@ func TestAgentHeartbeatDeleteRaceCannotResurrectAsset(t *testing.T) {
 }
 
 func TestAgentHeartbeatAuthRequiresHTTPS(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	raw, hash, err := auth.GenerateSessionToken()
 	if err != nil {
@@ -229,6 +234,7 @@ func TestAgentHeartbeatAuthRequiresHTTPS(t *testing.T) {
 }
 
 func TestHeartbeatHonorsAuthenticatedAssetAllowlist(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	payload := []byte(`{"asset_id":"node-other","type":"host","name":"Other node","source":"agent"}`)
 	req := httptest.NewRequest(http.MethodPost, "/assets/heartbeat", bytes.NewReader(payload))
@@ -247,6 +253,7 @@ func TestHeartbeatHonorsAuthenticatedAssetAllowlist(t *testing.T) {
 }
 
 func TestOwnerHeartbeatCannotCreateOrResurrectAgentSource(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.authValidator = auth.NewTokenValidator("owner-token")
 	sut.allowLegacySharedAgentAuth = true
@@ -306,6 +313,7 @@ func TestOwnerHeartbeatCannotCreateOrResurrectAgentSource(t *testing.T) {
 }
 
 func TestOwnerHeartbeatSharedCredentialIsDisabledByDefault(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.authValidator = auth.NewTokenValidator("owner-token")
 	req := httptest.NewRequest(http.MethodPost, "https://labtether.test/assets/heartbeat", bytes.NewBufferString(`{"asset_id":"legacy-agent","type":"node","name":"legacy-agent","source":"agent"}`))

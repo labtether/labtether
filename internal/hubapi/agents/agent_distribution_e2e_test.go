@@ -20,6 +20,7 @@ import (
 // end-to-end: manifest loading, binary serving, release metadata, manifest
 // endpoint, and cache refresh.
 func TestAgentDistributionE2E(t *testing.T) {
+	t.Parallel()
 	// --- Setup: create a real binary, compute its SHA256, write a manifest ---
 	dir := t.TempDir()
 

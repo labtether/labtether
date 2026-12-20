@@ -17,6 +17,7 @@ import (
 )
 
 func TestUpdatePlanCreateAndExecuteQueueUnavailable(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	createPayload := []byte(`{"name":"Weekly Updates","targets":["lab-host-01"],"scopes":["os_packages"],"default_dry_run":true}`)
@@ -73,6 +74,7 @@ func TestUpdatePlanCreateAndExecuteQueueUnavailable(t *testing.T) {
 }
 
 func TestUpdatePlanCreateRejectsUnsupportedScope(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	payload := []byte(`{"name":"Unsupported Updates","targets":["lab-host-01"],"scopes":["docker_images"]}`)
 	req := httptest.NewRequest(http.MethodPost, "/updates/plans", bytes.NewReader(payload))
@@ -89,6 +91,7 @@ func TestUpdatePlanCreateRejectsUnsupportedScope(t *testing.T) {
 }
 
 func TestUpdatePlanCreateRejectsMissingOrBlankTargets(t *testing.T) {
+	t.Parallel()
 	for _, payload := range []string{
 		`{"name":"Missing Target","scopes":["os_packages"]}`,
 		`{"name":"Blank Target","targets":[" "],"scopes":["os_packages"]}`,
@@ -111,6 +114,7 @@ func TestUpdatePlanCreateRejectsMissingOrBlankTargets(t *testing.T) {
 }
 
 func TestUpdateRunGetByID(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	updateStore := sut.updateStore.(*persistence.MemoryUpdateStore)
 
@@ -136,6 +140,7 @@ func TestUpdateRunGetByID(t *testing.T) {
 }
 
 func TestUpdateRunDeleteByID(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	updateStore := sut.updateStore.(*persistence.MemoryUpdateStore)
 
@@ -168,6 +173,7 @@ func TestUpdateRunDeleteByID(t *testing.T) {
 }
 
 func TestUpdateExecuteUsesAuthenticatedActor(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	createPayload := []byte(`{"name":"Nightly Updates","targets":["lab-host-01"],"scopes":["os_packages"]}`)
@@ -211,6 +217,7 @@ func TestUpdateExecuteUsesAuthenticatedActor(t *testing.T) {
 }
 
 func TestUpdatePlanExecuteReturnsLockedWhenGroupMaintenanceBlocksUpdates(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.groupMaintenanceStore = &maintenanceOnlyGroupMaintenanceStore{}
 

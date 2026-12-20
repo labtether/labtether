@@ -16,6 +16,7 @@ import (
 // Exercise the real command/update send and result owners over a real socket.
 // A retired socket must release the waiter and cannot own a replacement job.
 func TestAgentRequestLifecycle(t *testing.T) {
+	t.Parallel()
 	for _, update := range []bool{false, true} {
 		name := "command"
 		if update {
@@ -88,6 +89,7 @@ func TestAgentRequestLifecycle(t *testing.T) {
 // the correlation fields, and an absent exit code stays unknown, never 0.
 // A newer agent's exit code 2 reaches the caller as 2, not as a bare failure.
 func TestAgentRequestAcceptsResultFromOwningConnection(t *testing.T) {
+	t.Parallel()
 	for _, reply := range []agentmgr.CommandResultData{
 		{JobID: "job", Status: "succeeded", Output: "done"},
 		{JobID: "job", Status: "failed", Output: "done", ExitCode: new(2)},

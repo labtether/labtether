@@ -14,6 +14,7 @@ import (
 )
 
 func TestHandleV2AssetExec_NoAgent(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	_, err := s.assetStore.UpsertAssetHeartbeat(assets.HeartbeatRequest{
 		AssetID: "srv1", Name: "srv1", Status: "online", Platform: "linux",
@@ -39,6 +40,7 @@ func TestHandleV2AssetExec_NoAgent(t *testing.T) {
 }
 
 func TestHandleV2AssetExec_ScopeDenied(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	body := `{"command":"uptime"}`
@@ -57,6 +59,7 @@ func TestHandleV2AssetExec_ScopeDenied(t *testing.T) {
 }
 
 func TestHandleV2AssetExec_MissingCommand(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 
 	body := `{}`
@@ -74,6 +77,7 @@ func TestHandleV2AssetExec_MissingCommand(t *testing.T) {
 }
 
 func TestHandleV2Exec_MultiTarget(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	for _, id := range []string{"srv1", "srv2"} {
 		_, err := s.assetStore.UpsertAssetHeartbeat(assets.HeartbeatRequest{
@@ -112,6 +116,7 @@ func TestHandleV2Exec_MultiTarget(t *testing.T) {
 }
 
 func TestV2ExecRoutesRespectGroupMaintenance(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.groupMaintenanceStore = &maintenanceOnlyGroupMaintenanceStore{}
 	groupID := mustCreateGroup(t, sut, "Exec Maintenance", "exec-maintenance")
@@ -167,6 +172,7 @@ func TestV2ExecRoutesRespectGroupMaintenance(t *testing.T) {
 }
 
 func TestActionAndV2ExecRoutesShareRateLimit(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	const sharedExecLimit = 120
 	for index := 0; index < sharedExecLimit; index++ {

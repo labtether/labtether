@@ -63,6 +63,7 @@ func (s *deleteAssetHubCollectorStoreSpy) UpdateHubCollectorStatus(id, status, l
 }
 
 func TestDeleteAsset_Success(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	// Create an asset via heartbeat first.
@@ -110,6 +111,7 @@ func TestDeleteAsset_Success(t *testing.T) {
 }
 
 func TestDeleteAsset_NotFound(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	req := httptest.NewRequest(http.MethodDelete, "/assets/nonexistent", nil)
@@ -122,6 +124,7 @@ func TestDeleteAsset_NotFound(t *testing.T) {
 }
 
 func TestDeleteAsset_GetStillWorks(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	_, err := sut.assetStore.UpsertAssetHeartbeat(assets.HeartbeatRequest{
@@ -145,6 +148,7 @@ func TestDeleteAsset_GetStillWorks(t *testing.T) {
 }
 
 func TestDeleteAsset_ConnectedAgentReturnsConflict(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.agentMgr = agentmgr.NewManager()
 
@@ -179,6 +183,7 @@ func TestDeleteAsset_ConnectedAgentReturnsConflict(t *testing.T) {
 // A delete refused because the agent is connected must change nothing: the
 // agent must not be told to remove the Hub SSH key either.
 func TestDeleteAsset_ConnectedAgentConflictSendsNothing(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	sut.agentMgr = agentmgr.NewManager()
 	sut.hubIdentity = &hubSSHIdentity{
@@ -219,6 +224,7 @@ func TestDeleteAsset_ConnectedAgentConflictSendsNothing(t *testing.T) {
 }
 
 func TestDeleteAsset_AgentDeleteCascadesAttachedDockerAssets(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	_, err := sut.assetStore.UpsertAssetHeartbeat(assets.HeartbeatRequest{
@@ -311,6 +317,7 @@ func TestDeleteAsset_AgentDeleteCascadesAttachedDockerAssets(t *testing.T) {
 }
 
 func TestDeleteAsset_NonAgentDeleteCascadesAttachedDockerAssetsAndWebServices(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 
 	// Parent asset is not agent-sourced (for example connector-discovered VM).
@@ -394,6 +401,7 @@ func TestDeleteAsset_NonAgentDeleteCascadesAttachedDockerAssetsAndWebServices(t 
 }
 
 func TestDeleteAsset_RemovesAutoDockerCollectorsForDeletedParent(t *testing.T) {
+	t.Parallel()
 	sut := newTestAPIServer(t)
 	hcStore := &deleteAssetHubCollectorStoreSpy{
 		collectors: []hubcollector.Collector{

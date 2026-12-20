@@ -11,6 +11,7 @@ import (
 )
 
 func TestSendConfigUpdateSendsStoredRuntimeOverrides(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	if _, err := sut.RuntimeStore.SaveRuntimeSettingOverrides(map[string]string{
 		"agent_collect_interval_sec":   "30",
@@ -50,6 +51,7 @@ func TestSendConfigUpdateSendsStoredRuntimeOverrides(t *testing.T) {
 }
 
 func TestSendConfigUpdateSendsExplicitZeroesWhenOverridesAreCleared(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 
 	serverConn, clientConn, cleanup := testutil.CreateWSPairForNetworkTest(t)

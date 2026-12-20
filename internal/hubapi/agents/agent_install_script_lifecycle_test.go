@@ -11,6 +11,7 @@ import (
 // store lets a leaked hub CA key sign certificates for any site on the host,
 // and a copy from before a hub CA reset must not stay trusted either.
 func TestBootstrapScriptKeepsHubCAOutOfSystemTrust(t *testing.T) {
+	t.Parallel()
 	expectedFingerprint := strings.Repeat("b", 64)
 	run := func(t *testing.T, debian, rhel string) (string, string, string, string) {
 		t.Helper()
@@ -37,6 +38,7 @@ func TestBootstrapScriptKeepsHubCAOutOfSystemTrust(t *testing.T) {
 	}
 
 	t.Run("removes current and pre-reset copies", func(t *testing.T) {
+		t.Parallel()
 		// The fake openssl prints the file, so this reads as a LabTether CA
 		// that no longer matches the hub's current CA.
 		stale := "subject=CN = LabTether CA, O = LabTether\nCA:TRUE\n"
@@ -52,6 +54,7 @@ func TestBootstrapScriptKeepsHubCAOutOfSystemTrust(t *testing.T) {
 	})
 
 	t.Run("keeps a file that is not a LabTether CA", func(t *testing.T) {
+		t.Parallel()
 		_, output, debianAnchor, _ := run(t, "someone else's certificate\n", "")
 		if got := readFileIfExists(debianAnchor); got != "someone else's certificate\n" {
 			t.Fatalf("foreign trust anchor changed: %q", got)
@@ -67,6 +70,7 @@ func TestBootstrapScriptKeepsHubCAOutOfSystemTrust(t *testing.T) {
 // URL never connects. The agent also keeps any setting written to agent.env
 // and ignores the Hub for it, so settings not chosen here must stay out.
 func TestInstallScriptDefaultInstallForPlainHTTPLoopbackHub(t *testing.T) {
+	t.Parallel()
 	root, env := newAgentScriptHarness(t, strings.Repeat("a", 64))
 	script := rewriteAgentScriptForHarness(GenerateInstallScript("http://localhost:8080", "ws://localhost:8080/ws/agent"), root)
 	if output, err := runGeneratedShellScript(t, script, env, "--skip-vnc-prereqs"); err != nil {
@@ -98,6 +102,7 @@ func TestInstallScriptDefaultInstallForPlainHTTPLoopbackHub(t *testing.T) {
 // A drop-in can move the agent off port 8090. The final check must ask the
 // port the service runs with, or a working install reports a failure.
 func TestInstallScriptVerifiesAgentOnServicePort(t *testing.T) {
+	t.Parallel()
 	root, env := newAgentScriptHarness(t, strings.Repeat("a", 64))
 	env = append(env, "LABTETHER_TEST_SERVICE_ENV=LANG=C AGENT_PORT=18091", "LABTETHER_TEST_AGENT_PORT=18091")
 	script := rewriteAgentScriptForHarness(GenerateInstallScript("https://hub.example.com", "wss://hub.example.com/ws/agent"), root)
@@ -114,6 +119,7 @@ func TestInstallScriptVerifiesAgentOnServicePort(t *testing.T) {
 // the Hub added, including one from before a Hub key rotation, through both
 // the installer and the CLI helper, and leave every other key alone.
 func TestUninstallRemovesOnlyHubSSHKeys(t *testing.T) {
+	t.Parallel()
 	const (
 		userKey        = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOtherOperatorKey user@example.com"
 		userCopyOfHub  = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHubKeyNoComment"
@@ -138,6 +144,7 @@ func TestUninstallRemovesOnlyHubSSHKeys(t *testing.T) {
 	}
 
 	t.Run("installer uninstall", func(t *testing.T) {
+		t.Parallel()
 		root, env := newAgentScriptHarness(t, strings.Repeat("e", 64))
 		seedInstalledAgentState(t, root)
 		keys := seedKeys(t, root)
@@ -150,6 +157,7 @@ func TestUninstallRemovesOnlyHubSSHKeys(t *testing.T) {
 	})
 
 	t.Run("cli helper uninstall", func(t *testing.T) {
+		t.Parallel()
 		root, env := newAgentScriptHarness(t, strings.Repeat("e", 64))
 		if output, err := runGeneratedShellScript(t, script(root), env, "--skip-vnc-prereqs"); err != nil {
 			t.Fatalf("install: %v\n%s", err, output)
@@ -175,6 +183,7 @@ func TestUninstallRemovesOnlyHubSSHKeys(t *testing.T) {
 	})
 
 	t.Run("unwritable key folder does not stop uninstall", func(t *testing.T) {
+		t.Parallel()
 		if os.Geteuid() == 0 {
 			t.Skip("root can write to a read-only folder")
 		}

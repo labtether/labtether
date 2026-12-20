@@ -11,6 +11,7 @@ import (
 )
 
 func TestHandleDemoSession_SetsCookie(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	s.demoMode = true
 	s.demoRateLimiter = newDemoSessionRateLimiter(10, time.Minute)
@@ -43,6 +44,7 @@ func TestHandleDemoSession_SetsCookie(t *testing.T) {
 }
 
 func TestHandleDemoSession_DisabledWhenNotDemoMode(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	s.demoMode = false
 
@@ -56,6 +58,7 @@ func TestHandleDemoSession_DisabledWhenNotDemoMode(t *testing.T) {
 }
 
 func TestHandleDemoSession_HeadReportsDemoModeWithoutCreatingSession(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	s.demoMode = true
 	s.demoRateLimiter = newDemoSessionRateLimiter(10, time.Minute)
@@ -73,6 +76,7 @@ func TestHandleDemoSession_HeadReportsDemoModeWithoutCreatingSession(t *testing.
 }
 
 func TestHandleDemoSession_RateLimitExceeded(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	s.demoMode = true
 	s.demoRateLimiter = newDemoSessionRateLimiter(2, time.Minute)
@@ -103,6 +107,7 @@ func TestHandleDemoSession_RateLimitExceeded(t *testing.T) {
 }
 
 func TestHandleDemoSession_RedirectsToRequestedPath(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	s.demoMode = true
 	s.demoRateLimiter = newDemoSessionRateLimiter(10, time.Minute)
@@ -130,6 +135,7 @@ func TestHandleDemoSession_RedirectsToRequestedPath(t *testing.T) {
 // reached the Location header as "/\evil.example" or "/\t/evil.example".
 // Browsers read both as "//evil.example" and leave the Hub.
 func TestHandleDemoSession_DoubleEncodedRedirectStaysLocal(t *testing.T) {
+	t.Parallel()
 	s := newTestAPIServer(t)
 	s.demoMode = true
 	s.demoRateLimiter = newDemoSessionRateLimiter(10, time.Minute)
@@ -153,6 +159,7 @@ func TestHandleDemoSession_DoubleEncodedRedirectStaysLocal(t *testing.T) {
 }
 
 func TestSafeLocalDemoRedirectTargetRejectsAbsoluteAndBackslashVariants(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		raw  string
 		want string
@@ -172,6 +179,7 @@ func TestSafeLocalDemoRedirectTargetRejectsAbsoluteAndBackslashVariants(t *testi
 }
 
 func TestDemoSessionRateLimiter(t *testing.T) {
+	t.Parallel()
 	rl := newDemoSessionRateLimiter(3, time.Minute)
 
 	for i := 0; i < 3; i++ {

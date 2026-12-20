@@ -33,6 +33,7 @@ func monitoringPeer(t *testing.T) (*testutil.AgentPeer, *Deps) {
 // an explicit agent that never advertised them; the job waits for a timeout
 // and then reports a vague failure.
 func TestAgentRequestsSkipExplicitAgentWithoutSending(t *testing.T) {
+	t.Parallel()
 	peer, d := monitoringPeer(t)
 	result := d.ExecuteViaAgent(terminal.CommandJob{JobID: "job-1", Target: "node01", Command: "uptime"})
 	if result.Status != "failed" || result.Output != servicehttp.AgentUnsupportedMessage {
@@ -54,6 +55,7 @@ func TestAgentRequestsSkipExplicitAgentWithoutSending(t *testing.T) {
 
 // Fault: the gate also stops an agent without the signal.
 func TestAgentRequestsStillReachAgentWithoutTheSignal(t *testing.T) {
+	t.Parallel()
 	peer := testutil.NewAgentPeer(t, "node01")
 	d := &Deps{AgentMgr: peer.Manager, PendingAgentCmds: &sync.Map{}}
 	go d.ExecuteViaAgent(terminal.CommandJob{JobID: "job-1", Target: "node01", Command: "uptime", TimeoutSec: 1})
@@ -66,6 +68,7 @@ func TestAgentRequestsStillReachAgentWithoutTheSignal(t *testing.T) {
 // so a Rust agent that advertises "terminal" loses it after a reconnect, or
 // it stores the list for a Go agent and changes what that device records.
 func TestHeartbeatKeepsTheCapabilitiesListOnlyForExplicitAgents(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		metadata map[string]string
 		want     string
