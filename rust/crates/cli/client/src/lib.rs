@@ -4,6 +4,7 @@
 //! own; the exit code comes from the error's type.
 #![forbid(unsafe_code)]
 
+pub mod commands_v3;
 mod envelope;
 pub mod error;
 pub mod escape;

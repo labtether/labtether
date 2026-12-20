@@ -249,4 +249,15 @@ fn desktop_shell_navigates_and_interacts_across_all_19_pages(cx: &mut TestAppCon
     view.read_with(cx, |shell, _| {
         assert!(shell.state().admin.api_keys[0].revoked);
     });
+
+    // Verify command palette opens from the sidebar button and navigates to a selected page.
+    click_selector(cx, "open-command-palette");
+    view.read_with(cx, |shell, _| {
+        assert!(shell.state().palette.open);
+    });
+    click_selector(cx, "palette-item-page-dashboard");
+    view.read_with(cx, |shell, _| {
+        assert!(!shell.state().palette.open);
+        assert_eq!(shell.state().active_page, Page::Dashboard);
+    });
 }

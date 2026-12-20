@@ -12,6 +12,8 @@ use tokio::runtime::Builder as RuntimeBuilder;
 use tokio::sync::{Notify, mpsc};
 use tokio::time::MissedTickBehavior;
 
+use crate::live_full::{FullSyncSnapshot, fetch_full_snapshot};
+
 const MIN_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -35,6 +37,7 @@ pub(crate) enum HubUpdate {
     Synced {
         nodes: Vec<NodeSummary>,
         alerts: Vec<AlertSummary>,
+        full: Box<FullSyncSnapshot>,
     },
     SyncFailed {
         message: String,
@@ -170,11 +173,16 @@ async fn sync_once(client: &HubClient, update_tx: &mpsc::UnboundedSender<HubUpda
     let fetch = async {
         let nodes = client.list_nodes().await?;
         let alerts = client.list_alerts().await?;
-        Ok::<_, ClientError>((nodes, alerts))
+        let full = fetch_full_snapshot(client).await;
+        Ok::<_, ClientError>((nodes, alerts, full))
     };
 
     let update = match tokio::time::timeout(REQUEST_TIMEOUT, fetch).await {
-        Ok(Ok((nodes, alerts))) => HubUpdate::Synced { nodes, alerts },
+        Ok(Ok((nodes, alerts, full))) => HubUpdate::Synced {
+            nodes,
+            alerts,
+            full: Box::new(full),
+        },
         Ok(Err(err)) => HubUpdate::SyncFailed {
             message: format_sync_error(&err),
         },

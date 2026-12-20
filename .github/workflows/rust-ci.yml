@@ -194,10 +194,23 @@ jobs:
             ~/.cargo/registry/cache/
           key: rust-reg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
           restore-keys: rust-reg-${{ runner.os }}-${{ runner.arch }}-
-      - name: Run live Postgres migration and backup/restore tests
+      - name: Run live Postgres migration and repository round-trip tests
         env:
           LABTETHER_TEST_DATABASE_URL: postgres://labtether:labtether_ci_password@127.0.0.1:5432/labtether_test
-        run: cargo test --locked -p labtether-hub-db --test postgres_roundtrip -- --nocapture
+        run: |
+          set -euo pipefail
+          for test_name in \
+            postgres_roundtrip \
+            pg_auth_roundtrip \
+            pg_secrets_roundtrip \
+            pg_groups_roundtrip \
+            pg_alerting_roundtrip \
+            pg_automation_roundtrip \
+            pg_telemetry_ops_roundtrip
+          do
+            cargo test --locked -p labtether-hub-db --test "${test_name}" -- --test-threads=1 --nocapture
+          done
+          cargo test --locked -p labtether-hub-server --test full_v3_e2e -- --test-threads=1 --nocapture
 
   gpui:
     name: GPUI desktop check (Linux)
@@ -297,4 +310,4 @@ jobs:
       - name: Ensure latest stable Rust
         run: rustup update stable --no-self-update
       - name: Check Windows crates
-        run: cargo check --locked -p labtether-cli-platform -p labtether-cli-rs -p labtether-desktop
+        run: cargo check --locked -p labtether-agent-platform -p labtether-cli-platform -p labtether-cli-rs -p labtether-desktop

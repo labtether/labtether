@@ -1,12 +1,19 @@
 //! Thin entry point for the LabTether Rust hub server.
 
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
+use labtether_hub_core::alerting::AlertingEngine;
+use labtether_hub_core::automation::{CommandPolicy, JobQueue, ScheduleManager};
+use labtether_hub_core::groups::GroupManager;
 use labtether_hub_db::PostgresStore;
+use labtether_hub_db::cli_migrate::{parse_db_cli_command, run_db_cli_command};
+use labtether_hub_server::daemons::alert_evaluator::{AlertEvaluatorConfig, AlertEvaluatorDaemon};
+use labtether_hub_server::daemons::scheduler::{SchedulerConfig, SchedulerDaemon};
 use labtether_hub_server::{AppState, router, serve_pq_tls};
 use labtether_pq_crypto::{load_pem_certs, load_pem_private_key};
 use tokio::net::TcpListener;
+use tokio::sync::{RwLock as AsyncRwLock, watch};
 
 struct TlsConfigPaths {
     cert_path: String,
@@ -57,6 +64,31 @@ fn tls_paths_from_env() -> Result<Option<TlsConfigPaths>, String> {
 
 #[tokio::main]
 async fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match parse_db_cli_command(&args) {
+        Ok(Some(cmd)) => {
+            let Some(url) = non_empty_env("DATABASE_URL") else {
+                eprintln!("labtether-hub: DATABASE_URL is required for database commands");
+                std::process::exit(2);
+            };
+            match run_db_cli_command(&url, cmd).await {
+                Ok(summary) => {
+                    println!("{summary}");
+                    return;
+                }
+                Err(err) => {
+                    eprintln!("labtether-hub: database command failed: {err}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Ok(None) => {}
+        Err(err) => {
+            eprintln!("labtether-hub: {err}");
+            std::process::exit(2);
+        }
+    }
+
     let listen =
         std::env::var("LABTETHER_LISTEN_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
     let addr: SocketAddr = listen.parse().unwrap_or_else(|err| {
@@ -124,24 +156,48 @@ async fn main() {
         std::process::exit(1);
     });
 
+    let (daemon_shutdown_tx, daemon_shutdown_rx) = watch::channel(false);
+    let mut daemon_handles = Vec::new();
+    let alert_daemon = AlertEvaluatorDaemon::new(
+        AlertEvaluatorConfig::default(),
+        Arc::clone(state.store()),
+        Arc::new(RwLock::new(AlertingEngine::new())),
+        Arc::new(RwLock::new(GroupManager::new())),
+        state.events().clone(),
+    );
+    daemon_handles.push(alert_daemon.spawn(daemon_shutdown_rx.clone()));
+    if let Ok(scheduler) = SchedulerDaemon::from_config(
+        SchedulerConfig::default(),
+        Arc::new(AsyncRwLock::new(ScheduleManager::new(
+            CommandPolicy::default(),
+        ))),
+        Arc::new(AsyncRwLock::new(JobQueue::default())),
+    ) {
+        daemon_handles.push(scheduler.spawn(daemon_shutdown_rx));
+    }
+
     let app = router(state);
-    if let Some((certs, key, strict_pq)) = tls_material {
+    let server_result = if let Some((certs, key, strict_pq)) = tls_material {
         eprintln!("labtether-hub: listening on https://{addr} (PQ TLS 1.3, strict_pq={strict_pq})");
-        if let Err(err) =
-            serve_pq_tls(listener, app, certs, key, strict_pq, shutdown_signal()).await
-        {
-            eprintln!("hub TLS server exited with error: {err}");
-            std::process::exit(1);
-        }
+        serve_pq_tls(listener, app, certs, key, strict_pq, shutdown_signal())
+            .await
+            .map_err(|err| format!("hub TLS server exited with error: {err}"))
     } else {
         eprintln!("labtether-hub: listening on http://{addr}");
-        if let Err(err) = axum::serve(listener, app)
+        axum::serve(listener, app)
             .with_graceful_shutdown(shutdown_signal())
             .await
-        {
-            eprintln!("hub server exited with error: {err}");
-            std::process::exit(1);
-        }
+            .map_err(|err| format!("hub server exited with error: {err}"))
+    };
+
+    let _ = daemon_shutdown_tx.send(true);
+    for handle in daemon_handles {
+        let _ = handle.await;
+    }
+
+    if let Err(err) = server_result {
+        eprintln!("{err}");
+        std::process::exit(1);
     }
 }
 

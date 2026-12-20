@@ -1,8 +1,11 @@
 //! Axum HTTP API server and in-process loopback harness for the LabTether Rust hub.
 
+pub mod daemons;
 pub mod mcp;
 pub mod routes_admin;
+pub mod routes_connectors;
 pub mod routes_fleet;
+pub mod routes_realtime;
 pub mod tls;
 pub mod ws_broker;
 
@@ -26,8 +29,11 @@ use tokio_rustls::TlsAcceptor;
 
 pub use mcp::{McpState, mcp_router};
 pub use routes_admin::{AdminApiState, admin_router};
+pub use routes_connectors::{ConnectorsApiState, connectors_router};
 pub use routes_fleet::{FleetApiState, fleet_router};
+pub use routes_realtime::{RealtimeApiState, realtime_router};
 pub use tls::serve_pq_tls;
+use ws_broker::RealtimeEventBus;
 
 /// Plans and records built-in schema migrations during Hub startup.
 pub fn apply_builtin_migrations() -> Result<BTreeMap<u32, String>, MigrationError> {
@@ -41,9 +47,13 @@ pub fn apply_builtin_migrations() -> Result<BTreeMap<u32, String>, MigrationErro
 #[derive(Clone)]
 pub struct AppState {
     engine: Arc<HubEngine>,
+    store: Arc<dyn HubStore>,
     fleet: FleetApiState,
     admin: AdminApiState,
+    connectors: ConnectorsApiState,
+    realtime: RealtimeApiState,
     mcp: McpState,
+    events: RealtimeEventBus,
     applied_migrations: Arc<BTreeMap<u32, String>>,
 }
 
@@ -70,18 +80,29 @@ impl AppState {
         }
         let fleet = FleetApiState::with_store(Arc::clone(&store), api_token);
         let admin = AdminApiState::new(Arc::clone(&store), api_token);
-        let mcp = McpState::new(store, api_token);
+        let connectors = ConnectorsApiState::with_token(api_token);
+        let realtime = RealtimeApiState::with_token(api_token);
+        let mcp = McpState::new(Arc::clone(&store), api_token);
+        let events = RealtimeEventBus::default();
         Self {
             engine: Arc::new(engine),
+            store,
             fleet,
             admin,
+            connectors,
+            realtime,
             mcp,
+            events,
             applied_migrations: Arc::new(applied_migrations),
         }
     }
 
     pub fn engine(&self) -> &Arc<HubEngine> {
         &self.engine
+    }
+
+    pub fn store(&self) -> &Arc<dyn HubStore> {
+        &self.store
     }
 
     pub fn fleet(&self) -> &FleetApiState {
@@ -92,8 +113,20 @@ impl AppState {
         &self.admin
     }
 
+    pub fn connectors(&self) -> &ConnectorsApiState {
+        &self.connectors
+    }
+
+    pub fn realtime(&self) -> &RealtimeApiState {
+        &self.realtime
+    }
+
     pub fn mcp(&self) -> &McpState {
         &self.mcp
+    }
+
+    pub fn events(&self) -> &RealtimeEventBus {
+        &self.events
     }
 
     pub fn applied_migrations(&self) -> &BTreeMap<u32, String> {
@@ -108,6 +141,8 @@ impl AppState {
 pub fn router(state: AppState) -> Router {
     let fleet = state.fleet.clone();
     let admin = state.admin.clone();
+    let connectors = state.connectors.clone();
+    let realtime = state.realtime.clone();
     let mcp = state.mcp.clone();
     Router::new()
         .route("/healthz", get(healthz))
@@ -118,6 +153,8 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
         .merge(fleet_router(fleet))
         .merge(admin_router(admin))
+        .merge(connectors_router(connectors))
+        .merge(realtime_router(realtime))
         .merge(mcp_router(mcp))
 }
 

@@ -1,0 +1,325 @@
+//! Persistence methods for `metric_points`, `log_entries`, `synthetic_checks`,
+//! `synthetic_results`, and `audit_chain` (migration 0007).
+
+use serde::{Deserialize, Serialize};
+use sqlx::Postgres;
+
+use super::{
+    PgTelemetryOpsError, PgTelemetryOpsRepo, validate_finite, validate_limit, validate_one_of,
+    validate_sha256_hex,
+};
+
+const LOG_LEVELS: &[&str] = &["trace", "debug", "info", "warn", "error"];
+const SYNTHETIC_KINDS: &[&str] = &["http", "tcp"];
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, sqlx::FromRow)]
+pub struct PgMetricPointRow {
+    pub id: i64,
+    pub asset_id: String,
+    pub metric: String,
+    pub value: f64,
+    pub recorded_unix: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, sqlx::FromRow)]
+pub struct PgLogEntryRow {
+    pub id: i64,
+    pub asset_id: String,
+    pub source: String,
+    pub level: String,
+    pub message: String,
+    pub recorded_unix: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, sqlx::FromRow)]
+pub struct PgSyntheticCheckRow {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub target: String,
+    pub interval_secs: i32,
+    pub timeout_ms: i32,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, sqlx::FromRow)]
+pub struct PgSyntheticResultRow {
+    pub id: i64,
+    pub check_id: String,
+    pub ok: bool,
+    pub latency_ms: Option<f64>,
+    pub status_detail: String,
+    pub checked_unix: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, sqlx::FromRow)]
+pub struct PgAuditChainRow {
+    pub seq: i64,
+    pub actor: String,
+    pub action: String,
+    pub target: String,
+    pub outcome: String,
+    pub detail: String,
+    pub created_unix: i64,
+    pub prev_hash: String,
+    pub entry_hash: String,
+}
+
+impl PgTelemetryOpsRepo {
+    /// Inserts one finite metric sample and returns the persisted row with its assigned `id`.
+    pub async fn insert_metric_point(
+        &self,
+        asset_id: &str,
+        metric: &str,
+        value: f64,
+        recorded_unix: i64,
+    ) -> Result<PgMetricPointRow, PgTelemetryOpsError> {
+        validate_finite("value", value)?;
+        let row = sqlx::query_as::<Postgres, PgMetricPointRow>(
+            "INSERT INTO metric_points (asset_id, metric, value, recorded_unix) \
+             VALUES ($1, $2, $3, $4) \
+             RETURNING id, asset_id, metric, value, recorded_unix",
+        )
+        .bind(asset_id)
+        .bind(metric)
+        .bind(value)
+        .bind(recorded_unix)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(row)
+    }
+
+    /// Queries metric samples for an asset and metric recorded at or after `since_unix`,
+    /// ordered newest first.
+    pub async fn query_metric_points(
+        &self,
+        asset_id: &str,
+        metric: &str,
+        since_unix: i64,
+        limit: i64,
+    ) -> Result<Vec<PgMetricPointRow>, PgTelemetryOpsError> {
+        validate_limit(limit)?;
+        let rows = sqlx::query_as::<Postgres, PgMetricPointRow>(
+            "SELECT id, asset_id, metric, value, recorded_unix \
+             FROM metric_points \
+             WHERE asset_id = $1 AND metric = $2 AND recorded_unix >= $3 \
+             ORDER BY recorded_unix DESC, id DESC \
+             LIMIT $4",
+        )
+        .bind(asset_id)
+        .bind(metric)
+        .bind(since_unix)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    /// Deletes metric samples recorded strictly before `cutoff_unix` and returns the row count.
+    pub async fn prune_metrics_before(&self, cutoff_unix: i64) -> Result<u64, PgTelemetryOpsError> {
+        let result = sqlx::query::<Postgres>("DELETE FROM metric_points WHERE recorded_unix < $1")
+            .bind(cutoff_unix)
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected())
+    }
+
+    /// Inserts one log entry and returns the persisted row with its assigned `id`.
+    pub async fn insert_log_entry(
+        &self,
+        asset_id: &str,
+        source: &str,
+        level: &str,
+        message: &str,
+        recorded_unix: i64,
+    ) -> Result<PgLogEntryRow, PgTelemetryOpsError> {
+        validate_one_of("level", level, LOG_LEVELS)?;
+        let row = sqlx::query_as::<Postgres, PgLogEntryRow>(
+            "INSERT INTO log_entries (asset_id, source, level, message, recorded_unix) \
+             VALUES ($1, $2, $3, $4, $5) \
+             RETURNING id, asset_id, source, level, message, recorded_unix",
+        )
+        .bind(asset_id)
+        .bind(source)
+        .bind(level)
+        .bind(message)
+        .bind(recorded_unix)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(row)
+    }
+
+    /// Queries log entries with optional exact `asset_id` and `level` filters,
+    /// ordered newest first.
+    pub async fn query_logs(
+        &self,
+        asset_id: Option<&str>,
+        level: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<PgLogEntryRow>, PgTelemetryOpsError> {
+        validate_limit(limit)?;
+        let rows = sqlx::query_as::<Postgres, PgLogEntryRow>(
+            "SELECT id, asset_id, source, level, message, recorded_unix \
+             FROM log_entries \
+             WHERE ($1::text IS NULL OR asset_id = $1) \
+               AND ($2::text IS NULL OR level = $2) \
+             ORDER BY recorded_unix DESC, id DESC \
+             LIMIT $3",
+        )
+        .bind(asset_id)
+        .bind(level)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    /// Deletes log entries recorded strictly before `cutoff_unix` and returns the row count.
+    pub async fn prune_logs_before(&self, cutoff_unix: i64) -> Result<u64, PgTelemetryOpsError> {
+        let result = sqlx::query::<Postgres>("DELETE FROM log_entries WHERE recorded_unix < $1")
+            .bind(cutoff_unix)
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected())
+    }
+
+    /// Inserts or updates a synthetic probe definition.
+    pub async fn upsert_synthetic_check(
+        &self,
+        check: &PgSyntheticCheckRow,
+    ) -> Result<(), PgTelemetryOpsError> {
+        validate_one_of("kind", &check.kind, SYNTHETIC_KINDS)?;
+        if check.interval_secs <= 0 {
+            return Err(PgTelemetryOpsError::InvalidInput {
+                field: "interval_secs",
+                reason: "must be greater than zero".to_owned(),
+            });
+        }
+        if check.timeout_ms <= 0 {
+            return Err(PgTelemetryOpsError::InvalidInput {
+                field: "timeout_ms",
+                reason: "must be greater than zero".to_owned(),
+            });
+        }
+        sqlx::query::<Postgres>(
+            "INSERT INTO synthetic_checks (id, name, kind, target, interval_secs, timeout_ms, enabled) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7) \
+             ON CONFLICT (id) DO UPDATE SET \
+                 name = EXCLUDED.name, \
+                 kind = EXCLUDED.kind, \
+                 target = EXCLUDED.target, \
+                 interval_secs = EXCLUDED.interval_secs, \
+                 timeout_ms = EXCLUDED.timeout_ms, \
+                 enabled = EXCLUDED.enabled",
+        )
+        .bind(&check.id)
+        .bind(&check.name)
+        .bind(&check.kind)
+        .bind(&check.target)
+        .bind(check.interval_secs)
+        .bind(check.timeout_ms)
+        .bind(check.enabled)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Inserts one synthetic probe execution result for an existing check.
+    pub async fn insert_synthetic_result(
+        &self,
+        check_id: &str,
+        ok: bool,
+        latency_ms: Option<f64>,
+        status_detail: &str,
+        checked_unix: i64,
+    ) -> Result<PgSyntheticResultRow, PgTelemetryOpsError> {
+        if let Some(ms) = latency_ms {
+            validate_finite("latency_ms", ms)?;
+            if ms < 0.0 {
+                return Err(PgTelemetryOpsError::InvalidInput {
+                    field: "latency_ms",
+                    reason: "must be non-negative".to_owned(),
+                });
+            }
+        }
+        let row = sqlx::query_as::<Postgres, PgSyntheticResultRow>(
+            "INSERT INTO synthetic_results (check_id, ok, latency_ms, status_detail, checked_unix) \
+             VALUES ($1, $2, $3, $4, $5) \
+             RETURNING id, check_id, ok, latency_ms, status_detail, checked_unix",
+        )
+        .bind(check_id)
+        .bind(ok)
+        .bind(latency_ms)
+        .bind(status_detail)
+        .bind(checked_unix)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(row)
+    }
+
+    /// Lists all synthetic probe definitions ordered by `id`.
+    pub async fn list_synthetic_checks(
+        &self,
+    ) -> Result<Vec<PgSyntheticCheckRow>, PgTelemetryOpsError> {
+        let rows = sqlx::query_as::<Postgres, PgSyntheticCheckRow>(
+            "SELECT id, name, kind, target, interval_secs, timeout_ms, enabled \
+             FROM synthetic_checks \
+             ORDER BY id ASC",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    /// Appends one hash-chained audit entry using caller-computed lowercase SHA-256 hex digests.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn append_audit_chain(
+        &self,
+        actor: &str,
+        action: &str,
+        target: &str,
+        outcome: &str,
+        detail: &str,
+        created_unix: i64,
+        prev_hash: &str,
+        entry_hash: &str,
+    ) -> Result<PgAuditChainRow, PgTelemetryOpsError> {
+        validate_sha256_hex("prev_hash", prev_hash)?;
+        validate_sha256_hex("entry_hash", entry_hash)?;
+        let row = sqlx::query_as::<Postgres, PgAuditChainRow>(
+            "INSERT INTO audit_chain \
+                 (actor, action, target, outcome, detail, created_unix, prev_hash, entry_hash) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
+             RETURNING seq, actor, action, target, outcome, detail, created_unix, prev_hash, entry_hash",
+        )
+        .bind(actor)
+        .bind(action)
+        .bind(target)
+        .bind(outcome)
+        .bind(detail)
+        .bind(created_unix)
+        .bind(prev_hash)
+        .bind(entry_hash)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(row)
+    }
+
+    /// Lists audit chain entries ordered newest first by `seq`.
+    pub async fn list_audit_chain(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<PgAuditChainRow>, PgTelemetryOpsError> {
+        validate_limit(limit)?;
+        let rows = sqlx::query_as::<Postgres, PgAuditChainRow>(
+            "SELECT seq, actor, action, target, outcome, detail, created_unix, prev_hash, entry_hash \
+             FROM audit_chain \
+             ORDER BY seq DESC \
+             LIMIT $1",
+        )
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+}

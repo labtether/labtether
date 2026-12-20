@@ -1,0 +1,59 @@
+# Build context: rust/
+# Example: docker build -f rust/deploy/Dockerfile.hub -t labtether-hub-rs:local rust
+
+FROM rust:slim-bookworm AS builder
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential \
+        ca-certificates \
+        cmake \
+        mold \
+        pkg-config \
+    && rm -rf /var/lib/apt/lists/* \
+    && rustup update stable \
+    && rustup default stable
+
+WORKDIR /src
+
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY .cargo .cargo
+COPY apps apps
+COPY crates crates
+COPY xtask xtask
+
+RUN cargo +stable build --locked --release -p labtether-hub-rs
+
+FROM debian:bookworm-slim AS runtime
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system --gid 65532 nonroot \
+    && useradd --system --uid 65532 --gid 65532 \
+        --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin nonroot \
+    && install -d -o 65532 -g 65532 -m 0700 /var/lib/labtether /var/lib/labtether/backups
+
+LABEL org.opencontainers.image.title="labtether-hub-rs" \
+      org.opencontainers.image.description="LabTether Rust Hub server" \
+      org.opencontainers.image.source="https://github.com/labtether/labtether" \
+      org.opencontainers.image.licenses="Apache-2.0"
+
+COPY --from=builder /src/target/release/labtether-hub-rs /usr/local/bin/labtether-hub-rs
+
+ENV LABTETHER_LISTEN_ADDR="0.0.0.0:8080" \
+    LABTETHER_TLS_STRICT_PQ="true"
+
+EXPOSE 8080
+
+# Bookworm OpenSSL 3.0 curl lacks X25519MLKEM768 support. When LABTETHER_TLS_CERT
+# and LABTETHER_TLS_KEY are set with LABTETHER_TLS_STRICT_PQ=true, probe /healthz
+# with a post-quantum-capable client or disable strict probe verification externally.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD ["/bin/sh", "-ec", "addr=\"${LABTETHER_LISTEN_ADDR:-127.0.0.1:8080}\"; port=\"${addr##*:}\"; if [ -n \"${LABTETHER_TLS_CERT:-}\" ] && [ -n \"${LABTETHER_TLS_KEY:-}\" ]; then if [ -n \"${LABTETHER_HEALTHCHECK_CA:-}\" ]; then exec curl -fsS -o /dev/null --cacert \"$LABTETHER_HEALTHCHECK_CA\" \"https://127.0.0.1:${port}/healthz\"; fi; exec curl -fsS -o /dev/null \"https://127.0.0.1:${port}/healthz\"; fi; exec curl -fsS -o /dev/null \"http://127.0.0.1:${port}/healthz\""]
+
+USER 65532:65532
+
+ENTRYPOINT ["/usr/local/bin/labtether-hub-rs"]
