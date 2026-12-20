@@ -193,7 +193,9 @@ def select_ci_scopes(paths: list[str], full: bool) -> dict[str, bool]:
             "scripts/ci/test-deploy-hardening.sh",
             "scripts/check-docs.sh",
             "scripts/check-doc-links.sh",
-        } or _matches(path, [".markdownlint*"]):
+            ".github/workflows/rust-ci.yml",
+            ".github/workflows/rust-release.yml",
+        } or _matches(path, [".markdownlint*", "rust/**"]):
             continue
         if path.startswith("services/push-relay/"):
             # The relay Worker is self-contained JavaScript with its own tests.

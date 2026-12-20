@@ -30,6 +30,8 @@ class QAContractSelectorTests(unittest.TestCase):
     def test_non_stack_ci_and_workflow_files_skip_installed_stack(self):
         for path in (
             ".github/workflows/codeql.yml",
+            ".github/workflows/rust-ci.yml",
+            ".github/workflows/rust-release.yml",
             ".github/workflows/stale-prs.yml",
             "scripts/ci/check-private-info.py",
             "scripts/ci/test_line_limit.py",
@@ -115,6 +117,9 @@ class QAContractSelectorTests(unittest.TestCase):
             (["scripts/release/render-deploy-artifacts.sh"], (True, True, True, True, True, True, True, True)),
             (["services/push-relay/src/index.js"], (False, False, False, True, False, False, False, False)),
             (["services/push-relay/README.md"], (False, False, False, False, False, False, False, False)),
+            (["rust/Cargo.toml", "rust/crates/hub-core/src/lib.rs"], (False, False, False, False, False, False, False, False)),
+            ([".github/workflows/rust-ci.yml"], (False, False, False, False, False, False, False, False)),
+            ([".github/workflows/rust-release.yml"], (False, False, False, False, False, False, False, False)),
         ]
         for paths, expected in cases:
             with self.subTest(paths=paths):

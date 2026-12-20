@@ -44,6 +44,8 @@
   ],
   "high_risk_exclude_patterns": [
     ".github/workflows/codeql.yml",
+    ".github/workflows/rust-ci.yml",
+    ".github/workflows/rust-release.yml",
     ".github/workflows/stale-prs.yml",
     "scripts/ci/check-private-info.py",
     "scripts/ci/test_line_limit.py"
@@ -59,6 +61,8 @@
       ],
       "exclude_patterns": [
         ".github/workflows/codeql.yml",
+        ".github/workflows/rust-ci.yml",
+        ".github/workflows/rust-release.yml",
         ".github/workflows/stale-prs.yml",
         "scripts/ci/check-private-info.py",
         "scripts/ci/test_line_limit.py"
