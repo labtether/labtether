@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  pull_request:
   workflow_dispatch:
   # The merge queue tests each pull request merged onto the newest main, so a
   # pull request no longer has to be updated and tested again by hand. This
