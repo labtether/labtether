@@ -1,6 +1,8 @@
 //! GPUI desktop shell for LabTether wired to `labtether-ui-state` and `labtether-ui-kit`.
 
+pub mod keybindings;
 mod live;
+pub mod live_actions;
 pub mod live_full;
 pub mod live_ws;
 mod views;
@@ -9,8 +11,8 @@ use gpui::{Context, IntoElement, ParentElement, Render, Styled, Task, Window, di
 use labtether_client_core::ClientError;
 use labtether_ui_kit::{DARK_PALETTE, to_gpui_rgb};
 use labtether_ui_state::{
-    AccessUiEvent, AdminUiEvent, AutomationUiEvent, DesktopState, InfraUiEvent, Page,
-    PaletteTarget, PaletteUiEvent,
+    AccessUiEvent, AdminUiEvent, AutomationUiEvent, DesktopState, InfraUiEvent, ModalSubmission,
+    ModalUiEvent, NotificationUiEvent, Page, PaletteTarget, PaletteUiEvent,
 };
 
 pub use live::LiveHubConfig;
@@ -172,6 +174,34 @@ impl DesktopShell {
         cx.notify();
     }
 
+    pub(crate) fn handle_modal_event(&mut self, event: ModalUiEvent, cx: &mut Context<Self>) {
+        if let Some(ModalSubmission::SaveConnection { hub_url, .. }) =
+            self.state.modals.apply_event(event)
+        {
+            let has_token = self.state.settings.has_token;
+            self.state.configure_settings(hub_url, has_token);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn handle_notification_event(
+        &mut self,
+        event: NotificationUiEvent,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.notifications.apply_event(event) {
+            cx.notify();
+        }
+    }
+
+    fn open_palette(&mut self, cx: &mut Context<Self>) {
+        self.handle_palette_event(PaletteUiEvent::Open, cx);
+    }
+
+    fn open_alerts(&mut self, cx: &mut Context<Self>) {
+        self.select_page(Page::Alerts, cx);
+    }
+
     fn apply_hub_update(&mut self, update: HubUpdate, cx: &mut Context<Self>) {
         match update {
             HubUpdate::Synced {
@@ -272,7 +302,19 @@ impl Render for DesktopShell {
             Page::Settings => views::settings::render(&self.state, cx),
         };
 
-        let mut content = div().flex().flex_col().flex_1().p(px(24.0)).gap(px(16.0));
+        let header = views::status_bar::render_header_bar(
+            &self.state,
+            cx,
+            Self::open_palette,
+            Self::open_alerts,
+        );
+        let mut content = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .p(px(24.0))
+            .gap(px(16.0))
+            .child(header);
         if let Some(err) = &self.state.last_error {
             content = content.child(render_error_banner(err, cx));
         }
@@ -284,6 +326,12 @@ impl Render for DesktopShell {
         } else {
             Vec::new()
         };
+        let toast_stack = views::status_bar::render_toast_stack(
+            &self.state.notifications,
+            cx,
+            Self::handle_notification_event,
+        );
+        let modal_overlay = views::modals::render(&self.state.modals, cx, Self::handle_modal_event);
         let palette_overlay = views::command_palette::render(
             &self.state.palette,
             &palette_entries,
@@ -300,6 +348,8 @@ impl Render for DesktopShell {
             .text_color(to_gpui_rgb(palette.text_primary))
             .child(sidebar)
             .child(content.child(page_view))
+            .child(toast_stack)
+            .child(modal_overlay)
             .child(palette_overlay)
     }
 }

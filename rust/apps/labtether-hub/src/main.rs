@@ -10,7 +10,9 @@ use labtether_hub_db::PostgresStore;
 use labtether_hub_db::cli_migrate::{parse_db_cli_command, run_db_cli_command};
 use labtether_hub_server::daemons::alert_evaluator::{AlertEvaluatorConfig, AlertEvaluatorDaemon};
 use labtether_hub_server::daemons::scheduler::{SchedulerConfig, SchedulerDaemon};
-use labtether_hub_server::{AppState, router, serve_pq_tls};
+use labtether_hub_server::{
+    AppState, parse_healthcheck_args, router, run_healthcheck, serve_pq_tls,
+};
 use labtether_pq_crypto::{load_pem_certs, load_pem_private_key};
 use tokio::net::TcpListener;
 use tokio::sync::{RwLock as AsyncRwLock, watch};
@@ -65,6 +67,26 @@ fn tls_paths_from_env() -> Result<Option<TlsConfigPaths>, String> {
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    match parse_healthcheck_args(&args) {
+        Ok(Some(cfg)) => match run_healthcheck(&cfg).await {
+            Ok(report) => {
+                println!(
+                    "ok version={} latency_ms={} strict_pq={}",
+                    report.version, report.latency_ms, report.strict_pq
+                );
+                return;
+            }
+            Err(err) => {
+                eprintln!("labtether-hub: healthcheck failed: {err}");
+                std::process::exit(1);
+            }
+        },
+        Ok(None) => {}
+        Err(err) => {
+            eprintln!("labtether-hub: {err}");
+            std::process::exit(2);
+        }
+    }
     match parse_db_cli_command(&args) {
         Ok(Some(cmd)) => {
             let Some(url) = non_empty_env("DATABASE_URL") else {

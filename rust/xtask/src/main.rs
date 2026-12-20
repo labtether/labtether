@@ -1,7 +1,9 @@
 //! Workspace task runner (`cargo xtask`) replacing bash/Python CI glue for Rust + GPUI.
 
+mod cutover_audit;
 mod gpui_version;
 mod graph;
+mod release;
 mod xcframework;
 
 use std::env;
@@ -32,8 +34,10 @@ fn run() -> Result<(), String> {
 
     match cmd {
         "verify-workspace" => cmd_verify_workspace(),
+        "cutover-audit" => cmd_cutover_audit(),
         "check-latest-gpui" => gpui_version::check_latest_gpui(&rust_root()),
         "build-ios-xcframework" => xcframework::cmd_build_ios_xcframework(rest),
+        "package-release" => cmd_package_release(rest),
         "affected" => cmd_affected(rest),
         "check" => cmd_check(rest),
         "-h" | "--help" | "help" => {
@@ -51,8 +55,10 @@ fn print_usage() {
     println!(
         "Usage:\n  \
          cargo xtask verify-workspace\n  \
+         cargo xtask cutover-audit\n  \
          cargo xtask check-latest-gpui\n  \
          cargo xtask build-ios-xcframework [--out-dir <path>] [--dry-run] [--bindings-only]\n  \
+         cargo xtask package-release --version <semver> --target <triple> --bin-dir <dir> --out-dir <dir> [--binary <name>] [--git-sha <sha>] [--dry-run]\n  \
          cargo xtask affected [--base <ref>] [--head <ref>] [--all] [--github-output <path>]\n  \
          cargo xtask check [--base <ref>] [--head <ref>] [--all] [--include-gpui]"
     );
@@ -127,6 +133,33 @@ fn cmd_verify_workspace() -> Result<(), String> {
         eprintln!("  - {err}");
     }
     Err(format!("{} workspace invariant violation(s)", errors.len()))
+}
+
+fn cmd_cutover_audit() -> Result<(), String> {
+    let report = cutover_audit::run_cutover_audit(&rust_root())?;
+    println!("{}", cutover_audit::format_audit_report(&report));
+    if report.passed {
+        Ok(())
+    } else {
+        Err("v3 cutover audit failed".to_owned())
+    }
+}
+
+fn cmd_package_release(args: &[String]) -> Result<(), String> {
+    let opts = release::parse_release_args(args)?;
+    let manifest = release::run_package_release(&rust_root(), &opts)?;
+    let mode = if opts.dry_run { "dry-run" } else { "staged" };
+    println!(
+        "[{mode}] {} ({}) -> {} ({} artifact(s), gpui {}, {}, {})",
+        manifest.version,
+        manifest.target_triple,
+        opts.out_dir.display(),
+        manifest.artifacts.len(),
+        manifest.gpui_version,
+        manifest.tls_key_exchange,
+        manifest.at_rest_cipher,
+    );
+    Ok(())
 }
 
 fn resolve_plan(

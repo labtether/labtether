@@ -10,3 +10,4 @@ pub mod output;
 pub mod paths;
 pub mod settings;
 pub mod types;
+pub mod v3_dispatch;

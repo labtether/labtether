@@ -1,11 +1,17 @@
 //! Axum HTTP API server and in-process loopback harness for the LabTether Rust hub.
 
 pub mod daemons;
+pub mod healthcheck;
 pub mod mcp;
+pub mod pg_backing;
 pub mod routes_admin;
+pub mod routes_auth;
 pub mod routes_connectors;
 pub mod routes_fleet;
+pub mod routes_ops_control;
 pub mod routes_realtime;
+pub mod routes_v2_compat;
+pub mod routes_ws;
 pub mod tls;
 pub mod ws_broker;
 
@@ -27,13 +33,21 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio_rustls::TlsAcceptor;
 
+pub use healthcheck::{
+    HealthcheckConfig, HealthcheckReport, parse_healthcheck_args, run_healthcheck,
+};
 pub use mcp::{McpState, mcp_router};
+pub use pg_backing::{PgDomainSummary, PgHubRepos};
 pub use routes_admin::{AdminApiState, admin_router};
+pub use routes_auth::{AuthApiState, auth_router};
 pub use routes_connectors::{ConnectorsApiState, connectors_router};
 pub use routes_fleet::{FleetApiState, fleet_router};
+pub use routes_ops_control::{OpsControlState, ops_control_router};
 pub use routes_realtime::{RealtimeApiState, realtime_router};
+pub use routes_v2_compat::{SecurityPostureResponse, V2CompatState, v2_compat_router};
+pub use routes_ws::{WsApiState, ws_router};
 pub use tls::serve_pq_tls;
-use ws_broker::RealtimeEventBus;
+use ws_broker::{AgentBroker, RealtimeEventBus, RemoteViewTicketStore, TerminalSessionBroker};
 
 /// Plans and records built-in schema migrations during Hub startup.
 pub fn apply_builtin_migrations() -> Result<BTreeMap<u32, String>, MigrationError> {
@@ -50,8 +64,12 @@ pub struct AppState {
     store: Arc<dyn HubStore>,
     fleet: FleetApiState,
     admin: AdminApiState,
+    auth: AuthApiState,
     connectors: ConnectorsApiState,
     realtime: RealtimeApiState,
+    ops_control: OpsControlState,
+    v2_compat: V2CompatState,
+    ws: WsApiState,
     mcp: McpState,
     events: RealtimeEventBus,
     applied_migrations: Arc<BTreeMap<u32, String>>,
@@ -80,17 +98,69 @@ impl AppState {
         }
         let fleet = FleetApiState::with_store(Arc::clone(&store), api_token);
         let admin = AdminApiState::new(Arc::clone(&store), api_token);
+        let auth = AuthApiState::new(api_token);
         let connectors = ConnectorsApiState::with_token(api_token);
-        let realtime = RealtimeApiState::with_token(api_token);
-        let mcp = McpState::new(Arc::clone(&store), api_token);
         let events = RealtimeEventBus::default();
+        let agents = Arc::new(AgentBroker::new(Arc::new(events.clone())));
+        let terminals = Arc::new(TerminalSessionBroker::default());
+        let tickets = Arc::new(RemoteViewTicketStore::default());
+        let api_tokens = Arc::new(labtether_hub_core::TokenRegistry::default());
+        let agent_tokens = Arc::new(labtether_hub_core::TokenRegistry::default());
+        if !api_token.is_empty() {
+            api_tokens.allow(api_token);
+        }
+        if !agent_token.is_empty() {
+            agent_tokens.allow(agent_token);
+        }
+        let realtime = RealtimeApiState::new(
+            Arc::clone(&api_tokens),
+            Arc::clone(&agents),
+            Arc::clone(&terminals),
+            tickets,
+        );
+        let ops_control = OpsControlState::new(
+            Arc::clone(&api_tokens),
+            Arc::new(std::sync::RwLock::new(
+                labtether_hub_core::operations::PowerController::default(),
+            )),
+            Arc::new(std::sync::RwLock::new(
+                labtether_hub_core::operations::RuntimeSettingsStore::default(),
+            )),
+            Arc::new(std::sync::RwLock::new(
+                labtether_hub_core::operations::UpdatePlanner::default(),
+            )),
+            Arc::new(std::sync::RwLock::new(
+                labtether_hub_core::groups::GroupManager::new(),
+            )),
+            Arc::clone(&agents),
+        );
+        let v2_compat = V2CompatState::with_dependencies(
+            Arc::clone(&api_tokens),
+            Some(Arc::clone(&store)),
+            Some(connectors.clone()),
+            true,
+            true,
+        );
+        let ws = WsApiState::new(
+            api_tokens,
+            agent_tokens,
+            agents,
+            terminals,
+            events.clone(),
+            Arc::clone(&store),
+        );
+        let mcp = McpState::new(Arc::clone(&store), api_token);
         Self {
             engine: Arc::new(engine),
             store,
             fleet,
             admin,
+            auth,
             connectors,
             realtime,
+            ops_control,
+            v2_compat,
+            ws,
             mcp,
             events,
             applied_migrations: Arc::new(applied_migrations),
@@ -113,12 +183,28 @@ impl AppState {
         &self.admin
     }
 
+    pub fn auth(&self) -> &AuthApiState {
+        &self.auth
+    }
+
     pub fn connectors(&self) -> &ConnectorsApiState {
         &self.connectors
     }
 
     pub fn realtime(&self) -> &RealtimeApiState {
         &self.realtime
+    }
+
+    pub fn ops_control(&self) -> &OpsControlState {
+        &self.ops_control
+    }
+
+    pub fn v2_compat(&self) -> &V2CompatState {
+        &self.v2_compat
+    }
+
+    pub fn ws(&self) -> &WsApiState {
+        &self.ws
     }
 
     pub fn mcp(&self) -> &McpState {
@@ -141,8 +227,12 @@ impl AppState {
 pub fn router(state: AppState) -> Router {
     let fleet = state.fleet.clone();
     let admin = state.admin.clone();
+    let auth = state.auth.clone();
     let connectors = state.connectors.clone();
     let realtime = state.realtime.clone();
+    let ops_control = state.ops_control.clone();
+    let v2_compat = state.v2_compat.clone();
+    let ws = state.ws.clone();
     let mcp = state.mcp.clone();
     Router::new()
         .route("/healthz", get(healthz))
@@ -153,8 +243,12 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
         .merge(fleet_router(fleet))
         .merge(admin_router(admin))
+        .merge(auth_router(auth))
         .merge(connectors_router(connectors))
         .merge(realtime_router(realtime))
+        .merge(ops_control_router(ops_control))
+        .merge(v2_compat_router(v2_compat))
+        .merge(ws_router(ws))
         .merge(mcp_router(mcp))
 }
 

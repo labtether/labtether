@@ -5,12 +5,17 @@
 
 pub mod client_v3;
 pub mod models;
+pub mod mutations_v3;
 
 pub use client_v3::{MobileActionRunResult, MobileV3Client};
 use labtether_client_core::{AlertSummary, ClientError, HubClient, HubHealth, NodeSummary};
 pub use models::{
     MobileAction, MobileAuditEvent, MobileContainer, MobileGroup, MobileHealthCheck,
     MobileLogEntry, MobileSchedule, MobileService, MobileWhoAmI,
+};
+pub use mutations_v3::{
+    MobileCommandResult, MobileConnectedAgent, MobileContainerActionResult, MobilePowerResult,
+    MobileRemoteViewTicket, MobileSecurityPosture, MobileV3Ops,
 };
 use thiserror::Error;
 use tokio::runtime::{Builder, Runtime};
