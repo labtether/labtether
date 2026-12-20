@@ -58,7 +58,16 @@ func TestAlertPushGoesOnlyToBreachingDevices(t *testing.T) {
 	// without sleeping on empty channels.
 	drain := func(id string) string {
 		t.Helper()
-		if err := conns[id].Send(agentmgr.Message{Type: "test.sentinel"}); err != nil {
+		conn := conns[id]
+		if conn == nil {
+			select {
+			case message := <-received[id]:
+				return message
+			default:
+				return ""
+			}
+		}
+		if err := conn.Send(agentmgr.Message{Type: "test.sentinel"}); err != nil {
 			t.Fatalf("send sentinel to %s: %v", id, err)
 		}
 		var got string
@@ -100,6 +109,7 @@ func TestAlertPushGoesOnlyToBreachingDevices(t *testing.T) {
 
 	// node-b's agent drops off, the alert ends, the agent comes back.
 	mgr.Unregister("node-b")
+	delete(conns, "node-b")
 	deps.pushAlertResolvedToAgents(ctx, rule, inst.ID)
 	expect("alert ends while node-b is away", "", "")
 	deps.ReplayAlertsToAgent(ctx, connect("node-b"))
