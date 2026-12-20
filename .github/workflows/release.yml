@@ -59,8 +59,10 @@ jobs:
         with:
           context: .
           file: build/Dockerfile
-          outputs: type=image,name=ghcr.io/labtether/labtether,push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=ghcr.io/labtether/labtether,push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=true,compression=zstd,compression-level=3,force-compression=true
           platforms: linux/amd64,linux/arm64
+          cache-from: type=registry,ref=ghcr.io/labtether/labtether:buildcache
+          cache-to: type=registry,ref=ghcr.io/labtether/labtether:buildcache,mode=max
           build-args: |
             APP_VERSION=${{ github.ref_name }}
           provenance: mode=max
@@ -139,8 +141,12 @@ jobs:
           if [[ "${MOVE_LATEST}" == true ]]; then
             tags+=(latest)
           fi
+          tag_args=()
           for tag in "${tags[@]}"; do
-            docker buildx imagetools create --tag "${image}:${tag}" "${image}@${IMAGE_DIGEST}"
+            tag_args+=(--tag "${image}:${tag}")
+          done
+          docker buildx imagetools create "${tag_args[@]}" "${image}@${IMAGE_DIGEST}"
+          for tag in "${tags[@]}"; do
             actual="$(docker buildx imagetools inspect --format '{{json .Manifest}}' "${image}:${tag}" | jq -r .digest)"
             if [[ "${actual}" != "${IMAGE_DIGEST}" ]]; then
               echo "::error::${image}:${tag} points at ${actual}, not the tested ${IMAGE_DIGEST}"

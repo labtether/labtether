@@ -62,9 +62,11 @@ if volumes:
 PY
 
 docker run --detach --name "$preflight_container" "$LABTETHER_IMAGE" >/dev/null
-for _ in 1 2 3 4 5 6 7 8 9 10; do
+preflight_deadline=$((SECONDS + 10))
+while true; do
   [[ "$(docker inspect --format '{{.State.Running}}' "$preflight_container")" == false ]] && break
-  sleep 1
+  (( SECONDS < preflight_deadline )) || break
+  sleep 0.25
 done
 docker logs "$preflight_container" >"${tmp_dir}/preflight.log" 2>&1 || true
 if [[ "$(docker inspect --format '{{.State.Running}}' "$preflight_container")" != false ]] || \
@@ -197,18 +199,25 @@ fi
 # after web-console's. The console must answer through the published port
 # with a reply it fetched from the Hub over the verified internal TLS route.
 wait_healthy() {
-  local service_name="" health="" container_id=""
+  local service_name="" health="" container_id="" delay="0.25"
   for service_name in "$@"; do
     health=""
-    until [[ "$health" == healthy ]]; do
+    delay="0.25"
+    while true; do
+      container_id="$("${compose[@]}" ps -q "$service_name")"
+      health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$container_id" 2>/dev/null || true)"
+      [[ "$health" == healthy ]] && break
       if (( SECONDS >= deadline )); then
         printf 'FAIL: %s is not healthy (%s)\n' "$service_name" "${health:-not running}" >&2
         dump_logs
         exit 1
       fi
-      sleep 3
-      container_id="$("${compose[@]}" ps -q "$service_name")"
-      health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$container_id" 2>/dev/null || true)"
+      sleep "$delay"
+      if [[ "$delay" == "0.25" ]]; then
+        delay=0.5
+      else
+        delay=1
+      fi
     done
   done
 }
@@ -227,10 +236,14 @@ fi
 wait_healthy web-console console-ingress
 console_url="http://127.0.0.1:3000"
 setup_status=""
-for _ in 1 2 3 4 5 6 7 8 9 10; do
+setup_deadline=$((SECONDS + 30))
+setup_delay=0.5
+while true; do
   setup_status="$(curl --fail --silent --max-time 10 "${console_url}/api/auth/bootstrap/status")" && break
   setup_status=""
-  sleep 3
+  (( SECONDS < setup_deadline )) || break
+  sleep "$setup_delay"
+  setup_delay=1
 done
 if ! python3 -c 'import json, sys; sys.exit(not isinstance(json.loads(sys.argv[1]).get("setup_required"), bool))' "$setup_status" 2>/dev/null; then
   printf 'FAIL: the console did not return setup status from the Hub\n' >&2

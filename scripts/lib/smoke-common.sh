@@ -11,6 +11,10 @@ Options:
   --keep            Leave docker compose stack running after tests
   --skip-compose    Do not run docker compose up/down (assumes services already running)
   --no-build        Skip docker build when bringing stack up
+  --skip-agent-health
+                    Skip waiting for optional agent health endpoint
+  --services <list> Space-separated compose services to pass to up -d
+  --api-base <url>  Override LABTETHER_API_BASE_URL for smoke requests
   --verbose         Print response bodies for easier debugging
   --timeout <secs>  Service wait timeout in seconds (default: 120)
   --allow-mutations Permit fixture writes with --skip-compose
@@ -105,25 +109,77 @@ smoke_print_verbose_json() {
   printf '%s: %s\n' "$label" "$(labtether_redact_json_for_log "$json")"
 }
 
+smoke_next_poll_delay() {
+  if [[ "$1" == "0.25" ]]; then
+    printf '0.5\n'
+  else
+    printf '1\n'
+  fi
+}
+
 wait_for_http() {
   local label=$1
   local url=$2
   local timeout=${3:-$TIMEOUT_SECONDS}
-  local delay=2
+  local delay=0.25
   local deadline=$((SECONDS + timeout))
 
   log "Waiting for $label at $url"
 
-  while [[ $SECONDS -lt $deadline ]]; do
+  while true; do
     if check_http_status "$url" 200 2; then
       log "  available: $label"
       return 0
     fi
+    (( SECONDS < deadline )) || break
     sleep "$delay"
+    delay="$(smoke_next_poll_delay "$delay")"
   done
 
   log "  timeout waiting for $label"
   return 1
+}
+
+prepare_owned_compose_ca() {
+  if [[ "${STARTED_COMPOSE:-0}" != "1" || "$API_BASE" != https://* || -n "${LABTETHER_CA_FILE:-}" ]] || labtether_value_is_true "${LABTETHER_INSECURE_TLS:-0}"; then
+    return 0
+  fi
+  labtether_ensure_secure_curl_dir || return 1
+  local container_id=""
+  local ca_deadline=$((SECONDS + 20))
+  local delay=0.25
+  while true; do
+    # shellcheck disable=SC2154 # Assigned in scripts/smoke-test.sh.
+    container_id=$("${compose_cmd[@]}" ps -q labtether 2>/dev/null || true)
+    [[ -n "$container_id" ]] && break
+    (( SECONDS < ca_deadline )) || break
+    sleep "$delay"
+    delay="$(smoke_next_poll_delay "$delay")"
+  done
+  if [[ -z "$container_id" ]]; then
+    log "Unable to resolve the owned LabTether container for CA acquisition"
+    return 1
+  fi
+  local owned_ca="${LABTETHER_SECURE_CURL_DIR}/owned-compose-ca.crt"
+  local copied=0
+  ca_deadline=$((SECONDS + 20))
+  delay=0.25
+  while true; do
+    if docker cp "${container_id}:/ca/ca.crt" "$owned_ca" >/dev/null 2>&1 && [[ -s "$owned_ca" ]]; then
+      copied=1
+      break
+    fi
+    (( SECONDS < ca_deadline )) || break
+    sleep "$delay"
+    delay="$(smoke_next_poll_delay "$delay")"
+  done
+  if [[ "$copied" != "1" ]]; then
+    log "Unable to copy the owned compose CA; provide --ca-file or install the CA in the system trust store"
+    return 1
+  fi
+  chmod 600 "$owned_ca"
+  LABTETHER_CA_FILE="$owned_ca"
+  log "Using CA copied from the script-owned LabTether service"
 }
 
 run_request() {

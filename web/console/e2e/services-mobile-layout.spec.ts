@@ -51,9 +51,9 @@ test("services route keeps heading semantics and avoids mobile horizontal overfl
 
   await page.setViewportSize(MOBILE_VIEWPORT);
   await page.goto("/services");
-  await page.waitForTimeout(200);
-
-  await expect(page.locator("h1", { hasText: "Services" })).toHaveCount(1);
+  const heading = page.locator("h1", { hasText: "Services" });
+  await expect(heading).toHaveCount(1);
+  await expect(heading).toBeVisible();
 
   const overflowPx = await page.evaluate(() => {
     const root = document.documentElement;

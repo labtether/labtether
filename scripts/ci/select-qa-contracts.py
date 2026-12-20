@@ -67,6 +67,9 @@ def _load_manifest(path: Path) -> dict:
         raise ValueError("qa contract manifest must define rules")
     if not isinstance(guards, list) or not guards:
         raise ValueError("qa contract manifest must define high_risk_patterns")
+    guard_excludes = manifest.get("high_risk_exclude_patterns", [])
+    if not isinstance(guard_excludes, list):
+        raise ValueError("high_risk_exclude_patterns must be a list")
 
     known = set(contracts)
     for contract_id, contract in contracts.items():
@@ -75,6 +78,8 @@ def _load_manifest(path: Path) -> dict:
     for rule in rules:
         if not rule.get("id") or not rule.get("reason") or not rule.get("patterns"):
             raise ValueError("every rule must define id, reason, and patterns")
+        if not isinstance(rule.get("exclude_patterns", []), list):
+            raise ValueError(f"rule {rule['id']!r} exclude_patterns must be a list")
         unknown = set(rule.get("contracts", [])) - known
         if unknown:
             raise ValueError(
@@ -95,7 +100,12 @@ def select(manifest: dict, paths: list[str], full: bool) -> tuple[list[str], dic
 
     matched_high_risk: set[str] = set()
     for rule in manifest["rules"]:
-        matched = [path for path in paths if _matches(path, rule["patterns"])]
+        excludes = rule.get("exclude_patterns", [])
+        matched = [
+            path
+            for path in paths
+            if _matches(path, rule["patterns"]) and not _matches(path, excludes)
+        ]
         if not matched:
             continue
         matched_high_risk.update(matched)
@@ -105,8 +115,12 @@ def select(manifest: dict, paths: list[str], full: bool) -> tuple[list[str], dic
         for contract_id in rule["contracts"]:
             reasons[contract_id].append(detail)
 
+    guard_excludes = manifest.get("high_risk_exclude_patterns", [])
     guarded = {
-        path for path in paths if _matches(path, manifest["high_risk_patterns"])
+        path
+        for path in paths
+        if _matches(path, manifest["high_risk_patterns"])
+        and not _matches(path, guard_excludes)
     }
     unmatched = sorted(guarded - matched_high_risk)
     if unmatched:
@@ -118,14 +132,68 @@ def select(manifest: dict, paths: list[str], full: bool) -> tuple[list[str], dic
 
 
 def select_ci_scopes(paths: list[str], full: bool) -> dict[str, bool]:
-    """Keep unrelated language suites out of a change; unknown inputs run both."""
-    scopes = dict.fromkeys(("go_checks", "web_checks", "perf_gate", "push_relay"), full)
+    """Keep unrelated language and docs suites out of a change; unknown inputs run all."""
+    scope_names = (
+        "go_checks",
+        "web_checks",
+        "perf_gate",
+        "push_relay",
+        "db_client",
+        "script_tests",
+        "deploy_hardening",
+        "docs_lint",
+    )
+    scopes = dict.fromkeys(scope_names, full)
+    db_client_paths = {
+        "scripts/db-backup.sh",
+        "scripts/db-restore.sh",
+        "scripts/lib/db-client.py",
+        "scripts/ci/test-db-client.sh",
+    }
+    script_test_paths = {
+        "scripts/lib/http-redirect.js",
+        "scripts/lib/http-redirect.test.js",
+    }
+    deploy_hardening_patterns = [
+        "web/console/scripts/console-ingress.mjs",
+        "deploy/**",
+        "build/**",
+        "docker-compose*.yml",
+        ".env.demo",
+        "scripts/demo-up.sh",
+        "scripts/release/render-deploy-artifacts.sh",
+        "scripts/ci/test-deploy-hardening.sh",
+    ]
+    docs_lint_patterns = [
+        "README.md",
+        "docs/**",
+        ".markdownlint*",
+        "scripts/check-docs.sh",
+        "scripts/check-doc-links.sh",
+        "Makefile",
+    ]
     for path in paths:
         name = Path(path).name
+        if _matches(path, deploy_hardening_patterns):
+            scopes["deploy_hardening"] = True
+        if _matches(path, docs_lint_patterns):
+            scopes["docs_lint"] = True
         if name in {"AGENTS.md", "CLAUDE.md", "LICENSE", "NOTICE"} or (
-            Path(path).suffix in {".md", ".rst"}
-            and ("/" not in path or path.startswith(("docs/", "notes/", "services/push-relay/")))
+            Path(path).suffix.lower() in {".md", ".rst"}
+            or path.startswith(".github/ISSUE_TEMPLATE/")
         ):
+            continue
+        if path in db_client_paths:
+            scopes["db_client"] = True
+            continue
+        if path in script_test_paths:
+            scopes["script_tests"] = True
+            continue
+        if path in {
+            "scripts/ci/test-deploy-hardening.sh",
+            "scripts/check-docs.sh",
+            "scripts/check-doc-links.sh",
+        } or _matches(path, [".markdownlint*"]):
             continue
         if path.startswith("services/push-relay/"):
             # The relay Worker is self-contained JavaScript with its own tests.

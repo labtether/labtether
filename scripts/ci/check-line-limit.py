@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -94,15 +95,50 @@ def sources(root, names):
     return selected
 
 
+def default_cloc_cache_path():
+    cache_home = os.environ.get("XDG_CACHE_HOME")
+    base = Path(cache_home) if cache_home else Path.home() / ".cache"
+    return base / "labtether" / "cloc-2.10.pl"
+
+
+def _save_cloc_cache(cache_path, payload):
+    tmp_path = None
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=cache_path.parent, delete=False) as tmp:
+            tmp_path = Path(tmp.name)
+            tmp.write(payload)
+        os.replace(tmp_path, cache_path)
+        return cache_path
+    except OSError:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return None
+
+
 def pinned_cloc(given, temporary):
     if given:
         path = Path(given).resolve()
         payload = path.read_bytes()
     else:
+        cache_path = default_cloc_cache_path()
+        if cache_path.is_file():
+            payload = cache_path.read_bytes()
+            if hashlib.sha256(payload).hexdigest() == CLOC_SHA256:
+                return cache_path
         path = temporary / "cloc"
         with urllib.request.urlopen(CLOC_URL, timeout=30) as response:
             payload = response.read()
+        if hashlib.sha256(payload).hexdigest() != CLOC_SHA256:
+            raise ValueError("cloc checksum mismatch; expected the pinned 2.10 source")
+        saved = _save_cloc_cache(cache_path, payload)
+        if saved is not None:
+            return saved
         path.write_bytes(payload)
+        return path
     if hashlib.sha256(payload).hexdigest() != CLOC_SHA256:
         raise ValueError("cloc checksum mismatch; expected the pinned 2.10 source")
     return path

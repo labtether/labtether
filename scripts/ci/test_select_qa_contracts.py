@@ -19,10 +19,24 @@ class QAContractSelectorTests(unittest.TestCase):
         self.assertEqual(selected, sorted(MANIFEST["contracts"]))
 
     def test_workflow_change_selects_every_contract(self):
-        selected, _ = SELECTOR.select(
-            MANIFEST, [".github/workflows/codeql.yml"], False
-        )
-        self.assertEqual(selected, sorted(MANIFEST["contracts"]))
+        for path in (
+            ".github/workflows/ci.yml",
+            ".github/actions/setup-web/action.yml",
+        ):
+            with self.subTest(path=path):
+                selected, _ = SELECTOR.select(MANIFEST, [path], False)
+                self.assertEqual(selected, sorted(MANIFEST["contracts"]))
+
+    def test_non_stack_ci_and_workflow_files_skip_installed_stack(self):
+        for path in (
+            ".github/workflows/codeql.yml",
+            ".github/workflows/stale-prs.yml",
+            "scripts/ci/check-private-info.py",
+            "scripts/ci/test_line_limit.py",
+        ):
+            with self.subTest(path=path):
+                selected, _ = SELECTOR.select(MANIFEST, [path], False)
+                self.assertEqual(selected, [])
 
     def test_transport_change_selects_transport_and_installed_contracts(self):
         selected, _ = SELECTOR.select(
@@ -38,7 +52,7 @@ class QAContractSelectorTests(unittest.TestCase):
         self.assertIn("schedule-platform", selected)
         self.assertIn("hub-installed-system", selected)
 
-    def test_pbs_ui_selects_restore_and_connector_system_contracts(self):
+    def test_pbs_ui_selects_restore_and_connector_system_without_installed_stack(self):
         selected, _ = SELECTOR.select(
             MANIFEST,
             ["web/console/app/api/pbs/assets/node/snapshots/verify/route.ts"],
@@ -46,7 +60,20 @@ class QAContractSelectorTests(unittest.TestCase):
         )
         self.assertIn("connector-system", selected)
         self.assertIn("restore-roundtrip", selected)
-        self.assertIn("hub-installed-system", selected)
+        self.assertNotIn("hub-installed-system", selected)
+
+    def test_console_only_setup_and_schedule_ui_skip_installed_stack(self):
+        cases = [
+            ("web/console/app/components/AddDeviceModal/PBSSetupStep.tsx", "connector-system"),
+            ("web/console/app/components/AddDeviceModal/ProxmoxSetupStep.tsx", "connector-system"),
+            ("web/console/app/[locale]/(console)/schedules/page.tsx", "schedule-platform"),
+        ]
+        for path, expected_contract in cases:
+            with self.subTest(path=path):
+                selected, _ = SELECTOR.select(MANIFEST, [path], False)
+                self.assertIn(expected_contract, selected)
+                self.assertNotIn("hub-installed-system", selected)
+                self.assertTrue(SELECTOR.select_ci_scopes([path], False)["web_checks"])
 
     def test_proxmox_handler_selects_connector_system_contract(self):
         selected, _ = SELECTOR.select(
@@ -60,19 +87,34 @@ class QAContractSelectorTests(unittest.TestCase):
         self.assertEqual(selected, [])
 
     def test_ci_scopes_skip_only_unrelated_suites(self):
+        # (go, web, perf, push_relay, db_client, script_tests, deploy_hardening, docs_lint)
         cases = [
-            (["README.md", "docs/guide.md"], (False, False, False, False)),
-            (["internal/auth/login.go"], (True, False, False, False)),
-            (["internal/persistence/telemetry.go"], (True, False, True, False)),
-            (["internal/hubapi/statusagg/collectors.go"], (True, False, True, False)),
-            (["internal/hubapi/logspkg/handlers.go"], (True, False, True, False)),
-            (["internal/hubapi/resources/metrics_handlers.go"], (True, False, True, False)),
-            (["web/console/app/api/login/route.ts"], (False, True, False, False)),
-            (["web/console/package-lock.json"], (False, True, False, False)),
-            (["scripts/perf/ci-hotspot.sh"], (True, False, True, False)),
-            (["scripts/new-build-input.sh"], (True, True, True, True)),
-            (["services/push-relay/src/index.js"], (False, False, False, True)),
-            (["services/push-relay/README.md"], (False, False, False, False)),
+            (["README.md", "docs/guide.md"], (False, False, False, False, False, False, False, True)),
+            (["internal/auth/README.md"], (False, False, False, False, False, False, False, False)),
+            ([".github/ISSUE_TEMPLATE/bug.md"], (False, False, False, False, False, False, False, False)),
+            (["docs/notes.rst"], (False, False, False, False, False, False, False, True)),
+            (["internal/auth/login.go"], (True, False, False, False, False, False, False, False)),
+            (["internal/persistence/telemetry.go"], (True, False, True, False, False, False, False, False)),
+            (["internal/hubapi/statusagg/collectors.go"], (True, False, True, False, False, False, False, False)),
+            (["internal/hubapi/logspkg/handlers.go"], (True, False, True, False, False, False, False, False)),
+            (["internal/hubapi/resources/metrics_handlers.go"], (True, False, True, False, False, False, False, False)),
+            (["web/console/app/api/login/route.ts"], (False, True, False, False, False, False, False, False)),
+            (["web/console/package-lock.json"], (False, True, False, False, False, False, False, False)),
+            (["web/console/scripts/console-ingress.mjs"], (False, True, False, False, False, False, True, False)),
+            (["scripts/perf/ci-hotspot.sh"], (True, False, True, False, False, False, False, False)),
+            (["scripts/db-backup.sh"], (False, False, False, False, True, False, False, False)),
+            (["scripts/lib/http-redirect.js"], (False, False, False, False, False, True, False, False)),
+            (["scripts/ci/test-deploy-hardening.sh"], (False, False, False, False, False, False, True, False)),
+            (["scripts/check-docs.sh"], (False, False, False, False, False, False, False, True)),
+            (["scripts/new-build-input.sh"], (True, True, True, True, True, True, True, True)),
+            (["deploy/compose/docker-compose.deploy.yml"], (True, True, True, True, True, True, True, True)),
+            (["build/Dockerfile"], (True, True, True, True, True, True, True, True)),
+            (["docker-compose.yml"], (True, True, True, True, True, True, True, True)),
+            ([".env.demo"], (True, True, True, True, True, True, True, True)),
+            (["scripts/demo-up.sh"], (True, True, True, True, True, True, True, True)),
+            (["scripts/release/render-deploy-artifacts.sh"], (True, True, True, True, True, True, True, True)),
+            (["services/push-relay/src/index.js"], (False, False, False, True, False, False, False, False)),
+            (["services/push-relay/README.md"], (False, False, False, False, False, False, False, False)),
         ]
         for paths, expected in cases:
             with self.subTest(paths=paths):

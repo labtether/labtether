@@ -21,6 +21,7 @@
     }
   },
   "high_risk_patterns": [
+    ".github/actions/**",
     ".github/workflows/**",
     "build/**",
     "cmd/labtether/**",
@@ -41,13 +42,26 @@
     "web/console/app/components/AddDeviceModal/ProxmoxSetupStep.tsx",
     "web/console/scripts/runtime-proxy.mjs"
   ],
+  "high_risk_exclude_patterns": [
+    ".github/workflows/codeql.yml",
+    ".github/workflows/stale-prs.yml",
+    "scripts/ci/check-private-info.py",
+    "scripts/ci/test_line_limit.py"
+  ],
   "rules": [
     {
       "id": "qa-infrastructure",
       "reason": "QA selection and workflow changes must exercise every contract they can alter",
       "patterns": [
+        ".github/actions/**",
         ".github/workflows/**",
         "scripts/ci/**"
+      ],
+      "exclude_patterns": [
+        ".github/workflows/codeql.yml",
+        ".github/workflows/stale-prs.yml",
+        "scripts/ci/check-private-info.py",
+        "scripts/ci/test_line_limit.py"
       ],
       "contracts": [
         "connector-system",
@@ -121,7 +135,7 @@
     },
     {
       "id": "pbs-proxmox-connectors",
-      "reason": "PBS or Proxmox handler and UI changes require connector-system behavior and installed acceptance",
+      "reason": "PBS or Proxmox handler changes require connector-system behavior and installed acceptance",
       "patterns": [
         "cmd/labtether/*pbs*",
         "cmd/labtether/*proxmox*",
@@ -130,15 +144,24 @@
         "internal/hubapi/collectors/*pbs*",
         "internal/hubapi/collectors/*proxmox*",
         "internal/hubapi/pbs/**",
-        "internal/hubapi/proxmox/**",
+        "internal/hubapi/proxmox/**"
+      ],
+      "contracts": [
+        "connector-system",
+        "hub-installed-system"
+      ]
+    },
+    {
+      "id": "pbs-proxmox-console-ui",
+      "reason": "Console-only PBS or Proxmox UI changes require connector-system checks without an installed Go stack",
+      "patterns": [
         "web/console/app/**/pbs/**",
         "web/console/app/**/proxmox/**",
         "web/console/app/components/AddDeviceModal/PBSSetupStep.tsx",
         "web/console/app/components/AddDeviceModal/ProxmoxSetupStep.tsx"
       ],
       "contracts": [
-        "connector-system",
-        "hub-installed-system"
+        "connector-system"
       ]
     },
     {
@@ -151,12 +174,21 @@
         "internal/connectors/pbs/**",
         "internal/hubapi/pbs/**",
         "scripts/db-backup.sh",
-        "scripts/db-restore.sh",
-        "web/console/app/**/pbs/**"
+        "scripts/db-restore.sh"
       ],
       "contracts": [
         "hub-behavior",
         "hub-installed-system",
+        "restore-roundtrip"
+      ]
+    },
+    {
+      "id": "restore-backup-console-ui",
+      "reason": "Console-only PBS restore UI changes require restore-roundtrip checks without an installed Go stack",
+      "patterns": [
+        "web/console/app/**/pbs/**"
+      ],
+      "contracts": [
         "restore-roundtrip"
       ]
     },
@@ -168,11 +200,20 @@
         "internal/hubapi/schedulespkg/**",
         "internal/hubapi/worker/schedule_*",
         "internal/persistence/*schedule*",
-        "internal/schedules/**",
-        "web/console/app/**/schedules/**"
+        "internal/schedules/**"
       ],
       "contracts": [
         "hub-installed-system",
+        "schedule-platform"
+      ]
+    },
+    {
+      "id": "scheduling-console-ui",
+      "reason": "Console-only schedule UI changes require schedule-platform checks without an installed Go stack",
+      "patterns": [
+        "web/console/app/**/schedules/**"
+      ],
+      "contracts": [
         "schedule-platform"
       ]
     },

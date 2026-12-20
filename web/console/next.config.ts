@@ -14,8 +14,12 @@ const nextConfig: NextConfig = {
   output: "standalone",
   // No "X-Powered-By: Next.js" banner on every console answer.
   poweredByHeader: false,
+  // CI runs tsc separately in parallel; local builds still fail on type errors by default.
+  typescript: {
+    ignoreBuildErrors: process.env.NEXT_SKIP_TYPECHECK === "1",
+  },
   transpilePackages: ["@novnc/novnc"],
-  images: { formats: ["image/avif", "image/webp"] },
+  images: { unoptimized: true },
   turbopack: {
     root: currentDir
   },

@@ -1,0 +1,49 @@
+name: Setup Go with split caches
+description: Configure Go with separate module and build caches keyed by test mode.
+
+inputs:
+  go-version:
+    description: Go version to install
+    required: false
+    default: "1.27.4"
+  build-cache-mode:
+    description: Build cache namespace (race, norace, or security)
+    required: true
+  build-cache-fallback:
+    description: Optional secondary build cache namespace to restore from
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      with:
+        go-version: ${{ inputs.go-version }}
+        cache: false
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/go/pkg/mod
+        key: go-mod-${{ runner.os }}-${{ inputs.go-version }}-${{ hashFiles('go.sum') }}
+        restore-keys: go-mod-${{ runner.os }}-${{ inputs.go-version }}-
+    - id: build-keys
+      shell: bash
+      env:
+        MODE: ${{ inputs.build-cache-mode }}
+        FALLBACK: ${{ inputs.build-cache-fallback }}
+        VER: ${{ inputs.go-version }}
+      run: |
+        set -euo pipefail
+        {
+          echo "restore<<EOF"
+          echo "go-build-${RUNNER_OS}-${VER}-${MODE}-"
+          if [[ -n "${FALLBACK}" ]]; then
+            echo "go-build-${RUNNER_OS}-${VER}-${FALLBACK}-"
+          fi
+          echo "EOF"
+        } >> "${GITHUB_OUTPUT}"
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/go-build
+        key: go-build-${{ runner.os }}-${{ inputs.go-version }}-${{ inputs.build-cache-mode }}-${{ github.sha }}
+        restore-keys: ${{ steps.build-keys.outputs.restore }}

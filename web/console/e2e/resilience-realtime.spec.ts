@@ -66,6 +66,8 @@ test("status websocket retries after connection failures", async ({ page, browse
 test("hidden-tab pauses fast polling and visible-tab resumes without duplicate loops", async ({ page, context }) => {
   let liveCalls = 0;
 
+  await page.clock.install();
+
   await installConsoleApiMocks(page, {
     customRoute: async ({ pathname, fulfillJSON, route }) => {
       if (pathname === "/api/status/live") {
@@ -88,20 +90,24 @@ test("hidden-tab pauses fast polling and visible-tab resumes without duplicate l
 
   await page.goto("/nodes");
   await expect(page.getByRole("heading", { name: "Devices", level: 1, exact: true })).toBeVisible();
-  await page.waitForTimeout(6200);
+  await expect.poll(() => liveCalls).toBeGreaterThanOrEqual(1);
+  await page.clock.fastForward(6200);
 
   const backgroundPage = await context.newPage();
   await backgroundPage.goto("about:blank");
   await backgroundPage.bringToFront();
+  await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("hidden");
 
   const beforeHidden = liveCalls;
-  await page.waitForTimeout(6200);
+  await page.clock.fastForward(6200);
   const hiddenDelta = liveCalls - beforeHidden;
   expect(hiddenDelta).toBeLessThanOrEqual(1);
 
-  await page.bringToFront();
   const beforeVisible = liveCalls;
-  await page.waitForTimeout(6200);
+  await page.bringToFront();
+  await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("visible");
+  await page.clock.fastForward(6200);
+  await expect.poll(() => liveCalls - beforeVisible).toBeGreaterThanOrEqual(1);
   const visibleDelta = liveCalls - beforeVisible;
 
   // One polling loop should produce roughly one refresh every ~5s.

@@ -5,7 +5,16 @@ node_modules
 out
 test-results
 playwright-report
-e2e/certs
+e2e/
+**/__tests__/
+*.tsbuildinfo
+design/
+tmp/
+Dockerfile
+.dockerignore
+playwright.config.ts
+vitest.config.ts
+eslint.config.mjs
 coverage
 *.pem
 *.key

@@ -115,9 +115,9 @@ test("core routes preserve heading semantics and mobile layout integrity", async
 
   for (const route of CORE_ROUTES) {
     await page.goto(route.path);
-    await page.waitForTimeout(200);
-
-    await expect(page.locator("h1", { hasText: route.heading })).toHaveCount(1);
+    const heading = page.locator("h1", { hasText: route.heading });
+    await expect(heading).toHaveCount(1);
+    await expect(heading).toBeVisible();
 
     const overflowPx = await page.evaluate(() => {
       const root = document.documentElement;
