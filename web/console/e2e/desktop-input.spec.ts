@@ -252,7 +252,6 @@ test("desktop fullscreen toolbar floats at the top, moves to the bottom and hide
   page,
 }) => {
   const sessionRequests: Array<Record<string, unknown>> = [];
-  await page.clock.install();
   await installDesktopBrowserMocks(page);
   await installDesktopApiMocks(page, { sessionRequests });
 
@@ -294,8 +293,7 @@ test("desktop fullscreen toolbar floats at the top, moves to the bottom and hide
   expect(bottomBox.y).toBeGreaterThan(viewport.height * 0.65);
 
   await page.mouse.move(Math.round(viewport.width / 2), Math.round(viewport.height / 2));
-  await page.clock.fastForward(2600);
-  await expect(disconnectButton).toBeHidden();
+  await expect(disconnectButton).toBeHidden({ timeout: 6000 });
   await expect(page.getByLabel("Show Remote View tools")).toBeVisible();
 
   await page.mouse.move(Math.round(viewport.width / 2), viewport.height - 2);

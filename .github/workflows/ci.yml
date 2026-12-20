@@ -290,6 +290,7 @@ jobs:
         working-directory: web/console
     steps:
       - name: Require web-build
+        working-directory: .
         env:
           QA_SELECT_RESULT: ${{ needs.qa-select.result }}
           WEB_BUILD_RESULT: ${{ needs.web-build.result }}
@@ -485,8 +486,8 @@ jobs:
           push: false
           cache-from: type=gha,scope=hub-stack
           cache-to: type=gha,mode=max,scope=hub-stack
+      - run: bash scripts/ci/prepare-smoke-environment.sh
       - run: |
-          bash scripts/ci/prepare-smoke-environment.sh
           bash scripts/ci/check-smoke-compose-profile.sh
           ./scripts/smoke-test.sh --reuse-compose-stack --keep --no-build --skip-agent-health --services "postgres labtether"
           bash scripts/ci/stage-smoke-agent-enrollment.sh
