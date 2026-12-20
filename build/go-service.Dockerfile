@@ -7,12 +7,10 @@ ARG TARGETARCH
 WORKDIR /src
 
 COPY go.mod go.sum ./
-RUN --mount=type=cache,id=labtether-go-mod,target=/go/pkg/mod,sharing=locked \
-    go mod download
+RUN go mod download
 
 COPY . .
-RUN --mount=type=cache,id=labtether-go-mod,target=/go/pkg/mod,sharing=locked \
-    --mount=type=cache,id=labtether-go-build-${TARGETOS}-${TARGETARCH},target=/root/.cache/go-build \
+RUN --mount=type=cache,id=labtether-go-build-${TARGETOS}-${TARGETARCH},target=/root/.cache/go-build \
     CGO_ENABLED=0 \
     GOOS=${TARGETOS:-$(go env GOOS)} \
     GOARCH=${TARGETARCH:-$(go env GOARCH)} \

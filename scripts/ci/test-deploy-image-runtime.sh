@@ -26,13 +26,21 @@ done
 tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/labtether-image-mount-contract.XXXXXX")"
 project_name="labtether-mount-contract-$PPID-$$"
 preflight_container="${project_name}-preflight"
+preflight_pid=""
+postgres_pid=""
 compose=(docker compose --project-name "$project_name" --env-file /dev/null -f "$SOURCE_COMPOSE")
 dump_logs() {
   "${compose[@]}" logs --no-color --tail 80 \
     labtether-bootstrap labtether web-console console-ingress >&2 2>&1 || true
 }
 cleanup() {
-  local container_id="" volume_name=""
+  local container_id="" volume_name="" pid=""
+  for pid in "$preflight_pid" "$postgres_pid"; do
+    [[ -z "$pid" ]] || kill "$pid" >/dev/null 2>&1 || true
+  done
+  for pid in "$preflight_pid" "$postgres_pid"; do
+    [[ -z "$pid" ]] || wait "$pid" >/dev/null 2>&1 || true
+  done
   docker rm -f "$preflight_container" >/dev/null 2>&1 || true
   : >"${tmp_dir}/attached-volumes"
   for container_id in $("${compose[@]}" ps -aq 2>/dev/null || true); do
@@ -61,22 +69,28 @@ if volumes:
     raise SystemExit(f"deploy image declares implicit volumes: {sorted(volumes)}")
 PY
 
-docker run --detach --name "$preflight_container" "$LABTETHER_IMAGE" >/dev/null
-preflight_deadline=$((SECONDS + 10))
-while true; do
-  [[ "$(docker inspect --format '{{.State.Running}}' "$preflight_container")" == false ]] && break
-  (( SECONDS < preflight_deadline )) || break
-  sleep 0.25
-done
-docker logs "$preflight_container" >"${tmp_dir}/preflight.log" 2>&1 || true
-if [[ "$(docker inspect --format '{{.State.Running}}' "$preflight_container")" != false ]] || \
-   [[ "$(docker inspect --format '{{.State.ExitCode}}' "$preflight_container")" == 0 ]] || \
-   ! grep -Fq '/data must be an explicit persistent mount' "${tmp_dir}/preflight.log"; then
-  printf 'FAIL: all-in-one image did not fail closed without an explicit /data mount\n' >&2
-  sed -n '1,120p' "${tmp_dir}/preflight.log" >&2
-  exit 1
-fi
-docker rm "$preflight_container" >/dev/null
+run_preflight_check() {
+  local preflight_deadline
+  docker run --detach --name "$preflight_container" "$LABTETHER_IMAGE" >/dev/null
+  preflight_deadline=$((SECONDS + 10))
+  while true; do
+    [[ "$(docker inspect --format '{{.State.Running}}' "$preflight_container")" == false ]] && break
+    (( SECONDS < preflight_deadline )) || break
+    sleep 0.25
+  done
+  docker logs "$preflight_container" >"${tmp_dir}/preflight.log" 2>&1 || true
+  if [[ "$(docker inspect --format '{{.State.Running}}' "$preflight_container")" != false ]] || \
+     [[ "$(docker inspect --format '{{.State.ExitCode}}' "$preflight_container")" == 0 ]] || \
+     ! grep -Fq '/data must be an explicit persistent mount' "${tmp_dir}/preflight.log"; then
+    printf 'FAIL: all-in-one image did not fail closed without an explicit /data mount\n' >&2
+    sed -n '1,120p' "${tmp_dir}/preflight.log" >&2
+    return 1
+  fi
+  docker rm "$preflight_container" >/dev/null
+}
+# Phase A shares no volumes, ports, or Compose project state with Phases B and C.
+run_preflight_check &
+preflight_pid=$!
 
 export LABTETHER_IMAGE POSTGRES_IMAGE
 # Upgrade from LabTether v1.4.0: that Hub ran as root and left root-owned files
@@ -98,6 +112,10 @@ export LABTETHER_IMAGE POSTGRES_IMAGE
 # container is then inspected below before the disposable project is removed.
 "${compose[@]}" up --no-deps --abort-on-container-exit \
   --exit-code-from labtether-bootstrap labtether-bootstrap >/dev/null
+# Start Postgres while the read-only bootstrap inspect and ownership checks run.
+# --no-deps guarantees Compose does not touch the completed bootstrap container.
+"${compose[@]}" up --detach --no-deps postgres >/dev/null &
+postgres_pid=$!
 bootstrap_id="$("${compose[@]}" ps -aq labtether-bootstrap)"
 if [[ -z "$bootstrap_id" ]]; then
   printf 'FAIL: Compose did not create labtether-bootstrap\n' >&2
@@ -192,6 +210,14 @@ if ! "${compose[@]}" run --rm --no-deps --no-TTY --entrypoint /bin/sh labtether-
   exit 1
 fi
 
+if ! wait "$postgres_pid"; then
+  postgres_pid=""
+  printf 'FAIL: postgres did not start\n' >&2
+  "${compose[@]}" logs --no-color --tail 80 postgres >&2 2>&1 || true
+  exit 1
+fi
+postgres_pid=""
+
 # Start the default stack from the deploy file. The Hub is started first and
 # polled here, so a Hub that never turns healthy fails within this script's
 # own time limit rather than the health check's start window. Compose then
@@ -285,5 +311,11 @@ if "/data" in (container.get("HostConfig", {}).get("Tmpfs") or {}):
     raise SystemExit(f"{service_name}: unexpected runtime /data tmpfs")
 PY
 done
+
+if ! wait "$preflight_pid"; then
+  preflight_pid=""
+  exit 1
+fi
+preflight_pid=""
 
 printf 'PASS: deploy image runtime contract, v1.4.0 file ownership and console start\n'

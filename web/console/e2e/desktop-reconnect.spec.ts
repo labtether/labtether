@@ -48,6 +48,36 @@ test("desktop VNC reconnect now preserves the chosen monitor and clears the queu
   page,
 }) => {
   const sessionRequests: Array<Record<string, unknown>> = [];
+  await page.addInitScript(() => {
+    // Observe the real 1s auto-reconnect timer without accelerating it, so
+    // "Disconnect" and "Reconnect now" never race a 20ms timeout.
+    const nativeSetTimeout = window.setTimeout.bind(window);
+    const nativeClearTimeout = window.clearTimeout.bind(window);
+    const state = { scheduled: 0, fired: 0, pending: [] as number[] };
+    (window as unknown as { __reconnectTimerSpy: typeof state }).__reconnectTimerSpy = state;
+
+    window.setTimeout = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+      if (timeout === 1000 && typeof handler === "function") {
+        state.scheduled += 1;
+        let timerId = 0;
+        timerId = nativeSetTimeout(() => {
+          state.fired += 1;
+          state.pending = state.pending.filter((id) => id !== timerId);
+          (handler as (...cbArgs: unknown[]) => void)(...args);
+        }, timeout);
+        state.pending.push(timerId);
+        return timerId;
+      }
+      return nativeSetTimeout(handler, timeout, ...args);
+    }) as typeof window.setTimeout;
+
+    window.clearTimeout = ((id?: number) => {
+      if (typeof id === "number") {
+        state.pending = state.pending.filter((pendingId) => pendingId !== id);
+      }
+      nativeClearTimeout(id);
+    }) as typeof window.clearTimeout;
+  });
   await installDesktopBrowserMocks(page, {
     vncDisconnects: [
       {
@@ -74,6 +104,18 @@ test("desktop VNC reconnect now preserves the chosen monitor and clears the queu
     });
   await expect(page.getByTitle("Disconnect")).toBeVisible();
   await expect(page.getByText("Reconnecting · attempt 1 of 5")).toBeVisible();
+  const readTimerState = () =>
+    page.evaluate(() => {
+      const state = (
+        window as unknown as {
+          __reconnectTimerSpy?: { scheduled: number; fired: number; pending: number[] };
+        }
+      ).__reconnectTimerSpy;
+      return state
+        ? { scheduled: state.scheduled, fired: state.fired, pendingCount: state.pending.length }
+        : null;
+    });
+  await expect.poll(readTimerState).toEqual({ scheduled: 1, fired: 0, pendingCount: 1 });
 
   await page.getByRole("button", { name: "Reconnect now" }).click();
 
@@ -89,7 +131,7 @@ test("desktop VNC reconnect now preserves the chosen monitor and clears the queu
   await expect(page.getByText("Reconnecting · attempt 1 of 5")).toHaveCount(0);
   await expect(page.getByTitle("Disconnect")).toBeVisible();
 
-  await page.waitForTimeout(1100);
+  await expect.poll(readTimerState).toEqual({ scheduled: 1, fired: 0, pendingCount: 0 });
   expect(sessionRequests).toHaveLength(2);
 });
 

@@ -19,6 +19,9 @@ on:
 permissions:
   contents: read
 
+env:
+  DOCKER_BUILD_RECORD_UPLOAD: "false"
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || (github.event_name == 'push' && github.ref_type == 'branch' && github.ref) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
@@ -176,21 +179,9 @@ jobs:
         with:
           build-cache-mode: security
           build-cache-fallback: norace
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/labtether/go-tools
-          key: go-tools-${{ runner.os }}-1.27.4-gosec-v2.30.1-0.20261026094559-359a2c3f87db-govulncheck-v1.9.0
+      - uses: ./.github/actions/setup-go-tools
       - name: Go vet
         run: go vet ./...
-      - name: Install Go security tools
-        run: |
-          set -euo pipefail
-          tools_dir="${HOME}/.cache/labtether/go-tools"
-          mkdir -p "${tools_dir}"
-          # Pinned to securego/gosec#1803; see scripts/check-gosec-allowlist.sh.
-          [[ -x "${tools_dir}/gosec" ]] || GOBIN="${tools_dir}" go install github.com/securego/gosec/v2/cmd/gosec@v2.30.1-0.20261026094559-359a2c3f87db
-          [[ -x "${tools_dir}/govulncheck" ]] || GOBIN="${tools_dir}" go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
-          echo "${tools_dir}" >> "${GITHUB_PATH}"
       - name: Scan Go dependencies for reachable vulnerabilities
         run: govulncheck ./...
       - name: Strict gosec gate
@@ -257,13 +248,12 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-web
-        with:
-          cache-npm: "true"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - id: next-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: web/console/.next/cache
-          key: web-next-${{ runner.os }}-26.12.1-${{ hashFiles('web/console/package-lock.json', 'web/console/next.config.ts') }}-${{ github.sha }}
-          restore-keys: web-next-${{ runner.os }}-26.12.1-${{ hashFiles('web/console/package-lock.json', 'web/console/next.config.ts') }}-
+          key: web-next-${{ runner.os }}-26.12.1-${{ hashFiles('web/console/package-lock.json', 'web/console/next.config.ts') }}
+          restore-keys: web-next-${{ runner.os }}-26.12.1-
       - name: Build standalone console
         env:
           NEXT_SKIP_TYPECHECK: "1"
@@ -273,6 +263,12 @@ jobs:
           rm -rf .next/standalone/.next/static .next/standalone/public
           cp -R .next/static .next/standalone/.next/static
           if [ -d public ]; then cp -R public .next/standalone/public; fi
+      - run: npm run test:runtime-proxy:standalone
+      - if: steps.next-cache.outputs.cache-hit != 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch')
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: web/console/.next/cache
+          key: ${{ steps.next-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web-standalone
@@ -301,12 +297,24 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-web
+      - id: lint-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          download-standalone: "true"
+          path: |
+            web/console/.next/cache/.eslintcache
+            web/console/.next/cache/tsconfig.tsbuildinfo
+          key: web-lint-${{ runner.os }}-26.12.1-${{ hashFiles('web/console/package-lock.json', 'web/console/tsconfig.json', 'web/console/eslint.config.mjs') }}
+          restore-keys: web-lint-${{ runner.os }}-26.12.1-
       - run: npm audit --audit-level=high
       - run: npm test
       - run: npm run lint
-      - run: npm run test:runtime-proxy:standalone
+      - if: steps.lint-cache.outputs.cache-hit != 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch')
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            web/console/.next/cache/.eslintcache
+            web/console/.next/cache/tsconfig.tsbuildinfo
+          key: ${{ steps.lint-cache.outputs.cache-primary-key }}
 
   push-relay-checks:
     name: Push relay Worker tests
@@ -363,11 +371,16 @@ jobs:
         if: needs.qa-select.outputs.docs_lint == 'true'
         run: make check-docs
 
-  web-e2e-https:
+  web-e2e-shard:
+    name: web-e2e-shard (${{ matrix.shard }}/4)
     needs: [qa-select, web-build]
     if: needs.qa-select.outputs.web_checks != 'false' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     defaults:
       run:
         working-directory: web/console
@@ -379,19 +392,39 @@ jobs:
         with:
           download-standalone: "true"
           install-playwright: "true"
-      - name: Run E2E over self-signed HTTPS
+      - name: Run E2E shard over self-signed HTTPS
         env:
           PLAYWRIGHT_WEB_SERVER_COMMAND: node scripts/start-playwright-https.mjs
-        run: npm run test:e2e:https -- --grep-invert "Visual Regression"
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          mapfile -t specs < <(bash ../../scripts/ci/select-e2e-shard.sh "${SHARD}")
+          npm run test:e2e:https -- --workers=100% --grep-invert "Visual Regression" "${specs[@]}"
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: web-e2e-https-playwright
+          name: web-e2e-https-playwright-shard-${{ matrix.shard }}
           path: |
             web/console/playwright-report
             web/console/test-results
           if-no-files-found: warn
           retention-days: 1
+
+  web-e2e-https:
+    needs: [qa-select, web-build, web-e2e-shard]
+    if: ${{ !cancelled() && needs.qa-select.outputs.web_checks != 'false' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require all E2E shards
+        env:
+          QA_SELECT_RESULT: ${{ needs.qa-select.result }}
+          WEB_BUILD_RESULT: ${{ needs.web-build.result }}
+          SHARD_RESULT: ${{ needs.web-e2e-shard.result }}
+        run: |
+          test "${QA_SELECT_RESULT}" = success
+          test "${WEB_BUILD_RESULT}" = success
+          test "${SHARD_RESULT}" = success
 
   web-visual-https:
     needs: [qa-select, web-build]
@@ -412,7 +445,7 @@ jobs:
       - name: Run visual regression over self-signed HTTPS
         env:
           PLAYWRIGHT_WEB_SERVER_COMMAND: node scripts/start-playwright-https.mjs
-        run: npm run test:visual:https
+        run: npm run test:visual:https -- --workers=100%
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -431,6 +464,7 @@ jobs:
     env:
       # Keep the pinned Go agent ref and its BuildKit cache scope together.
       AGENT_REF: ea5b92457a9dd2fdd4eb67fbde2e3a87514fb0bb
+      COMPOSE_FILE: docker-compose.yml:docker-compose.ci.yml
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -446,66 +480,25 @@ jobs:
           go-version: "1.27.4"
           cache: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Build agent base image with cache
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: labtether-agent
-          tags: labtether-agent:ci-base
-          build-args: VERSION=ci
-          load: true
-          push: false
-          cache-from: type=gha,scope=agent-${{ env.AGENT_REF }}
-          cache-to: type=gha,mode=max,scope=agent-${{ env.AGENT_REF }}
-      - name: Build agent fixture image
-        run: |
-          docker build --tag labtether-agent:ci - <<'DOCKERFILE'
-          FROM labtether-agent:ci-base
-          USER root
-          RUN apk update
-          USER agent
-          DOCKERFILE
-          docker run --rm --entrypoint /bin/sh labtether-agent:ci -eu -c '
-            output="$(apk version -l "<" 2>&1)"
-            case "${output}" in *WARNING:*) echo "apk package-index fixture emitted a warning" >&2; exit 1 ;; esac
-            printf "%s\n" "${output}" | grep -Eq "^Installed:[[:space:]]+Available:$"
-          '
-      - run: go test ./scripts/release/verify-agent-release -count=1
       - id: compose-tag
         run: |
           mkdir -p ./agent-dist && touch ./agent-dist/.keep
           project="$(docker compose config --format json | jq -r '.name')"
           echo "image=${project}-labtether:latest" >> "${GITHUB_OUTPUT}"
-      - name: Build hub image with cache
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - uses: ./.github/actions/build-smoke-images
         with:
-          context: .
-          file: build/go-service.Dockerfile
-          build-args: SERVICE_DIR=cmd/labtether
-          tags: ${{ steps.compose-tag.outputs.image }}
-          load: true
-          push: false
-          cache-from: type=gha,scope=hub-stack
-          cache-to: type=gha,mode=max,scope=hub-stack
+          agent-ref: ${{ env.AGENT_REF }}
+          hub-image: ${{ steps.compose-tag.outputs.image }}
+          save-cache: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' }}
+      - if: needs.qa-select.outputs.go_checks == 'false'
+        run: go test ./scripts/release/verify-agent-release -count=1
       - run: bash scripts/ci/prepare-smoke-environment.sh
       - run: |
           bash scripts/ci/check-smoke-compose-profile.sh
           ./scripts/smoke-test.sh --reuse-compose-stack --keep --no-build --skip-agent-health --services "postgres labtether"
           bash scripts/ci/stage-smoke-agent-enrollment.sh
       - name: Verify real agent is connected over authenticated WSS
-        run: |
-          set -Eeuo pipefail
-          trap 'COMPOSE_PROFILES=ci-agent docker compose ps -a qa-agent || true; COMPOSE_PROFILES=ci-agent docker compose logs --no-color qa-agent || true' ERR
-          COMPOSE_PROFILES=ci-agent docker compose up -d --no-deps qa-agent
-          go run ./scripts/ci/assert-connected-agent \
-            --base-url https://localhost:8443 \
-            --ca-file "${RUNNER_TEMP}/labtether-ca/ca.crt" \
-            --asset-id labtether-ci-agent \
-            --timeout 60s
-          COMPOSE_PROFILES=ci-agent docker compose exec -T qa-agent /bin/sh -eu -c '
-            test -z "${LABTETHER_API_TOKEN:-}"
-            test -s /tmp/labtether/agent-token
-            test ! -e /run/labtether-enrollment/enrollment-token
-          '
+        run: bash scripts/ci/verify-smoke-agent.sh
       - run: |
           INTEGRATION_MANAGE_STACK=false ./scripts/integration-queue-flow.sh \
             --allow-remote-exec --target labtether-ci-agent --ca-file "${RUNNER_TEMP}/labtether-ca/ca.crt"

@@ -158,9 +158,14 @@ if [[ "${BUILD_LOCAL}" -eq 1 ]]; then
   upsert_env_value "LABTETHER_IMAGE" "${local_image}"
 
   log_info "Building all-in-one image (${local_image})..."
-  docker build -t "${local_image}" \
+  local_base_image="${local_image}-base"
+  docker build -t "${local_base_image}" \
     --build-arg APP_VERSION="${VERSION}" \
     -f build/Dockerfile .
+  docker build -t "${local_image}" \
+    --build-arg BASE_IMAGE="${local_base_image}" \
+    -f build/Dockerfile.agents .
+  docker image rm "${local_base_image}" >/dev/null 2>&1 || true
 
   log_info "Pulling third-party images..."
   docker compose "${compose_args[@]}" pull postgres

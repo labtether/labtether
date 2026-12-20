@@ -16,11 +16,10 @@ const ROUTES = [
 ] as const;
 
 for (const viewport of VIEWPORTS) {
-  test(`core console layouts fit ${viewport.label} viewport`, async ({ page }) => {
-    await installConsoleApiMocks(page);
-    await page.setViewportSize({ width: viewport.width, height: viewport.height });
-
-    for (const route of ROUTES) {
+  for (const route of ROUTES) {
+    test(`${route.path} fits ${viewport.label} viewport`, async ({ page }) => {
+      await installConsoleApiMocks(page);
+      await page.setViewportSize({ width: viewport.width, height: viewport.height });
       await page.goto(route.path);
       await expect(page.getByRole("heading", { name: route.heading, level: 1, exact: true })).toBeVisible();
 
@@ -57,8 +56,8 @@ for (const viewport of VIEWPORTS) {
       } else {
         await expect(mobileToggle).toBeHidden();
       }
-    }
-  });
+    });
+  }
 }
 
 for (const viewport of VIEWPORTS) {

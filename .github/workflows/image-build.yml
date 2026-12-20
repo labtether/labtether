@@ -25,6 +25,9 @@ on:
 permissions:
   contents: read
 
+env:
+  DOCKER_BUILD_RECORD_UPLOAD: "false"
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
@@ -90,7 +93,7 @@ jobs:
           tags: labtether-build-check:${{ matrix.image }}
           platforms: linux/amd64
           cache-from: type=gha,scope=image-${{ matrix.image }}
-          cache-to: type=gha,mode=min,scope=image-${{ matrix.image }},ignore-error=true
+          cache-to: ${{ github.event_name != 'pull_request' && format('type=gha,mode=min,scope=image-{0},ignore-error=true', matrix.image) || '' }}
           build-args: |
             APP_VERSION=build-check
 

@@ -249,7 +249,11 @@ test("terminal tab switches reuse an existing session when returning to a pane",
   await expect.poll(() => sessionCalls.filter((target) => target === "node-2").length).toBe(1);
 
   await page.locator("[data-tab-id='tab-1']").click();
-  await page.waitForTimeout(300);
+  await expect(page.locator("[data-tab-id='tab-1'] [aria-current='true']")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Session on alpha-host" })).toBeVisible();
+  await page.evaluate(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+  );
 
   expect(sessionCalls.filter((target) => target === "node-1")).toHaveLength(1);
 });

@@ -65,9 +65,31 @@ test("status websocket retries after connection failures", async ({ page, browse
 
 test("hidden-tab pauses fast polling and visible-tab resumes without duplicate loops", async ({ page, context }) => {
   let liveCalls = 0;
+  let callsWhenRuntimeFetched = -1;
 
   await installConsoleApiMocks(page, {
     customRoute: async ({ pathname, fulfillJSON, route }) => {
+      if (pathname === "/api/settings/runtime") {
+        callsWhenRuntimeFetched = liveCalls;
+        await fulfillJSON({
+          settings: [
+            {
+              key: "console.poll_interval_seconds",
+              label: "Status Poll Interval",
+              description: "Dashboard status refresh interval in seconds.",
+              scope: "console",
+              type: "int",
+              env_var: "LABTETHER_POLL_INTERVAL_SECONDS",
+              default_value: "5",
+              env_value: "5",
+              effective_value: "1",
+              source: "docker",
+            },
+          ],
+          overrides: { "console.poll_interval_seconds": "1" },
+        });
+        return true;
+      }
       if (pathname === "/api/status/live") {
         liveCalls++;
         await fulfillJSON(
@@ -88,23 +110,24 @@ test("hidden-tab pauses fast polling and visible-tab resumes without duplicate l
 
   await page.goto("/nodes");
   await expect(page.getByRole("heading", { name: "Devices", level: 1, exact: true })).toBeVisible();
-  await page.waitForTimeout(6200);
+  await expect.poll(() => callsWhenRuntimeFetched).toBeGreaterThanOrEqual(0);
+  await expect.poll(() => liveCalls).toBeGreaterThanOrEqual(Math.max(2, callsWhenRuntimeFetched + 1));
 
   const backgroundPage = await context.newPage();
   await backgroundPage.goto("about:blank");
   await backgroundPage.bringToFront();
 
   const beforeHidden = liveCalls;
-  await page.waitForTimeout(6200);
+  await page.waitForTimeout(1300);
   const hiddenDelta = liveCalls - beforeHidden;
   expect(hiddenDelta).toBeLessThanOrEqual(1);
 
   const beforeVisible = liveCalls;
   await page.bringToFront();
-  await page.waitForTimeout(6200);
+  await page.waitForTimeout(1300);
   const visibleDelta = liveCalls - beforeVisible;
 
-  // One polling loop should produce roughly one refresh every ~5s.
+  // One polling loop should produce roughly one refresh every ~1s.
   expect(visibleDelta).toBeGreaterThanOrEqual(1);
   expect(visibleDelta).toBeLessThanOrEqual(3);
 

@@ -10,10 +10,6 @@ inputs:
     description: npm version to install on node_modules cache miss
     required: false
     default: "12.2.1"
-  cache-npm:
-    description: Enable setup-node npm tarball cache
-    required: false
-    default: "false"
   download-standalone:
     description: Download the web-standalone build artifact
     required: false
@@ -29,19 +25,24 @@ runs:
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
         node-version: ${{ inputs.node-version }}
-        cache: ${{ inputs.cache-npm == 'true' && 'npm' || '' }}
-        cache-dependency-path: web/console/package-lock.json
+        package-manager-cache: false
     - id: nm
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: web/console/node_modules
         key: web-nm-${{ runner.os }}-${{ inputs.node-version }}-npm${{ inputs.npm-version }}-${{ hashFiles('web/console/package-lock.json', 'web/console/.npmrc', 'web/console/scripts/patch-novnc.sh') }}
+        restore-keys: web-nm-${{ runner.os }}-${{ inputs.node-version }}-npm${{ inputs.npm-version }}-
     - if: steps.nm.outputs.cache-hit != 'true'
       shell: bash
       working-directory: web/console
       env:
         NPM_VERSION: ${{ inputs.npm-version }}
       run: npm install --global "npm@${NPM_VERSION}" && npm ci
+    - if: steps.nm.outputs.cache-hit != 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch')
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: web/console/node_modules
+        key: ${{ steps.nm.outputs.cache-primary-key }}
     - if: inputs.download-standalone == 'true'
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:

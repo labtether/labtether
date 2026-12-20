@@ -1,0 +1,45 @@
+name: Setup Go security tools
+description: Restore, install if missing, and cache pinned gosec and govulncheck binaries.
+
+inputs:
+  go-version:
+    description: Go version included in the cache key
+    required: false
+    default: "1.27.4"
+  gosec-version:
+    description: Pinned gosec module version
+    required: false
+    default: "v2.30.1-0.20261026094559-359a2c3f87db"
+  govulncheck-version:
+    description: Pinned govulncheck module version
+    required: false
+    default: "v1.9.0"
+
+runs:
+  using: composite
+  steps:
+    - id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/labtether/go-tools
+        key: go-tools-${{ runner.os }}-${{ inputs.go-version }}-gosec-${{ inputs.gosec-version }}-govulncheck-${{ inputs.govulncheck-version }}
+    - name: Install Go security tools
+      shell: bash
+      env:
+        GOSEC_VERSION: ${{ inputs.gosec-version }}
+        GOVULNCHECK_VERSION: ${{ inputs.govulncheck-version }}
+      run: |
+        set -euo pipefail
+        tools_dir="${HOME}/.cache/labtether/go-tools"
+        mkdir -p "${tools_dir}"
+        # Pinned to securego/gosec#1803; see scripts/check-gosec-allowlist.sh.
+        [[ -x "${tools_dir}/gosec" ]] || GOBIN="${tools_dir}" go install "github.com/securego/gosec/v2/cmd/gosec@${GOSEC_VERSION}"
+        [[ -x "${tools_dir}/govulncheck" ]] || GOBIN="${tools_dir}" go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
+        echo "${tools_dir}" >> "${GITHUB_PATH}"
+    # Save immediately after install so a later govulncheck failure still keeps
+    # the version-pinned tool binaries cached for subsequent runs.
+    - if: steps.restore.outputs.cache-hit != 'true' && github.event_name != 'merge_group'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/labtether/go-tools
+        key: ${{ steps.restore.outputs.cache-primary-key }}

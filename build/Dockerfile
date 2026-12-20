@@ -14,12 +14,10 @@ ARG TARGETARCH
 
 WORKDIR /src
 COPY go.mod go.sum ./
-RUN --mount=type=cache,id=labtether-go-mod,target=/go/pkg/mod,sharing=locked \
-    go mod download
+RUN go mod download
 COPY . .
 
-RUN --mount=type=cache,id=labtether-go-mod,target=/go/pkg/mod,sharing=locked \
-    --mount=type=cache,id=labtether-go-build-${TARGETOS}-${TARGETARCH},target=/root/.cache/go-build \
+RUN --mount=type=cache,id=labtether-go-build-${TARGETOS}-${TARGETARCH},target=/root/.cache/go-build \
     CGO_ENABLED=0 \
     GOOS=${TARGETOS} \
     GOARCH=${TARGETARCH} \
@@ -80,8 +78,9 @@ COPY web/console/types ./types
 COPY web/console/next-env.d.ts web/console/next.config.ts web/console/postcss.config.mjs web/console/proxy.ts web/console/tsconfig.json ./
 
 ENV NEXT_TELEMETRY_DISABLED=1
+ARG NEXT_SKIP_TYPECHECK=0
 RUN --mount=type=cache,id=labtether-next-cache,target=/app/.next/cache,sharing=locked \
-    npm run build
+    NEXT_SKIP_TYPECHECK=${NEXT_SKIP_TYPECHECK} npm run build
 COPY web/console/scripts ./scripts
 
 # ── Stage 5: Runtime ─────────────────────────────────────────
@@ -114,9 +113,6 @@ COPY --from=node-builder --chown=labtether:labtether /app/.next/standalone /app/
 COPY --from=node-builder --chown=labtether:labtether /app/.next/static     /app/console/.next/static
 COPY --chown=labtether:labtether web/console/public /app/console/public
 COPY --from=node-builder --chown=labtether:labtether /app/scripts/console-runtime.mjs /app/scripts/runtime-proxy.mjs /app/scripts/console-ingress.mjs /app/console/scripts/
-
-# Agent distribution (populated by CI; .keep ensures layer exists)
-COPY agent-dist/ /opt/labtether/agents/
 
 # ── Data directories ─────────────────────────────────────────
 RUN mkdir -p /data/postgres /data/certs /data/agents /data/config /data/install \

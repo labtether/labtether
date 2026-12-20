@@ -4,7 +4,7 @@ buildLiveStatusPayload,
 buildStatusPayload,
 installConsoleApiMocks,
 } from "./helpers/consoleApiMocks";
-import { commandSendEvents,installTerminalWebSocketMock,makeTerminalAsset } from './helpers/terminalWorkspaceMocks';
+import { commandSendEvents,emitTerminalOutput,installTerminalWebSocketMock,makeTerminalAsset } from './helpers/terminalWorkspaceMocks';
 
 test("terminal broadcast mirrors snippet input across panes", async ({ page }) => {
   await installTerminalWebSocketMock(page);
@@ -117,56 +117,7 @@ test("terminal broadcast mirrors snippet input across panes", async ({ page }) =
 });
 
 test("terminal shows staged SSH progress until shell is ready", async ({ page }) => {
-  await page.addInitScript(() => {
-    class MockTerminalWebSocket {
-      static CONNECTING = 0;
-      static OPEN = 1;
-      static CLOSING = 2;
-      static CLOSED = 3;
-
-      readyState = MockTerminalWebSocket.CONNECTING;
-      binaryType: string = "arraybuffer";
-      onopen: ((event: Event) => void) | null = null;
-      onmessage: ((event: MessageEvent) => void) | null = null;
-      onerror: ((event: Event) => void) | null = null;
-      onclose: ((event: CloseEvent) => void) | null = null;
-
-      constructor(_url: string) {
-        setTimeout(() => {
-          this.readyState = MockTerminalWebSocket.OPEN;
-          this.onopen?.(new Event("open"));
-        }, 20);
-        setTimeout(() => {
-          this.onmessage?.(new MessageEvent("message", {
-            data: JSON.stringify({ lt_event: "terminal", type: "status", stage: "ssh_connecting", message: "Connecting to SSH endpoint (1/2)..." }),
-          }));
-        }, 120);
-        setTimeout(() => {
-          this.onmessage?.(new MessageEvent("message", {
-            data: JSON.stringify({ lt_event: "terminal", type: "status", stage: "ssh_starting_shell", message: "Starting remote shell..." }),
-          }));
-        }, 700);
-        setTimeout(() => {
-          this.onmessage?.(new MessageEvent("message", {
-            data: JSON.stringify({ lt_event: "terminal", type: "ready", stage: "connected", message: "Terminal connected" }),
-          }));
-        }, 2200);
-      }
-
-      send(_data: unknown) {}
-
-      close(code = 1000, reason = "") {
-        this.readyState = MockTerminalWebSocket.CLOSED;
-        this.onclose?.({
-          code,
-          reason,
-          wasClean: code === 1000,
-        } as CloseEvent);
-      }
-    }
-
-    (window as unknown as { WebSocket: unknown }).WebSocket = MockTerminalWebSocket;
-  });
+  await installTerminalWebSocketMock(page);
 
   const assets = [makeTerminalAsset("node-1", "ssh-host")];
   const workspaceTab = {
@@ -219,8 +170,32 @@ test("terminal shows staged SSH progress until shell is ready", async ({ page })
 
   await page.goto("/terminal");
 
+  await expect.poll(async () => {
+    return page.evaluate(() => {
+      const win = window as unknown as {
+        __terminalWsEvents?: Array<{ url: string; data: string }>;
+      };
+      const events = win.__terminalWsEvents ?? [];
+      return events.some((event) => event.data.includes('"type":"resize"'));
+    });
+  }).toBe(true);
+
+  await emitTerminalOutput(
+    page,
+    JSON.stringify({ lt_event: "terminal", type: "status", stage: "ssh_connecting", message: "Connecting to SSH endpoint (1/2)..." }),
+  );
   await expect(page.getByText(/Connecting to SSH endpoint/).first()).toBeVisible();
+
+  await emitTerminalOutput(
+    page,
+    JSON.stringify({ lt_event: "terminal", type: "status", stage: "ssh_starting_shell", message: "Starting remote shell..." }),
+  );
   await expect(page.getByText(/Starting remote shell/).first()).toBeVisible();
+
+  await emitTerminalOutput(
+    page,
+    JSON.stringify({ lt_event: "terminal", type: "ready", stage: "connected", message: "Terminal connected" }),
+  );
   await expect(page.getByTitle("Disconnect")).toBeVisible();
   await expect(page.getByText(/Starting remote shell/).first()).not.toBeVisible();
 });

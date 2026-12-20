@@ -221,10 +221,17 @@ trap labtether_cleanup_curl_security EXIT
 
 smoke_init_cleanup
 
-if [[ ! -f "$COMPOSE_FILE" ]]; then
+IFS=':' read -r -a compose_files <<<"$COMPOSE_FILE"
+if [[ ${#compose_files[@]} -eq 0 ]]; then
   echo "Missing compose file: $COMPOSE_FILE" >&2
   exit 1
 fi
+for compose_file in "${compose_files[@]}"; do
+  if [[ -z "$compose_file" || ! -f "$compose_file" ]]; then
+    echo "Missing compose file: ${compose_file:-$COMPOSE_FILE}" >&2
+    exit 1
+  fi
+done
 
 if ! require_command curl || ! require_command jq || ! require_command od; then
   exit 1
@@ -246,7 +253,9 @@ resolve_compose_cmd() {
     if labtether_value_is_true "$EPHEMERAL_STACK"; then
       compose_cmd+=(-p "$SMOKE_COMPOSE_PROJECT")
     fi
-    compose_cmd+=(-f "$COMPOSE_FILE")
+    for compose_file in "${compose_files[@]}"; do
+      compose_cmd+=(-f "$compose_file")
+    done
   fi
 }
 
