@@ -5,7 +5,7 @@ inputs:
   go-version:
     description: Go version to install
     required: false
-    default: "1.27.4"
+    default: "1.27.5"
   build-cache-mode:
     description: Build cache namespace (race, norace, or security)
     required: true

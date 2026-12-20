@@ -5,7 +5,7 @@ inputs:
   go-version:
     description: Go version included in the cache key
     required: false
-    default: "1.27.4"
+    default: "1.27.5"
   gosec-version:
     description: Pinned gosec module version
     required: false
