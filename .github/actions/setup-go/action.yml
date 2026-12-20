@@ -13,24 +13,40 @@ inputs:
     description: Optional secondary build cache namespace to restore from
     required: false
     default: ""
+  use-container:
+    description: Use preinstalled Go and /go cache paths inside a job container
+    required: false
+    default: "false"
 
 runs:
   using: composite
   steps:
-    - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+    - if: inputs.use-container != 'true'
+      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
       with:
         go-version: ${{ inputs.go-version }}
         cache: false
+    - if: inputs.use-container == 'true'
+      name: Verify preinstalled Go toolchain
+      shell: bash
+      env:
+        EXPECTED_GO_VERSION: ${{ inputs.go-version }}
+      run: |
+        set -euo pipefail
+        mkdir -p "${GOMODCACHE:-/go/pkg/mod}" "${GOCACHE:-/go/cache}"
+        actual="$(go version)"
+        echo "${actual}"
+        [[ "${actual}" == "go version go${EXPECTED_GO_VERSION} "* ]]
     - if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ~/go/pkg/mod
+        path: ${{ inputs.use-container == 'true' && '/go/pkg/mod' || '~/go/pkg/mod' }}
         key: go-mod-${{ runner.os }}-${{ inputs.go-version }}-${{ hashFiles('go.sum') }}
         restore-keys: go-mod-${{ runner.os }}-${{ inputs.go-version }}-
     - if: "!((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch')"
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ~/go/pkg/mod
+        path: ${{ inputs.use-container == 'true' && '/go/pkg/mod' || '~/go/pkg/mod' }}
         key: go-mod-${{ runner.os }}-${{ inputs.go-version }}-${{ hashFiles('go.sum') }}
         restore-keys: go-mod-${{ runner.os }}-${{ inputs.go-version }}-
     - id: build-keys
@@ -52,12 +68,12 @@ runs:
     - if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ~/.cache/go-build
+        path: ${{ inputs.use-container == 'true' && '/go/cache' || '~/.cache/go-build' }}
         key: go-build-${{ runner.os }}-${{ inputs.go-version }}-${{ inputs.build-cache-mode }}-${{ hashFiles('go.sum') }}
         restore-keys: ${{ steps.build-keys.outputs.restore }}
     - if: "!((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch')"
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ~/.cache/go-build
+        path: ${{ inputs.use-container == 'true' && '/go/cache' || '~/.cache/go-build' }}
         key: go-build-${{ runner.os }}-${{ inputs.go-version }}-${{ inputs.build-cache-mode }}-${{ hashFiles('go.sum') }}
         restore-keys: ${{ steps.build-keys.outputs.restore }}

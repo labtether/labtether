@@ -19,6 +19,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 env:
   DOCKER_BUILD_RECORD_UPLOAD: "false"
 
@@ -146,6 +150,13 @@ jobs:
     needs: qa-select
     if: needs.qa-select.outputs.go_checks != 'false'
     runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/labtether/ci-toolchain@sha256:f8951ec8d989612e7ee417402b0ea21c1c2f9e511182fb71d8ee843b1f5e4339
+    env:
+      GOPATH: /go
+      GOMODCACHE: /go/pkg/mod
+      GOCACHE: /go/cache
+      GOTOOLCHAIN: local
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -153,6 +164,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-go
         with:
+          use-container: "true"
           build-cache-mode: ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && 'race' || 'norace' }}
       - name: Check formatting
         run: bash scripts/ci/check-go-format.sh
@@ -170,6 +182,13 @@ jobs:
     needs: qa-select
     if: needs.qa-select.outputs.go_checks != 'false'
     runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/labtether/ci-toolchain@sha256:f8951ec8d989612e7ee417402b0ea21c1c2f9e511182fb71d8ee843b1f5e4339
+    env:
+      GOPATH: /go
+      GOMODCACHE: /go/pkg/mod
+      GOCACHE: /go/cache
+      GOTOOLCHAIN: local
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -177,9 +196,11 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-go
         with:
+          use-container: "true"
           build-cache-mode: security
           build-cache-fallback: norace
-      - uses: ./.github/actions/setup-go-tools
+      - name: Verify preinstalled Go security tools
+        run: go version && gosec -version && govulncheck -version
       - name: Go vet
         run: go vet ./...
       - name: Scan Go dependencies for reachable vulnerabilities
@@ -187,7 +208,8 @@ jobs:
       - name: Strict gosec gate
         run: |
           bash scripts/ci/test-gosec-gate.sh
-          make security-gosec
+          # Call the script directly; the ci-toolchain image omits make.
+          ./scripts/check-gosec-allowlist.sh
 
   go-checks:
     needs: [qa-select, go-test, go-security]
