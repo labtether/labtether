@@ -13,6 +13,7 @@ build/*
 !build/Dockerfile
 !build/Dockerfile.agents
 !build/ci-toolchain/
+!build/ci-web/
 !build/s6/
 agent-dist/*
 !agent-dist/.keep

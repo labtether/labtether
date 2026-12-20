@@ -18,12 +18,15 @@ RUN apt-get update && \
       curl \
       gcc \
       git \
+      iputils-ping \
       jq \
       libc6-dev \
+      make \
       perl \
       python3 \
       shellcheck \
-      tmux && \
+      tmux \
+      zstd && \
     rm -rf /var/lib/apt/lists/*
 
 RUN case "${TARGETARCH}" in \
@@ -36,7 +39,8 @@ RUN case "${TARGETARCH}" in \
     tar -C /usr/local -xzf /tmp/go.tar.gz && \
     rm /tmp/go.tar.gz
 
-ENV PATH="/usr/local/go/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+ENV PATH="/usr/local/go/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+    GOTOOLCHAIN=local
 
 # Build Go security tools in a separate stage so module/build caches stay out of the final image.
 FROM base AS go-tools
@@ -162,8 +166,11 @@ RUN go version && \
     shellcheck --version && \
     tmux -V && \
     jq --version && \
+    make --version && \
+    ping -V && \
     python3 --version && \
     perl -v | head -n 2 && \
+    zstd --version && \
     printf 'int main(void) { return 0; }\n' | gcc -x c - -fuse-ld=mold -o /tmp/mold-check && \
     /tmp/mold-check && \
     rm /tmp/mold-check
