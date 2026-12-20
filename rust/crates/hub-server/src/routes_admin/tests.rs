@@ -74,17 +74,20 @@ async fn auth_whoami_crud_audit_logs_and_health() {
     let (st, k) = post("/api/v2/api-keys", r#"{"name":"ci"}"#).await;
     let del = format!("/api/v2/api-keys/{}", k["id"].as_str().unwrap());
     assert_eq!((st, req(a, "DELETE", &del, "tok", "").await.0), (201, 204));
-    assert_eq!(
-        post(
-            "/api/v2/alerts/rules",
-            r#"{"name":"CPU","metric":"cpu","threshold":90}"#
-        )
-        .await
-        .0,
-        201
-    );
+    let (st, rule) = post(
+        "/api/v2/alerts/rules",
+        r#"{"name":"CPU","metric":"cpu","threshold":90}"#,
+    )
+    .await;
+    assert_eq!(st, 201);
+    assert_eq!(rule["status"], "enabled");
+    assert_eq!(rule["kind"], "cpu");
+    assert_eq!(rule["target_scope"], "fleet");
+    assert_eq!(rule["updated_unix"], rule["created_unix"]);
     let sil = format!(r#"{{"matcher":"node-01","ends_unix":{}}}"#, unix_now() + 60);
-    assert_eq!(post("/api/v2/alerts/silences", &sil).await.0, 201);
+    let (st, sil_resp) = post("/api/v2/alerts/silences", &sil).await;
+    assert_eq!(st, 201);
+    assert_eq!(sil_resp["matchers"]["asset_id"], "node-01");
     assert_eq!(
         post(
             "/api/v2/logs",
@@ -126,5 +129,12 @@ async fn auth_whoami_crud_audit_logs_and_health() {
         get("/api/v2/health/checks").await.1[0]["detail"],
         "1 devices"
     );
+    let kv_sil = format!(
+        r#"{{"matcher":"severity=critical","ends_unix":{}}}"#,
+        unix_now() + 60
+    );
+    let (st, kv_resp) = post("/api/v2/alerts/silences", &kv_sil).await;
+    assert_eq!(st, 201);
+    assert_eq!(kv_resp["matchers"]["severity"], "critical");
     let _ = tx.send(());
 }

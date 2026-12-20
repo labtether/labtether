@@ -10,7 +10,6 @@ publish.workspace = true
 [[bin]]
 name = "labtether-desktop"
 path = "src/main.rs"
-test = false
 
 [dependencies]
 gpui.workspace = true

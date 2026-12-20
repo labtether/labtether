@@ -9,6 +9,7 @@ use crate::models::{
     MobileAction, MobileAuditEvent, MobileGroup, MobileHealthCheck, MobileLogEntry, MobileSchedule,
     MobileService, MobileWhoAmI,
 };
+use crate::models_extra::{MobileAlertRule, MobileAlertSilence, MobileTopologyEdge, MobileWebhook};
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MobileActionRunResult {
@@ -19,8 +20,17 @@ pub struct MobileActionRunResult {
 
 impl From<ActionRunResponse> for MobileActionRunResult {
     fn from(value: ActionRunResponse) -> Self {
-        let ran_steps = u32::try_from(value.steps.len()).unwrap_or(u32::MAX);
-        let status = summarize_action_status(&value.steps);
+        let (status, ran_steps) = if value.steps.is_empty() {
+            let status = value
+                .status
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "completed".to_owned());
+            (status, value.step_count.unwrap_or(0))
+        } else {
+            let ran_steps = u32::try_from(value.steps.len()).unwrap_or(u32::MAX);
+            let status = summarize_action_status(&value.steps);
+            (status, ran_steps)
+        };
         Self {
             action_id: value.action_id,
             status,
@@ -110,9 +120,24 @@ impl MobileV3Client {
         Ok(groups.into_iter().map(MobileGroup::from).collect())
     }
 
+    pub fn list_topology_edges(&self) -> Result<Vec<MobileTopologyEdge>, MobileError> {
+        let edges = self.runtime.block_on(self.inner.list_topology_edges())?;
+        Ok(edges.into_iter().map(MobileTopologyEdge::from).collect())
+    }
+
     pub fn list_services(&self) -> Result<Vec<MobileService>, MobileError> {
         let services = self.runtime.block_on(self.inner.list_services())?;
         Ok(services.into_iter().map(MobileService::from).collect())
+    }
+
+    pub fn list_alert_rules(&self) -> Result<Vec<MobileAlertRule>, MobileError> {
+        let rules = self.runtime.block_on(self.inner.list_alert_rules())?;
+        Ok(rules.into_iter().map(MobileAlertRule::from).collect())
+    }
+
+    pub fn list_alert_silences(&self) -> Result<Vec<MobileAlertSilence>, MobileError> {
+        let silences = self.runtime.block_on(self.inner.list_alert_silences())?;
+        Ok(silences.into_iter().map(MobileAlertSilence::from).collect())
     }
 
     pub fn list_actions(&self) -> Result<Vec<MobileAction>, MobileError> {
@@ -128,6 +153,11 @@ impl MobileV3Client {
     pub fn list_schedules(&self) -> Result<Vec<MobileSchedule>, MobileError> {
         let schedules = self.runtime.block_on(self.inner.list_schedules())?;
         Ok(schedules.into_iter().map(MobileSchedule::from).collect())
+    }
+
+    pub fn list_webhooks(&self) -> Result<Vec<MobileWebhook>, MobileError> {
+        let webhooks = self.runtime.block_on(self.inner.list_webhooks())?;
+        Ok(webhooks.into_iter().map(MobileWebhook::from).collect())
     }
 
     pub fn list_logs(
@@ -229,6 +259,8 @@ mod tests {
     fn maps_action_run_response_to_mobile_result() {
         let empty = MobileActionRunResult::from(ActionRunResponse {
             action_id: "act-empty".to_owned(),
+            status: None,
+            step_count: None,
             steps: Vec::new(),
         });
         assert_eq!(
@@ -240,8 +272,40 @@ mod tests {
             }
         );
 
+        let queued = MobileActionRunResult::from(ActionRunResponse {
+            action_id: "act-queued".to_owned(),
+            status: Some("queued".to_owned()),
+            step_count: Some(2),
+            steps: Vec::new(),
+        });
+        assert_eq!(
+            queued,
+            MobileActionRunResult {
+                action_id: "act-queued".to_owned(),
+                status: "queued".to_owned(),
+                ran_steps: 2,
+            }
+        );
+
+        let blank_status = MobileActionRunResult::from(ActionRunResponse {
+            action_id: "act-blank".to_owned(),
+            status: Some("   ".to_owned()),
+            step_count: Some(3),
+            steps: Vec::new(),
+        });
+        assert_eq!(
+            blank_status,
+            MobileActionRunResult {
+                action_id: "act-blank".to_owned(),
+                status: "completed".to_owned(),
+                ran_steps: 3,
+            }
+        );
+
         let ok = MobileActionRunResult::from(ActionRunResponse {
             action_id: "act-ok".to_owned(),
+            status: None,
+            step_count: None,
             steps: vec![step(Some("succeeded"), Some(0), None)],
         });
         assert_eq!(
@@ -255,6 +319,8 @@ mod tests {
 
         let failed = MobileActionRunResult::from(ActionRunResponse {
             action_id: "act-fail".to_owned(),
+            status: None,
+            step_count: None,
             steps: vec![
                 step(Some("running"), None, None),
                 step(Some("succeeded"), Some(1), None),
@@ -271,6 +337,8 @@ mod tests {
 
         let errored = MobileActionRunResult::from(ActionRunResponse {
             action_id: "act-err".to_owned(),
+            status: None,
+            step_count: None,
             steps: vec![step(None, None, Some("permission denied"))],
         });
         assert_eq!(errored.status, "failed");
@@ -278,6 +346,8 @@ mod tests {
 
         let status_failed = MobileActionRunResult::from(ActionRunResponse {
             action_id: "act-status-fail".to_owned(),
+            status: None,
+            step_count: None,
             steps: vec![step(Some(" Error "), None, None)],
         });
         assert_eq!(status_failed.status, "failed");
@@ -285,6 +355,8 @@ mod tests {
 
         let running = MobileActionRunResult::from(ActionRunResponse {
             action_id: "act-run".to_owned(),
+            status: None,
+            step_count: None,
             steps: vec![step(Some("running"), None, None)],
         });
         assert_eq!(running.status, "running");

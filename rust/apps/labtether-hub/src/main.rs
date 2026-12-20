@@ -6,8 +6,8 @@ use std::sync::{Arc, RwLock};
 use labtether_hub_core::alerting::AlertingEngine;
 use labtether_hub_core::automation::{CommandPolicy, JobQueue, ScheduleManager};
 use labtether_hub_core::groups::GroupManager;
-use labtether_hub_db::PostgresStore;
 use labtether_hub_db::cli_migrate::{parse_db_cli_command, run_db_cli_command};
+use labtether_hub_db::{HubStore, MemoryStore, PostgresStore};
 use labtether_hub_server::daemons::alert_evaluator::{AlertEvaluatorConfig, AlertEvaluatorDaemon};
 use labtether_hub_server::daemons::scheduler::{SchedulerConfig, SchedulerDaemon};
 use labtether_hub_server::{
@@ -155,12 +155,16 @@ async fn main() {
 
     let api_token = std::env::var("LABTETHER_API_TOKEN").unwrap_or_default();
     let agent_token = std::env::var("LABTETHER_AGENT_TOKEN").unwrap_or_default();
+    let (tls_enabled, strict_pq) = match &tls_material {
+        Some((_, _, strict_pq)) => (true, *strict_pq),
+        None => (false, false),
+    };
 
-    let state = match non_empty_env("DATABASE_URL") {
+    let store: Arc<dyn HubStore> = match non_empty_env("DATABASE_URL") {
         Some(url) => match PostgresStore::connect_and_migrate(&url).await {
             Ok(pg) => {
                 eprintln!("labtether-hub: store backend = postgres (migrations applied)");
-                AppState::with_store(Arc::new(pg), &api_token, &agent_token)
+                Arc::new(pg)
             }
             Err(err) => {
                 eprintln!("labtether-hub: failed to initialize postgres store: {err}");
@@ -169,9 +173,11 @@ async fn main() {
         },
         None => {
             eprintln!("labtether-hub: store backend = in-memory (DATABASE_URL not set)");
-            AppState::with_tokens(&api_token, &agent_token)
+            Arc::new(MemoryStore::new())
         }
     };
+    let state =
+        AppState::with_store_and_tls(store, &api_token, &agent_token, tls_enabled, strict_pq);
 
     let listener = TcpListener::bind(addr).await.unwrap_or_else(|err| {
         eprintln!("failed to bind {addr}: {err}");
@@ -224,5 +230,30 @@ async fn main() {
 }
 
 async fn shutdown_signal() {
-    let _ = tokio::signal::ctrl_c().await;
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        use tokio::signal::unix::{SignalKind, signal};
+
+        match signal(SignalKind::terminate()) {
+            Ok(mut stream) => {
+                let _ = stream.recv().await;
+            }
+            Err(err) => {
+                eprintln!("labtether-hub: failed to install SIGTERM handler: {err}");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        () = ctrl_c => {}
+        () = terminate => {}
+    }
 }

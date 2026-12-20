@@ -91,21 +91,28 @@ services:
     networks:
       - data-plane
       - hub-net
-    # Bookworm OpenSSL 3.0 curl lacks X25519MLKEM768 support when TLS certs
-    # are mounted with LABTETHER_TLS_STRICT_PQ=true.
+    # Uses the built-in Rust healthcheck subcommand to probe over strict
+    # post-quantum TLS 1.3 (X25519MLKEM768) without curl.
     healthcheck:
       test:
         - CMD-SHELL
         - >-
           addr="$${LABTETHER_LISTEN_ADDR:-127.0.0.1:8080}";
           port="$${addr##*:}";
+          port="$${port:-8080}";
+          set -- healthcheck --timeout-secs 4;
           if [ -n "$${LABTETHER_TLS_CERT:-}" ] && [ -n "$${LABTETHER_TLS_KEY:-}" ]; then
+          set -- "$$@" --url "https://127.0.0.1:$${port}/healthz";
           if [ -n "$${LABTETHER_HEALTHCHECK_CA:-}" ]; then
-          exec curl -fsS -o /dev/null --cacert "$$LABTETHER_HEALTHCHECK_CA" "https://127.0.0.1:$${port}/healthz";
+          set -- "$$@" --ca-cert "$$LABTETHER_HEALTHCHECK_CA";
           fi;
-          exec curl -fsS -o /dev/null "https://127.0.0.1:$${port}/healthz";
+          case "$${LABTETHER_TLS_STRICT_PQ:-true}" in
+          [Ff][Aa][Ll][Ss][Ee]|0) set -- "$$@" --no-strict-pq ;;
+          esac;
+          else
+          set -- "$$@" --url "http://127.0.0.1:$${port}/healthz" --no-strict-pq;
           fi;
-          exec curl -fsS -o /dev/null "http://127.0.0.1:$${port}/healthz"
+          exec /usr/local/bin/labtether-hub-rs "$$@"
       interval: 30s
       timeout: 5s
       retries: 3

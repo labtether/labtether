@@ -207,6 +207,9 @@ async fn fleet_crud_round_trips_and_validation() {
     assert_eq!(status, StatusCode::CREATED.as_u16());
     let group: GroupRecord = serde_json::from_slice(&body).expect("decode group");
     assert_eq!(group.asset_ids, vec!["nas01"]);
+    assert_eq!(group.slug, "storage");
+    assert_eq!(group.node_count, 1);
+    assert_eq!(group.updated_unix, group.created_unix);
 
     let now = unix_now();
     let bad_mw = encode_json(&json!({"name": "Patch", "start_unix": now + 100, "end_unix": now}));
@@ -257,6 +260,7 @@ async fn fleet_crud_round_trips_and_validation() {
     let groups: Vec<GroupRecord> = serde_json::from_slice(&body).expect("decode groups");
     assert_eq!(groups.len(), 1);
     assert_eq!(groups[0].maintenance_windows.len(), 1);
+    assert!(groups[0].updated_unix >= group.created_unix);
 
     // Topology edges + nodes merged with HubStore assets.
     let self_edge = encode_json(&json!({
@@ -340,6 +344,9 @@ async fn fleet_crud_round_trips_and_validation() {
         .await;
     assert_eq!(status, StatusCode::CREATED.as_u16());
     let ok_act: SavedActionRecord = serde_json::from_slice(&body).expect("decode action");
+    assert_eq!(ok_act.step_count, 1);
+    assert_eq!(ok_act.targets, vec!["app01"]);
+    assert_eq!(ok_act.created_by, "api-token");
 
     let (status, body) = server
         .send(
@@ -420,6 +427,7 @@ async fn fleet_crud_round_trips_and_validation() {
     let wh: WebhookRecord = serde_json::from_slice(&body).expect("decode webhook");
     assert!(wh.has_secret);
     assert_eq!(wh.events, vec!["alert.opened", "alert.resolved"]);
+    assert_eq!(wh.created_by, "api-token");
 
     let (status, body) = server.send("GET", "/api/v2/webhooks", tok, None).await;
     assert_eq!(status, StatusCode::OK.as_u16());

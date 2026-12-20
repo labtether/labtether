@@ -9,6 +9,9 @@ mod cli;
 mod cli_help;
 mod logger;
 mod parent;
+mod v3_exec;
+mod v3_mode;
+mod v3_url;
 mod windows_host;
 
 use std::process::ExitCode;
@@ -122,8 +125,19 @@ fn main() -> ExitCode {
         println!("labtether-agent-rs {VERSION}");
         return ExitCode::SUCCESS;
     }
+    let host_name = hostname();
+    if cli_args.is_empty() {
+        match v3_mode::v3_config_from_env(&host_name, VERSION) {
+            Ok(Some(v3_cfg)) => return start_v3_runtime(v3_cfg),
+            Ok(None) => {}
+            Err(error) => {
+                eprintln!("labtether-agent-rs: {error}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
     let host = HostFacts {
-        hostname: hostname(),
+        hostname: host_name,
         version: VERSION.to_owned(),
     };
     let env = Environment::from_process();
@@ -137,10 +151,7 @@ fn main() -> ExitCode {
     if let Some(code) = cli::handle(&loaded.settings, &cli_args) {
         return code;
     }
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
+    let runtime = match build_runtime() {
         Ok(rt) => rt,
         Err(error) => {
             eprintln!("labtether-agent-rs: failed to start runtime: {error}");
@@ -148,6 +159,39 @@ fn main() -> ExitCode {
         }
     };
     runtime.block_on(run_daemon(loaded, env))
+}
+
+fn build_runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+}
+
+fn start_v3_runtime(cfg: v3_mode::V3RuntimeConfig) -> ExitCode {
+    let runtime = match build_runtime() {
+        Ok(rt) => rt,
+        Err(error) => {
+            eprintln!("labtether-agent-rs: failed to start runtime: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    runtime.block_on(run_v3_daemon(cfg))
+}
+
+async fn run_v3_daemon(cfg: v3_mode::V3RuntimeConfig) -> ExitCode {
+    logger::init(cfg.log_level);
+    let (shutdown, receiver) = watch::channel(false);
+    let mut task = tokio::spawn(v3_mode::run_v3(cfg, receiver));
+    tokio::select! {
+        result = &mut task => {
+            return result.unwrap_or(ExitCode::FAILURE);
+        }
+        () = wait_for_signal() => {
+            log::info!("stopping v3 agent");
+            let _ = shutdown.send(true);
+        }
+    }
+    task.await.unwrap_or(ExitCode::FAILURE)
 }
 
 async fn run_daemon(loaded: labtether_agent_config::Loaded, env: Environment) -> ExitCode {
