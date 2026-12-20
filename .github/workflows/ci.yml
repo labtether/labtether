@@ -19,6 +19,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 env:
   DOCKER_BUILD_RECORD_UPLOAD: "false"
 
