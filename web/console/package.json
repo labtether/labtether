@@ -14,6 +14,7 @@
     "test:e2e": "env -u NO_COLOR playwright test",
     "test:e2e:https": "env -u NO_COLOR PLAYWRIGHT_SELF_SIGNED_HTTPS=1 playwright test",
     "test": "vitest run",
+    "test:shard": "vitest run --shard",
     "test:runtime-proxy:standalone": "node scripts/test-runtime-proxy-standalone.mjs",
     "test:watch": "vitest",
     "test:visual:https": "env -u NO_COLOR PLAYWRIGHT_SELF_SIGNED_HTTPS=1 playwright test e2e/visual-regression.spec.ts",

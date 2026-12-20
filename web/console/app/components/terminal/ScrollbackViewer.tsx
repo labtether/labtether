@@ -1,5 +1,6 @@
 "use client";
 
+import "@xterm/xterm/css/xterm.css";
 import { useEffect, useRef, useCallback } from "react";
 import { X } from "lucide-react";
 import { useTranslations } from "next-intl";

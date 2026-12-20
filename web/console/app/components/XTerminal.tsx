@@ -1,5 +1,6 @@
 "use client";
 
+import "@xterm/xterm/css/xterm.css";
 import { useEffect, useRef, useCallback, useImperativeHandle, forwardRef } from "react";
 import type { ITheme } from "@xterm/xterm";
 import { labtetherTerminalTheme } from "./terminal/terminalLook";
