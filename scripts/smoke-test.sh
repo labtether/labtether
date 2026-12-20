@@ -20,7 +20,9 @@ TIMEOUT_SECONDS="${TIMEOUT_SECONDS:-120}"
 KEEP_UP=0
 SKIP_COMPOSE=0
 SKIP_BUILD=0
+SKIP_AGENT_HEALTH=0
 VERBOSE=0
+COMPOSE_SERVICES=""
 ALLOW_MUTATIONS="${LABTETHER_SMOKE_ALLOW_MUTATIONS:-0}"
 ALLOW_OUTBOUND="${LABTETHER_SMOKE_ALLOW_OUTBOUND:-0}"
 ALLOW_REMOTE_EXEC="${LABTETHER_SMOKE_ALLOW_REMOTE_EXEC:-0}"
@@ -32,6 +34,7 @@ SYNTHETIC_TARGET="${LABTETHER_SMOKE_SYNTHETIC_TARGET:-}"
 WEBHOOK_TARGET="${LABTETHER_SMOKE_WEBHOOK_TARGET:-}"
 SSH_TARGET="${LABTETHER_SMOKE_SSH_TARGET:-}"
 CLI_CA_FILE=""
+CLI_API_BASE=""
 CLI_INSECURE_TLS=0
 
 # shellcheck source=/dev/null
@@ -46,6 +49,17 @@ while [[ $# -gt 0 ]]; do
       ;;
     --no-build)
       SKIP_BUILD=1
+      ;;
+    --skip-agent-health)
+      SKIP_AGENT_HEALTH=1
+      ;;
+    --services)
+      COMPOSE_SERVICES="${2:-}"
+      shift
+      ;;
+    --api-base)
+      CLI_API_BASE="${2:-}"
+      shift
       ;;
     --verbose)
       VERBOSE=1
@@ -188,7 +202,7 @@ if labtether_value_is_true "${LABTETHER_INSECURE_TLS:-0}"; then
   exit 1
 fi
 
-API_BASE="${EARLY_API_BASE_URL:-${SOURCED_API_BASE_URL:-http://localhost:8080}}"
+API_BASE="${CLI_API_BASE:-${EARLY_API_BASE_URL:-${SOURCED_API_BASE_URL:-http://localhost:8080}}}"
 AGENT_BASE="${EARLY_AGENT_BASE_URL:-${SOURCED_AGENT_BASE_URL:-http://localhost:8090}}"
 AUTH_TOKEN="${SOURCED_API_TOKEN:-${SOURCED_OWNER_TOKEN:-${EARLY_API_TOKEN:-${EARLY_OWNER_TOKEN:-}}}}"
 
@@ -207,10 +221,17 @@ trap labtether_cleanup_curl_security EXIT
 
 smoke_init_cleanup
 
-if [[ ! -f "$COMPOSE_FILE" ]]; then
+IFS=':' read -r -a compose_files <<<"$COMPOSE_FILE"
+if [[ ${#compose_files[@]} -eq 0 ]]; then
   echo "Missing compose file: $COMPOSE_FILE" >&2
   exit 1
 fi
+for compose_file in "${compose_files[@]}"; do
+  if [[ -z "$compose_file" || ! -f "$compose_file" ]]; then
+    echo "Missing compose file: ${compose_file:-$COMPOSE_FILE}" >&2
+    exit 1
+  fi
+done
 
 if ! require_command curl || ! require_command jq || ! require_command od; then
   exit 1
@@ -232,7 +253,9 @@ resolve_compose_cmd() {
     if labtether_value_is_true "$EPHEMERAL_STACK"; then
       compose_cmd+=(-p "$SMOKE_COMPOSE_PROJECT")
     fi
-    compose_cmd+=(-f "$COMPOSE_FILE")
+    for compose_file in "${compose_files[@]}"; do
+      compose_cmd+=(-f "$compose_file")
+    done
   fi
 }
 
@@ -307,40 +330,6 @@ restore_runtime_settings() {
     return 1
   fi
   runtime_settings_mutated=0
-}
-
-prepare_owned_compose_ca() {
-  if [[ "$STARTED_COMPOSE" != "1" || "$API_BASE" != https://* || -n "${LABTETHER_CA_FILE:-}" ]] || labtether_value_is_true "${LABTETHER_INSECURE_TLS:-0}"; then
-    return 0
-  fi
-  labtether_ensure_secure_curl_dir || return 1
-  local container_id=""
-  local attempt
-  for ((attempt = 0; attempt < 20; attempt++)); do
-    container_id=$("${compose_cmd[@]}" ps -q labtether 2>/dev/null || true)
-    [[ -n "$container_id" ]] && break
-    sleep 1
-  done
-  if [[ -z "$container_id" ]]; then
-    log "Unable to resolve the owned LabTether container for CA acquisition"
-    return 1
-  fi
-  local owned_ca="${LABTETHER_SECURE_CURL_DIR}/owned-compose-ca.crt"
-  local copied=0
-  for ((attempt = 0; attempt < 20; attempt++)); do
-    if docker cp "${container_id}:/ca/ca.crt" "$owned_ca" >/dev/null 2>&1 && [[ -s "$owned_ca" ]]; then
-      copied=1
-      break
-    fi
-    sleep 1
-  done
-  if [[ "$copied" != "1" ]]; then
-    log "Unable to copy the owned compose CA; provide --ca-file or install the CA in the system trust store"
-    return 1
-  fi
-  chmod 600 "$owned_ca"
-  LABTETHER_CA_FILE="$owned_ca"
-  log "Using CA copied from the script-owned LabTether service"
 }
 
 verify_no_smoke_residue() {
@@ -419,12 +408,24 @@ log "Project root: $PROJECT_ROOT"
 log "Env file   : $ENV_FILE"
 
 if [[ "$SKIP_COMPOSE" == "0" ]]; then
+  compose_service_args=()
+  if [[ -n "$COMPOSE_SERVICES" ]]; then
+    read -r -a compose_service_args <<< "$COMPOSE_SERVICES"
+  fi
   if [[ "$SKIP_BUILD" == "1" ]]; then
     log "Bringing up compose without build"
-    "${compose_cmd[@]}" up -d
+    if [[ ${#compose_service_args[@]} -gt 0 ]]; then
+      "${compose_cmd[@]}" up -d "${compose_service_args[@]}"
+    else
+      "${compose_cmd[@]}" up -d
+    fi
   else
     log "Bringing up compose with build"
-    "${compose_cmd[@]}" up -d --build
+    if [[ ${#compose_service_args[@]} -gt 0 ]]; then
+      "${compose_cmd[@]}" up -d --build "${compose_service_args[@]}"
+    else
+      "${compose_cmd[@]}" up -d --build
+    fi
   fi
   STARTED_COMPOSE=1
 
@@ -432,7 +433,9 @@ if [[ "$SKIP_COMPOSE" == "0" ]]; then
   # Detect this and switch to HTTPS before waiting for health.
   if [[ "${API_BASE}" == http://* ]]; then
     log "Probing for TLS redirect on ${API_BASE}/healthz"
-    for _probe_i in $(seq 1 30); do
+    probe_deadline=$((SECONDS + 60))
+    probe_delay=0.25
+    while true; do
       labtether_build_curl_request_args "${API_BASE}/healthz" 0 || exit 1
       health_probe="$(labtether_curl "${LABTETHER_CURL_REQUEST_ARGS[@]}" -sS --connect-timeout 2 --max-time 2 "${API_BASE}/healthz" 2>/dev/null || true)"
       if [[ "${health_probe}" == *'"status":"redirect_active"'* ]]; then
@@ -447,7 +450,9 @@ if [[ "$SKIP_COMPOSE" == "0" ]]; then
         log "  Detected TLS redirect; switching API base to ${API_BASE}"
         break
       fi
-      sleep 2
+      (( SECONDS < probe_deadline )) || break
+      sleep "$probe_delay"
+      probe_delay="$(smoke_next_poll_delay "$probe_delay")"
     done
   fi
 
@@ -455,7 +460,9 @@ if [[ "$SKIP_COMPOSE" == "0" ]]; then
 
   wait_for_http "LabTether health" "$API_BASE/healthz" || exit 1
   AGENT_AVAILABLE=0
-  if wait_for_http "Agent health" "$AGENT_BASE/healthz" 30; then
+  if [[ "$SKIP_AGENT_HEALTH" == "1" ]]; then
+    log "Skipping Agent health check (--skip-agent-health)"
+  elif wait_for_http "Agent health" "$AGENT_BASE/healthz" 30; then
     AGENT_AVAILABLE=1
   else
     log "  Agent not reachable (may need more time for TLS cert propagation) — continuing with hub-only smoke tests"

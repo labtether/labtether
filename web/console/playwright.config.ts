@@ -21,10 +21,17 @@ const webServerCommand = process.env.PLAYWRIGHT_WEB_SERVER_COMMAND
       : `HOSTNAME=127.0.0.1 PORT=${internalHTTPPort} node scripts/console-runtime.mjs .next/standalone/server.js`,
   ].join(" && ");
 
+const workersEnv = process.env.PLAYWRIGHT_WORKERS?.trim();
+const workers: number | string | undefined = useExistingServer
+  ? 1
+  : workersEnv
+    ? (/^\d+$/.test(workersEnv) ? Number(workersEnv) : workersEnv)
+    : (process.env.CI ? "100%" : undefined);
+
 export default defineConfig({
   testDir: "./e2e",
   fullyParallel: !useExistingServer,
-  workers: useExistingServer ? 1 : undefined,
+  workers,
   retries: process.env.CI ? 2 : 0,
   reporter: process.env.CI ? [["github"], ["html", { open: "never" }]] : "list",
   use: {

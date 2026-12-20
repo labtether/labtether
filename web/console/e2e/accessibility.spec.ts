@@ -79,16 +79,15 @@ test("command palette opens from the keyboard, keeps focus inside, goes to a pag
   await expect(page.getByRole("dialog", { name: "Search" })).toHaveCount(0);
 });
 
-test("core page headings keep accessible contrast across themes", async ({ page }) => {
-  await installConsoleApiMocks(page);
+for (const theme of THEMES) {
+  for (const route of ROUTES) {
+    test(`${route.path} heading keeps accessible contrast in ${theme} theme`, async ({ page }) => {
+      await installConsoleApiMocks(page);
+      await page.addInitScript((nextTheme) => {
+        localStorage.setItem("labtether.theme", nextTheme);
+        localStorage.setItem("labtether.density", "minimal");
+      }, theme);
 
-  for (const theme of THEMES) {
-    await page.addInitScript((nextTheme) => {
-      localStorage.setItem("labtether.theme", nextTheme);
-      localStorage.setItem("labtether.density", "minimal");
-    }, theme);
-
-    for (const route of ROUTES) {
       await page.goto(route.path, { waitUntil: "domcontentloaded" });
       await page.waitForLoadState("domcontentloaded");
       await expect(page.locator("h1").first()).toBeVisible();
@@ -156,9 +155,9 @@ test("core page headings keep accessible contrast across themes", async ({ page 
       });
 
       expect(ratio).toBeGreaterThanOrEqual(4.5);
-    }
+    });
   }
-});
+}
 
 test("keyboard navigation reaches sidebar links and add-device flow", async ({ page, browserName }) => {
   test.skip(

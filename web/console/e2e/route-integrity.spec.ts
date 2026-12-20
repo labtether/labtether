@@ -89,35 +89,35 @@ function coreRouteMock(context: MockRouteContext): Promise<boolean> | boolean {
   return false;
 }
 
-test("core routes preserve heading semantics and mobile layout integrity", async ({ page }) => {
-  const unmocked = new Set<string>();
-  const consoleErrors: string[] = [];
+for (const route of CORE_ROUTES) {
+  test(`core route ${route.path} preserves heading semantics and mobile layout integrity`, async ({ page }) => {
+    const unmocked = new Set<string>();
+    const consoleErrors: string[] = [];
 
-  page.on("console", (msg) => {
-    if (msg.type() === "error") {
-      consoleErrors.push(msg.text());
-    }
-  });
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
 
-  await installConsoleApiMocks(page, {
-    statusPayload: buildStatusPayload({ assets: [], connectors: [], telemetryOverview: [] }),
-    liveStatusPayload: buildLiveStatusPayload({ assets: [], telemetryOverview: [] }),
-    customRoute: coreRouteMock,
-    unmocked,
-  });
+    await installConsoleApiMocks(page, {
+      statusPayload: buildStatusPayload({ assets: [], connectors: [], telemetryOverview: [] }),
+      liveStatusPayload: buildLiveStatusPayload({ assets: [], telemetryOverview: [] }),
+      customRoute: coreRouteMock,
+      unmocked,
+    });
 
-  await page.addInitScript(() => {
-    localStorage.setItem("labtether.theme", "dark");
-    localStorage.setItem("labtether.density", "minimal");
-  });
+    await page.addInitScript(() => {
+      localStorage.setItem("labtether.theme", "dark");
+      localStorage.setItem("labtether.density", "minimal");
+    });
 
-  await page.setViewportSize(MOBILE_VIEWPORT);
+    await page.setViewportSize(MOBILE_VIEWPORT);
 
-  for (const route of CORE_ROUTES) {
     await page.goto(route.path);
-    await page.waitForTimeout(200);
-
-    await expect(page.locator("h1", { hasText: route.heading })).toHaveCount(1);
+    const heading = page.locator("h1", { hasText: route.heading });
+    await expect(heading).toHaveCount(1);
+    await expect(heading).toBeVisible();
 
     const overflowPx = await page.evaluate(() => {
       const root = document.documentElement;
@@ -144,16 +144,16 @@ test("core routes preserve heading semantics and mobile layout integrity", async
       overflowPx,
       `${route.path} overflow offenders: ${JSON.stringify(offenders)}`,
     ).toBeLessThanOrEqual(4);
-  }
 
-  const filteredErrors = consoleErrors.filter((msg) => {
-    const normalized = msg.toLowerCase();
-    if (normalized.includes("failed to fetch")) return false;
-    if (normalized.includes("failed to load resource")) return false;
-    if (normalized.includes("websocket")) return false;
-    return true;
+    const filteredErrors = consoleErrors.filter((msg) => {
+      const normalized = msg.toLowerCase();
+      if (normalized.includes("failed to fetch")) return false;
+      if (normalized.includes("failed to load resource")) return false;
+      if (normalized.includes("websocket")) return false;
+      return true;
+    });
+
+    expect(filteredErrors).toEqual([]);
+    expect([...unmocked]).toEqual([]);
   });
-
-  expect(filteredErrors).toEqual([]);
-  expect([...unmocked]).toEqual([]);
-});
+}

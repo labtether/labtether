@@ -10,19 +10,27 @@ trap cleanup EXIT
 echo "Running strict Portainer coverage checks..."
 
 go test ./internal/connectors/portainer -coverprofile="${tmp_dir}/portainer.out" >/dev/null
-go test ./cmd/labtether -coverprofile="${tmp_dir}/cmd.out" >/dev/null
+cmd_out="${tmp_dir}/cmd.out"
+if [[ -n "${LABTETHER_CMD_COVERPROFILE:-}" ]]; then
+  if [[ ! -s "${LABTETHER_CMD_COVERPROFILE}" ]]; then
+    echo "missing or empty coverage profile: ${LABTETHER_CMD_COVERPROFILE}" >&2
+    exit 1
+  fi
+  cmd_out="${LABTETHER_CMD_COVERPROFILE}"
+else
+  go test ./cmd/labtether -coverprofile="${cmd_out}" >/dev/null
+fi
 
 pkg_cov="$(
   go tool cover -func="${tmp_dir}/portainer.out" \
     | awk '/^total:/ { gsub("%", "", $3); print $3 }'
 )"
+cmd_report="$(go tool cover -func="${cmd_out}")"
 api_test_cov="$(
-  go tool cover -func="${tmp_dir}/cmd.out" \
-    | awk '$2=="handlePortainerConnectorTest" { gsub("%", "", $3); print $3 }'
+  awk '$2=="handlePortainerConnectorTest" { gsub("%", "", $3); print $3 }' <<<"${cmd_report}"
 )"
 api_routes_cov="$(
-  go tool cover -func="${tmp_dir}/cmd.out" \
-    | awk '$2=="handlePortainerConnectorActions" { gsub("%", "", $3); print $3 }'
+  awk '$2=="handlePortainerConnectorActions" { gsub("%", "", $3); print $3 }' <<<"${cmd_report}"
 )"
 
 fail=0

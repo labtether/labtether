@@ -376,9 +376,38 @@ test.describe("Visual Regression", () => {
           localStorage.setItem("labtether.density", "minimal");
         }, theme);
 
+        const statusResponses =
+          routeDef.id === "health" || routeDef.id === "devices"
+            ? [
+                page.waitForResponse((response) => new URL(response.url()).pathname === "/api/status"),
+                page.waitForResponse((response) => new URL(response.url()).pathname === "/api/status/live"),
+              ]
+            : [];
+        const settingsRuntimeResponse =
+          routeDef.id === "settings"
+            ? [page.waitForResponse((response) => new URL(response.url()).pathname === "/api/settings/runtime")]
+            : [];
+
         await page.goto(routeDef.path);
+        await Promise.all([...statusResponses, ...settingsRuntimeResponse]);
         await expect(page.getByRole("heading", { name: routeDef.heading, level: 1, exact: true })).toBeVisible();
-        await page.waitForTimeout(150);
+
+        if (routeDef.id === "settings") {
+          await expect(page.locator("#about")).toContainText("dev");
+          await expect(page.locator("#st-retention-logs_window")).toHaveValue("14d");
+          await expect(page.locator(".st-loading")).toHaveCount(0);
+        } else if (routeDef.id === "alerts") {
+          await expect(page.locator(".al-empty")).toBeVisible();
+          await expect(page.locator("[aria-busy='true']")).toHaveCount(0);
+        } else if (routeDef.id === "logs") {
+          await expect(page.locator(".lg-box, [aria-busy='true']")).toHaveCount(0);
+        }
+
+        await page.evaluate(() =>
+          document.fonts.ready.then(
+            () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+          ),
+        );
 
         await expect(page).toHaveScreenshot(`visual-${routeDef.id}-${theme}.png`, {
           fullPage: true,

@@ -4,9 +4,14 @@ ARTIFACT_ROOT="/tmp/labtether-perf-artifacts"
 RUN_ROOT="${ARTIFACT_ROOT}/runs"
 PG_CONTAINER="labtether-perf-pg"
 BACKEND_PID=""
+BUILD_PID=""
 mkdir -p "${ARTIFACT_ROOT}" "${RUN_ROOT}"
 
 cleanup() {
+  if [[ -n "${BUILD_PID}" ]] && kill -0 "${BUILD_PID}" >/dev/null 2>&1; then
+    kill "${BUILD_PID}" || true
+    wait "${BUILD_PID}" || true
+  fi
   if [[ -n "${BACKEND_PID}" ]] && kill -0 "${BACKEND_PID}" >/dev/null 2>&1; then
     kill "${BACKEND_PID}" || true
     wait "${BACKEND_PID}" || true
@@ -25,25 +30,51 @@ docker run -d --name "${PG_CONTAINER}" \
   -c shared_preload_libraries=pg_stat_statements \
   -c pg_stat_statements.track=all >/dev/null
 
-for ((attempt = 0; attempt < 60; attempt++)); do
+# Compile the Hub binary while Postgres initializes.
+go build -o build/labtether ./cmd/labtether &
+BUILD_PID=$!
+
+pg_deadline=$((SECONDS + 60))
+poll_delay=0.25
+while true; do
   if docker exec "${PG_CONTAINER}" psql -U labtether -d labtether -tAc "SELECT 1" >/dev/null 2>&1; then
     break
   fi
-  sleep 1
+  (( SECONDS < pg_deadline )) || break
+  sleep "${poll_delay}"
+  if [[ "${poll_delay}" == "0.25" ]]; then
+    poll_delay=0.5
+  else
+    poll_delay=1
+  fi
 done
 docker exec "${PG_CONTAINER}" psql -U labtether -d labtether -tAc "SELECT 1" >/dev/null
 docker exec "${PG_CONTAINER}" psql -U labtether -d labtether -c "CREATE EXTENSION IF NOT EXISTS pg_stat_statements;" >/dev/null
 
-go build -o build/labtether ./cmd/labtether
+build_status=0
+wait "${BUILD_PID}" || build_status=$?
+BUILD_PID=""
+if [[ "${build_status}" -ne 0 ]]; then
+  exit "${build_status}"
+fi
+
 ./build/labtether > "${ARTIFACT_ROOT}/backend.log" 2>&1 &
 BACKEND_PID=$!
 echo "${BACKEND_PID}" > "${ARTIFACT_ROOT}/backend.pid"
 
-for ((attempt = 0; attempt < 60; attempt++)); do
+health_deadline=$((SECONDS + 60))
+poll_delay=0.25
+while true; do
   if curl -fsS --max-time 2 "http://localhost:8080/healthz" >/dev/null 2>&1; then
     break
   fi
-  sleep 1
+  (( SECONDS < health_deadline )) || break
+  sleep "${poll_delay}"
+  if [[ "${poll_delay}" == "0.25" ]]; then
+    poll_delay=0.5
+  else
+    poll_delay=1
+  fi
 done
 curl -fsS --max-time 2 "http://localhost:8080/healthz" >/dev/null
 
@@ -60,7 +91,6 @@ curl -fsS -X POST "http://localhost:8080/assets/heartbeat" \
   --aggregate-calls 240 \
   --live-calls 480 \
   --concurrency 16 \
-  --cpu-seconds 5 \
   --skip-pprof \
   --output-root "${RUN_ROOT}" \
   --no-auto-compare

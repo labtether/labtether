@@ -155,13 +155,6 @@ test("pbs task lifecycle surfaces status/log backend errors in node detail", asy
 test("pbs task lifecycle handles stop backend 500 without breaking task panel", async ({ page }) => {
   const pbsAsset = makePBSAsset();
   const taskUPID = "UPID:localhost:00000001:00000002:backup:vm/100:root@pam:";
-  const stopStatuses: number[] = [];
-
-  page.on("response", (response) => {
-    if (response.url().includes("/api/pbs/tasks/") && response.url().includes("/stop")) {
-      stopStatuses.push(response.status());
-    }
-  });
 
   await installConsoleApiMocks(page, {
     statusPayload: buildStatusPayload({
@@ -235,11 +228,15 @@ test("pbs task lifecycle handles stop backend 500 without breaking task panel", 
   await expect(taskPanel.getByText("task still running")).toBeVisible({ timeout: 10_000 });
 
   await taskPanel.getByRole("button", { name: "Stop task", exact: true }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Stop task", exact: true }).click();
-  await page.waitForTimeout(750);
-  if (stopStatuses.length > 0) {
-    expect(stopStatuses.at(-1)).toBe(500);
-  }
+  const confirmButton = page.getByRole("dialog").getByRole("button", { name: "Stop task", exact: true });
+  const [stopResponse] = await Promise.all([
+    page.waitForResponse((response) => {
+      const { pathname } = new URL(response.url());
+      return pathname.includes("/api/pbs/tasks/") && pathname.endsWith("/stop");
+    }),
+    confirmButton.click(),
+  ]);
+  expect(stopResponse.status()).toBe(500);
   await expect(taskPanel.getByText("stop failed")).toBeVisible();
   await expect(taskPanel.getByRole("button", { name: "Stop task", exact: true })).toBeEnabled();
   await expect(taskPanel).toBeVisible();

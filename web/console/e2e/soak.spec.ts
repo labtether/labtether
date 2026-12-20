@@ -87,7 +87,9 @@ test("nodes/logs soak keeps latency stable with bounded heap growth", async ({ p
       await expect(page.getByText("soak-event-7999")).toBeVisible({ timeout: 3000 });
     }
     navDurations.push(Date.now() - started);
-    await page.waitForTimeout(200);
+    await page.evaluate(
+      () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+    );
   }
 
   const heapEnd = await page.evaluate(() => {

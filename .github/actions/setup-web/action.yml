@@ -1,0 +1,72 @@
+name: Setup console Node environment
+description: Configure Node, cached node_modules, optional standalone artifact, and optional Playwright cache.
+
+inputs:
+  node-version:
+    description: Node version to install
+    required: false
+    default: "26.12.1"
+  npm-version:
+    description: npm version to install on node_modules cache miss
+    required: false
+    default: "12.2.1"
+  download-standalone:
+    description: Download the web-standalone build artifact
+    required: false
+    default: "false"
+  install-playwright:
+    description: Restore Playwright Chromium cache and install dependencies
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: ${{ inputs.node-version }}
+        package-manager-cache: false
+    - id: nm
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: web/console/node_modules
+        key: web-nm-${{ runner.os }}-${{ inputs.node-version }}-npm${{ inputs.npm-version }}-${{ hashFiles('web/console/package-lock.json', 'web/console/.npmrc', 'web/console/scripts/patch-novnc.sh') }}
+        restore-keys: web-nm-${{ runner.os }}-${{ inputs.node-version }}-npm${{ inputs.npm-version }}-
+    - if: steps.nm.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: web/console
+      env:
+        NPM_VERSION: ${{ inputs.npm-version }}
+      run: npm install --global "npm@${NPM_VERSION}" && npm ci
+    - if: steps.nm.outputs.cache-hit != 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch')
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: web/console/node_modules
+        key: ${{ steps.nm.outputs.cache-primary-key }}
+    - if: inputs.download-standalone == 'true'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: web-standalone
+        path: web/console/.next/standalone
+    - id: pw-ver
+      if: inputs.install-playwright == 'true'
+      shell: bash
+      working-directory: web/console
+      run: echo "version=$(jq -r '.packages["node_modules/playwright-core"].version' package-lock.json)" >> "${GITHUB_OUTPUT}"
+    - id: pw
+      if: inputs.install-playwright == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: ms-playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.pw-ver.outputs.version }}
+    - if: inputs.install-playwright == 'true'
+      shell: bash
+      working-directory: web/console
+      env:
+        PW_CACHE_HIT: ${{ steps.pw.outputs.cache-hit }}
+      run: |
+        if [[ "${PW_CACHE_HIT}" == "true" ]]; then
+          npx playwright install-deps chromium
+        else
+          npx playwright install --with-deps chromium
+        fi

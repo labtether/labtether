@@ -4,8 +4,22 @@ set -euo pipefail
 ROOT="$(git rev-parse --show-toplevel)"
 cd "$ROOT"
 
+MARKDOWNLINT_VERSION="0.14.0"
+MARKDOWNLINT_CACHE="${XDG_CACHE_HOME:-${HOME}/.cache}/labtether/markdownlint-cli2-${MARKDOWNLINT_VERSION}"
+MARKDOWNLINT_BIN="${MARKDOWNLINT_CACHE}/node_modules/.bin/markdownlint-cli2"
+
 echo "Running markdown lint..."
-npx --yes markdownlint-cli2@0.14.0 \
+if command -v markdownlint-cli2 >/dev/null 2>&1; then
+  markdownlint_cmd=(markdownlint-cli2)
+elif [[ -x "${MARKDOWNLINT_BIN}" ]]; then
+  markdownlint_cmd=("${MARKDOWNLINT_BIN}")
+else
+  mkdir -p "${MARKDOWNLINT_CACHE}"
+  npm --prefix "${MARKDOWNLINT_CACHE}" install --no-save --no-audit --no-fund \
+    "markdownlint-cli2@${MARKDOWNLINT_VERSION}"
+  markdownlint_cmd=("${MARKDOWNLINT_BIN}")
+fi
+"${markdownlint_cmd[@]}" \
   "README.md" \
   "docs/README.md" \
   "docs/USER_GUIDE.md" \

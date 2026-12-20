@@ -1,0 +1,112 @@
+name: Build smoke-test images in parallel
+description: Restore local BuildKit caches, build agent base and hub images concurrently, build the agent fixture image, and save caches when enabled.
+
+inputs:
+  agent-ref:
+    description: Pinned labtether-agent commit SHA used for cache scoping
+    required: true
+  hub-image:
+    description: Local tag for the built hub image
+    required: true
+  save-cache:
+    description: Save updated BuildKit caches (set true only on main push or workflow_dispatch)
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - id: agent-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/buildx-cache-agent
+        key: buildx-agent-${{ runner.os }}-${{ inputs.agent-ref }}
+    - id: hub-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/buildx-cache-hub
+        key: buildx-hub-stack-${{ runner.os }}-${{ hashFiles('go.sum', 'build/go-service.Dockerfile') }}
+        restore-keys: buildx-hub-stack-${{ runner.os }}-
+    - name: Build agent base and hub images in parallel
+      shell: bash
+      env:
+        HUB_IMAGE: ${{ inputs.hub-image }}
+        SAVE_AGENT_CACHE: ${{ inputs.save-cache == 'true' && steps.agent-cache.outputs.cache-hit != 'true' }}
+        SAVE_HUB_CACHE: ${{ inputs.save-cache == 'true' && steps.hub-cache.outputs.cache-hit != 'true' }}
+      run: |
+        set -euo pipefail
+        agent_cache="${RUNNER_TEMP}/buildx-cache-agent"
+        hub_cache="${RUNNER_TEMP}/buildx-cache-hub"
+        agent_log="${RUNNER_TEMP}/build-agent.log"
+        hub_log="${RUNNER_TEMP}/build-hub.log"
+
+        agent_args=(--tag labtether-agent:ci-base --build-arg VERSION=ci --load)
+        if [[ -f "${agent_cache}/index.json" ]]; then
+          agent_args+=(--cache-from "type=local,src=${agent_cache}")
+        fi
+        if [[ "${SAVE_AGENT_CACHE}" == "true" ]]; then
+          rm -rf "${agent_cache}-new"
+          agent_args+=(--cache-to "type=local,dest=${agent_cache}-new,mode=max")
+        fi
+
+        hub_args=(--file build/go-service.Dockerfile --build-arg SERVICE_DIR=cmd/labtether --tag "${HUB_IMAGE}" --load)
+        if [[ -f "${hub_cache}/index.json" ]]; then
+          hub_args+=(--cache-from "type=local,src=${hub_cache}")
+        fi
+        if [[ "${SAVE_HUB_CACHE}" == "true" ]]; then
+          rm -rf "${hub_cache}-new"
+          hub_args+=(--cache-to "type=local,dest=${hub_cache}-new,mode=max")
+        fi
+
+        docker buildx build "${agent_args[@]}" labtether-agent >"${agent_log}" 2>&1 &
+        agent_pid=$!
+        docker buildx build "${hub_args[@]}" . >"${hub_log}" 2>&1 &
+        hub_pid=$!
+
+        agent_rc=0
+        wait "${agent_pid}" || agent_rc=$?
+        hub_rc=0
+        wait "${hub_pid}" || hub_rc=$?
+
+        echo "::group::Agent base image build log"
+        cat "${agent_log}"
+        echo "::endgroup::"
+        echo "::group::Hub image build log"
+        cat "${hub_log}"
+        echo "::endgroup::"
+
+        test "${agent_rc}" -eq 0
+        test "${hub_rc}" -eq 0
+
+        if [[ "${SAVE_AGENT_CACHE}" == "true" && -d "${agent_cache}-new" ]]; then
+          rm -rf "${agent_cache}"
+          mv "${agent_cache}-new" "${agent_cache}"
+        fi
+        if [[ "${SAVE_HUB_CACHE}" == "true" && -d "${hub_cache}-new" ]]; then
+          rm -rf "${hub_cache}"
+          mv "${hub_cache}-new" "${hub_cache}"
+        fi
+    - if: inputs.save-cache == 'true' && steps.agent-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/buildx-cache-agent
+        key: ${{ steps.agent-cache.outputs.cache-primary-key }}
+    - if: inputs.save-cache == 'true' && steps.hub-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/buildx-cache-hub
+        key: ${{ steps.hub-cache.outputs.cache-primary-key }}
+    - name: Build agent fixture image
+      shell: bash
+      run: |
+        docker build --tag labtether-agent:ci - <<'DOCKERFILE'
+        FROM labtether-agent:ci-base
+        USER root
+        RUN apk update
+        USER agent
+        DOCKERFILE
+        docker run --rm --entrypoint /bin/sh labtether-agent:ci -eu -c '
+          output="$(apk version -l "<" 2>&1)"
+          case "${output}" in *WARNING:*) echo "apk package-index fixture emitted a warning" >&2; exit 1 ;; esac
+          printf "%s\n" "${output}" | grep -Eq "^Installed:[[:space:]]+Available:$"
+        '

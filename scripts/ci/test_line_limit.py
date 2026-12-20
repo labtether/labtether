@@ -88,6 +88,21 @@ class LineLimitTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "checksum mismatch"):
             gate.pinned_cloc(fake, self.root)
 
+    def test_default_cache_path_is_reused_when_checksum_matches(self):
+        cache_home = self.root / "xdg-cache"
+        cached = cache_home / "labtether" / "cloc-2.10.pl"
+        cached.parent.mkdir(parents=True)
+        cached.write_bytes(self.cloc.read_bytes())
+        old_xdg = os.environ.get("XDG_CACHE_HOME")
+        os.environ["XDG_CACHE_HOME"] = str(cache_home)
+        try:
+            self.assertEqual(gate.pinned_cloc(None, self.root), cached)
+        finally:
+            if old_xdg is None:
+                os.environ.pop("XDG_CACHE_HOME", None)
+            else:
+                os.environ["XDG_CACHE_HOME"] = old_xdg
+
     def test_cli_returns_failure_for_any_oversized_file(self):
         self.write("old.py", "print(1)\n" * 501)
         subprocess.run(["git", "add", "old.py"], cwd=self.root, check=True)
