@@ -16,6 +16,7 @@ test = false
 axum.workspace = true
 labtether-hub-db.workspace = true
 labtether-hub-server.workspace = true
+labtether-pq-crypto.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal"] }
 
 [lints]

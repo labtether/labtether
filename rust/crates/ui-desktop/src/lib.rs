@@ -1,15 +1,25 @@
 //! GPUI desktop shell for LabTether wired to `labtether-ui-state` and `labtether-ui-kit`.
 
+mod live;
 mod views;
 
-use gpui::{Context, IntoElement, ParentElement, Render, Styled, Window, div, px};
+use gpui::{Context, IntoElement, ParentElement, Render, Styled, Task, Window, div, px};
+use labtether_client_core::ClientError;
 use labtether_ui_kit::{DARK_PALETTE, to_gpui_rgb};
 use labtether_ui_state::{DesktopState, Page};
 
+pub use live::LiveHubConfig;
+use live::{HubUpdate, LiveHubWorker};
 use views::{connection_status_label, render_error_banner, render_sidebar};
+
+struct LiveHubSession {
+    _task: Task<()>,
+    worker: LiveHubWorker,
+}
 
 pub struct DesktopShell {
     state: DesktopState,
+    live: Option<LiveHubSession>,
     #[cfg(test)]
     render_count: usize,
 }
@@ -18,9 +28,47 @@ impl DesktopShell {
     pub fn new(state: DesktopState) -> Self {
         Self {
             state,
+            live: None,
             #[cfg(test)]
             render_count: 0,
         }
+    }
+
+    pub fn with_live_hub(
+        mut state: DesktopState,
+        config: LiveHubConfig,
+        cx: &mut Context<Self>,
+    ) -> Result<Self, ClientError> {
+        let has_token = config
+            .api_token
+            .as_deref()
+            .is_some_and(|token| !token.trim().is_empty());
+        let hub_url = config.hub_url.clone();
+        let (worker, mut updates) = LiveHubWorker::start(config)?;
+        state.configure_settings(hub_url, has_token);
+        state.clear_error();
+        state.begin_connect();
+
+        let task = cx.spawn(async move |weak, cx| {
+            while let Some(update) = updates.recv().await {
+                let updated = weak.update(cx, |shell, cx| {
+                    shell.apply_hub_update(update, cx);
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+        });
+
+        Ok(Self {
+            state,
+            live: Some(LiveHubSession {
+                _task: task,
+                worker,
+            }),
+            #[cfg(test)]
+            render_count: 0,
+        })
     }
 
     pub fn state(&self) -> &DesktopState {
@@ -48,6 +96,9 @@ impl DesktopShell {
 
     pub(crate) fn acknowledge_alert(&mut self, asset_id: &str, cx: &mut Context<Self>) {
         if self.state.acknowledge_alert_local(asset_id) {
+            if let Some(live) = &self.live {
+                live.worker.acknowledge_alert(asset_id.to_owned());
+            }
             cx.notify();
         }
     }
@@ -60,12 +111,56 @@ impl DesktopShell {
     pub(crate) fn request_reconnect(&mut self, cx: &mut Context<Self>) {
         self.state.clear_error();
         self.state.begin_connect();
+        if let Some(live) = &self.live {
+            live.worker.request_refresh();
+        }
         cx.notify();
     }
 
     pub(crate) fn dismiss_error(&mut self, cx: &mut Context<Self>) {
         self.state.clear_error();
         cx.notify();
+    }
+
+    fn apply_hub_update(&mut self, update: HubUpdate, cx: &mut Context<Self>) {
+        match update {
+            HubUpdate::Synced { nodes, alerts } => {
+                self.state.mark_connected();
+                self.state.clear_error();
+                self.state.set_nodes(nodes);
+                self.state.set_alerts(alerts);
+                cx.notify();
+            }
+            HubUpdate::SyncFailed { message } => {
+                self.state.record_disconnect(message.as_str());
+                self.state.set_error(message);
+                cx.notify();
+            }
+            HubUpdate::AlertAckFailed { asset_id, message } => {
+                let target = self
+                    .state
+                    .alerts
+                    .iter()
+                    .find(|alert| alert.asset_id == asset_id)
+                    .map(|alert| alert.asset_name.as_str())
+                    .or_else(|| {
+                        self.state
+                            .nodes
+                            .iter()
+                            .find(|node| node.asset_id == asset_id)
+                            .map(|node| node.name.as_str())
+                    });
+                let banner = match target {
+                    Some(name) if !name.trim().is_empty() => format!("{name}: {message}"),
+                    _ => message,
+                };
+                self.state.set_error(banner);
+                if let Some(live) = &self.live {
+                    live.worker.request_refresh();
+                }
+                cx.notify();
+            }
+        }
     }
 }
 

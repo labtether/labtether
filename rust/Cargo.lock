@@ -3422,6 +3422,7 @@ dependencies = [
  "axum",
  "labtether-hub-db",
  "labtether-hub-server",
+ "labtether-pq-crypto",
  "tokio",
 ]
 
@@ -3431,15 +3432,22 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "http",
+ "hyper",
+ "hyper-util",
  "labtether-cli-client",
  "labtether-client-core",
  "labtether-hub-core",
  "labtether-hub-db",
  "labtether-mobile-ffi",
+ "labtether-pq-crypto",
  "labtether-protocol",
+ "rcgen",
+ "rustls",
+ "rustls-pki-types",
  "serde",
  "serde_json",
  "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]
@@ -3480,8 +3488,16 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "labtether-client-core",
+ "labtether-hub-db",
+ "labtether-hub-server",
+ "labtether-pq-crypto",
+ "labtether-protocol",
  "labtether-ui-kit",
  "labtether-ui-state",
+ "rcgen",
+ "rustls",
+ "rustls-pki-types",
+ "tokio",
 ]
 
 [[package]]

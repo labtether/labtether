@@ -9,12 +9,21 @@ publish.workspace = true
 
 [dependencies]
 gpui.workspace = true
+labtether-client-core.workspace = true
+labtether-pq-crypto.workspace = true
 labtether-ui-kit = { workspace = true, features = ["gpui"] }
 labtether-ui-state.workspace = true
+rustls.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
-labtether-client-core.workspace = true
+labtether-hub-db.workspace = true
+labtether-hub-server.workspace = true
+labtether-protocol.workspace = true
+rcgen.workspace = true
+rustls-pki-types.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 
 [lints]
 workspace = true

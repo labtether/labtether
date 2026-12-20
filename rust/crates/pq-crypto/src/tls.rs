@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use rustls::crypto::{CryptoProvider, aws_lc_rs};
 use rustls::{ClientConfig, NamedGroup, RootCertStore, ServerConfig};
+use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 
 use crate::PqError;
@@ -64,6 +65,44 @@ pub fn native_root_cert_store() -> Result<RootCertStore, PqError> {
             |err| err.to_string(),
         );
         return Err(PqError::NativeCerts(detail));
+    }
+    Ok(roots)
+}
+
+/// Parses one or more X.509 certificates from PEM-encoded bytes.
+///
+/// Returns [`PqError::InvalidPem`] if the input contains malformed PEM or no
+/// certificate blocks.
+pub fn load_pem_certs(pem: &[u8]) -> Result<Vec<CertificateDer<'static>>, PqError> {
+    let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(pem)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|err| PqError::InvalidPem(err.to_string()))?;
+    if certs.is_empty() {
+        return Err(PqError::InvalidPem("no PEM certificates found".to_owned()));
+    }
+    Ok(certs)
+}
+
+/// Parses a private key (PKCS#8, PKCS#1, or SEC1) from PEM-encoded bytes.
+///
+/// Returns [`PqError::InvalidPem`] if the input is empty, malformed, or does
+/// not contain a supported private key block.
+pub fn load_pem_private_key(pem: &[u8]) -> Result<PrivateKeyDer<'static>, PqError> {
+    PrivateKeyDer::from_pem_slice(pem).map_err(|err| PqError::InvalidPem(err.to_string()))
+}
+
+/// Builds a [`RootCertStore`] from PEM-encoded CA certificates.
+///
+/// Returns [`PqError::InvalidPem`] if the PEM contains no valid certificates or
+/// none can be added as trust anchors.
+pub fn root_cert_store_from_pem(pem: &[u8]) -> Result<RootCertStore, PqError> {
+    let certs = load_pem_certs(pem)?;
+    let mut roots = RootCertStore::empty();
+    let (added, _) = roots.add_parsable_certificates(certs);
+    if added == 0 {
+        return Err(PqError::InvalidPem(
+            "no valid root certificates found".to_owned(),
+        ));
     }
     Ok(roots)
 }
