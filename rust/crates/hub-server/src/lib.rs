@@ -1,5 +1,7 @@
 //! Axum HTTP API server and in-process loopback harness for the LabTether Rust hub.
 
+pub mod tls;
+
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -11,9 +13,14 @@ use axum::{Json, Router};
 use labtether_client_core::{AlertAckResponse, AlertSummary, HeartbeatAck, HubHealth, NodeSummary};
 use labtether_hub_core::{HubEngine, HubError};
 use labtether_hub_db::{HubStore, MIGRATIONS, MemoryStore, MigrationError, plan_migrations};
+use labtether_pq_crypto::pq_server_config;
 use labtether_protocol::HeartbeatData;
+use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
+use tokio_rustls::TlsAcceptor;
+
+pub use tls::serve_pq_tls;
 
 /// Plans and records built-in schema migrations during Hub startup.
 pub fn apply_builtin_migrations() -> Result<BTreeMap<u32, String>, MigrationError> {
@@ -188,6 +195,7 @@ fn map_hub_error(err: HubError) -> StatusCode {
 pub struct TestHub {
     pub addr: SocketAddr,
     pub state: AppState,
+    tls: bool,
     shutdown: Option<oneshot::Sender<()>>,
 }
 
@@ -218,12 +226,46 @@ impl TestHub {
         Self {
             addr,
             state,
+            tls: false,
+            shutdown: Some(tx),
+        }
+    }
+
+    pub async fn start_pq_tls_with_certs(
+        store: Arc<dyn HubStore>,
+        api_token: &str,
+        agent_token: &str,
+        certs: Vec<CertificateDer<'static>>,
+        key: PrivateKeyDer<'static>,
+        strict_pq: bool,
+    ) -> Self {
+        let server_config =
+            pq_server_config(certs, key, strict_pq).expect("build post-quantum TLS server config");
+        let acceptor = TlsAcceptor::from(Arc::new(server_config));
+        let state = AppState::with_store(store, api_token, agent_token);
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral loopback port");
+        let addr = listener.local_addr().expect("local addr");
+        let app = router(state.clone());
+        let (tx, rx) = oneshot::channel();
+        tokio::spawn(async move {
+            tls::serve_pq_tls_with_acceptor(listener, app, acceptor, async {
+                let _ = rx.await;
+            })
+            .await;
+        });
+        Self {
+            addr,
+            state,
+            tls: true,
             shutdown: Some(tx),
         }
     }
 
     pub fn base_url(&self) -> String {
-        format!("http://{}", self.addr)
+        let scheme = if self.tls { "https" } else { "http" };
+        format!("{scheme}://{}", self.addr)
     }
 }
 

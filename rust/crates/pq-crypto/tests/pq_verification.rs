@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use labtether_pq_crypto::{
     PqError, SEAL_NONCE_LEN, SEAL_TAG_LEN, SEAL_VERSION, SealKey, is_post_quantum_kx,
-    pq_client_config, pq_crypto_provider, pq_server_config, pq_strict_crypto_provider,
+    load_pem_certs, load_pem_private_key, pq_client_config, pq_crypto_provider, pq_server_config,
+    pq_strict_crypto_provider, root_cert_store_from_pem,
 };
 use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, IsCa, KeyPair};
 use rustls::crypto::aws_lc_rs;
@@ -245,4 +246,62 @@ fn aes256_gcm_round_trip_and_tamper_rejection() {
         other_key.open(aad, &sealed_a),
         Err(PqError::DecryptFailed)
     ));
+}
+
+/// Risk: malformed, empty, or mismatched PEM inputs could silently yield empty
+/// trust stores or broken TLS configs instead of failing closed at load time.
+#[test]
+fn pem_helpers_round_trip_and_reject_invalid_material() {
+    let mut ca_params = CertificateParams::new(Vec::<String>::new()).expect("CA cert params");
+    ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let ca_key = KeyPair::generate().expect("CA key pair");
+    let ca = CertifiedIssuer::self_signed(ca_params, ca_key).expect("self-signed CA");
+
+    let server_key = KeyPair::generate().expect("server key pair");
+    let server_params =
+        CertificateParams::new(vec!["localhost".to_owned(), "127.0.0.1".to_owned()])
+            .expect("server cert params");
+    let server_cert = server_params
+        .signed_by(&server_key, &ca)
+        .expect("signed server cert");
+
+    let ca_pem = ca.pem();
+    let chain_pem = format!("{}{}", server_cert.pem(), ca_pem);
+    let key_pem = server_key.serialize_pem();
+
+    let certs = load_pem_certs(chain_pem.as_bytes()).expect("parse cert chain PEM");
+    assert_eq!(certs.len(), 2);
+    assert_eq!(certs[0].as_ref(), server_cert.der().as_ref());
+    assert_eq!(certs[1].as_ref(), ca.der().as_ref());
+
+    let parsed_key = load_pem_private_key(key_pem.as_bytes()).expect("parse private key PEM");
+    assert_eq!(
+        parsed_key.secret_der(),
+        server_key.serialize_der().as_slice()
+    );
+
+    let roots = root_cert_store_from_pem(ca_pem.as_bytes()).expect("build root store from CA PEM");
+    assert_eq!(roots.len(), 1);
+    pq_server_config(certs, parsed_key, true).expect("server config from PEM");
+    pq_client_config(roots, true).expect("client config from PEM");
+
+    // Empty, garbage, truncated, or wrong-type PEM must fail closed.
+    let bad_der_pem = b"-----BEGIN CERTIFICATE-----\nYWJj\n-----END CERTIFICATE-----\n";
+    let malformed_pem =
+        b"-----BEGIN CERTIFICATE-----\nnot-valid-base64!!!\n-----END CERTIFICATE-----\n";
+    let bad_cert_inputs: [&[u8]; 4] = [b"", b"not pem data", malformed_pem, key_pem.as_bytes()];
+    for bad in bad_cert_inputs {
+        assert!(matches!(load_pem_certs(bad), Err(PqError::InvalidPem(_))));
+    }
+    assert!(matches!(
+        root_cert_store_from_pem(bad_der_pem),
+        Err(PqError::InvalidPem(_))
+    ));
+    let bad_key_inputs: [&[u8]; 4] = [b"", b"not pem data", malformed_pem, ca_pem.as_bytes()];
+    for bad in bad_key_inputs {
+        assert!(matches!(
+            load_pem_private_key(bad),
+            Err(PqError::InvalidPem(_))
+        ));
+    }
 }

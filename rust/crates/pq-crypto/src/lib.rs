@@ -24,6 +24,10 @@ pub enum PqError {
     #[error("failed to load native root certificates: {0}")]
     NativeCerts(String),
 
+    /// Parsing a PEM-encoded certificate or private key failed.
+    #[error("invalid PEM material: {0}")]
+    InvalidPem(String),
+
     /// Operating system random byte generation failed.
     #[error("cryptographic random generation failed")]
     RandomGenerationFailed,

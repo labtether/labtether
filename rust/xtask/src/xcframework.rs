@@ -242,12 +242,22 @@ pub fn plan_xcframework_build(
     let (ios_build_cmds, lipo_cmd, xcodebuild_cmd) = if options.bindings_only {
         (Vec::new(), None, None)
     } else {
+        // Emit only static libraries for iOS targets so cross-compilation never attempts
+        // to link an unneeded iOS cdylib against a host sysroot.
         let ios_cmds = IOS_TARGETS
             .iter()
             .map(|target| {
                 PlannedCommand::new(
                     "cargo",
-                    &["build", "-p", PACKAGE_NAME, "--release", "--lib"],
+                    &[
+                        "rustc",
+                        "-p",
+                        PACKAGE_NAME,
+                        "--release",
+                        "--lib",
+                        "--crate-type",
+                        "staticlib",
+                    ],
                 )
                 .flag("--target", target)
             })
@@ -380,9 +390,12 @@ fn print_plan(plan: &BuildPlan, options: &BuildOptions) {
 fn run_command(cmd: &PlannedCommand, cwd: &Path) -> Result<(), String> {
     let line = cmd.display_line();
     println!("+ {line}");
-    let status = Command::new(&cmd.program)
-        .args(&cmd.args)
-        .current_dir(cwd)
+    let mut proc_cmd = Command::new(&cmd.program);
+    proc_cmd.args(&cmd.args).current_dir(cwd);
+    if cmd.program == "cargo" && env::var_os("IPHONEOS_DEPLOYMENT_TARGET").is_none() {
+        proc_cmd.env("IPHONEOS_DEPLOYMENT_TARGET", "17.0");
+    }
+    let status = proc_cmd
         .status()
         .map_err(|e| format!("spawn {}: {e}", cmd.program))?;
     status
@@ -457,9 +470,9 @@ mod tests {
         assert_eq!(
             ios_lines,
             [
-                "cargo build -p labtether-mobile-ffi --release --lib --target aarch64-apple-ios",
-                "cargo build -p labtether-mobile-ffi --release --lib --target aarch64-apple-ios-sim",
-                "cargo build -p labtether-mobile-ffi --release --lib --target x86_64-apple-ios",
+                "cargo rustc -p labtether-mobile-ffi --release --lib --crate-type staticlib --target aarch64-apple-ios",
+                "cargo rustc -p labtether-mobile-ffi --release --lib --crate-type staticlib --target aarch64-apple-ios-sim",
+                "cargo rustc -p labtether-mobile-ffi --release --lib --crate-type staticlib --target x86_64-apple-ios",
             ]
         );
         assert_eq!(
