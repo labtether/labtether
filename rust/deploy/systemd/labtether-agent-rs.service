@@ -1,0 +1,27 @@
+[Unit]
+Description=LabTether Agent (Rust)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+StateDirectory=labtether
+StateDirectoryMode=0700
+ConfigurationDirectory=labtether
+ConfigurationDirectoryMode=0700
+Environment=LABTETHER_TLS_STRICT_PQ=true
+EnvironmentFile=-/etc/labtether/agent.env
+ExecStart=/usr/local/bin/labtether-agent-rs
+Restart=on-failure
+RestartSec=5s
+LimitNOFILE=65536
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+ReadWritePaths=/var/lib/labtether /etc/labtether
+
+[Install]
+WantedBy=multi-user.target

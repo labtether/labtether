@@ -24,8 +24,8 @@ impl Commands {
         }
     }
 
-    /// The macOS build: no page starts a program.
-    #[cfg(target_os = "macos")]
+    /// Non-Linux builds: no page starts a shell program via this policy handle.
+    #[cfg(not(target_os = "linux"))]
     pub fn none() -> Self {
         Self {}
     }

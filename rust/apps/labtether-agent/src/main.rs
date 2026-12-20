@@ -9,12 +9,14 @@ mod cli;
 mod cli_help;
 mod logger;
 mod parent;
+mod windows_host;
 
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use labtether_agent_config::{ConfigWarning, Environment, HostFacts};
 use labtether_agent_core::{Agent, Timing};
+#[cfg(unix)]
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
 
@@ -39,6 +41,12 @@ fn hostname() -> String {
 #[cfg(target_os = "macos")]
 fn hostname() -> String {
     labtether_agent_platform::host_name().trim().to_owned()
+}
+
+/// The host name on Windows (`COMPUTERNAME` / platform reader).
+#[cfg(target_os = "windows")]
+fn hostname() -> String {
+    windows_host::windows_hostname()
 }
 
 fn log_warning(warning: &ConfigWarning) {
@@ -76,6 +84,16 @@ fn commands(
     labtether_agent_capabilities::Commands::none()
 }
 
+/// The Windows build starts no shell commands directly via this policy handle.
+#[cfg(target_os = "windows")]
+fn commands(
+    _settings: &labtether_agent_config::Settings,
+    _env: &Environment,
+) -> labtether_agent_capabilities::Commands {
+    windows_host::windows_commands()
+}
+
+#[cfg(unix)]
 async fn wait_for_signal() {
     let Ok(mut terminate) = signal(SignalKind::terminate()) else {
         let _ = tokio::signal::ctrl_c().await;
@@ -85,6 +103,11 @@ async fn wait_for_signal() {
         _ = terminate.recv() => {}
         _ = tokio::signal::ctrl_c() => {}
     }
+}
+
+#[cfg(not(unix))]
+async fn wait_for_signal() {
+    windows_host::wait_for_windows_shutdown().await;
 }
 
 fn main() -> ExitCode {

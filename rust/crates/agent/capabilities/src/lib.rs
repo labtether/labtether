@@ -67,6 +67,7 @@ mod terminal;
 mod users;
 #[cfg(target_os = "linux")]
 mod webservices;
+pub mod windows_caps;
 #[cfg(target_os = "linux")]
 mod wol;
 

@@ -28,6 +28,9 @@ allow = [
 multiple-versions = "allow"
 wildcards = "deny"
 allow-wildcard-paths = true
+deny = [
+  { name = "ring", reason = "Use aws-lc-rs with prefer-post-quantum (X25519MLKEM768) instead of ring" },
+]
 
 [sources]
 unknown-registry = "deny"

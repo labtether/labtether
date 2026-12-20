@@ -15,6 +15,8 @@ test = false
 [dependencies]
 labtether-cli-client.workspace = true
 labtether-cli-platform.workspace = true
+labtether-client-core.workspace = true
+labtether-pq-crypto.workspace = true
 
 jiff.workspace = true
 rpassword.workspace = true

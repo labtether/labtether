@@ -81,6 +81,7 @@ fn main() {
     gpui_platform::application()
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
+            labtether_ui_desktop::keybindings::register_keybindings(cx);
             let opening = cx.open_window(WindowOptions::default(), |_window, cx| {
                 cx.new(|cx| build_shell(initial_state, live_config, cx))
             });

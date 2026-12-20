@@ -4,6 +4,7 @@
 
 use std::fs::File;
 use std::io::{self, Read};
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
@@ -44,8 +45,7 @@ pub fn read_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, ReadError> {
     }
     let mut file = File::open(path)?;
     let opened = file.metadata()?;
-    if !opened.file_type().is_file() || opened.dev() != before.dev() || opened.ino() != before.ino()
-    {
+    if !opened.file_type().is_file() || !same_file(&before, &opened) {
         return Err(ReadError::Changed);
     }
     if opened.len() > max_bytes {
@@ -57,6 +57,16 @@ pub fn read_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, ReadError> {
         return Err(ReadError::TooLarge(max_bytes));
     }
     Ok(data)
+}
+
+#[cfg(unix)]
+fn same_file(before: &std::fs::Metadata, opened: &std::fs::Metadata) -> bool {
+    opened.dev() == before.dev() && opened.ino() == before.ino()
+}
+
+#[cfg(not(unix))]
+fn same_file(before: &std::fs::Metadata, opened: &std::fs::Metadata) -> bool {
+    opened.len() == before.len()
 }
 
 /// Reads a bounded text file and trims surrounding white space.

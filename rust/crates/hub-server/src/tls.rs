@@ -89,7 +89,11 @@ pub(crate) async fn serve_pq_tls_with_acceptor<F>(
             };
 
             let io = TokioIo::new(tls_stream);
-            let mut conn = pin!(http1::Builder::new().serve_connection(io, service));
+            let mut conn = pin!(
+                http1::Builder::new()
+                    .serve_connection(io, service)
+                    .with_upgrades()
+            );
 
             tokio::select! {
                 _ = conn.as_mut() => {}

@@ -62,6 +62,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo xtask verify-workspace
+          cargo xtask cutover-audit
           if [[ "${FULL_MODE}" == "true" || -z "${BASE_SHA}" || "${BASE_SHA}" =~ ^0+$ ]]; then
             cargo xtask affected --all --github-output "${GITHUB_OUTPUT}"
           else
@@ -211,6 +212,7 @@ jobs:
             cargo test --locked -p labtether-hub-db --test "${test_name}" -- --test-threads=1 --nocapture
           done
           cargo test --locked -p labtether-hub-server --test full_v3_e2e -- --test-threads=1 --nocapture
+          cargo test --locked -p labtether-hub-server --test pg_restart_persistence -- --test-threads=1 --nocapture
 
   gpui:
     name: GPUI desktop check (Linux)
@@ -310,4 +312,4 @@ jobs:
       - name: Ensure latest stable Rust
         run: rustup update stable --no-self-update
       - name: Check Windows crates
-        run: cargo check --locked -p labtether-agent-platform -p labtether-cli-platform -p labtether-cli-rs -p labtether-desktop
+        run: cargo check --locked -p labtether-agent-platform -p labtether-agent-rs -p labtether-cli-platform -p labtether-cli-rs -p labtether-desktop

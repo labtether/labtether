@@ -4,6 +4,8 @@ mod access;
 mod admin_ui;
 mod automation_ui;
 mod infra;
+mod modals;
+mod notifications;
 mod palette;
 mod settings;
 
@@ -26,6 +28,13 @@ pub use infra::{
     ServiceItem, StatusCounts, TopologyEdgeItem, TopologyNodeItem,
 };
 pub use labtether_client_core::{AlertSummary, NodeSummary};
+pub use modals::{
+    ActiveModal, MAX_GROUP_NAME_CHARS, ModalState, ModalSubmission, ModalUiEvent, PowerActionKind,
+    SILENCE_DURATION_PRESETS,
+};
+pub use notifications::{
+    MAX_VISIBLE_TOASTS, NotificationState, NotificationUiEvent, ToastItem, ToastLevel,
+};
 pub use palette::{CommandPaletteState, PaletteEntry, PaletteTarget, PaletteUiEvent};
 pub use settings::{SettingsDraft, validate_hub_url};
 
@@ -138,6 +147,8 @@ pub struct DesktopState {
     pub automation: AutomationUiState,
     pub admin: AdminUiState,
     pub palette: CommandPaletteState,
+    pub modals: ModalState,
+    pub notifications: NotificationState,
     pub last_error: Option<String>,
 }
 
@@ -157,6 +168,8 @@ impl Default for DesktopState {
             automation: AutomationUiState::default(),
             admin: AdminUiState::default(),
             palette: CommandPaletteState::default(),
+            modals: ModalState::default(),
+            notifications: NotificationState::default(),
             last_error: None,
         }
     }

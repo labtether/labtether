@@ -14,18 +14,29 @@ use std::fmt;
 use std::time::Duration;
 
 use labtether_agent_config::ParentPid;
+#[cfg(unix)]
 use rustix::io::Errno;
+#[cfg(unix)]
 use rustix::process::{Pid, test_kill_process};
 
 /// Go's ticker interval.
 pub const POLL: Duration = Duration::from_millis(250);
 
 /// Why the agent does not start.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParentError {
     Invalid,
     OwnPid,
-    Inspect { pid: i32, error: Errno },
+    #[cfg(unix)]
+    Inspect {
+        pid: i32,
+        error: Errno,
+    },
+    #[cfg(not(unix))]
+    Inspect {
+        pid: i32,
+        error: String,
+    },
 }
 
 impl fmt::Display for ParentError {
@@ -41,13 +52,33 @@ impl fmt::Display for ParentError {
 }
 
 /// Signal 0 to `pid`: `Ok` while the process exists.
+#[cfg(unix)]
 pub fn probe(pid: i32) -> Result<(), Errno> {
     let pid = Pid::from_raw(pid).ok_or(Errno::INVAL)?;
     alive(test_kill_process(pid))
 }
 
+/// Non-Unix parent process probe (`tasklist` on Windows).
+#[cfg(not(unix))]
+pub fn probe(pid: i32) -> Result<(), String> {
+    if pid <= 0 {
+        return Err("invalid process ID".to_owned());
+    }
+    let output = std::process::Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+        .output()
+        .map_err(|err| err.to_string())?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if stdout.contains(&format!("\"{pid}\"")) {
+        Ok(())
+    } else {
+        Err("process exited".to_owned())
+    }
+}
+
 /// A permission refusal means the process exists and belongs to someone
 /// else (an app run by another user).
+#[cfg(unix)]
 fn alive(signal_zero: Result<(), Errno>) -> Result<(), Errno> {
     match signal_zero {
         Ok(()) | Err(Errno::PERM) => Ok(()),
@@ -55,11 +86,16 @@ fn alive(signal_zero: Result<(), Errno>) -> Result<(), Errno> {
     }
 }
 
+#[cfg(unix)]
+type ProbeErr = Errno;
+#[cfg(not(unix))]
+type ProbeErr = String;
+
 /// The process to watch, or `None` when no parent is set.
 pub fn check(
     setting: ParentPid,
     own_pid: u32,
-    probe: impl Fn(i32) -> Result<(), Errno>,
+    probe: impl Fn(i32) -> Result<(), ProbeErr>,
 ) -> Result<Option<i32>, ParentError> {
     let pid = match setting {
         ParentPid::Unset => return Ok(None),
@@ -74,7 +110,7 @@ pub fn check(
 }
 
 /// Returns once `probe` says the process is gone, checking every `every`.
-pub async fn wait_gone(pid: i32, every: Duration, probe: impl Fn(i32) -> Result<(), Errno>) {
+pub async fn wait_gone(pid: i32, every: Duration, probe: impl Fn(i32) -> Result<(), ProbeErr>) {
     let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
     loop {
         ticks.tick().await;
@@ -84,7 +120,7 @@ pub async fn wait_gone(pid: i32, every: Duration, probe: impl Fn(i32) -> Result<
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;

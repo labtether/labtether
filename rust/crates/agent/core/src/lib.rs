@@ -40,6 +40,7 @@ mod telemetry;
 pub mod telemetry_buffer;
 pub mod timing;
 pub mod tls;
+pub mod v3_loop;
 pub mod workers;
 pub mod ws_transport;
 
