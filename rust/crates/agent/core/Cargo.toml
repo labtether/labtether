@@ -16,6 +16,7 @@ path = "tests/integration.rs"
 labtether-agent-config.workspace = true
 labtether-agent-platform.workspace = true
 labtether-agent-security.workspace = true
+labtether-pq-crypto.workspace = true
 labtether-protocol.workspace = true
 
 data-encoding.workspace = true

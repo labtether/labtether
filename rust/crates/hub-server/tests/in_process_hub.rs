@@ -1,17 +1,30 @@
 //! Real end-to-end integration test against an in-process Hub server (no HTTP mocks).
 
 use labtether_cli_client::{Client as CliClient, ProxyEnv, Secret};
-use labtether_client_core::{ClientError, HubClient, HubHealth, NodeSummary};
+use labtether_client_core::{AlertAckResponse, ClientError, HubClient, HubHealth, NodeSummary};
 use labtether_hub_db::{MIGRATIONS, plan_migrations};
 use labtether_hub_server::TestHub;
 use labtether_mobile_ffi::MobileHubClient;
 use labtether_protocol::HeartbeatData;
 
-/// Risk: schema migration, wire, auth, or routing regressions between Hub, agent heartbeats,
-/// desktop client, CLI HTTP client, and the iOS FFI boundary break core inventory visibility
-/// or admit unauthenticated/revoked tokens.
+fn sample_heartbeat(status: &str) -> HeartbeatData {
+    HeartbeatData {
+        asset_id: "Lab-Node-01".to_owned(),
+        r#type: "server".to_owned(),
+        name: "nas01".to_owned(),
+        source: "agent".to_owned(),
+        status: status.to_owned(),
+        platform: "linux".to_owned(),
+        capabilities: vec!["terminal".to_owned(), "files".to_owned()],
+        ..HeartbeatData::default()
+    }
+}
+
+/// Risk: schema migration, wire, auth, alert lifecycle, or routing regressions between Hub,
+/// agent heartbeats, desktop client, CLI HTTP client, and the iOS FFI boundary break core
+/// inventory/alert visibility or admit unauthenticated/revoked tokens.
 #[tokio::test]
-async fn hub_heartbeat_auth_revocation_and_client_round_trip() {
+async fn hub_heartbeat_alerts_auth_revocation_and_client_round_trip() {
     let hub = TestHub::start("api-token-test", "agent-token-test").await;
 
     // Built-in DB migrations must plan cleanly during Hub startup and be idempotent afterwards.
@@ -33,19 +46,18 @@ async fn hub_heartbeat_auth_revocation_and_client_round_trip() {
         unauth.list_nodes().await,
         Err(ClientError::Unauthorized)
     ));
+    assert!(matches!(
+        unauth.list_alerts().await,
+        Err(ClientError::Unauthorized)
+    ));
+    assert!(matches!(
+        unauth.ack_alert("lab-node-01").await,
+        Err(ClientError::Unauthorized)
+    ));
 
-    let hb = HeartbeatData {
-        asset_id: "Lab-Node-01".to_owned(),
-        r#type: "server".to_owned(),
-        name: "nas01".to_owned(),
-        source: "agent".to_owned(),
-        platform: "linux".to_owned(),
-        capabilities: vec!["terminal".to_owned(), "files".to_owned()],
-        ..HeartbeatData::default()
-    };
-
+    let online_hb = sample_heartbeat("");
     let ack = authed
-        .post_heartbeat("agent-token-test", &hb)
+        .post_heartbeat("agent-token-test", &online_hb)
         .await
         .expect("heartbeat accepted");
     assert_eq!(ack.asset_id, "lab-node-01");
@@ -55,6 +67,77 @@ async fn hub_heartbeat_auth_revocation_and_client_round_trip() {
     assert_eq!(nodes.len(), 1);
     assert_eq!(nodes[0].name, "nas01");
     assert_eq!(nodes[0].capabilities, vec!["terminal", "files"]);
+
+    // Healthy node must have no alert, and acknowledging a nonexistent alert returns 404.
+    assert!(authed.list_alerts().await.expect("list alerts").is_empty());
+    assert!(matches!(
+        authed.ack_alert("lab-node-01").await,
+        Err(ClientError::HttpStatus { status: 404, .. })
+    ));
+
+    // Degraded heartbeat opens an active unacknowledged alert.
+    let degraded_hb = sample_heartbeat("degraded");
+    let degraded_ack = authed
+        .post_heartbeat("agent-token-test", &degraded_hb)
+        .await
+        .expect("degraded heartbeat accepted");
+    assert_eq!(degraded_ack.status, "degraded");
+
+    let active_alerts = authed
+        .list_alerts()
+        .await
+        .expect("list alerts after degraded heartbeat");
+    assert_eq!(active_alerts.len(), 1);
+    assert_eq!(active_alerts[0].asset_id, "lab-node-01");
+    assert_eq!(active_alerts[0].asset_name, "nas01");
+    assert!(active_alerts[0].active);
+    assert!(!active_alerts[0].acknowledged);
+
+    // Acknowledge the active alert over HTTP.
+    let ack_resp = authed
+        .ack_alert("lab-node-01")
+        .await
+        .expect("ack alert succeeds");
+    assert_eq!(
+        ack_resp,
+        AlertAckResponse {
+            asset_id: "lab-node-01".to_owned(),
+            acknowledged: true,
+        }
+    );
+
+    let acked_alerts = authed
+        .list_alerts()
+        .await
+        .expect("list alerts after acknowledgement");
+    assert_eq!(acked_alerts.len(), 1);
+    assert!(acked_alerts[0].active);
+    assert!(acked_alerts[0].acknowledged);
+
+    // Repeated degraded heartbeat preserves acknowledgement while active.
+    authed
+        .post_heartbeat("agent-token-test", &degraded_hb)
+        .await
+        .expect("repeated degraded heartbeat accepted");
+    let still_acked = authed
+        .list_alerts()
+        .await
+        .expect("list alerts after repeated degraded heartbeat");
+    assert!(still_acked[0].active);
+    assert!(still_acked[0].acknowledged);
+
+    // Online heartbeat resolves the active alert cleanly.
+    let recovery_hb = sample_heartbeat("online");
+    authed
+        .post_heartbeat("agent-token-test", &recovery_hb)
+        .await
+        .expect("recovery heartbeat accepted");
+    let resolved_alerts = authed
+        .list_alerts()
+        .await
+        .expect("list alerts after recovery");
+    assert_eq!(resolved_alerts.len(), 1);
+    assert!(!resolved_alerts[0].active);
 
     // Verify the real Rust CLI HTTP client reads /healthz + /api/v2/nodes and sees 401 when unauthed.
     let cli_base_url = hub.base_url();
@@ -110,19 +193,23 @@ async fn hub_heartbeat_auth_revocation_and_client_round_trip() {
 
     // Verify the synchronous mobile FFI client reads the exact same Hub state.
     let base_url = hub.base_url();
-    let mobile_nodes = tokio::task::spawn_blocking(move || {
+    let (mobile_nodes, mobile_alerts) = tokio::task::spawn_blocking(move || {
         let mobile = MobileHubClient::new(base_url, Some("api-token-test".to_owned())).unwrap();
-        mobile.list_nodes().unwrap()
+        let nodes = mobile.list_nodes().unwrap();
+        let alerts = mobile.list_alerts().unwrap();
+        (nodes, alerts)
     })
     .await
     .expect("mobile ffi join");
     assert_eq!(mobile_nodes.len(), 1);
     assert_eq!(mobile_nodes[0].asset_id, "lab-node-01");
+    assert_eq!(mobile_alerts.len(), 1);
+    assert!(!mobile_alerts[0].active);
 
     // Revoked agent token must fail on the very next heartbeat.
     hub.state.revoke_agent_token("agent-token-test");
     assert!(matches!(
-        authed.post_heartbeat("agent-token-test", &hb).await,
+        authed.post_heartbeat("agent-token-test", &online_hb).await,
         Err(ClientError::Unauthorized)
     ));
 }

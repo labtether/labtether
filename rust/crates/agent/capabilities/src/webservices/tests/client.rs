@@ -119,8 +119,7 @@ pub(crate) fn self_signed() -> Arc<ServerConfig> {
         .unwrap()
         .self_signed(&key)
         .unwrap();
-    #[allow(deprecated)]
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = labtether_pq_crypto::pq_crypto_provider();
     let der = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der()));
     Arc::new(
         ServerConfig::builder_with_provider(provider)

@@ -1,8 +1,12 @@
 //! GPUI desktop shell for LabTether wired to `labtether-ui-state` and `labtether-ui-kit`.
 
+mod views;
+
 use gpui::{Context, IntoElement, ParentElement, Render, Styled, Window, div, px};
 use labtether_ui_kit::{DARK_PALETTE, to_gpui_rgb};
-use labtether_ui_state::{ConnectionState, DesktopState, Page};
+use labtether_ui_state::{DesktopState, Page};
+
+use views::{connection_status_label, render_error_banner, render_sidebar};
 
 pub struct DesktopShell {
     state: DesktopState,
@@ -29,37 +33,62 @@ impl DesktopShell {
     }
 
     pub fn status_label(&self) -> String {
-        match &self.state.connection {
-            ConnectionState::Disconnected => "Offline".to_owned(),
-            ConnectionState::Connecting => "Connecting".to_owned(),
-            ConnectionState::Connected => "Online".to_owned(),
-            ConnectionState::Reconnecting { delay_secs, .. } => {
-                format!("Reconnecting in {delay_secs}s")
-            }
+        connection_status_label(&self.state.connection)
+    }
+
+    pub(crate) fn select_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.state.select_page(page);
+        cx.notify();
+    }
+
+    pub(crate) fn select_node(&mut self, asset_id: Option<String>, cx: &mut Context<Self>) {
+        self.state.select_node(asset_id);
+        cx.notify();
+    }
+
+    pub(crate) fn acknowledge_alert(&mut self, asset_id: &str, cx: &mut Context<Self>) {
+        if self.state.acknowledge_alert_local(asset_id) {
+            cx.notify();
         }
+    }
+
+    pub(crate) fn toggle_show_acknowledged(&mut self, cx: &mut Context<Self>) {
+        self.state.toggle_show_acknowledged();
+        cx.notify();
+    }
+
+    pub(crate) fn request_reconnect(&mut self, cx: &mut Context<Self>) {
+        self.state.clear_error();
+        self.state.begin_connect();
+        cx.notify();
+    }
+
+    pub(crate) fn dismiss_error(&mut self, cx: &mut Context<Self>) {
+        self.state.clear_error();
+        cx.notify();
     }
 }
 
 impl Render for DesktopShell {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(test)]
         {
             self.render_count = self.render_count.saturating_add(1);
         }
 
         let palette = DARK_PALETTE;
-        let active_title = self.state.active_page.title();
-        let status = self.status_label();
-        let node_count = self.state.nodes.len();
-        let device_rows: Vec<String> = if self.state.active_page == Page::Devices {
-            self.state
-                .filtered_nodes()
-                .into_iter()
-                .map(|node| format!("{} ({})", node.name, node.status))
-                .collect()
-        } else {
-            Vec::new()
+        let sidebar = render_sidebar(&self.state, cx);
+        let page_view = match self.state.active_page {
+            Page::Dashboard => views::dashboard::render(&self.state, cx),
+            Page::Devices => views::devices::render(&self.state, cx),
+            Page::Alerts => views::alerts::render(&self.state, cx),
+            Page::Settings => views::settings::render(&self.state, cx),
         };
+
+        let mut content = div().flex().flex_col().flex_1().p(px(24.0)).gap(px(16.0));
+        if let Some(err) = &self.state.last_error {
+            content = content.child(render_error_banner(err, cx));
+        }
 
         div()
             .flex()
@@ -67,156 +96,177 @@ impl Render for DesktopShell {
             .size_full()
             .bg(to_gpui_rgb(palette.canvas))
             .text_color(to_gpui_rgb(palette.text_primary))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .w(px(200.0))
-                    .p(px(16.0))
-                    .gap(px(8.0))
-                    .bg(to_gpui_rgb(palette.panel))
-                    .child("LabTether")
-                    .children(Page::ALL.into_iter().map(|page| {
-                        let text = if page == self.state.active_page {
-                            palette.text_primary
-                        } else {
-                            palette.text_secondary
-                        };
-                        div().text_color(to_gpui_rgb(text)).child(page.title())
-                    })),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .p(px(24.0))
-                    .gap(px(12.0))
-                    .child(active_title)
-                    .child(
-                        div()
-                            .text_color(to_gpui_rgb(palette.text_secondary))
-                            .child(format!("Hub: {status} | Devices: {node_count}")),
-                    )
-                    .children(device_rows.into_iter().map(|row| {
-                        div()
-                            .p(px(8.0))
-                            .bg(to_gpui_rgb(palette.panel))
-                            .text_color(to_gpui_rgb(palette.text_primary))
-                            .child(row)
-                    })),
-            )
+            .child(sidebar)
+            .child(content.child(page_view))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use gpui::TestAppContext;
-    use labtether_client_core::NodeSummary;
-    use labtether_ui_state::{DesktopState, Page};
+    use gpui::{Modifiers, TestAppContext, VisualTestContext};
+    use labtether_client_core::{AlertSummary, NodeSummary};
+    use labtether_ui_state::{ConnectionState, DesktopState, Page};
 
     use super::DesktopShell;
 
-    fn sample_nodes() -> Vec<NodeSummary> {
-        vec![
-            NodeSummary {
-                asset_id: "node-pve02".to_owned(),
-                name: "pve02".to_owned(),
-                status: "online".to_owned(),
-                platform: "linux".to_owned(),
-                capabilities: vec!["terminal".to_owned()],
-                last_seen_unix: 100,
-            },
-            NodeSummary {
-                asset_id: "node-nas01".to_owned(),
-                name: "nas01".to_owned(),
-                status: "online".to_owned(),
-                platform: "linux".to_owned(),
-                capabilities: vec!["terminal".to_owned(), "files".to_owned()],
-                last_seen_unix: 101,
-            },
-        ]
+    fn node(id: &str, name: &str, status: &str, platform: &str, caps: &[&str]) -> NodeSummary {
+        NodeSummary {
+            asset_id: id.to_owned(),
+            name: name.to_owned(),
+            status: status.to_owned(),
+            platform: platform.to_owned(),
+            capabilities: caps.iter().copied().map(str::to_owned).collect(),
+            last_seen_unix: 1_797_781_735,
+        }
     }
 
-    /// Risk: GPUI layout, styling, or state-notification regressions crash the desktop shell
-    /// when mounting or switching pages during live connection and inventory updates.
-    #[gpui::test]
-    fn desktop_shell_mounts_and_renders_across_pages_and_state_updates(cx: &mut TestAppContext) {
-        let (view, cx) =
-            cx.add_window_view(|_window, _cx| DesktopShell::new(DesktopState::default()));
+    fn alert(id: &str, name: &str, summary: &str, updated_unix: i64) -> AlertSummary {
+        AlertSummary {
+            asset_id: id.to_owned(),
+            asset_name: name.to_owned(),
+            summary: summary.to_owned(),
+            active: true,
+            acknowledged: false,
+            updated_unix,
+        }
+    }
 
+    fn click_selector(cx: &mut VisualTestContext, selector: &'static str) {
+        let bounds = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("expected rendered bounds for selector `{selector}`"));
+        cx.simulate_click(bounds.center(), Modifiers::none());
+        cx.run_until_parked();
+    }
+
+    /// Risk: GPUI click handlers, sidebar navigation, device selection, alert acknowledgement,
+    /// or reconnect controls fail to mutate state and trigger redraws across the 4 pages.
+    #[gpui::test]
+    fn desktop_shell_handles_navigation_selection_alerts_and_reconnect_clicks(
+        cx: &mut TestAppContext,
+    ) {
+        let mut initial = DesktopState::default();
+        assert!(initial.configure_settings("http://192.0.2.10:8080", true));
+        initial.mark_connected();
+        initial.set_nodes(vec![
+            node("node-pve01", "pve01", "degraded", "linux", &["terminal"]),
+            node(
+                "node-nas01",
+                "nas01",
+                "online",
+                "linux",
+                &["terminal", "files"],
+            ),
+            node("node-mac01", "mac01", "offline", "macos", &[]),
+        ]);
+        initial.set_alerts(vec![
+            alert("node-pve01", "pve01", "CPU temperature high", 1_797_781_740),
+            alert("node-nas01", "nas01", "ZFS scrub warning", 1_797_781_738),
+        ]);
+
+        let (view, cx) = cx.add_window_view(|_window, _cx| DesktopShell::new(initial));
         let mut renders = view.read_with(cx, |shell, _| {
+            let counts = shell.state().fleet_counts();
             assert_eq!(shell.state().active_page, Page::Dashboard);
-            assert_eq!(shell.status_label(), "Offline");
+            assert_eq!(shell.status_label(), "Online");
+            assert_eq!((counts.online, counts.degraded, counts.offline), (1, 1, 1));
+            assert_eq!(counts.active_alerts, 2);
             assert!(shell.render_count >= 1, "initial mount must render");
             shell.render_count
         });
 
-        struct Step {
-            expected_page: Page,
-            expected_status: &'static str,
-            expected_nodes: usize,
-            mutate: fn(&mut DesktopState),
-        }
+        click_selector(cx, "nav-devices");
+        renders = view.read_with(cx, |shell, _| {
+            assert_eq!(shell.state().active_page, Page::Devices);
+            assert!(shell.state().selected_node().is_none());
+            assert!(shell.render_count > renders);
+            shell.render_count
+        });
 
-        let steps = [
-            Step {
-                expected_page: Page::Dashboard,
-                expected_status: "Online",
-                expected_nodes: 2,
-                mutate: |state| {
-                    state.begin_connect();
-                    state.mark_connected();
-                    state.set_nodes(sample_nodes());
-                },
-            },
-            Step {
-                expected_page: Page::Devices,
-                expected_status: "Online",
-                expected_nodes: 2,
-                mutate: |state| {
-                    state.select_page(Page::Devices);
-                    state.search_query = "nas".to_owned();
-                },
-            },
-            Step {
-                expected_page: Page::Alerts,
-                expected_status: "Reconnecting in 1s",
-                expected_nodes: 2,
-                mutate: |state| {
-                    state.select_page(Page::Alerts);
+        click_selector(cx, "device-row-node-nas01");
+        renders = view.read_with(cx, |shell, _| {
+            assert_eq!(
+                shell.state().selected_node().map(|n| n.asset_id.as_str()),
+                Some("node-nas01")
+            );
+            assert!(shell.render_count > renders);
+            shell.render_count
+        });
+
+        click_selector(cx, "nav-alerts");
+        click_selector(cx, "ack-alert-node-nas01");
+        renders = view.read_with(cx, |shell, _| {
+            assert_eq!(shell.state().active_page, Page::Alerts);
+            assert_eq!(shell.state().active_alerts().len(), 1);
+            assert_eq!(shell.state().fleet_counts().active_alerts, 1);
+            assert!(shell.render_count > renders);
+            shell.render_count
+        });
+
+        click_selector(cx, "toggle-acknowledged-alerts");
+        renders = view.read_with(cx, |shell, _| {
+            assert!(shell.state().show_acknowledged_alerts);
+            assert_eq!(shell.state().active_alerts().len(), 2);
+            assert!(shell.render_count > renders);
+            shell.render_count
+        });
+
+        click_selector(cx, "nav-settings");
+        click_selector(cx, "reconnect-button");
+        renders = view.read_with(cx, |shell, _| {
+            assert_eq!(shell.state().active_page, Page::Settings);
+            assert_eq!(shell.state().connection, ConnectionState::Connecting);
+            assert_eq!(shell.status_label(), "Connecting");
+            assert!(shell.render_count > renders);
+            shell.render_count
+        });
+
+        click_selector(cx, "nav-dashboard");
+        view.read_with(cx, |shell, _| {
+            assert_eq!(shell.state().active_page, Page::Dashboard);
+            assert!(shell.render_count > renders);
+        });
+    }
+
+    /// Risk: empty inventory, invalid settings URL, reconnecting backoff, or error banners
+    /// cause panics or leave stale error banners un-dismissible in GPUI views.
+    #[gpui::test]
+    fn desktop_shell_renders_empty_error_and_reconnecting_states(cx: &mut TestAppContext) {
+        let (view, cx) =
+            cx.add_window_view(|_window, _cx| DesktopShell::new(DesktopState::default()));
+
+        view.update(cx, |shell, cx| {
+            shell.update_state(
+                |state| {
+                    assert!(!state.configure_settings("http:///", false));
                     state.record_disconnect("hub restarted");
+                    state.set_error("Hub request timed out");
                 },
-            },
-            Step {
-                expected_page: Page::Settings,
-                expected_status: "Online",
-                expected_nodes: 2,
-                mutate: |state| {
-                    state.select_page(Page::Settings);
-                    state.mark_connected();
-                    state.search_query.clear();
-                },
-            },
-        ];
+                cx,
+            );
+        });
+        cx.run_until_parked();
 
-        for step in steps {
-            view.update(cx, |shell, cx| {
-                shell.update_state(step.mutate, cx);
-            });
-            cx.run_until_parked();
+        view.read_with(cx, |shell, _| {
+            assert_eq!(shell.status_label(), "Reconnecting in 1s");
+            assert!(shell.state().settings.validation_error.is_some());
+            assert_eq!(
+                shell.state().last_error.as_deref(),
+                Some("Hub request timed out")
+            );
+        });
 
-            renders = view.read_with(cx, |shell, _| {
-                assert_eq!(shell.state().active_page, step.expected_page);
-                assert_eq!(shell.status_label(), step.expected_status);
-                assert_eq!(shell.state().nodes.len(), step.expected_nodes);
-                assert!(
-                    shell.render_count > renders,
-                    "updating to {:?} must trigger a GPUI render pass",
-                    step.expected_page
-                );
-                shell.render_count
-            });
+        for selector in ["nav-devices", "nav-alerts", "nav-settings"] {
+            click_selector(cx, selector);
         }
+
+        click_selector(cx, "dismiss-error");
+        view.read_with(cx, |shell, _| assert!(shell.state().last_error.is_none()));
+
+        click_selector(cx, "reconnect-button");
+        view.read_with(cx, |shell, _| {
+            assert_eq!(shell.state().connection, ConnectionState::Connecting);
+            assert_eq!(shell.status_label(), "Connecting");
+        });
     }
 }

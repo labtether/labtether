@@ -104,13 +104,13 @@ jobs:
         run: |
           set -euo pipefail
           rustup update stable --no-self-update
-          rustup target add aarch64-apple-darwin x86_64-apple-darwin
-      - name: Build universal binaries
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+      - name: Build universal binaries and iOS xcframework
         run: |
           set -euo pipefail
           for target in aarch64-apple-darwin x86_64-apple-darwin; do
             cargo build --locked --release --target "${target}" \
-              -p labtether-agent-rs -p labtether-cli-rs -p labtether-desktop -p labtether-mobile-ffi
+              -p labtether-agent-rs -p labtether-cli-rs -p labtether-desktop
           done
           out="../dist/darwin-universal"
           mkdir -p "${out}"
@@ -120,10 +120,16 @@ jobs:
               "target/x86_64-apple-darwin/release/${bin}" \
               -output "${out}/${bin}"
           done
+          cargo xtask build-ios-xcframework --out-dir ../dist/ios-xcframework
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rust-darwin-universal
           path: dist/darwin-universal
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-ios-xcframework
+          path: dist/ios-xcframework
           retention-days: 1
 
   build-windows:

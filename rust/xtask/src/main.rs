@@ -2,6 +2,7 @@
 
 mod gpui_version;
 mod graph;
+mod xcframework;
 
 use std::env;
 use std::fs::OpenOptions;
@@ -32,6 +33,7 @@ fn run() -> Result<(), String> {
     match cmd {
         "verify-workspace" => cmd_verify_workspace(),
         "check-latest-gpui" => gpui_version::check_latest_gpui(&rust_root()),
+        "build-ios-xcframework" => xcframework::cmd_build_ios_xcframework(rest),
         "affected" => cmd_affected(rest),
         "check" => cmd_check(rest),
         "-h" | "--help" | "help" => {
@@ -50,6 +52,7 @@ fn print_usage() {
         "Usage:\n  \
          cargo xtask verify-workspace\n  \
          cargo xtask check-latest-gpui\n  \
+         cargo xtask build-ios-xcframework [--out-dir <path>] [--dry-run] [--bindings-only]\n  \
          cargo xtask affected [--base <ref>] [--head <ref>] [--all] [--github-output <path>]\n  \
          cargo xtask check [--base <ref>] [--head <ref>] [--all] [--include-gpui]"
     );
@@ -188,6 +191,8 @@ fn cmd_affected(args: &[String]) -> Result<(), String> {
 
     println!("headless: {}", plan.headless_packages.join(" "));
     println!("gpui: {}", plan.gpui_packages.join(" "));
+    println!("postgres: {}", plan.run_postgres);
+    println!("mobile_bindings: {}", plan.run_mobile_bindings);
     println!("macos: {}", plan.run_macos);
     println!("windows: {}", plan.run_windows);
 
@@ -206,6 +211,8 @@ fn write_github_outputs(path: &Path, plan: &AffectedPlan) -> Result<(), String> 
     let lines = [
         format!("run_headless={}", !plan.headless_packages.is_empty()),
         format!("run_gpui={}", !plan.gpui_packages.is_empty()),
+        format!("run_postgres={}", plan.run_postgres),
+        format!("run_mobile_bindings={}", plan.run_mobile_bindings),
         format!("run_macos={}", plan.run_macos),
         format!("run_windows={}", plan.run_windows),
         format!("headless_packages={}", plan.headless_packages.join(" ")),

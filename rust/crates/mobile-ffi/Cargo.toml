@@ -8,12 +8,24 @@ repository.workspace = true
 publish.workspace = true
 
 [lib]
-crate-type = ["rlib", "staticlib"]
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bindgen.rs"
+required-features = ["bindgen-cli"]
+
+[features]
+default = []
+bindgen-cli = ["uniffi/cli"]
 
 [dependencies]
 labtether-client-core.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt"] }
+uniffi.workspace = true
 
-[lints]
-workspace = true
+# UniFFI proc-macro scaffolding emits `extern "C"` FFI glue; handwritten code in this crate
+# contains no `unsafe` blocks.
+[lints.rust]
+unsafe_code = "allow"

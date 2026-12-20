@@ -26,8 +26,7 @@ fn pki() -> Pki {
         .unwrap()
         .signed_by(&key, &ca)
         .unwrap();
-    #[allow(deprecated)]
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = labtether_pq_crypto::pq_crypto_provider();
     let config = rustls::ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS12])
         .unwrap()

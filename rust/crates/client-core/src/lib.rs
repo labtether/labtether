@@ -4,10 +4,13 @@ use http::header::{AUTHORIZATION, CONTENT_TYPE};
 use http::{Method, Request, StatusCode};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
+use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
+use labtether_pq_crypto::{native_root_cert_store, pq_client_config};
 use labtether_protocol::HeartbeatData;
+use rustls::RootCertStore;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use url::Url;
@@ -54,15 +57,45 @@ pub struct HeartbeatAck {
     pub status: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlertSummary {
+    pub asset_id: String,
+    pub asset_name: String,
+    pub summary: String,
+    pub active: bool,
+    pub acknowledged: bool,
+    pub updated_unix: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlertAckResponse {
+    pub asset_id: String,
+    pub acknowledged: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct HubClient {
     base_url: Url,
     token: Option<String>,
-    http: Client<HttpConnector, Full<Bytes>>,
+    http: Client<HttpsConnector<HttpConnector>, Full<Bytes>>,
 }
 
 impl HubClient {
+    /// Creates a Hub client backed by post-quantum TLS 1.3 (`X25519MLKEM768` preferred)
+    /// using the host operating system's root certificates.
     pub fn new(base_url: &str, token: Option<String>) -> Result<Self, ClientError> {
+        let roots = native_root_cert_store().unwrap_or_else(|_| RootCertStore::empty());
+        Self::with_root_certs(base_url, token, roots, false)
+    }
+
+    /// Creates a Hub client with explicit trust anchors and optional strict post-quantum mode
+    /// (rejects servers that cannot negotiate `X25519MLKEM768`).
+    pub fn with_root_certs(
+        base_url: &str,
+        token: Option<String>,
+        roots: RootCertStore,
+        strict_pq: bool,
+    ) -> Result<Self, ClientError> {
         let trimmed = base_url.trim();
         if trimmed.starts_with("http:///") || trimmed.starts_with("https:///") {
             return Err(ClientError::InvalidUrl(
@@ -75,7 +108,13 @@ impl HubClient {
                 "hub url must use http or https with a host".to_owned(),
             ));
         }
-        let connector = HttpConnector::new();
+        let tls_config = pq_client_config(roots, strict_pq)
+            .map_err(|e| ClientError::Transport(e.to_string()))?;
+        let connector = HttpsConnectorBuilder::new()
+            .with_tls_config(tls_config)
+            .https_or_http()
+            .enable_http1()
+            .build();
         let http = Client::builder(TokioExecutor::new()).build(connector);
         Ok(Self {
             base_url: parsed,
@@ -96,6 +135,26 @@ impl HubClient {
     pub async fn list_nodes(&self) -> Result<Vec<NodeSummary>, ClientError> {
         self.send_json(Method::GET, "api/v2/nodes", Option::<&()>::None)
             .await
+    }
+
+    pub async fn list_alerts(&self) -> Result<Vec<AlertSummary>, ClientError> {
+        self.send_json(Method::GET, "api/v2/alerts", Option::<&()>::None)
+            .await
+    }
+
+    pub async fn ack_alert(&self, asset_id: &str) -> Result<AlertAckResponse, ClientError> {
+        let trimmed = asset_id.trim();
+        if trimmed.is_empty() || trimmed.contains('/') || trimmed.contains("..") {
+            return Err(ClientError::InvalidUrl(
+                "invalid asset id for alert acknowledgement".to_owned(),
+            ));
+        }
+        self.send_json(
+            Method::POST,
+            &format!("api/v2/alerts/{trimmed}/ack"),
+            Option::<&()>::None,
+        )
+        .await
     }
 
     pub async fn post_heartbeat(

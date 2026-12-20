@@ -1,12 +1,14 @@
-//! Core Hub domain logic: token authentication, heartbeat ingestion, and inventory state.
+//! Core Hub domain logic: token authentication, heartbeat ingestion, and alert lifecycle.
 
-use std::collections::BTreeSet;
-use std::time::{SystemTime, UNIX_EPOCH};
+mod tokens;
 
-use labtether_hub_db::{MemoryAssetStore, StoredAsset};
+use std::sync::Arc;
+
+use labtether_hub_db::{HubStore, MemoryStore, StoreError, StoredAlert, StoredAsset, unix_now};
 use labtether_protocol::{HeartbeatData, canonical_enrollment_asset_id};
-use sha2::{Digest, Sha256};
 use thiserror::Error;
+
+pub use tokens::TokenRegistry;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum HubError {
@@ -14,6 +16,19 @@ pub enum HubError {
     Unauthorized,
     #[error("missing required asset identifier")]
     InvalidAsset,
+    #[error("record not found: {0}")]
+    NotFound(String),
+    #[error("storage failure: {0}")]
+    Storage(String),
+}
+
+impl From<StoreError> for HubError {
+    fn from(err: StoreError) -> Self {
+        match err {
+            StoreError::NotFound(subject) => Self::NotFound(subject),
+            other => Self::Storage(other.to_string()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,56 +37,38 @@ pub struct HeartbeatOutcome {
     pub status: String,
 }
 
-/// Constant-time SHA-256 token registry supporting immediate revocation.
-#[derive(Debug, Default)]
-pub struct TokenRegistry {
-    active_hashes: BTreeSet<[u8; 32]>,
-    revoked_hashes: BTreeSet<[u8; 32]>,
-}
-
-impl TokenRegistry {
-    pub fn allow(&mut self, token: &str) {
-        let digest = hash_token(token);
-        self.revoked_hashes.remove(&digest);
-        self.active_hashes.insert(digest);
-    }
-
-    pub fn revoke(&mut self, token: &str) {
-        let digest = hash_token(token);
-        self.active_hashes.remove(&digest);
-        self.revoked_hashes.insert(digest);
-    }
-
-    pub fn verify(&self, token: &str) -> Result<(), HubError> {
-        if token.is_empty() {
-            return Err(HubError::Unauthorized);
-        }
-        let candidate = hash_token(token);
-        if self.revoked_hashes.contains(&candidate) {
-            return Err(HubError::Unauthorized);
-        }
-        let mut matched = 0_u8;
-        for stored in &self.active_hashes {
-            matched |= constant_time_eq(stored, &candidate);
-        }
-        if matched == 1 {
-            Ok(())
-        } else {
-            Err(HubError::Unauthorized)
-        }
-    }
-}
-
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct HubEngine {
     pub api_tokens: TokenRegistry,
     pub agent_tokens: TokenRegistry,
-    store: MemoryAssetStore,
+    store: Arc<dyn HubStore>,
+}
+
+impl Default for HubEngine {
+    fn default() -> Self {
+        Self::in_memory()
+    }
 }
 
 impl HubEngine {
-    pub fn ingest_heartbeat(
-        &mut self,
+    pub fn in_memory() -> Self {
+        Self::with_store(Arc::new(MemoryStore::new()))
+    }
+
+    pub fn with_store(store: Arc<dyn HubStore>) -> Self {
+        Self {
+            api_tokens: TokenRegistry::default(),
+            agent_tokens: TokenRegistry::default(),
+            store,
+        }
+    }
+
+    pub fn store(&self) -> &Arc<dyn HubStore> {
+        &self.store
+    }
+
+    pub async fn ingest_heartbeat(
+        &self,
         agent_token: &str,
         heartbeat: &HeartbeatData,
     ) -> Result<HeartbeatOutcome, HubError> {
@@ -90,42 +87,75 @@ impl HubEngine {
         } else {
             heartbeat.status.trim().to_owned()
         };
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0);
+        let now = unix_now();
 
-        self.store.upsert(StoredAsset {
-            asset_id: asset_id.clone(),
-            name,
-            status: status.clone(),
-            platform: heartbeat.platform.trim().to_owned(),
-            capabilities: heartbeat.capabilities.clone(),
-            last_seen_unix: now,
-        });
+        self.store
+            .upsert_asset(StoredAsset {
+                asset_id: asset_id.clone(),
+                name: name.clone(),
+                status: status.clone(),
+                platform: heartbeat.platform.trim().to_owned(),
+                capabilities: heartbeat.capabilities.clone(),
+                last_seen_unix: now,
+            })
+            .await?;
+
+        let normalized_status = status.to_ascii_lowercase();
+        if is_alert_status(&normalized_status) {
+            let acknowledged = match self.store.get_alert(&asset_id).await? {
+                Some(existing) if existing.active => existing.acknowledged,
+                _ => false,
+            };
+            self.store
+                .upsert_alert(StoredAlert {
+                    asset_id: asset_id.clone(),
+                    asset_name: name.clone(),
+                    summary: format!("{name} reported status {normalized_status}"),
+                    active: true,
+                    acknowledged,
+                    updated_unix: now,
+                })
+                .await?;
+        } else if normalized_status == "online"
+            && let Some(mut existing) = self.store.get_alert(&asset_id).await?
+            && existing.active
+        {
+            existing.asset_name = name.clone();
+            existing.summary = format!("{name} is online");
+            existing.active = false;
+            existing.updated_unix = now;
+            self.store.upsert_alert(existing).await?;
+        }
 
         Ok(HeartbeatOutcome { asset_id, status })
     }
 
-    pub fn list_assets(&self, api_token: &str) -> Result<Vec<StoredAsset>, HubError> {
+    pub async fn list_assets(&self, api_token: &str) -> Result<Vec<StoredAsset>, HubError> {
         self.api_tokens.verify(api_token)?;
-        Ok(self.store.list())
+        Ok(self.store.list_assets().await?)
+    }
+
+    pub async fn list_alerts(&self, api_token: &str) -> Result<Vec<StoredAlert>, HubError> {
+        self.api_tokens.verify(api_token)?;
+        Ok(self.store.list_alerts().await?)
+    }
+
+    pub async fn acknowledge_alert(
+        &self,
+        api_token: &str,
+        asset_id: &str,
+    ) -> Result<StoredAlert, HubError> {
+        self.api_tokens.verify(api_token)?;
+        let normalized = canonical_enrollment_asset_id(asset_id);
+        if normalized.is_empty() {
+            return Err(HubError::InvalidAsset);
+        }
+        Ok(self.store.acknowledge_alert(&normalized).await?)
     }
 }
 
-fn hash_token(token: &str) -> [u8; 32] {
-    let digest = Sha256::digest(token.as_bytes());
-    let mut out = [0_u8; 32];
-    out.copy_from_slice(&digest);
-    out
-}
-
-fn constant_time_eq(a: &[u8; 32], b: &[u8; 32]) -> u8 {
-    let mut diff = 0_u8;
-    for i in 0..32 {
-        diff |= a[i] ^ b[i];
-    }
-    u8::from(diff == 0)
+fn is_alert_status(status: &str) -> bool {
+    matches!(status, "degraded" | "offline" | "error")
 }
 
 #[cfg(test)]
@@ -134,12 +164,13 @@ mod tests {
 
     use super::{HubEngine, HubError};
 
-    fn sample_heartbeat(asset_id: &str) -> HeartbeatData {
+    fn sample_heartbeat(asset_id: &str, status: &str) -> HeartbeatData {
         HeartbeatData {
             asset_id: asset_id.to_owned(),
             r#type: "server".to_owned(),
             name: "nas01".to_owned(),
             source: "agent".to_owned(),
+            status: status.to_owned(),
             platform: "linux".to_owned(),
             capabilities: vec!["terminal".to_owned(), "files".to_owned()],
             ..HeartbeatData::default()
@@ -147,33 +178,117 @@ mod tests {
     }
 
     /// Risk: a revoked or unknown agent token can keep posting heartbeats after revocation.
-    #[test]
-    fn revoked_agent_token_is_rejected_immediately() {
-        let mut engine = HubEngine::default();
+    #[tokio::test]
+    async fn revoked_agent_token_is_rejected_immediately() {
+        let engine = HubEngine::in_memory();
         engine.agent_tokens.allow("agent-secret-1");
         engine.api_tokens.allow("api-secret-1");
 
         let ok = engine
-            .ingest_heartbeat("agent-secret-1", &sample_heartbeat("Node-01"))
+            .ingest_heartbeat("agent-secret-1", &sample_heartbeat("Node-01", ""))
+            .await
             .expect("allowed token");
         assert_eq!(ok.asset_id, "node-01");
         assert_eq!(ok.status, "online");
 
         engine.agent_tokens.revoke("agent-secret-1");
         let err = engine
-            .ingest_heartbeat("agent-secret-1", &sample_heartbeat("Node-01"))
+            .ingest_heartbeat("agent-secret-1", &sample_heartbeat("Node-01", ""))
+            .await
             .unwrap_err();
         assert_eq!(err, HubError::Unauthorized);
     }
 
-    /// Risk: unauthorized API callers could enumerate homelab inventory without a valid token.
-    #[test]
-    fn list_assets_requires_valid_api_token() {
-        let engine = HubEngine::default();
+    /// Risk: unauthorized API callers could list inventory/alerts or acknowledge incidents
+    /// without a valid API token.
+    #[tokio::test]
+    async fn api_methods_require_valid_api_token() {
+        let engine = HubEngine::in_memory();
         assert_eq!(
-            engine.list_assets("wrong").unwrap_err(),
+            engine.list_assets("wrong").await.unwrap_err(),
             HubError::Unauthorized
         );
-        assert_eq!(engine.list_assets("").unwrap_err(), HubError::Unauthorized);
+        assert_eq!(
+            engine.list_assets("").await.unwrap_err(),
+            HubError::Unauthorized
+        );
+        assert_eq!(
+            engine.list_alerts("wrong").await.unwrap_err(),
+            HubError::Unauthorized
+        );
+        assert_eq!(
+            engine
+                .acknowledge_alert("wrong", "node-01")
+                .await
+                .unwrap_err(),
+            HubError::Unauthorized
+        );
+    }
+
+    /// Risk: degraded nodes failing to open alerts, repeated heartbeats clearing an existing
+    /// acknowledgement, or recovery failing to resolve an incident breaks alert handling.
+    #[tokio::test]
+    async fn degraded_alert_acknowledge_and_online_recovery_lifecycle() {
+        let engine = HubEngine::in_memory();
+        engine.agent_tokens.allow("agent-secret-1");
+        engine.api_tokens.allow("api-secret-1");
+
+        engine
+            .ingest_heartbeat("agent-secret-1", &sample_heartbeat("Node-01", "online"))
+            .await
+            .expect("online heartbeat");
+        assert!(engine.list_alerts("api-secret-1").await.unwrap().is_empty());
+        assert_eq!(
+            engine
+                .acknowledge_alert("api-secret-1", "node-01")
+                .await
+                .unwrap_err(),
+            HubError::NotFound("node-01".to_owned())
+        );
+
+        engine
+            .ingest_heartbeat("agent-secret-1", &sample_heartbeat("Node-01", "degraded"))
+            .await
+            .expect("degraded heartbeat");
+        let alerts = engine.list_alerts("api-secret-1").await.unwrap();
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].asset_id, "node-01");
+        assert_eq!(alerts[0].asset_name, "nas01");
+        assert!(alerts[0].active);
+        assert!(!alerts[0].acknowledged);
+
+        let acked = engine
+            .acknowledge_alert("api-secret-1", "node-01")
+            .await
+            .expect("ack alert");
+        assert!(acked.active);
+        assert!(acked.acknowledged);
+
+        // Subsequent degraded heartbeats must preserve an active acknowledgement.
+        engine
+            .ingest_heartbeat("agent-secret-1", &sample_heartbeat("Node-01", "degraded"))
+            .await
+            .expect("repeated degraded heartbeat");
+        let after_repeat = engine.list_alerts("api-secret-1").await.unwrap();
+        assert!(after_repeat[0].active);
+        assert!(after_repeat[0].acknowledged);
+
+        // Returning to online resolves the active alert cleanly.
+        engine
+            .ingest_heartbeat("agent-secret-1", &sample_heartbeat("Node-01", "online"))
+            .await
+            .expect("recovery heartbeat");
+        let resolved = engine.list_alerts("api-secret-1").await.unwrap();
+        assert_eq!(resolved.len(), 1);
+        assert!(!resolved[0].active);
+
+        // A new fault after recovery opens a fresh unacknowledged alert.
+        engine
+            .ingest_heartbeat("agent-secret-1", &sample_heartbeat("Node-01", "error"))
+            .await
+            .expect("reopened error heartbeat");
+        let reopened = engine.list_alerts("api-secret-1").await.unwrap();
+        assert!(reopened[0].active);
+        assert!(!reopened[0].acknowledged);
     }
 }
