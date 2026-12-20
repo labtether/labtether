@@ -3383,6 +3383,82 @@ dependencies = [
 ]
 
 [[package]]
+name = "labtether-connector-docker"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "labtether-pq-crypto",
+ "rustls",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "labtether-connector-integrations"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "labtether-pq-crypto",
+ "rustls",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "labtether-connector-proxmox"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "labtether-pq-crypto",
+ "rustls",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "labtether-connector-storage"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "labtether-pq-crypto",
+ "rustls",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "labtether-desktop"
 version = "0.1.0"
 dependencies = [
@@ -3396,11 +3472,17 @@ dependencies = [
 name = "labtether-hub-core"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
+ "data-encoding",
  "labtether-hub-db",
+ "labtether-pq-crypto",
  "labtether-protocol",
+ "serde",
+ "serde_json",
  "sha2",
  "thiserror 2.0.21",
  "tokio",
+ "url",
 ]
 
 [[package]]
@@ -3430,7 +3512,10 @@ dependencies = [
 name = "labtether-hub-server"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "axum",
+ "data-encoding",
+ "futures-util",
  "http",
  "hyper",
  "hyper-util",
@@ -3446,8 +3531,10 @@ dependencies = [
  "rustls-pki-types",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
+ "tokio-tungstenite",
 ]
 
 [[package]]

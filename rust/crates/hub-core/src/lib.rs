@@ -1,5 +1,12 @@
 //! Core Hub domain logic: token authentication, heartbeat ingestion, and alert lifecycle.
 
+pub mod alerting;
+pub mod auth;
+pub mod automation;
+pub mod groups;
+pub mod operations;
+pub mod secrets;
+pub mod telemetry;
 mod tokens;
 
 use std::sync::Arc;

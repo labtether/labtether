@@ -16,8 +16,10 @@
 
 #![forbid(unsafe_code)]
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-compile_error!("the LabTether Rust agent supports Linux and macOS only for now");
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+compile_error!("the LabTether Rust agent supports Linux, macOS, and Windows");
+
+pub mod windows;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -29,6 +31,9 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::*;
 
+#[cfg(target_os = "windows")]
+pub use windows::*;
+
 /// The platform name the Hub expects in the heartbeat, the enrollment
 /// request and the connection headers: Go's `runtime.GOOS`.
 #[cfg(target_os = "linux")]
@@ -37,3 +42,7 @@ pub const PLATFORM: &str = "linux";
 /// request and the connection headers: Go's `runtime.GOOS`.
 #[cfg(target_os = "macos")]
 pub const PLATFORM: &str = "darwin";
+/// The platform name the Hub expects in the heartbeat, the enrollment
+/// request and the connection headers: Go's `runtime.GOOS`.
+#[cfg(target_os = "windows")]
+pub const PLATFORM: &str = windows::WINDOWS_PLATFORM;

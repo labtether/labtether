@@ -1,0 +1,239 @@
+//! Request and response data models for the fleet API sub-router.
+
+use serde::{Deserialize, Serialize};
+
+pub(crate) const MAX_NAME_LEN: usize = 120;
+pub(crate) const MAX_LONG_NAME_LEN: usize = 200;
+pub(crate) const MAX_ID_LEN: usize = 128;
+pub(crate) const MAX_TARGET_LEN: usize = 255;
+pub(crate) const MAX_DESC_LEN: usize = 1_000;
+pub(crate) const MAX_COMMAND_LEN: usize = 4_096;
+pub(crate) const MAX_URL_LEN: usize = 4_096;
+pub(crate) const MAX_SECRET_LEN: usize = 4_096;
+pub(crate) const MAX_CRON_LEN: usize = 128;
+pub(crate) const MAX_REL_LEN: usize = 64;
+pub(crate) const MAX_SCOPE_LEN: usize = 32;
+pub(crate) const MAX_EVENT_LEN: usize = 128;
+pub(crate) const MAX_STEPS: usize = 50;
+pub(crate) const MAX_EVENTS: usize = 64;
+pub(crate) const MAX_PLAN_TARGETS: usize = 100;
+pub(crate) const MAX_PLAN_SCOPES: usize = 24;
+pub(crate) const MAX_SCHEDULE_TARGETS: usize = 500;
+pub(crate) const MAX_GROUP_ASSETS: usize = 500;
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_service_state() -> String {
+    "running".to_owned()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ErrorBody {
+    pub error: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MaintenanceWindowRecord {
+    pub id: String,
+    pub group_id: String,
+    pub name: String,
+    pub start_unix: i64,
+    pub end_unix: i64,
+    pub suppress_alerts: bool,
+    pub block_actions: bool,
+    pub block_updates: bool,
+    pub created_unix: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupMaintenanceRequest {
+    pub name: String,
+    pub start_unix: i64,
+    pub end_unix: i64,
+    #[serde(default = "default_true")]
+    pub suppress_alerts: bool,
+    #[serde(default)]
+    pub block_actions: bool,
+    #[serde(default)]
+    pub block_updates: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupRecord {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub asset_ids: Vec<String>,
+    pub maintenance_windows: Vec<MaintenanceWindowRecord>,
+    pub created_unix: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateGroupRequest {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub asset_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TopologyEdge {
+    pub id: String,
+    pub source_asset_id: String,
+    pub target_asset_id: String,
+    pub relationship_type: String,
+    pub label: String,
+    pub created_unix: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateTopologyEdgeRequest {
+    pub source_asset_id: String,
+    pub target_asset_id: String,
+    pub relationship_type: String,
+    #[serde(default)]
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TopologySnapshot {
+    pub nodes: Vec<String>,
+    pub edges: Vec<TopologyEdge>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServiceRecord {
+    pub id: String,
+    pub asset_id: String,
+    pub name: String,
+    pub state: String,
+    pub protocol: String,
+    pub port: Option<u16>,
+    pub created_unix: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateServiceRequest {
+    pub asset_id: String,
+    pub name: String,
+    #[serde(default = "default_service_state")]
+    pub state: String,
+    #[serde(default)]
+    pub protocol: String,
+    #[serde(default)]
+    pub port: Option<u16>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActionStep {
+    pub name: String,
+    pub target: String,
+    pub command: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedActionRecord {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub steps: Vec<ActionStep>,
+    pub created_unix: i64,
+    pub last_run_id: Option<String>,
+    pub last_run_unix: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateSavedActionRequest {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub steps: Vec<ActionStep>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActionRunRecord {
+    pub id: String,
+    pub action_id: String,
+    pub status: String,
+    pub step_count: usize,
+    pub created_unix: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduleRecord {
+    pub id: String,
+    pub name: String,
+    pub cron_expr: String,
+    pub command: String,
+    pub action_id: Option<String>,
+    pub targets: Vec<String>,
+    pub enabled: bool,
+    pub created_unix: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateScheduleRequest {
+    pub name: String,
+    pub cron_expr: String,
+    #[serde(default)]
+    pub command: String,
+    #[serde(default)]
+    pub action_id: Option<String>,
+    #[serde(default)]
+    pub targets: Vec<String>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebhookRecord {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub events: Vec<String>,
+    pub has_secret: bool,
+    pub enabled: bool,
+    pub created_unix: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateWebhookRequest {
+    pub name: String,
+    pub url: String,
+    #[serde(default)]
+    pub events: Vec<String>,
+    #[serde(default)]
+    pub secret: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdatePlanRecord {
+    pub id: String,
+    pub name: String,
+    pub targets: Vec<String>,
+    pub scopes: Vec<String>,
+    pub notes: String,
+    pub status: String,
+    pub created_unix: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateUpdatePlanRequest {
+    pub name: String,
+    pub targets: Vec<String>,
+    pub scopes: Vec<String>,
+    #[serde(default)]
+    pub notes: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupRestoreResponse {
+    pub restored: bool,
+    pub assets: usize,
+    pub alerts: usize,
+}

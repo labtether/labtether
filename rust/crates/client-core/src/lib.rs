@@ -1,5 +1,7 @@
 //! Shared typed Hub HTTP client for LabTether desktop, CLI, and mobile clients.
 
+pub mod endpoints;
+
 use http::header::{AUTHORIZATION, CONTENT_TYPE};
 use http::{Method, Request, StatusCode};
 use http_body_util::{BodyExt, Full};
@@ -171,7 +173,7 @@ impl HubClient {
         .await
     }
 
-    async fn send_json<Req: Serialize, Resp: for<'de> Deserialize<'de>>(
+    pub(crate) async fn send_json<Req: Serialize, Resp: for<'de> Deserialize<'de>>(
         &self,
         method: Method,
         path: &str,

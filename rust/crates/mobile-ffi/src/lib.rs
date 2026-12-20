@@ -3,7 +3,13 @@
 //! Keeping API transport, auth headers, and decoding in Rust allows the iOS app to stay
 //! a thin SwiftUI view layer consuming a single `.xcframework`.
 
+pub mod models;
+
 use labtether_client_core::{AlertSummary, ClientError, HubClient, HubHealth, NodeSummary};
+pub use models::{
+    MobileAction, MobileAuditEvent, MobileContainer, MobileGroup, MobileHealthCheck,
+    MobileLogEntry, MobileSchedule, MobileService, MobileWhoAmI,
+};
 use thiserror::Error;
 use tokio::runtime::{Builder, Runtime};
 
