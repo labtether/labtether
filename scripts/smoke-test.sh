@@ -355,23 +355,28 @@ verify_no_smoke_residue() {
     "/group-failover-pairs?limit=200"
     "/hub-collectors?limit=200"
   )
+  local -a pids=()
+  local pid
   local path
-  local body=""
-  local status=""
   local failures=0
   for path in "${residue_paths[@]}"; do
-    body=""
-    status=""
-    run_request body status GET "$API_BASE${path}" "" 1 || true
-    if [[ "$status" != "200" ]]; then
-      log "  [CLEANUP] residue verification failed for ${path} with status ${status:-000}"
-      failures=$((failures + 1))
-      continue
-    fi
-    if [[ "$body" == *"$SMOKE_RUN_TOKEN"* ]]; then
-      log "  [CLEANUP] smoke residue remains visible at ${path}"
-      failures=$((failures + 1))
-    fi
+    (
+      local body=""
+      local status=""
+      run_request body status GET "$API_BASE${path}" "" 1 || true
+      if [[ "$status" != "200" ]]; then
+        log "  [CLEANUP] residue verification failed for ${path} with status ${status:-000}"
+        exit 1
+      fi
+      if [[ "$body" == *"$SMOKE_RUN_TOKEN"* ]]; then
+        log "  [CLEANUP] smoke residue remains visible at ${path}"
+        exit 1
+      fi
+    ) &
+    pids+=("$!")
+  done
+  for pid in "${pids[@]}"; do
+    wait "$pid" || failures=$((failures + 1))
   done
   [[ "$failures" -eq 0 ]]
 }

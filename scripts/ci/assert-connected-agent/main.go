@@ -16,7 +16,10 @@ import (
 	"time"
 )
 
-const maxConnectedResponseBytes = 1 << 20
+const (
+	maxConnectedResponseBytes = 1 << 20
+	defaultPollInterval       = 150 * time.Millisecond
+)
 
 type connectedAgentsResponse struct {
 	Assets []string `json:"assets"`
@@ -175,7 +178,7 @@ func run() error {
 	endpoint := baseURL.ResolveReference(&url.URL{Path: "/agents/connected"})
 	ctx, cancel := context.WithTimeout(context.Background(), *timeoutFlag)
 	defer cancel()
-	if err := waitForConnectedAgent(ctx, client, endpoint, token, assetID, time.Second); err != nil {
+	if err := waitForConnectedAgent(ctx, client, endpoint, token, assetID, defaultPollInterval); err != nil {
 		return err
 	}
 	fmt.Printf("connected-agent gate passed: %s\n", assetID)
