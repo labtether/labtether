@@ -1,0 +1,1709 @@
+{
+ "host_ip": "192.0.2.10",
+ "interval_s": 60,
+ "engine": {
+  "a": {
+   "file": "containers-a.json"
+  },
+  "b": {
+   "file": "containers-b.json"
+  },
+  "many": {
+   "file": "row-many.json",
+   "repeat": 20
+  },
+  "fail": {
+   "status": 500
+  },
+  "r": {
+   "file": "containers-r.json"
+  },
+  "c": {
+   "file": "containers-c.json"
+  },
+  "s": {
+   "file": "containers-s.json"
+  },
+  "p": {
+   "file": "containers-p.json"
+  },
+  "p-stopped": {
+   "file": "containers-p-stopped.json"
+  },
+  "p-labels": {
+   "file": "containers-p-labels.json"
+  },
+  "p-noadmin": {
+   "file": "containers-p-noadmin.json"
+  }
+ },
+ "probes": {
+  "base": {
+   "GET http://192.0.2.10:10443": 200,
+   "GET http://192.0.2.10:18101/": 200,
+   "GET http://192.0.2.10:18102": 200,
+   "GET http://192.0.2.10:18103": 200,
+   "GET http://192.0.2.10:18107": 200,
+   "GET http://192.0.2.10:18112/api/health": 200,
+   "GET http://192.0.2.10:18113/healthz": 200,
+   "GET http://192.0.2.10:18114": 503,
+   "GET http://192.0.2.10:18115": 200,
+   "GET http://192.0.2.10:18116": 302,
+   "GET http://192.0.2.10:18117": 400,
+   "GET http://192.0.2.10:18118/health": 200,
+   "GET http://localhost:18109": 200,
+   "GET https://192.0.2.10:18106": 200,
+   "GET https://192.0.2.10:7443": 200,
+   "HEAD http://192.0.2.10:10443": 200,
+   "HEAD http://192.0.2.10:18101/": 200,
+   "HEAD http://192.0.2.10:18102": 200,
+   "HEAD http://192.0.2.10:18103": 200,
+   "HEAD http://192.0.2.10:18107": 200,
+   "HEAD http://192.0.2.10:18112/api/health": 200,
+   "HEAD http://192.0.2.10:18113/healthz": 200,
+   "HEAD http://192.0.2.10:18114": 503,
+   "HEAD http://192.0.2.10:18116": 302,
+   "HEAD http://192.0.2.10:18117": 400,
+   "HEAD http://192.0.2.10:18118/health": 200,
+   "HEAD http://localhost:18109": 200,
+   "HEAD https://192.0.2.10:18106": 200,
+   "HEAD https://192.0.2.10:7443": 200
+  },
+  "later": {
+   "GET http://192.0.2.10:10443": 200,
+   "GET http://192.0.2.10:18101/": 503,
+   "GET http://192.0.2.10:18102": 200,
+   "GET http://192.0.2.10:18103": 200,
+   "GET http://192.0.2.10:18107": 200,
+   "GET http://192.0.2.10:18108": 200,
+   "GET http://192.0.2.10:18112/api/health": 200,
+   "GET http://192.0.2.10:18113/healthz": 200,
+   "GET http://192.0.2.10:18114": 503,
+   "GET http://192.0.2.10:18115": 503,
+   "GET http://192.0.2.10:18116": 302,
+   "GET http://192.0.2.10:18117": 400,
+   "GET http://192.0.2.10:18118/health": 200,
+   "GET http://localhost:18109": 200,
+   "GET https://192.0.2.10:18106": 200,
+   "GET https://192.0.2.10:18117": 503,
+   "GET https://192.0.2.10:7443": 200,
+   "HEAD http://192.0.2.10:10443": 200,
+   "HEAD http://192.0.2.10:18101/": 503,
+   "HEAD http://192.0.2.10:18102": 200,
+   "HEAD http://192.0.2.10:18103": 200,
+   "HEAD http://192.0.2.10:18107": 200,
+   "HEAD http://192.0.2.10:18108": 200,
+   "HEAD http://192.0.2.10:18112/api/health": 200,
+   "HEAD http://192.0.2.10:18113/healthz": 200,
+   "HEAD http://192.0.2.10:18114": 503,
+   "HEAD http://192.0.2.10:18115": 503,
+   "HEAD http://192.0.2.10:18116": 302,
+   "HEAD http://192.0.2.10:18117": 400,
+   "HEAD http://192.0.2.10:18118/health": 200,
+   "HEAD http://localhost:18109": 200,
+   "HEAD https://192.0.2.10:18106": 200,
+   "HEAD https://192.0.2.10:18117": 503,
+   "HEAD https://192.0.2.10:7443": 200
+  },
+  "base-b": {
+   "GET http://192.0.2.10:10443": 200,
+   "GET http://192.0.2.10:18101/": 200,
+   "GET http://192.0.2.10:18102": 200,
+   "GET http://192.0.2.10:18103": 200,
+   "GET http://192.0.2.10:18107": 200,
+   "GET http://192.0.2.10:18112/api/health": 200,
+   "GET http://192.0.2.10:18113/healthz": 200,
+   "GET http://192.0.2.10:18114": 503,
+   "GET http://192.0.2.10:18115": 200,
+   "GET http://192.0.2.10:18116": 302,
+   "GET http://192.0.2.10:18117": 400,
+   "GET http://192.0.2.10:18118/health": 200,
+   "GET http://192.0.2.10:18120/api/status-page/heartbeat": 200,
+   "GET http://192.0.2.10:18124": 200,
+   "GET http://192.0.2.10:18125": 400,
+   "GET http://192.0.2.20:18123": 200,
+   "GET http://[2001:db8::5]:18122": 302,
+   "GET http://localhost:18109": 200,
+   "GET http://localhost:18121": 200,
+   "GET http://localhost:3000/healthz": 200,
+   "GET https://192.0.2.10:18106": 200,
+   "GET https://192.0.2.10:7443": 200,
+   "HEAD http://192.0.2.10:10443": 200,
+   "HEAD http://192.0.2.10:18101/": 200,
+   "HEAD http://192.0.2.10:18102": 200,
+   "HEAD http://192.0.2.10:18103": 200,
+   "HEAD http://192.0.2.10:18107": 200,
+   "HEAD http://192.0.2.10:18112/api/health": 200,
+   "HEAD http://192.0.2.10:18113/healthz": 200,
+   "HEAD http://192.0.2.10:18114": 503,
+   "HEAD http://192.0.2.10:18116": 302,
+   "HEAD http://192.0.2.10:18117": 400,
+   "HEAD http://192.0.2.10:18118/health": 200,
+   "HEAD http://192.0.2.10:18120/api/status-page/heartbeat": 200,
+   "HEAD http://192.0.2.10:18124": 200,
+   "HEAD http://192.0.2.10:18125": 400,
+   "HEAD http://[2001:db8::5]:18122": 302,
+   "HEAD http://localhost:18109": 200,
+   "HEAD http://localhost:18121": 200,
+   "HEAD http://localhost:3000/healthz": 200,
+   "HEAD https://192.0.2.10:18106": 200,
+   "HEAD https://192.0.2.10:7443": 200
+  },
+  "none": {}
+ },
+ "runs": [
+  {
+   "name": "main",
+   "docker": "on",
+   "steps": [
+    {
+     "at": 0,
+     "engine": "a",
+     "probes": "base"
+    },
+    {
+     "at": 60
+    },
+    {
+     "at": 121,
+     "probes": "later"
+    },
+    {
+     "at": 182
+    },
+    {
+     "at": 190,
+     "engine": "fail"
+    },
+    {
+     "at": 200,
+     "reconnect": true
+    },
+    {
+     "at": 210,
+     "online": false,
+     "engine": "a"
+    },
+    {
+     "at": 220,
+     "online": true,
+     "asset": "nas02",
+     "engine": "b",
+     "probes": "base-b"
+    },
+    {
+     "at": 230,
+     "engine": "many"
+    },
+    {
+     "at": 240,
+     "asset": "nas01",
+     "engine": "a"
+    }
+   ],
+   "digest": true
+  },
+  {
+   "name": "docker-off",
+   "docker": "off",
+   "steps": [
+    {
+     "at": 0,
+     "engine": "a",
+     "probes": "base"
+    }
+   ]
+  },
+  {
+   "name": "no-collector",
+   "docker": "none",
+   "steps": [
+    {
+     "at": 0,
+     "engine": "a",
+     "probes": "base"
+    }
+   ]
+  },
+  {
+   "name": "recognition",
+   "docker": "on",
+   "steps": [
+    {
+     "at": 0,
+     "engine": "r",
+     "probes": "none",
+     "sites": "products"
+    },
+    {
+     "at": 60
+    }
+   ]
+  },
+  {
+   "name": "recognition-cache",
+   "docker": "on",
+   "steps": [
+    {
+     "at": 0,
+     "engine": "c",
+     "probes": "none",
+     "sites": "cache"
+    },
+    {
+     "at": 179
+    },
+    {
+     "at": 180
+    },
+    {
+     "at": 200,
+     "sites": "cache-later"
+    },
+    {
+     "at": 299
+    },
+    {
+     "at": 300
+    },
+    {
+     "at": 380
+    },
+    {
+     "at": 599
+    },
+    {
+     "at": 600
+    },
+    {
+     "at": 899
+    },
+    {
+     "at": 900
+    }
+   ]
+  },
+  {
+   "name": "scan",
+   "docker": "on",
+   "digest": true,
+   "host_ip": "127.0.0.1",
+   "capture": [
+    1
+   ],
+   "scan": {
+    "ports": "",
+    "include_listening": true
+   },
+   "steps": [
+    {
+     "at": 0,
+     "engine": "s",
+     "probes": "none",
+     "sites": "scan",
+     "listeners": "s1"
+    },
+    {
+     "at": 60
+    },
+    {
+     "at": 120,
+     "listeners": "s2"
+    },
+    {
+     "at": 180,
+     "engine": "fail"
+    },
+    {
+     "at": 240,
+     "online": false
+    },
+    {
+     "at": 300,
+     "online": true,
+     "engine": "s",
+     "listeners": "s1"
+    }
+   ]
+  },
+  {
+   "name": "scan-list",
+   "docker": "none",
+   "host_ip": "127.0.0.1",
+   "scan": {
+    "ports": "8443, 3000;2222 +80",
+    "include_listening": false
+   },
+   "steps": [
+    {
+     "at": 0,
+     "probes": "none",
+     "sites": "scan",
+     "listeners": "s1"
+    }
+   ]
+  },
+  {
+   "name": "scan-badlist",
+   "docker": "none",
+   "digest": true,
+   "host_ip": "127.0.0.1",
+   "scan": {
+    "ports": "80,abc",
+    "include_listening": false
+   },
+   "steps": [
+    {
+     "at": 0,
+     "probes": "none",
+     "sites": "scan",
+     "listeners": "s1"
+    }
+   ]
+  },
+  {
+   "name": "proxy-traefik",
+   "docker": "on",
+   "digest": true,
+   "digest_health": true,
+   "proxy": {
+    "enabled": true,
+    "traefik": true,
+    "caddy": false,
+    "npm": false,
+    "env": {
+     "LABTETHER_TRAEFIK_USER": "ltqa",
+     "LABTETHER_TRAEFIK_PASSWORD": "made-up"
+    }
+   },
+   "steps": [
+    {
+     "at": 0,
+     "engine": "p",
+     "api": "t-ok"
+    },
+    {
+     "at": 60
+    },
+    {
+     "at": 120,
+     "api": "t-fail"
+    },
+    {
+     "at": 180
+    },
+    {
+     "at": 240,
+     "reconnect": true
+    },
+    {
+     "at": 300,
+     "engine": "p-stopped",
+     "api": "t-ok"
+    },
+    {
+     "at": 360,
+     "engine": "p-labels",
+     "api": "t-labels"
+    },
+    {
+     "at": 420,
+     "engine": "p",
+     "api": "t-ok"
+    }
+   ]
+  },
+  {
+   "name": "proxy-traefik-manual",
+   "docker": "on",
+   "digest": true,
+   "digest_health": true,
+   "proxy": {
+    "enabled": true,
+    "traefik": true,
+    "caddy": false,
+    "npm": false,
+    "env": {
+     "LABTETHER_TRAEFIK_URL": "http://localhost:18391//"
+    }
+   },
+   "steps": [
+    {
+     "at": 0,
+     "engine": "c",
+     "api": "t-manual"
+    }
+   ]
+  },
+  {
+   "name": "proxy-caddy",
+   "docker": "on",
+   "digest": true,
+   "digest_health": true,
+   "proxy": {
+    "enabled": true,
+    "traefik": false,
+    "caddy": true,
+    "npm": false,
+    "env": {}
+   },
+   "steps": [
+    {
+     "at": 0,
+     "engine": "p",
+     "api": "c-ok"
+    },
+    {
+     "at": 60,
+     "api": "c-403"
+    },
+    {
+     "at": 120,
+     "api": "c-null"
+    },
+    {
+     "at": 180,
+     "engine": "p-noadmin",
+     "api": "c-ok"
+    },
+    {
+     "at": 240,
+     "engine": "fail",
+     "api": "c-ok"
+    }
+   ]
+  },
+  {
+   "name": "proxy-npm-default",
+   "docker": "on",
+   "digest": true,
+   "digest_health": true,
+   "proxy": {
+    "enabled": true,
+    "traefik": false,
+    "caddy": false,
+    "npm": true,
+    "env": {
+     "LABTETHER_NPM_EMAIL": "ltqa@example.com",
+     "LABTETHER_NPM_PASSWORD": "made-up <pw>&\"x\""
+    }
+   },
+   "steps": [
+    {
+     "at": 0,
+     "engine": "p",
+     "api": "n-ok"
+    },
+    {
+     "at": 60
+    }
+   ]
+  },
+  {
+   "name": "proxy-npm-nologin",
+   "docker": "on",
+   "digest": true,
+   "digest_health": true,
+   "proxy": {
+    "enabled": true,
+    "traefik": false,
+    "caddy": false,
+    "npm": true,
+    "env": {
+     "LABTETHER_ALLOW_INSECURE_TRANSPORT": "true",
+     "LABTETHER_OUTBOUND_ALLOW_LOOPBACK": "true",
+     "LABTETHER_NPM_EMAIL": "ltqa@example.com"
+    }
+   },
+   "steps": [
+    {
+     "at": 0,
+     "engine": "p",
+     "api": "n-ok"
+    }
+   ]
+  },
+  {
+   "name": "proxy-npm",
+   "docker": "on",
+   "digest": true,
+   "digest_health": true,
+   "proxy": {
+    "enabled": true,
+    "traefik": false,
+    "caddy": false,
+    "npm": true,
+    "env": {
+     "LABTETHER_NPM_EMAIL": "ltqa@example.com",
+     "LABTETHER_NPM_PASSWORD": "made-up <pw>&\"x\"",
+     "LABTETHER_ALLOW_INSECURE_TRANSPORT": "true",
+     "LABTETHER_OUTBOUND_ALLOW_LOOPBACK": "true"
+    }
+   },
+   "steps": [
+    {
+     "at": 0,
+     "engine": "p",
+     "api": "n-ok"
+    },
+    {
+     "at": 60
+    },
+    {
+     "at": 120,
+     "api": "n-401"
+    },
+    {
+     "at": 180,
+     "api": "n-gone"
+    }
+   ]
+  },
+  {
+   "name": "proxy-npm-http",
+   "docker": "on",
+   "digest": true,
+   "digest_health": true,
+   "proxy": {
+    "enabled": true,
+    "traefik": false,
+    "caddy": false,
+    "npm": true,
+    "env": {
+     "LABTETHER_NPM_EMAIL": "ltqa@example.com",
+     "LABTETHER_NPM_PASSWORD": "made-up <pw>&\"x\"",
+     "LABTETHER_NPM_URL": "http://localhost:18383",
+     "LABTETHER_OUTBOUND_ALLOW_LOOPBACK": "true",
+     "LABTETHER_OUTBOUND_ALLOWED_SCHEMES": "http,https"
+    }
+   },
+   "steps": [
+    {
+     "at": 0,
+     "engine": "p",
+     "api": "n-ok"
+    }
+   ]
+  },
+  {
+   "name": "proxy-npm-url",
+   "docker": "on",
+   "digest": true,
+   "digest_health": true,
+   "proxy": {
+    "enabled": true,
+    "traefik": false,
+    "caddy": false,
+    "npm": true,
+    "env": {
+     "LABTETHER_NPM_EMAIL": "ltqa@example.com",
+     "LABTETHER_NPM_PASSWORD": "made-up <pw>&\"x\"",
+     "LABTETHER_ALLOW_INSECURE_TRANSPORT": "true",
+     "LABTETHER_OUTBOUND_ALLOW_LOOPBACK": "true",
+     "LABTETHER_NPM_URL": " http://npm.ltqa.example:81/base/ ",
+     "LABTETHER_OUTBOUND_ALLOWLIST_MODE": "true",
+     "LABTETHER_OUTBOUND_ALLOWED_HOSTS": "*.ltqa.example, 10.0.0.0/8"
+    }
+   },
+   "steps": [
+    {
+     "at": 0,
+     "engine": "c",
+     "api": "n-url"
+    }
+   ]
+  },
+  {
+   "name": "proxy-mixed",
+   "docker": "on",
+   "digest": true,
+   "digest_health": true,
+   "proxy": {
+    "enabled": true,
+    "traefik": true,
+    "caddy": true,
+    "npm": true,
+    "env": {
+     "LABTETHER_NPM_EMAIL": "ltqa@example.com",
+     "LABTETHER_NPM_PASSWORD": "made-up <pw>&\"x\""
+    }
+   },
+   "steps": [
+    {
+     "at": 0,
+     "engine": "p",
+     "api": "mixed"
+    },
+    {
+     "at": 60
+    }
+   ]
+  },
+  {
+   "name": "proxy-off",
+   "docker": "on",
+   "digest": true,
+   "digest_health": true,
+   "proxy": {
+    "enabled": false,
+    "traefik": true,
+    "caddy": true,
+    "npm": true,
+    "env": {
+     "LABTETHER_NPM_EMAIL": "ltqa@example.com",
+     "LABTETHER_NPM_PASSWORD": "made-up <pw>&\"x\""
+    }
+   },
+   "steps": [
+    {
+     "at": 0,
+     "engine": "p",
+     "api": "mixed"
+    }
+   ]
+  }
+ ],
+ "sites": {
+  "products": {
+   "http://192.0.2.10:18201": {
+    "/": {
+     "status": 200,
+     "body": "<html><head><title>TrueNAS - Storage</title></head></html>"
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:18202": {
+    "/": {
+     "status": 301,
+     "body": "",
+     "location": "/ui/"
+    },
+    "/ui/": {
+     "status": 200,
+     "body": "<title>TrueNAS</title>"
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:18203": {
+    "/": {
+     "status": 200,
+     "body": "<title>My NAS</title>"
+    },
+    "/api/v2.0/system/version": {
+     "status": 200,
+     "body": "\"TrueNAS-SCALE-24.10.2\""
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:18204": {
+    "/": {
+     "status": 200,
+     "body": "<title>NAS Login</title>"
+    },
+    "/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query": {
+     "status": 200,
+     "body": "{\"data\":{\"SYNO.API.Auth\":{\"maxVersion\":7,\"minVersion\":1,\"path\":\"auth.cgi\"}},\"success\":true}"
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:18205": {
+    "/": {
+     "status": 200,
+     "body": "<title>NAS Login</title>"
+    },
+    "/cgi-bin/authLogin.cgi": {
+     "status": 200,
+     "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><QDocRoot><authSid>none</authSid><QNAP_SID/></QDocRoot>"
+    },
+    "*": 404
+   },
+   "https://192.0.2.10:8007": {
+    "/": {
+     "status": 200,
+     "body": "<title>Proxmox Backup Server</title><p>Proxmox Virtual Environment</p>"
+    },
+    "/api2/json/version": {
+     "status": 200,
+     "body": "{\"data\":{\"release\":\"3.2\",\"repoid\":\"a1\",\"version\":\"3.2.7\"}}"
+    },
+    "*": 401
+   },
+   "https://192.0.2.10:8006": {
+    "/": {
+     "status": 200,
+     "body": "<title>Proxmox Virtual Environment</title>"
+    },
+    "*": 401
+   },
+   "http://192.0.2.10:18208": {
+    "/": {
+     "status": 200,
+     "body": "<html>login</html>"
+    },
+    "/api2/json/version": {
+     "status": 200,
+     "body": "{\"data\":{\"release\":\"8.2\",\"repoid\":\"b2\",\"version\":\"8.2.4\"}}"
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:18209": {
+    "/api2/json/version": {
+     "status": 200,
+     "body": "{\"data\":{\"release\":\"3.2\",\"version\":\"3.2.7\"},\"product\":\"Proxmox Backup\"}"
+    },
+    "*": 404
+   },
+   "https://192.0.2.10:9443": {
+    "/api/status": {
+     "status": 200,
+     "body": "{\"Version\":\"2.21.4\",\"InstanceID\":\"0d6c\"}"
+    },
+    "/": {
+     "status": 200,
+     "body": "<title>Portainer</title>"
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:18211": {
+    "/": {
+     "status": 200,
+     "body": "<html><title>Portainer</title></html>"
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:8123": {
+    "/api": {
+     "status": 200,
+     "body": "{\"message\":\"API running.\"}"
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:18213": {
+    "/": {
+     "status": 200,
+     "body": "<html><body><home-assistant></home-assistant></body></html>"
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:2375": {
+    "/version": {
+     "status": 200,
+     "body": "{\"ApiVersion\":\"1.45\",\"Os\":\"linux\",\"Version\":\"27.3.1\"}"
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:2376": {
+    "/_ping": {
+     "status": 200,
+     "body": "OK"
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:18216": {
+    "/": {
+     "status": 200,
+     "body": "<title>pfSense - Login</title>"
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:18217": {
+    "/": {
+     "status": 200,
+     "body": "<title>OPNsense - Login</title>"
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:18218": {
+    "/": {
+     "status": 200,
+     "body": "<title>Pi-hole Admin Console</title>"
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:18219": {
+    "/": {
+     "status": 200,
+     "body": "<body>UN\u0130F\u0130 NETWORK</body>"
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:18220": {
+    "/": {
+     "status": 200,
+     "body": "<html><head><base href=\"/cockpit/@localhost/\"></head></html>"
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:18221": {
+    "/": {
+     "status": 200,
+     "body": "<body>PVE Manager</body>"
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:18222": {
+    "/": {
+     "status": 200,
+     "body": "<body>DiskStation Manager</body>"
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:18223": {
+    "/healthz": {
+     "status": 200,
+     "body": "{\"service\":\"labtether\",\"status\":\"ok\"}"
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:18224": {
+    "/healthz": {
+     "status": 200,
+     "body": "{\"redirect\":\"https on port 8443\",\"status\":\"redirect_active\"}"
+    },
+    "*": {
+     "status": 301,
+     "body": "",
+     "location": "https://hub.example.test:8443/"
+    }
+   },
+   "http://192.0.2.10:18225": {
+    "/api/health": {
+     "status": 200,
+     "body": "{\"status\":\"ok\"}"
+    },
+    "/login": {
+     "status": 200,
+     "body": "<title>LabTether Console</title>"
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:18226": {
+    "/api/health": {
+     "status": 401,
+     "body": "{\"error\":\"unauthorized\"}"
+    },
+    "/login": {
+     "status": 307,
+     "body": "",
+     "location": "/en/login"
+    },
+    "/en/login": {
+     "status": 200,
+     "body": "<title>LabTether Console</title>"
+    },
+    "/api/auth/login": 405,
+    "*": {
+     "status": 307,
+     "body": "",
+     "location": "/en/"
+    }
+   },
+   "http://192.0.2.10:18227": {
+    "/api/health": {
+     "status": 200,
+     "body": "{\"database\":\"ok\",\"version\":\"11.0.0\"}"
+    },
+    "/login": {
+     "status": 200,
+     "body": "<title>Grafana</title>"
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:18228": {
+    "/": {
+     "status": 200,
+     "body": "<title>My App</title>"
+    },
+    "*": 404
+   },
+   "https://192.0.2.10:18229": {
+    "/": {
+     "status": 200,
+     "body": "<title>TrueNAS</title>"
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:18231": {
+    "*": {
+     "status": 503,
+     "body": "<title>TrueNAS</title>"
+    }
+   },
+   "http://192.0.2.10:18232": {
+    "/": {
+     "status": 200,
+     "body": "<title>TrueNAS</title>",
+     "pad": 70000
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:18233": {
+    "/": {
+     "status": 200,
+     "body": "truenas",
+     "pad": 65533
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:18234": {
+    "/": {
+     "status": 200,
+     "body": "<title>TrueNAS</title>",
+     "unreadable": true
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:18235": {
+    "/api": {
+     "status": 200,
+     "body": "{\"message\":\"API running.\"}"
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:18236": {
+    "*": 200
+   },
+   "http://192.0.2.10:18237": {
+    "*": 200
+   },
+   "http://192.0.2.10:18238": {
+    "*": 200
+   }
+  },
+  "cache": {
+   "http://192.0.2.10:18251": {
+    "/": {
+     "status": 200,
+     "body": "<title>My App</title>"
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:18252": {
+    "/": {
+     "status": 200,
+     "body": "<title>TrueNAS</title>"
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:18253": {
+    "/": {
+     "status": 200,
+     "body": "<title>Later</title>"
+    },
+    "*": 404
+   }
+  },
+  "cache-later": {
+   "http://192.0.2.10:18251": {
+    "/": {
+     "status": 200,
+     "body": "<title>My App</title>"
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:18252": {
+    "/": {
+     "status": 200,
+     "body": "<title>TrueNAS</title>"
+    },
+    "*": 404
+   },
+   "http://192.0.2.10:18253": {
+    "/api/status": {
+     "status": 200,
+     "body": "{\"Version\":\"2.21.4\"}"
+    },
+    "/": {
+     "status": 200,
+     "body": "<title>Portainer</title>"
+    },
+    "*": 404
+   }
+  },
+  "scan": {
+   "http://127.0.0.1:8081": {
+    "*": 200
+   },
+   "https://127.0.0.1:9443": {
+    "/api/status": {
+     "status": 200,
+     "body": "{\"Version\":\"2.21.4\",\"InstanceID\":\"0d6c\"}"
+    },
+    "*": 200
+   },
+   "http://127.0.0.1:80": {
+    "*": 200
+   },
+   "http://127.0.0.1:3000": {
+    "*": 200
+   },
+   "https://127.0.0.1:8443": {
+    "*": 200
+   },
+   "http://127.0.0.1:7443": {
+    "*": 200
+   },
+   "http://127.0.0.1:8989": {
+    "*": 401
+   },
+   "http://127.0.0.1:7878": {
+    "*": 200
+   },
+   "http://127.0.0.1:5000": {
+    "/": {
+     "status": 200,
+     "body": "<title>NAS Login</title>"
+    },
+    "/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query": {
+     "status": 200,
+     "body": "{\"data\":{\"SYNO.API.Auth\":{\"maxVersion\":7,\"minVersion\":1,\"path\":\"auth.cgi\"}},\"success\":true}"
+    },
+    "*": 404
+   },
+   "http://127.0.0.1:8123": {
+    "*": 200
+   },
+   "http://127.0.0.1:8181": {
+    "*": 401
+   },
+   "http://127.0.0.1:32400": {
+    "*": 200
+   },
+   "http://127.0.0.1:1234": {
+    "*": 200
+   },
+   "http://127.0.0.1:40001": {
+    "*": 200
+   },
+   "http://127.0.0.1:40002": {
+    "*": 200
+   },
+   "http://127.0.0.1:40003": {
+    "*": 200
+   },
+   "http://127.0.0.1:40004": {
+    "*": 200
+   },
+   "http://127.0.0.1:40005": {
+    "*": 200
+   },
+   "http://127.0.0.1:40006": {
+    "*": 200
+   },
+   "http://127.0.0.1:40007": {
+    "*": 200
+   },
+   "http://127.0.0.1:40008": {
+    "*": 200
+   },
+   "http://127.0.0.1:40009": {
+    "*": 200
+   },
+   "http://127.0.0.1:40010": {
+    "*": 200
+   },
+   "http://127.0.0.1:50001": {
+    "*": 200
+   },
+   "http://127.0.0.1:50002": {
+    "*": 200
+   },
+   "http://127.0.0.1:50003": {
+    "*": 200
+   },
+   "http://127.0.0.1:50004": {
+    "*": 200
+   },
+   "http://127.0.0.1:50005": {
+    "*": 200
+   },
+   "http://127.0.0.1:50006": {
+    "*": 200
+   },
+   "http://127.0.0.1:50007": {
+    "*": 200
+   },
+   "http://127.0.0.1:50008": {
+    "*": 200
+   },
+   "http://127.0.0.1:50009": {
+    "*": 200
+   },
+   "http://127.0.0.1:50010": {
+    "*": 200
+   },
+   "http://127.0.0.1:50011": {
+    "*": 200
+   },
+   "http://127.0.0.1:50012": {
+    "*": 200
+   },
+   "http://127.0.0.1:50013": {
+    "*": 200
+   },
+   "http://127.0.0.1:50014": {
+    "*": 200
+   },
+   "http://127.0.0.1:50015": {
+    "*": 200
+   },
+   "http://127.0.0.1:50016": {
+    "*": 200
+   },
+   "http://127.0.0.1:50017": {
+    "*": 200
+   },
+   "http://127.0.0.1:50018": {
+    "*": 200
+   },
+   "http://127.0.0.1:50019": {
+    "*": 200
+   },
+   "http://127.0.0.1:50020": {
+    "*": 200
+   },
+   "http://127.0.0.1:50021": {
+    "*": 200
+   },
+   "http://127.0.0.1:50022": {
+    "*": 200
+   },
+   "http://127.0.0.1:50023": {
+    "*": 200
+   },
+   "http://127.0.0.1:50024": {
+    "*": 200
+   },
+   "http://127.0.0.1:50025": {
+    "*": 200
+   },
+   "http://127.0.0.1:50026": {
+    "*": 200
+   },
+   "http://127.0.0.1:50027": {
+    "*": 200
+   },
+   "http://127.0.0.1:50028": {
+    "*": 200
+   },
+   "http://127.0.0.1:50029": {
+    "*": 200
+   },
+   "http://127.0.0.1:50030": {
+    "*": 200
+   },
+   "http://127.0.0.1:50031": {
+    "*": 200
+   },
+   "http://127.0.0.1:50032": {
+    "*": 200
+   },
+   "http://127.0.0.1:50033": {
+    "*": 200
+   },
+   "http://127.0.0.1:50034": {
+    "*": 200
+   },
+   "http://127.0.0.1:50035": {
+    "*": 200
+   },
+   "http://127.0.0.1:50036": {
+    "*": 200
+   },
+   "http://127.0.0.1:50037": {
+    "*": 200
+   },
+   "http://127.0.0.1:50038": {
+    "*": 200
+   },
+   "http://127.0.0.1:50039": {
+    "*": 200
+   },
+   "http://127.0.0.1:50040": {
+    "*": 200
+   },
+   "http://127.0.0.1:50041": {
+    "*": 200
+   },
+   "http://127.0.0.1:50042": {
+    "*": 200
+   },
+   "http://127.0.0.1:50043": {
+    "*": 200
+   },
+   "http://127.0.0.1:50044": {
+    "*": 200
+   },
+   "http://127.0.0.1:50045": {
+    "*": 200
+   },
+   "http://127.0.0.1:50046": {
+    "*": 200
+   },
+   "http://127.0.0.1:50047": {
+    "*": 200
+   },
+   "http://127.0.0.1:50048": {
+    "*": 200
+   },
+   "http://127.0.0.1:50049": {
+    "*": 200
+   },
+   "http://127.0.0.1:50050": {
+    "*": 200
+   },
+   "http://127.0.0.1:50051": {
+    "*": 200
+   },
+   "http://127.0.0.1:50052": {
+    "*": 200
+   },
+   "http://127.0.0.1:50053": {
+    "*": 200
+   },
+   "http://127.0.0.1:50054": {
+    "*": 200
+   },
+   "http://127.0.0.1:50055": {
+    "*": 200
+   },
+   "http://127.0.0.1:50056": {
+    "*": 200
+   },
+   "http://127.0.0.1:50057": {
+    "*": 200
+   },
+   "http://127.0.0.1:50058": {
+    "*": 200
+   },
+   "http://127.0.0.1:50059": {
+    "*": 200
+   },
+   "http://127.0.0.1:50060": {
+    "*": 200
+   },
+   "http://127.0.0.1:50061": {
+    "*": 200
+   },
+   "http://127.0.0.1:50062": {
+    "*": 200
+   },
+   "http://127.0.0.1:50063": {
+    "*": 200
+   },
+   "http://127.0.0.1:50064": {
+    "*": 200
+   },
+   "http://127.0.0.1:50065": {
+    "*": 200
+   },
+   "http://127.0.0.1:50066": {
+    "*": 200
+   },
+   "http://127.0.0.1:50067": {
+    "*": 200
+   },
+   "http://127.0.0.1:50068": {
+    "*": 200
+   },
+   "http://127.0.0.1:50069": {
+    "*": 200
+   },
+   "http://127.0.0.1:50070": {
+    "*": 200
+   },
+   "http://127.0.0.1:50071": {
+    "*": 200
+   },
+   "http://127.0.0.1:50072": {
+    "*": 200
+   },
+   "http://127.0.0.1:50073": {
+    "*": 200
+   },
+   "http://127.0.0.1:50074": {
+    "*": 200
+   },
+   "http://127.0.0.1:50075": {
+    "*": 200
+   },
+   "http://127.0.0.1:50076": {
+    "*": 200
+   },
+   "http://127.0.0.1:50077": {
+    "*": 200
+   },
+   "http://127.0.0.1:50078": {
+    "*": 200
+   },
+   "http://127.0.0.1:50079": {
+    "*": 200
+   },
+   "http://127.0.0.1:50080": {
+    "*": 200
+   },
+   "http://127.0.0.1:50081": {
+    "*": 200
+   },
+   "http://127.0.0.1:50082": {
+    "*": 200
+   },
+   "http://127.0.0.1:50083": {
+    "*": 200
+   },
+   "http://127.0.0.1:50084": {
+    "*": 200
+   },
+   "http://127.0.0.1:50085": {
+    "*": 200
+   },
+   "http://127.0.0.1:50086": {
+    "*": 200
+   },
+   "http://127.0.0.1:50087": {
+    "*": 200
+   },
+   "http://127.0.0.1:50088": {
+    "*": 200
+   },
+   "http://127.0.0.1:50089": {
+    "*": 200
+   },
+   "http://127.0.0.1:50090": {
+    "*": 200
+   },
+   "http://127.0.0.1:50091": {
+    "*": 200
+   },
+   "http://127.0.0.1:50092": {
+    "*": 200
+   },
+   "http://127.0.0.1:50093": {
+    "*": 200
+   },
+   "http://127.0.0.1:50094": {
+    "*": 200
+   },
+   "http://127.0.0.1:50095": {
+    "*": 200
+   },
+   "http://127.0.0.1:50096": {
+    "*": 200
+   },
+   "http://127.0.0.1:50097": {
+    "*": 200
+   },
+   "http://127.0.0.1:50098": {
+    "*": 200
+   },
+   "http://127.0.0.1:50099": {
+    "*": 200
+   },
+   "http://127.0.0.1:50100": {
+    "*": 200
+   },
+   "http://127.0.0.1:50101": {
+    "*": 200
+   },
+   "http://127.0.0.1:50102": {
+    "*": 200
+   },
+   "http://127.0.0.1:50103": {
+    "*": 200
+   },
+   "http://127.0.0.1:50104": {
+    "*": 200
+   },
+   "http://127.0.0.1:50105": {
+    "*": 200
+   },
+   "http://127.0.0.1:50106": {
+    "*": 200
+   },
+   "http://127.0.0.1:50107": {
+    "*": 200
+   },
+   "http://127.0.0.1:50108": {
+    "*": 200
+   },
+   "http://127.0.0.1:50109": {
+    "*": 200
+   },
+   "http://127.0.0.1:50110": {
+    "*": 200
+   },
+   "http://127.0.0.1:50111": {
+    "*": 200
+   },
+   "http://127.0.0.1:50112": {
+    "*": 200
+   },
+   "http://127.0.0.1:50113": {
+    "*": 200
+   },
+   "http://127.0.0.1:50114": {
+    "*": 200
+   },
+   "http://127.0.0.1:50115": {
+    "*": 200
+   },
+   "http://127.0.0.1:50116": {
+    "*": 200
+   },
+   "http://127.0.0.1:50117": {
+    "*": 200
+   },
+   "http://127.0.0.1:50118": {
+    "*": 200
+   },
+   "http://127.0.0.1:50119": {
+    "*": 200
+   },
+   "http://127.0.0.1:50120": {
+    "*": 200
+   },
+   "http://127.0.0.1:50121": {
+    "*": 200
+   },
+   "http://127.0.0.1:50122": {
+    "*": 200
+   },
+   "http://127.0.0.1:50123": {
+    "*": 200
+   },
+   "http://127.0.0.1:50124": {
+    "*": 200
+   },
+   "http://127.0.0.1:50125": {
+    "*": 200
+   },
+   "http://127.0.0.1:50126": {
+    "*": 200
+   },
+   "http://127.0.0.1:50127": {
+    "*": 200
+   },
+   "http://127.0.0.1:50128": {
+    "*": 200
+   },
+   "http://127.0.0.1:50129": {
+    "*": 200
+   },
+   "http://127.0.0.1:50130": {
+    "*": 200
+   }
+  }
+ },
+ "listeners": {
+  "s1": [
+   {
+    "bind": "0.0.0.0",
+    "ports": [
+     80,
+     8081,
+     8443,
+     7443,
+     2222,
+     8989,
+     7878,
+     5000,
+     9001,
+     3000,
+     1234
+    ],
+    "from": 40001,
+    "to": 40010
+   },
+   {
+    "bind": "::",
+    "ports": [
+     8123
+    ]
+   },
+   {
+    "bind": "127.0.0.1",
+    "ports": [
+     8181
+    ]
+   },
+   {
+    "bind": "127.0.0.2",
+    "ports": [
+     9000
+    ]
+   },
+   {
+    "bind": "::1",
+    "ports": [
+     9090,
+     9000
+    ]
+   }
+  ],
+  "s2": [
+   {
+    "bind": "0.0.0.0",
+    "ports": [
+     80,
+     8081,
+     8443,
+     7443,
+     2222,
+     8989,
+     7878,
+     5000,
+     9001,
+     32400
+    ],
+    "from": 50001,
+    "to": 50130
+   },
+   {
+    "bind": "::",
+    "ports": [
+     8123
+    ]
+   },
+   {
+    "bind": "127.0.0.1",
+    "ports": [
+     8181
+    ]
+   },
+   {
+    "bind": "127.0.0.2",
+    "ports": [
+     9000
+    ]
+   },
+   {
+    "bind": "::1",
+    "ports": [
+     9090,
+     9000
+    ]
+   }
+  ]
+ },
+ "apis": {
+  "t-ok": {
+   "GET http://localhost:18380/api/http/routers?per_page=1000": {
+    "status": 200,
+    "body": "[{\"name\": \"app@docker\", \"rule\": \"Host(`app.ltqa.example`)\", \"service\": \"app\", \"status\": \"enabled\", \"entryPoints\": [\"websecure\"]}, {\"name\": \"app-alt@docker\", \"rule\": \"Host(`app2.ltqa.example`) || Host(\\\"www.app.ltqa.example\\\")\", \"service\": \"app\", \"status\": \"enabled\", \"entryPoints\": [\"web\"], \"tls\": {\"certResolver\": \"le\"}}, {\"name\": \"two@file\", \"rule\": \"Host(`two.ltqa.example`)\", \"service\": \"two\", \"status\": \"enabled\", \"entryPoints\": [\"web\"]}, {\"name\": \"shows@file\", \"rule\": \"Host(`tv.ltqa.example`)\", \"service\": \"sonarr@file\", \"status\": \"enabled\", \"entryPoints\": [\"websecure\"]}, {\"name\": \"wiki@file\", \"rule\": \"host(`wiki.ltqa.example`, `kb.ltqa.example`)\", \"service\": \"wiki\", \"status\": \"enabled\", \"entryPoints\": [\"web\"]}, {\"name\": \"plain@file\", \"rule\": \"Host(`plain.ltqa.example`)\", \"service\": \"missing\", \"status\": \"enabled\", \"entryPoints\": [\"web\"]}, {\"name\": \"direct@file\", \"rule\": \"Host(`direct.ltqa.example`)\", \"service\": \"direct\", \"status\": \"enabled\", \"entryPoints\": [\"web\"]}, {\"name\": \"dashboard@internal\", \"rule\": \"Host(`dash.ltqa.example`) && PathPrefix(`/api`)\", \"service\": \"api@internal\", \"status\": \"enabled\", \"entryPoints\": [\"web\"]}, {\"name\": \"off@file\", \"rule\": \"Host(`off.ltqa.example`)\", \"service\": \"two\", \"status\": \"disabled\", \"entryPoints\": [\"web\"]}, {\"name\": \"pattern@file\", \"rule\": \"HostRegexp(`{sub:[a-z]+}.ltqa.example`)\", \"service\": \"two\", \"status\": \"enabled\", \"entryPoints\": [\"web\"]}, {\"name\": \"fixed@file\", \"rule\": \"HOSTREGEXP(`fixed.ltqa.example`) && PathPrefix(`/x`)\", \"service\": \"fixed\", \"status\": \"enabled\", \"entryPoints\": [\"web\"]}, {\"name\": \"path@file\", \"rule\": \"PathPrefix(`/only`)\", \"service\": \"two\", \"status\": \"enabled\", \"entryPoints\": [\"web\"]}]"
+   },
+   "GET http://localhost:18380/api/http/services?per_page=1000": {
+    "status": 200,
+    "body": "[{\"name\": \"app@docker\", \"loadBalancer\": {\"servers\": [{\"url\": \"http://172.18.0.3:80\"}]}, \"status\": \"enabled\"}, {\"name\": \"two@file\", \"loadBalancer\": {\"servers\": [{\"url\": \"http://172.18.0.4:8090\"}]}, \"status\": \"enabled\"}, {\"name\": \"sonarr@file\", \"loadBalancer\": {\"servers\": [{\"url\": \"http://192.0.2.10:8989\"}]}, \"status\": \"enabled\"}, {\"name\": \"wiki@file\", \"loadBalancer\": {\"servers\": [{\"url\": \"http://192.0.2.30:3000/\"}]}, \"status\": \"enabled\"}, {\"name\": \"direct@file\", \"loadBalancer\": {\"servers\": [{\"url\": \"http://192.0.2.10:18086\"}]}, \"status\": \"enabled\"}, {\"name\": \"fixed@file\", \"loadBalancer\": {\"servers\": [{\"url\": \"https://192.0.2.31\"}]}, \"status\": \"enabled\"}, {\"name\": \"weighted@file\", \"weighted\": {\"services\": []}}]"
+   }
+  },
+  "t-fail": {
+   "GET http://localhost:18380/api/http/routers?per_page=1000": {
+    "status": 500,
+    "body": "{\"message\": \"busy\"}"
+   }
+  },
+  "t-labels": {
+   "GET http://traefik.ltqa.example/api/http/routers?per_page=1000": {
+    "status": 302,
+    "body": "",
+    "location": "/api/http/routers?per_page=1000&page=1"
+   },
+   "GET http://traefik.ltqa.example/api/http/routers?per_page=1000&page=1": {
+    "status": 200,
+    "body": "[{\"name\": \"app@docker\", \"rule\": \"Host(`app.ltqa.example`)\", \"service\": \"app\", \"status\": \"enabled\", \"entryPoints\": [\"websecure\"]}, {\"name\": \"app-alt@docker\", \"rule\": \"Host(`app2.ltqa.example`) || Host(\\\"www.app.ltqa.example\\\")\", \"service\": \"app\", \"status\": \"enabled\", \"entryPoints\": [\"web\"], \"tls\": {\"certResolver\": \"le\"}}, {\"name\": \"two@file\", \"rule\": \"Host(`two.ltqa.example`)\", \"service\": \"two\", \"status\": \"enabled\", \"entryPoints\": [\"web\"]}]"
+   },
+   "GET http://traefik.ltqa.example/api/http/services?per_page=1000": {
+    "status": 301,
+    "body": "",
+    "location": "http://localhost:18390/svc"
+   },
+   "GET http://localhost:18390/svc": {
+    "status": 200,
+    "body": "[{\"name\": \"app@docker\", \"loadBalancer\": {\"servers\": [{\"url\": \"http://172.18.0.3:80\"}]}, \"status\": \"enabled\"}, {\"name\": \"two@file\", \"loadBalancer\": {\"servers\": [{\"url\": \"http://172.18.0.4:8090\"}]}, \"status\": \"enabled\"}]"
+   }
+  },
+  "t-manual": {
+   "GET http://localhost:18391/api/http/routers?per_page=1000": {
+    "status": 200,
+    "body": "[{\"name\": \"two@file\", \"rule\": \"Host(`two.ltqa.example`)\", \"service\": \"two\", \"status\": \"enabled\", \"entryPoints\": [\"web\"]}, {\"name\": \"shows@file\", \"rule\": \"Host(`tv.ltqa.example`)\", \"service\": \"sonarr@file\", \"status\": \"enabled\", \"entryPoints\": [\"websecure\"]}]"
+   },
+   "GET http://localhost:18391/api/http/services?per_page=1000": {
+    "status": 200,
+    "body": "[{\"name\": \"two@file\", \"loadBalancer\": {\"servers\": [{\"url\": \"http://172.18.0.4:8090\"}]}, \"status\": \"enabled\"}, {\"name\": \"sonarr@file\", \"loadBalancer\": {\"servers\": [{\"url\": \"http://192.0.2.10:8989\"}]}, \"status\": \"enabled\"}]"
+   }
+  },
+  "c-ok": {
+   "GET http://localhost:18385/config/": {
+    "status": 200,
+    "body": "{\"admin\": {\"listen\": \"0.0.0.0:2019\"}, \"apps\": {\"http\": {\"servers\": {\"srv0\": {\"listen\": [\":443\"], \"routes\": [{\"match\": [{\"host\": [\"files.ltqa.example\", \"files2.ltqa.example\"]}], \"handle\": [{\"handler\": \"subroute\", \"routes\": [{\"handle\": [{\"handler\": \"headers\"}, {\"handler\": \"reverse_proxy\", \"upstreams\": [{\"dial\": \"ltqa-a2i-app2:8090\"}]}]}]}]}, {\"match\": [{\"host\": [\"static.ltqa.example\"]}], \"handle\": [{\"handler\": \"static_response\", \"body\": \"hi\"}]}, {\"match\": [{\"host\": [\"grafana.ltqa.example\"]}], \"handle\": [{\"handler\": \"reverse_proxy\", \"upstreams\": [{\"dial\": \"{upstream}:3000\"}]}]}, {\"match\": [{\"host\": [\"db.ltqa.example\"], \"path\": [\"/ui/*\"]}], \"handle\": [{\"handler\": \"reverse_proxy\", \"upstreams\": [{\"dial\": \"192.0.2.40:5432\"}, {\"dial\": \"x:1\"}]}]}, {\"handle\": [{\"handler\": \"reverse_proxy\", \"upstreams\": [{\"dial\": \"192.0.2.41:80\"}]}]}]}}}}}"
+   }
+  },
+  "c-403": {
+   "GET http://localhost:18385/config/": {
+    "status": 403,
+    "body": "{\"error\": \"host not allowed\"}"
+   }
+  },
+  "c-null": {
+   "GET http://localhost:18385/config/": {
+    "status": 200,
+    "body": "null"
+   }
+  },
+  "n-ok": {
+   "POST http://localhost:18383/api/tokens": {
+    "status": 200,
+    "body": "{\"token\": \"made-up-token-1\", \"expires\": \"2026-11-18T00:00:00.000Z\"}"
+   },
+   "GET http://localhost:18383/api/nginx/proxy-hosts": {
+    "status": 200,
+    "body": "[{\"id\": 1, \"domain_names\": [\"npm-app.ltqa.example\"], \"forward_host\": \"ltqa-a2i-app3\", \"forward_port\": 8091, \"forward_scheme\": \"http\", \"ssl_forced\": true, \"enabled\": true, \"meta\": {\"letsencrypt_agree\": false}}, {\"id\": 2, \"domain_names\": [\"old.ltqa.example\"], \"forward_host\": \"192.0.2.50\", \"forward_port\": 80, \"forward_scheme\": \"http\", \"ssl_forced\": false, \"enabled\": false}, {\"id\": 3, \"domain_names\": [\"vault.ltqa.example\", \"v.ltqa.example\"], \"forward_host\": \"192.0.2.20\", \"forward_port\": 8200, \"forward_scheme\": \"https\", \"ssl_forced\": false, \"enabled\": true}]"
+   }
+  },
+  "n-401": {
+   "POST http://localhost:18383/api/tokens": {
+    "status": 200,
+    "body": "{\"token\": \"made-up-token-1\", \"expires\": \"2026-11-18T00:00:00.000Z\"}"
+   },
+   "GET http://localhost:18383/api/nginx/proxy-hosts": {
+    "status": 401,
+    "body": "{\"error\": {\"message\": \"expired\"}}"
+   }
+  },
+  "n-gone": {
+   "POST http://localhost:18383/api/tokens": {
+    "status": 200,
+    "body": "{\"token\": \"made-up-token-1\", \"expires\": \"2026-11-18T00:00:00.000Z\"}"
+   },
+   "GET http://localhost:18383/api/nginx/proxy-hosts": null
+  },
+  "n-url": {
+   "POST http://npm.ltqa.example:81/base/api/tokens": {
+    "status": 200,
+    "body": "{\"token\": \"made-up-token-1\", \"expires\": \"2026-11-18T00:00:00.000Z\"}"
+   },
+   "GET http://npm.ltqa.example:81/base/api/nginx/proxy-hosts": {
+    "status": 200,
+    "body": "[{\"id\": 3, \"domain_names\": [\"vault.ltqa.example\", \"v.ltqa.example\"], \"forward_host\": \"192.0.2.20\", \"forward_port\": 8200, \"forward_scheme\": \"https\", \"ssl_forced\": false, \"enabled\": true}]"
+   }
+  },
+  "mixed": {
+   "GET http://localhost:18380/api/http/routers?per_page=1000": {
+    "status": 200,
+    "body": "[{\"name\": \"app@docker\", \"rule\": \"Host(`app.ltqa.example`)\", \"service\": \"app\", \"status\": \"enabled\", \"entryPoints\": [\"websecure\"]}, {\"name\": \"app-alt@docker\", \"rule\": \"Host(`app2.ltqa.example`) || Host(\\\"www.app.ltqa.example\\\")\", \"service\": \"app\", \"status\": \"enabled\", \"entryPoints\": [\"web\"], \"tls\": {\"certResolver\": \"le\"}}, {\"name\": \"two@file\", \"rule\": \"Host(`two.ltqa.example`)\", \"service\": \"two\", \"status\": \"enabled\", \"entryPoints\": [\"web\"]}, {\"name\": \"shows@file\", \"rule\": \"Host(`tv.ltqa.example`)\", \"service\": \"sonarr@file\", \"status\": \"enabled\", \"entryPoints\": [\"websecure\"]}, {\"name\": \"wiki@file\", \"rule\": \"host(`wiki.ltqa.example`, `kb.ltqa.example`)\", \"service\": \"wiki\", \"status\": \"enabled\", \"entryPoints\": [\"web\"]}, {\"name\": \"plain@file\", \"rule\": \"Host(`plain.ltqa.example`)\", \"service\": \"missing\", \"status\": \"enabled\", \"entryPoints\": [\"web\"]}, {\"name\": \"direct@file\", \"rule\": \"Host(`direct.ltqa.example`)\", \"service\": \"direct\", \"status\": \"enabled\", \"entryPoints\": [\"web\"]}, {\"name\": \"dashboard@internal\", \"rule\": \"Host(`dash.ltqa.example`) && PathPrefix(`/api`)\", \"service\": \"api@internal\", \"status\": \"enabled\", \"entryPoints\": [\"web\"]}, {\"name\": \"off@file\", \"rule\": \"Host(`off.ltqa.example`)\", \"service\": \"two\", \"status\": \"disabled\", \"entryPoints\": [\"web\"]}, {\"name\": \"pattern@file\", \"rule\": \"HostRegexp(`{sub:[a-z]+}.ltqa.example`)\", \"service\": \"two\", \"status\": \"enabled\", \"entryPoints\": [\"web\"]}, {\"name\": \"fixed@file\", \"rule\": \"HOSTREGEXP(`fixed.ltqa.example`) && PathPrefix(`/x`)\", \"service\": \"fixed\", \"status\": \"enabled\", \"entryPoints\": [\"web\"]}, {\"name\": \"path@file\", \"rule\": \"PathPrefix(`/only`)\", \"service\": \"two\", \"status\": \"enabled\", \"entryPoints\": [\"web\"]}]"
+   },
+   "GET http://localhost:18380/api/http/services?per_page=1000": {
+    "status": 200,
+    "body": "[{\"name\": \"app@docker\", \"loadBalancer\": {\"servers\": [{\"url\": \"http://172.18.0.3:80\"}]}, \"status\": \"enabled\"}, {\"name\": \"two@file\", \"loadBalancer\": {\"servers\": [{\"url\": \"http://172.18.0.4:8090\"}]}, \"status\": \"enabled\"}, {\"name\": \"sonarr@file\", \"loadBalancer\": {\"servers\": [{\"url\": \"http://192.0.2.10:8989\"}]}, \"status\": \"enabled\"}, {\"name\": \"wiki@file\", \"loadBalancer\": {\"servers\": [{\"url\": \"http://192.0.2.30:3000/\"}]}, \"status\": \"enabled\"}, {\"name\": \"direct@file\", \"loadBalancer\": {\"servers\": [{\"url\": \"http://192.0.2.10:18086\"}]}, \"status\": \"enabled\"}, {\"name\": \"fixed@file\", \"loadBalancer\": {\"servers\": [{\"url\": \"https://192.0.2.31\"}]}, \"status\": \"enabled\"}, {\"name\": \"weighted@file\", \"weighted\": {\"services\": []}}]"
+   },
+   "GET http://localhost:18385/config/": {
+    "status": 200,
+    "body": "{\"apps\": {\"http\": {\"servers\": {\"srv0\": {\"listen\": [\":80\"], \"routes\": [{\"match\": [{\"host\": [\"files.ltqa.example\"]}], \"handle\": [{\"handler\": \"reverse_proxy\", \"upstreams\": [{\"dial\": \"ltqa-a2i-app3:8091\"}]}]}]}}}}}"
+   }
+  }
+ },
+ "hosts": {
+  "traefik.ltqa.example": "127.0.0.1",
+  "npm.ltqa.example": "127.0.0.1"
+ }
+}

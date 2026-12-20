@@ -1,0 +1,16 @@
+[package]
+name = "labtether-ui-desktop"
+description = "GPUI desktop shell views for LabTether"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui.workspace = true
+labtether-ui-kit = { workspace = true, features = ["gpui"] }
+labtether-ui-state.workspace = true
+
+[lints]
+workspace = true

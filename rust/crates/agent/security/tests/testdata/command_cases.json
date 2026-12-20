@@ -1,0 +1,2738 @@
+{
+ "parse": [
+  {
+   "in": "grep \"hello world\" '/tmp/a file'",
+   "from": "TestParseCommandLinePreservesLiteralQuotedArguments",
+   "args": [
+    "grep",
+    "hello world",
+    "/tmp/a file"
+   ]
+  },
+  {
+   "in": "a\tb",
+   "from": "added",
+   "args": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "in": "  a   b  ",
+   "from": "added",
+   "args": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "in": "a\\ b",
+   "from": "added",
+   "args": [
+    "a b"
+   ]
+  },
+  {
+   "in": "'a\\b'",
+   "from": "added",
+   "args": [
+    "a\\b"
+   ]
+  },
+  {
+   "in": "\"a\\\"b\"",
+   "from": "added",
+   "args": [
+    "a\"b"
+   ]
+  },
+  {
+   "in": "\"a\\b\"",
+   "from": "added",
+   "args": [
+    "ab"
+   ]
+  },
+  {
+   "in": "a\"b c\"d",
+   "from": "added",
+   "args": [
+    "ab cd"
+   ]
+  },
+  {
+   "in": "a''b",
+   "from": "added",
+   "args": [
+    "ab"
+   ]
+  },
+  {
+   "in": "x ''",
+   "from": "added",
+   "args": [
+    "x",
+    ""
+   ]
+  },
+  {
+   "in": "\\;",
+   "from": "added",
+   "args": [
+    ";"
+   ]
+  },
+  {
+   "in": "\"a;b\" 'c|d'",
+   "from": "added",
+   "args": [
+    "a;b",
+    "c|d"
+   ]
+  },
+  {
+   "in": "$(id) ${HOME} ~",
+   "from": "added",
+   "args": [
+    "$(id)",
+    "${HOME}",
+    "~"
+   ]
+  },
+  {
+   "in": "日本 語",
+   "from": "added",
+   "args": [
+    "日本",
+    "語"
+   ]
+  },
+  {
+   "in": "",
+   "from": "added",
+   "error": "command is required"
+  },
+  {
+   "in": "   \t ",
+   "from": "added",
+   "error": "command is required"
+  },
+  {
+   "in": "''",
+   "from": "added",
+   "error": "command is required"
+  },
+  {
+   "in": "' ' x",
+   "from": "added",
+   "error": "command is required"
+  },
+  {
+   "in": "a\\",
+   "from": "added",
+   "error": "command ends with an incomplete escape"
+  },
+  {
+   "in": "\"abc",
+   "from": "added",
+   "error": "command contains an unterminated quote"
+  },
+  {
+   "in": "'abc",
+   "from": "added",
+   "error": "command contains an unterminated quote"
+  },
+  {
+   "in": "a\u0000b",
+   "from": "added",
+   "error": "command contains a NUL byte"
+  },
+  {
+   "in": "a\nb",
+   "from": "added",
+   "error": "multiline commands are not supported"
+  },
+  {
+   "in": "a\rb",
+   "from": "added",
+   "error": "multiline commands are not supported"
+  },
+  {
+   "in": "\"a\nb\"",
+   "from": "added",
+   "error": "multiline commands are not supported"
+  },
+  {
+   "in": "a\\\nb",
+   "from": "added",
+   "error": "multiline commands are not supported"
+  },
+  {
+   "in": "a;b",
+   "from": "added",
+   "error": "shell control operator ';' is not supported"
+  },
+  {
+   "in": "a|b",
+   "from": "added",
+   "error": "shell control operator '|' is not supported"
+  },
+  {
+   "in": "a&b",
+   "from": "added",
+   "error": "shell control operator '&' is not supported"
+  },
+  {
+   "in": "a<b",
+   "from": "added",
+   "error": "shell control operator '<' is not supported"
+  },
+  {
+   "in": "a>b",
+   "from": "added",
+   "error": "shell control operator '>' is not supported"
+  },
+  {
+   "in": "a`b`",
+   "from": "added",
+   "error": "shell control operator '`' is not supported"
+  },
+  {
+   "repeat": "a",
+   "count": 65537,
+   "error": "command exceeds 65536 byte limit",
+   "from": "added"
+  },
+  {
+   "repeat": "a",
+   "count": 65536,
+   "arg_count": 1,
+   "from": "added"
+  }
+ ],
+ "exec": [
+  {
+   "group": "allowlist off with accept-risk",
+   "env": {
+    "LABTETHER_EXEC_ALLOWLIST_MODE": "false",
+    "LABTETHER_EXEC_ALLOWLIST_ACCEPT_RISK": "true",
+    "LABTETHER_EXEC_ALLOWED_BINARIES": ""
+   },
+   "cases": [
+    {
+     "in": "custom-binary",
+     "want": "allow",
+     "from": "TestValidateExecBinaryAllowsUnknownWhenAllowlistDisabled"
+    }
+   ]
+  },
+  {
+   "group": "allowlist off without accept-risk",
+   "env": {
+    "LABTETHER_EXEC_ALLOWLIST_MODE": "false",
+    "LABTETHER_EXEC_ALLOWLIST_ACCEPT_RISK": ""
+   },
+   "cases": [
+    {
+     "in": "custom-binary",
+     "want": "refusing to run \"custom-binary\": LABTETHER_EXEC_ALLOWLIST_MODE=false requires LABTETHER_EXEC_ALLOWLIST_ACCEPT_RISK=true to acknowledge that disabling the exec allowlist removes a significant security control",
+     "from": "TestValidateExecBinaryBlocksWhenAllowlistDisabledWithoutAcceptRisk"
+    }
+   ]
+  },
+  {
+   "group": "default mode",
+   "env": {
+    "LABTETHER_EXEC_ALLOWLIST_MODE": "",
+    "LABTETHER_EXEC_ALLOWED_BINARIES": ""
+   },
+   "cases": [
+    {
+     "in": "custom-binary",
+     "want": "command \"custom-binary\" is not allowlisted",
+     "from": "TestValidateExecBinaryBlocksUnknownByDefault"
+    }
+   ]
+  },
+  {
+   "group": "custom allowed list",
+   "env": {
+    "LABTETHER_EXEC_ALLOWLIST_MODE": "true",
+    "LABTETHER_EXEC_ALLOWED_BINARIES": "sh,systemctl"
+   },
+   "cases": [
+    {
+     "in": "custom-binary",
+     "want": "command \"custom-binary\" is not allowlisted",
+     "from": "TestValidateExecBinaryBlocksWhenAllowlistEnabled"
+    },
+    {
+     "in": "systemctl",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "SH",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "bash",
+     "want": "command \"bash\" is not allowlisted",
+     "from": "added"
+    }
+   ]
+  },
+  {
+   "group": "default desktop utilities",
+   "env": {
+    "LABTETHER_EXEC_ALLOWLIST_MODE": "",
+    "LABTETHER_EXEC_ALLOWED_BINARIES": ""
+   },
+   "cases": [
+    {
+     "in": "wl-copy",
+     "want": "allow",
+     "from": "TestValidateExecBinaryAllowsDefaultDesktopUtilities"
+    },
+    {
+     "in": "wl-paste",
+     "want": "allow",
+     "from": "TestValidateExecBinaryAllowsDefaultDesktopUtilities"
+    },
+    {
+     "in": "xauth",
+     "want": "allow",
+     "from": "TestValidateExecBinaryAllowsDefaultDesktopUtilities"
+    },
+    {
+     "in": "xclip",
+     "want": "allow",
+     "from": "TestValidateExecBinaryAllowsDefaultDesktopUtilities"
+    },
+    {
+     "in": "xdotool",
+     "want": "allow",
+     "from": "TestValidateExecBinaryAllowsDefaultDesktopUtilities"
+    },
+    {
+     "in": "xmodmap",
+     "want": "allow",
+     "from": "TestValidateExecBinaryAllowsDefaultDesktopUtilities"
+    },
+    {
+     "in": "labtether-x11-input",
+     "want": "allow",
+     "from": "TestValidateExecBinaryAllowsDefaultDesktopUtilities"
+    },
+    {
+     "in": "xsel",
+     "want": "allow",
+     "from": "TestValidateExecBinaryAllowsDefaultDesktopUtilities"
+    },
+    {
+     "in": "xset",
+     "want": "allow",
+     "from": "TestValidateExecBinaryAllowsDefaultDesktopUtilities"
+    },
+    {
+     "in": "ydotool",
+     "want": "allow",
+     "from": "TestValidateExecBinaryAllowsDefaultDesktopUtilities"
+    }
+   ]
+  },
+  {
+   "group": "Windows executable paths",
+   "env": {
+    "LABTETHER_EXEC_ALLOWLIST_MODE": "",
+    "LABTETHER_EXEC_ALLOWED_BINARIES": ""
+   },
+   "cases": [
+    {
+     "in": "C:\\Windows\\System32\\cmd.exe",
+     "want": "command \"C:\\\\Windows\\\\System32\\\\cmd.exe\" must be a program name or a full path",
+     "from": "TestValidateExecBinaryNormalizesWindowsExecutableExtension",
+     "was": "allow",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked; a Windows path on another system is not a full path"
+    },
+    {
+     "in": "C:\\Windows\\System32\\netsh.exe",
+     "want": "command \"C:\\\\Windows\\\\System32\\\\netsh.exe\" must be a program name or a full path",
+     "from": "TestValidateExecBinaryNormalizesWindowsExecutableExtension",
+     "was": "allow",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked; a Windows path on another system is not a full path"
+    },
+    {
+     "in": "C:\\Windows\\System32\\sc.exe",
+     "want": "command \"C:\\\\Windows\\\\System32\\\\sc.exe\" must be a program name or a full path",
+     "from": "TestValidateExecBinaryNormalizesWindowsExecutableExtension",
+     "was": "allow",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked; a Windows path on another system is not a full path"
+    },
+    {
+     "in": "C:\\Windows\\System32\\schtasks.exe",
+     "want": "command \"C:\\\\Windows\\\\System32\\\\schtasks.exe\" must be a program name or a full path",
+     "from": "TestValidateExecBinaryNormalizesWindowsExecutableExtension",
+     "was": "allow",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked; a Windows path on another system is not a full path"
+    },
+    {
+     "in": "C:\\Windows\\System32\\wevtutil.exe",
+     "want": "command \"C:\\\\Windows\\\\System32\\\\wevtutil.exe\" must be a program name or a full path",
+     "from": "TestValidateExecBinaryNormalizesWindowsExecutableExtension",
+     "was": "allow",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked; a Windows path on another system is not a full path"
+    },
+    {
+     "in": "C:\\Users\\operator\\AppData\\Local\\Microsoft\\WindowsApps\\winget.exe",
+     "want": "command \"C:\\\\Users\\\\operator\\\\AppData\\\\Local\\\\Microsoft\\\\WindowsApps\\\\winget.exe\" must be a program name or a full path",
+     "from": "TestValidateExecBinaryNormalizesWindowsExecutableExtension",
+     "was": "allow",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked; a Windows path on another system is not a full path"
+    },
+    {
+     "in": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.EXE",
+     "want": "command \"C:\\\\Windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.EXE\" must be a program name or a full path",
+     "from": "TestValidateExecBinaryNormalizesWindowsExecutableExtension",
+     "was": "allow",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked; a Windows path on another system is not a full path"
+    }
+   ],
+   "skip_os": [
+    "windows"
+   ]
+  },
+  {
+   "group": "names and paths under the default list",
+   "env": {},
+   "cases": [
+    {
+     "in": "",
+     "want": "command is required",
+     "from": "added"
+    },
+    {
+     "in": "   ",
+     "want": "command is required",
+     "from": "added"
+    },
+    {
+     "in": ".exe",
+     "want": "command is required",
+     "from": "added"
+    },
+    {
+     "in": "BASH",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": " bash ",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "Bash.EXE",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "..\\bash",
+     "want": "command \"..\\\\bash\" must be a program name or a full path",
+     "from": "added",
+     "was": "allow",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked"
+    },
+    {
+     "in": "bash.exe.exe",
+     "want": "command \"bash.exe\" is not allowlisted",
+     "from": "added"
+    },
+    {
+     "in": "./custom",
+     "want": "command \"custom\" is not allowlisted",
+     "from": "added"
+    },
+    {
+     "in": "/usr/bin/",
+     "want": "command \"bin\" is not allowlisted",
+     "from": "added"
+    },
+    {
+     "in": "/",
+     "want": "command \"/\" is not allowlisted",
+     "from": "added"
+    },
+    {
+     "in": "rm",
+     "want": "command \"rm\" is not allowlisted",
+     "from": "added"
+    },
+    {
+     "in": "sudo",
+     "want": "command \"sudo\" is not allowlisted",
+     "from": "added"
+    }
+   ]
+  },
+  {
+   "group": "allowed list with spaces and blanks",
+   "env": {
+    "LABTETHER_EXEC_ALLOWED_BINARIES": " sh, systemctl ,,"
+   },
+   "cases": [
+    {
+     "in": "systemctl",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "sh",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "bash",
+     "want": "command \"bash\" is not allowlisted",
+     "from": "added"
+    }
+   ]
+  },
+  {
+   "group": "allowed list of blanks keeps the default",
+   "env": {
+    "LABTETHER_EXEC_ALLOWED_BINARIES": " , "
+   },
+   "cases": [
+    {
+     "in": "bash",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "custom",
+     "want": "command \"custom\" is not allowlisted",
+     "from": "added"
+    }
+   ]
+  },
+  {
+   "group": "allowed list entries are normalized",
+   "env": {
+    "LABTETHER_EXEC_ALLOWED_BINARIES": "/usr/bin/Custom.exe"
+   },
+   "cases": [
+    {
+     "in": "custom",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "CUSTOM",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "bash",
+     "want": "command \"bash\" is not allowlisted",
+     "from": "added"
+    }
+   ]
+  },
+  {
+   "group": "blocked list",
+   "env": {
+    "LABTETHER_EXEC_BLOCKED_BINARIES": "bash, /bin/ZSH.exe"
+   },
+   "cases": [
+    {
+     "in": "bash",
+     "want": "command \"bash\" blocked by runtime policy",
+     "from": "added"
+    },
+    {
+     "in": "/bin/BASH.exe",
+     "want": "command \"bash\" blocked by runtime policy",
+     "from": "added"
+    },
+    {
+     "in": "zsh",
+     "want": "command \"zsh\" blocked by runtime policy",
+     "from": "added"
+    },
+    {
+     "in": "sh",
+     "want": "allow",
+     "from": "added"
+    }
+   ]
+  },
+  {
+   "group": "blocked list beats a disabled allowlist",
+   "env": {
+    "LABTETHER_EXEC_ALLOWLIST_MODE": "false",
+    "LABTETHER_EXEC_ALLOWLIST_ACCEPT_RISK": "true",
+    "LABTETHER_EXEC_BLOCKED_BINARIES": "bash"
+   },
+   "cases": [
+    {
+     "in": "bash",
+     "want": "command \"bash\" blocked by runtime policy",
+     "from": "added"
+    },
+    {
+     "in": "custom",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "",
+     "want": "command is required",
+     "from": "added"
+    }
+   ]
+  },
+  {
+   "group": "Go boolean forms 0 and 1",
+   "env": {
+    "LABTETHER_EXEC_ALLOWLIST_MODE": "0",
+    "LABTETHER_EXEC_ALLOWLIST_ACCEPT_RISK": "1"
+   },
+   "cases": [
+    {
+     "in": "custom",
+     "want": "allow",
+     "from": "added"
+    }
+   ]
+  },
+  {
+   "group": "unparsable mode keeps the allowlist on",
+   "env": {
+    "LABTETHER_EXEC_ALLOWLIST_MODE": "no",
+    "LABTETHER_EXEC_ALLOWLIST_ACCEPT_RISK": "true"
+   },
+   "cases": [
+    {
+     "in": "custom",
+     "want": "command \"custom\" is not allowlisted",
+     "from": "added"
+    }
+   ]
+  },
+  {
+   "group": "unparsable accept-risk counts as off",
+   "env": {
+    "LABTETHER_EXEC_ALLOWLIST_MODE": "FALSE",
+    "LABTETHER_EXEC_ALLOWLIST_ACCEPT_RISK": "yes"
+   },
+   "cases": [
+    {
+     "in": "custom",
+     "want": "refusing to run \"custom\": LABTETHER_EXEC_ALLOWLIST_MODE=false requires LABTETHER_EXEC_ALLOWLIST_ACCEPT_RISK=true to acknowledge that disabling the exec allowlist removes a significant security control",
+     "from": "added"
+    }
+   ]
+  },
+  {
+   "group": "values are trimmed",
+   "env": {
+    "LABTETHER_EXEC_ALLOWLIST_MODE": " false ",
+    "LABTETHER_EXEC_ALLOWLIST_ACCEPT_RISK": " TRUE "
+   },
+   "cases": [
+    {
+     "in": "custom",
+     "want": "allow",
+     "from": "added"
+    }
+   ]
+  },
+  {
+   "group": "Windows executable names",
+   "env": {},
+   "cases": [
+    {
+     "in": "cmd.exe",
+     "want": "allow",
+     "from": "added",
+     "fault": "kept from the Windows paths group above: the .exe rule as a bare name"
+    },
+    {
+     "in": "netsh.exe",
+     "want": "allow",
+     "from": "added",
+     "fault": "kept from the Windows paths group above: the .exe rule as a bare name"
+    },
+    {
+     "in": "sc.exe",
+     "want": "allow",
+     "from": "added",
+     "fault": "kept from the Windows paths group above: the .exe rule as a bare name"
+    },
+    {
+     "in": "schtasks.exe",
+     "want": "allow",
+     "from": "added",
+     "fault": "kept from the Windows paths group above: the .exe rule as a bare name"
+    },
+    {
+     "in": "wevtutil.exe",
+     "want": "allow",
+     "from": "added",
+     "fault": "kept from the Windows paths group above: the .exe rule as a bare name"
+    },
+    {
+     "in": "winget.exe",
+     "want": "allow",
+     "from": "added",
+     "fault": "kept from the Windows paths group above: the .exe rule as a bare name"
+    },
+    {
+     "in": "powershell.EXE",
+     "want": "allow",
+     "from": "added",
+     "fault": "kept from the Windows paths group above: the .exe rule as a bare name"
+    }
+   ]
+  },
+  {
+   "group": "a program with a folder must be the one PATH finds",
+   "env": {},
+   "skip_os": [
+    "windows"
+   ],
+   "files": [
+    "{tmp}/bin/bash",
+    "{tmp}/bin/ls",
+    "{tmp}/sbin/ls",
+    "{tmp}/plant/bash",
+    "{tmp}/plant/custom"
+   ],
+   "links": {
+    "{tmp}/alias/bash": "{tmp}/bin/bash",
+    "{tmp}/plant/sh": "{tmp}/bin/bash"
+   },
+   "path": "{tmp}/bin:{tmp}/sbin",
+   "cases": [
+    {
+     "in": "{tmp}/bin/bash",
+     "want": "allow",
+     "from": "added",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked"
+    },
+    {
+     "in": "{tmp}/bin/../bin/bash",
+     "want": "allow",
+     "from": "added",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked"
+    },
+    {
+     "in": "{tmp}/alias/bash",
+     "want": "allow",
+     "from": "added",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked; a link to the PATH program"
+    },
+    {
+     "in": "{tmp}/bin/ls",
+     "want": "allow",
+     "from": "added",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked"
+    },
+    {
+     "in": "bash",
+     "want": "allow",
+     "from": "added",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked; a bare name keeps today's rule"
+    },
+    {
+     "in": "{tmp}/plant/bash",
+     "want": "command \"{tmp}/plant/bash\" is not the \"bash\" found in PATH",
+     "from": "added",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked; a planted copy"
+    },
+    {
+     "in": "{tmp}/plant/sh",
+     "want": "command \"{tmp}/plant/sh\" is not the \"sh\" found in PATH",
+     "from": "added",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked; a link to an allowed file under another allowed name"
+    },
+    {
+     "in": "{tmp}/sbin/ls",
+     "want": "command \"{tmp}/sbin/ls\" is not the \"ls\" found in PATH",
+     "from": "added",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked; shadowed by an earlier PATH entry"
+    },
+    {
+     "in": "{tmp}/bin/zsh",
+     "want": "command \"{tmp}/bin/zsh\" is not the \"zsh\" found in PATH",
+     "from": "added",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked; no such program"
+    },
+    {
+     "in": "{tmp}/bin/bash.exe",
+     "want": "command \"{tmp}/bin/bash.exe\" is not the \"bash\" found in PATH",
+     "from": "added",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked"
+    },
+    {
+     "in": "./bash",
+     "want": "command \"./bash\" must be a program name or a full path",
+     "from": "added",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked"
+    },
+    {
+     "in": "bin/bash",
+     "want": "command \"bin/bash\" must be a program name or a full path",
+     "from": "added",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked"
+    },
+    {
+     "in": " {tmp}/bin/bash",
+     "want": "command \" {tmp}/bin/bash\" must be a program name or a full path",
+     "from": "added",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked; exec would read it as a relative path"
+    },
+    {
+     "in": "{tmp}/plant/custom",
+     "want": "command \"custom\" is not allowlisted",
+     "from": "added",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked; the name is checked first"
+    },
+    {
+     "in": "/tmp/x/bash",
+     "want": "command \"/tmp/x/bash\" is not the \"bash\" found in PATH",
+     "from": "added",
+     "was": "allow",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked; moved here from \"names and paths under the default list\", which also runs on Windows, where this is not a full path"
+    }
+   ]
+  },
+  {
+   "group": "a PATH entry that is relative finds nothing for a path",
+   "env": {},
+   "skip_os": [
+    "windows"
+   ],
+   "files": [
+    "{tmp}/bin/bash"
+   ],
+   "path": "../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../{tmp}/bin",
+   "cases": [
+    {
+     "in": "{tmp}/bin/bash",
+     "want": "command \"{tmp}/bin/bash\" is not the \"bash\" found in PATH",
+     "from": "added",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked; Go's exec.ErrDot"
+    },
+    {
+     "in": "bash",
+     "want": "allow",
+     "from": "added",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked; a bare name is checked when it starts"
+    }
+   ]
+  },
+  {
+   "group": "a disabled allowlist does not check the folder",
+   "env": {
+    "LABTETHER_EXEC_ALLOWLIST_MODE": "false",
+    "LABTETHER_EXEC_ALLOWLIST_ACCEPT_RISK": "true"
+   },
+   "skip_os": [
+    "windows"
+   ],
+   "files": [
+    "{tmp}/bin/bash",
+    "{tmp}/plant/bash"
+   ],
+   "path": "{tmp}/bin",
+   "cases": [
+    {
+     "in": "{tmp}/plant/bash",
+     "want": "allow",
+     "from": "added",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked"
+    },
+    {
+     "in": "./custom",
+     "want": "allow",
+     "from": "added",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked"
+    }
+   ]
+  },
+  {
+   "group": "the blocked list is checked before the folder",
+   "env": {
+    "LABTETHER_EXEC_BLOCKED_BINARIES": "bash"
+   },
+   "skip_os": [
+    "windows"
+   ],
+   "files": [
+    "{tmp}/bin/bash",
+    "{tmp}/plant/bash"
+   ],
+   "path": "{tmp}/bin",
+   "cases": [
+    {
+     "in": "{tmp}/bin/bash",
+     "want": "command \"bash\" blocked by runtime policy",
+     "from": "added",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked"
+    },
+    {
+     "in": "{tmp}/plant/bash",
+     "want": "command \"bash\" blocked by runtime policy",
+     "from": "added",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked"
+    }
+   ]
+  }
+ ],
+ "shell": [
+  {
+   "group": "shell allowlist off without accept-risk",
+   "env": {
+    "LABTETHER_SHELL_COMMAND_ALLOWLIST_MODE": "false",
+    "LABTETHER_SHELL_COMMAND_ALLOWLIST_ACCEPT_RISK": ""
+   },
+   "cases": [
+    {
+     "in": "whoami",
+     "want": "refusing shell command: LABTETHER_SHELL_COMMAND_ALLOWLIST_MODE=false requires LABTETHER_SHELL_COMMAND_ALLOWLIST_ACCEPT_RISK=true to acknowledge that disabling the shell allowlist removes a significant security control",
+     "from": "TestValidateShellCommandBlocksWhenAllowlistDisabledWithoutAcceptRisk"
+    }
+   ]
+  },
+  {
+   "group": "blocked substring from the setting",
+   "env": {
+    "LABTETHER_SHELL_COMMAND_BLOCKED_SUBSTRINGS": "rm -rf /"
+   },
+   "cases": [
+    {
+     "in": "echo ok && rm -rf /tmp",
+     "want": "shell control operator '&' is not supported",
+     "from": "TestValidateShellCommandBlocksKnownDangerousToken"
+    },
+    {
+     "in": "echo ok rm -rf /tmp",
+     "want": "command blocked by safety policy",
+     "from": "added"
+    },
+    {
+     "in": "cat mkfs.log",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "cat shutdown",
+     "want": "command blocked by safety policy",
+     "from": "added"
+    }
+   ]
+  },
+  {
+   "group": "custom prefixes",
+   "env": {
+    "LABTETHER_SHELL_COMMAND_ALLOWLIST_MODE": "true",
+    "LABTETHER_SHELL_COMMAND_ALLOWLIST_PREFIXES": "uname,uptime"
+   },
+   "cases": [
+    {
+     "in": "uptime",
+     "want": "allow",
+     "from": "TestValidateShellCommandAllowlist"
+    },
+    {
+     "in": "ls -la",
+     "want": "command not in allowlist",
+     "from": "TestValidateShellCommandAllowlist"
+    }
+   ]
+  },
+  {
+   "group": "prefix and operator bypasses",
+   "env": {
+    "LABTETHER_SHELL_COMMAND_ALLOWLIST_MODE": "true",
+    "LABTETHER_SHELL_COMMAND_ALLOWLIST_PREFIXES": "uptime,systemctl status"
+   },
+   "cases": [
+    {
+     "in": "uptime-now",
+     "want": "command not in allowlist",
+     "from": "TestValidateShellCommandRejectsPrefixAndShellOperatorBypasses"
+    },
+    {
+     "in": "uptime; id",
+     "want": "shell control operator ';' is not supported",
+     "from": "TestValidateShellCommandRejectsPrefixAndShellOperatorBypasses"
+    },
+    {
+     "in": "uptime && id",
+     "want": "shell control operator '&' is not supported",
+     "from": "TestValidateShellCommandRejectsPrefixAndShellOperatorBypasses"
+    },
+    {
+     "in": "uptime | id",
+     "want": "shell control operator '|' is not supported",
+     "from": "TestValidateShellCommandRejectsPrefixAndShellOperatorBypasses"
+    },
+    {
+     "in": "systemctl statusx sshd",
+     "want": "command not in allowlist",
+     "from": "TestValidateShellCommandRejectsPrefixAndShellOperatorBypasses"
+    },
+    {
+     "in": "systemctl status sshd > /tmp/output",
+     "want": "shell control operator '>' is not supported",
+     "from": "TestValidateShellCommandRejectsPrefixAndShellOperatorBypasses"
+    },
+    {
+     "in": "uptime\nid",
+     "want": "multiline commands are not supported",
+     "from": "TestValidateShellCommandRejectsPrefixAndShellOperatorBypasses"
+    }
+   ]
+  },
+  {
+   "group": "allowlist on by default",
+   "env": {
+    "LABTETHER_SHELL_COMMAND_ALLOWLIST_MODE": ""
+   },
+   "cases": [
+    {
+     "in": "uptime",
+     "want": "allow",
+     "from": "TestValidateShellCommandAllowlistEnabledByDefault"
+    },
+    {
+     "in": "echo hello",
+     "want": "command not in allowlist",
+     "from": "TestValidateShellCommandAllowlistEnabledByDefault"
+    }
+   ]
+  },
+  {
+   "group": "Windows echo probe",
+   "env": {
+    "LABTETHER_SHELL_COMMAND_ALLOWLIST_MODE": "",
+    "LABTETHER_SHELL_COMMAND_ALLOWLIST_PREFIXES": ""
+   },
+   "cases": [
+    {
+     "in": "cmd /c echo labtether-windows-agent-command-ok",
+     "want": "allow",
+     "from": "TestValidateShellCommandAllowsNarrowWindowsEchoProbe"
+    },
+    {
+     "in": "CMD /C ECHO LabTether_probe.v1:ok",
+     "want": "allow",
+     "from": "TestValidateShellCommandAllowsNarrowWindowsEchoProbe"
+    },
+    {
+     "in": "cmd /c echo \"quoted-safe-marker\"",
+     "want": "allow",
+     "from": "TestValidateShellCommandAllowsNarrowWindowsEchoProbe"
+    }
+   ]
+  },
+  {
+   "group": "Hub Windows read-only rules (shell and exec checks)",
+   "env": {
+    "LABTETHER_SHELL_COMMAND_ALLOWLIST_MODE": "",
+    "LABTETHER_SHELL_COMMAND_ALLOWLIST_PREFIXES": "",
+    "LABTETHER_EXEC_ALLOWLIST_MODE": "",
+    "LABTETHER_EXEC_ALLOWED_BINARIES": ""
+   },
+   "check": "validated",
+   "cases": [
+    {
+     "in": "whoami",
+     "want": "allow",
+     "from": "TestNewValidatedShellCommandMatchesHubWindowsReadOnlyRules"
+    },
+    {
+     "in": "whoami /all",
+     "want": "allow",
+     "from": "TestNewValidatedShellCommandMatchesHubWindowsReadOnlyRules"
+    },
+    {
+     "in": "hostname",
+     "want": "allow",
+     "from": "TestNewValidatedShellCommandMatchesHubWindowsReadOnlyRules"
+    },
+    {
+     "in": "ipconfig",
+     "want": "allow",
+     "from": "TestNewValidatedShellCommandMatchesHubWindowsReadOnlyRules"
+    },
+    {
+     "in": "ipconfig /all",
+     "want": "allow",
+     "from": "TestNewValidatedShellCommandMatchesHubWindowsReadOnlyRules"
+    },
+    {
+     "in": "systeminfo",
+     "want": "allow",
+     "from": "TestNewValidatedShellCommandMatchesHubWindowsReadOnlyRules"
+    },
+    {
+     "in": "tasklist",
+     "want": "allow",
+     "from": "TestNewValidatedShellCommandMatchesHubWindowsReadOnlyRules"
+    },
+    {
+     "in": "tasklist /svc",
+     "want": "allow",
+     "from": "TestNewValidatedShellCommandMatchesHubWindowsReadOnlyRules"
+    },
+    {
+     "in": "cmd /c ver",
+     "want": "allow",
+     "from": "TestNewValidatedShellCommandMatchesHubWindowsReadOnlyRules"
+    },
+    {
+     "in": "powershell -Command Get-Date",
+     "want": "allow",
+     "from": "TestNewValidatedShellCommandMatchesHubWindowsReadOnlyRules"
+    },
+    {
+     "in": "ipconfig /release",
+     "want": "command not in allowlist",
+     "from": "TestNewValidatedShellCommandMatchesHubWindowsReadOnlyRules"
+    },
+    {
+     "in": "ipconfig /all /release",
+     "want": "command not in allowlist",
+     "from": "TestNewValidatedShellCommandMatchesHubWindowsReadOnlyRules"
+    },
+    {
+     "in": "hostname newname",
+     "want": "command not in allowlist",
+     "from": "TestNewValidatedShellCommandMatchesHubWindowsReadOnlyRules"
+    },
+    {
+     "in": "cmd",
+     "want": "command not in allowlist",
+     "from": "TestNewValidatedShellCommandMatchesHubWindowsReadOnlyRules"
+    },
+    {
+     "in": "cmd /c",
+     "want": "command not in allowlist",
+     "from": "TestNewValidatedShellCommandMatchesHubWindowsReadOnlyRules"
+    },
+    {
+     "in": "cmd /c ver \"& del x\"",
+     "want": "command not in allowlist",
+     "from": "TestNewValidatedShellCommandMatchesHubWindowsReadOnlyRules"
+    },
+    {
+     "in": "cmd /c dir",
+     "want": "command not in allowlist",
+     "from": "TestNewValidatedShellCommandMatchesHubWindowsReadOnlyRules"
+    },
+    {
+     "in": "powershell",
+     "want": "command not in allowlist",
+     "from": "TestNewValidatedShellCommandMatchesHubWindowsReadOnlyRules"
+    },
+    {
+     "in": "powershell -Command",
+     "want": "command not in allowlist",
+     "from": "TestNewValidatedShellCommandMatchesHubWindowsReadOnlyRules"
+    },
+    {
+     "in": "powershell -Command Get-Date \"; Remove-Item x\"",
+     "want": "command not in allowlist",
+     "from": "TestNewValidatedShellCommandMatchesHubWindowsReadOnlyRules"
+    },
+    {
+     "in": "pwsh -Command Get-Date",
+     "want": "command not in allowlist",
+     "from": "TestNewValidatedShellCommandMatchesHubWindowsReadOnlyRules"
+    }
+   ]
+  },
+  {
+   "group": "Windows cmd interpreter bypasses",
+   "env": {
+    "LABTETHER_SHELL_COMMAND_ALLOWLIST_MODE": "",
+    "LABTETHER_SHELL_COMMAND_ALLOWLIST_PREFIXES": ""
+   },
+   "cases": [
+    {
+     "in": "cmd /c echo",
+     "want": "cmd /c is limited to an echo probe with a non-empty ASCII value",
+     "from": "TestValidateShellCommandRejectsWindowsCmdInterpreterBypasses"
+    },
+    {
+     "in": "cmd /c whoami",
+     "want": "command not in allowlist",
+     "from": "TestValidateShellCommandRejectsWindowsCmdInterpreterBypasses"
+    },
+    {
+     "in": "cmd /k echo ok",
+     "want": "command not in allowlist",
+     "from": "TestValidateShellCommandRejectsWindowsCmdInterpreterBypasses"
+    },
+    {
+     "in": "cmd /c \"echo ok & whoami\"",
+     "want": "command not in allowlist",
+     "from": "TestValidateShellCommandRejectsWindowsCmdInterpreterBypasses"
+    },
+    {
+     "in": "cmd /c echo \"ok & whoami\"",
+     "want": "cmd /c echo probe values may contain only ASCII letters, digits, dot, underscore, dash, or colon",
+     "from": "TestValidateShellCommandRejectsWindowsCmdInterpreterBypasses"
+    },
+    {
+     "in": "cmd /c echo \"ok | whoami\"",
+     "want": "cmd /c echo probe values may contain only ASCII letters, digits, dot, underscore, dash, or colon",
+     "from": "TestValidateShellCommandRejectsWindowsCmdInterpreterBypasses"
+    },
+    {
+     "in": "cmd /c echo \"ok > C:\\\\Temp\\\\probe.txt\"",
+     "want": "cmd /c echo probe values may contain only ASCII letters, digits, dot, underscore, dash, or colon",
+     "from": "TestValidateShellCommandRejectsWindowsCmdInterpreterBypasses"
+    },
+    {
+     "in": "cmd /c echo \"ok < C:\\\\Temp\\\\probe.txt\"",
+     "want": "cmd /c echo probe values may contain only ASCII letters, digits, dot, underscore, dash, or colon",
+     "from": "TestValidateShellCommandRejectsWindowsCmdInterpreterBypasses"
+    },
+    {
+     "in": "cmd /c echo %PATH%",
+     "want": "cmd /c echo probe values may contain only ASCII letters, digits, dot, underscore, dash, or colon",
+     "from": "TestValidateShellCommandRejectsWindowsCmdInterpreterBypasses"
+    },
+    {
+     "in": "cmd /c echo !COMSPEC!",
+     "want": "cmd /c echo probe values may contain only ASCII letters, digits, dot, underscore, dash, or colon",
+     "from": "TestValidateShellCommandRejectsWindowsCmdInterpreterBypasses"
+    },
+    {
+     "in": "cmd /c echo $(whoami)",
+     "want": "cmd /c echo probe values may contain only ASCII letters, digits, dot, underscore, dash, or colon",
+     "from": "TestValidateShellCommandRejectsWindowsCmdInterpreterBypasses"
+    },
+    {
+     "in": "cmd /c echo `whoami`",
+     "want": "shell control operator '`' is not supported",
+     "from": "TestValidateShellCommandRejectsWindowsCmdInterpreterBypasses"
+    },
+    {
+     "in": "cmd /c echo ok && whoami",
+     "want": "shell control operator '&' is not supported",
+     "from": "TestValidateShellCommandRejectsWindowsCmdInterpreterBypasses"
+    },
+    {
+     "in": "cmd /c echo ok & whoami",
+     "want": "shell control operator '&' is not supported",
+     "from": "TestValidateShellCommandRejectsWindowsCmdInterpreterBypasses"
+    },
+    {
+     "in": "cmd /c echo ok | whoami",
+     "want": "shell control operator '|' is not supported",
+     "from": "TestValidateShellCommandRejectsWindowsCmdInterpreterBypasses"
+    },
+    {
+     "in": "cmd /c echo ok > probe.txt",
+     "want": "shell control operator '>' is not supported",
+     "from": "TestValidateShellCommandRejectsWindowsCmdInterpreterBypasses"
+    },
+    {
+     "in": "cmd /c echo ok\nwhoami",
+     "want": "multiline commands are not supported",
+     "from": "TestValidateShellCommandRejectsWindowsCmdInterpreterBypasses"
+    },
+    {
+     "in": "cmd /c echo ok\r\nwhoami",
+     "want": "multiline commands are not supported",
+     "from": "TestValidateShellCommandRejectsWindowsCmdInterpreterBypasses"
+    },
+    {
+     "in": "cmd /c echo shutdown",
+     "want": "command blocked by safety policy",
+     "from": "TestValidateShellCommandRejectsWindowsCmdInterpreterBypasses"
+    },
+    {
+     "in": "cmd /c echo ok /?",
+     "want": "cmd /c echo probe values may contain only ASCII letters, digits, dot, underscore, dash, or colon",
+     "from": "TestValidateShellCommandRejectsWindowsCmdInterpreterBypasses"
+    },
+    {
+     "in": "cmd /c echo 日本語",
+     "want": "cmd /c echo probe values may contain only ASCII letters, digits, dot, underscore, dash, or colon",
+     "from": "TestValidateShellCommandRejectsWindowsCmdInterpreterBypasses"
+    }
+   ]
+  },
+  {
+   "group": "shutdown variants",
+   "env": {},
+   "cases": [
+    {
+     "in": "shutdown now",
+     "want": "command blocked by safety policy",
+     "from": "TestValidateShellCommandBlocksShutdownVariants"
+    },
+    {
+     "in": "shutdown -h now",
+     "want": "command blocked by safety policy",
+     "from": "TestValidateShellCommandBlocksShutdownVariants"
+    },
+    {
+     "in": "shutdown -P now",
+     "want": "command blocked by safety policy",
+     "from": "TestValidateShellCommandBlocksShutdownVariants"
+    },
+    {
+     "in": "SHUTDOWN -h now",
+     "want": "command blocked by safety policy",
+     "from": "TestValidateShellCommandBlocksShutdownVariants"
+    },
+    {
+     "in": "sudo shutdown -h now",
+     "want": "command blocked by safety policy",
+     "from": "TestValidateShellCommandBlocksShutdownVariants"
+    },
+    {
+     "in": "echo hi && shutdown -r now",
+     "want": "shell control operator '&' is not supported",
+     "from": "TestValidateShellCommandBlocksShutdownVariants"
+    },
+    {
+     "in": "reboot",
+     "want": "command blocked by safety policy",
+     "from": "TestValidateShellCommandBlocksShutdownVariants"
+    },
+    {
+     "in": "sudo reboot",
+     "want": "command blocked by safety policy",
+     "from": "TestValidateShellCommandBlocksShutdownVariants"
+    },
+    {
+     "in": "halt",
+     "want": "command blocked by safety policy",
+     "from": "TestValidateShellCommandBlocksShutdownVariants"
+    },
+    {
+     "in": "poweroff",
+     "want": "command blocked by safety policy",
+     "from": "TestValidateShellCommandBlocksShutdownVariants"
+    }
+   ]
+  },
+  {
+   "group": "shutdown inside another word",
+   "env": {},
+   "cases": [
+    {
+     "in": "cat shutdown.log",
+     "want": "allow",
+     "from": "TestValidateShellCommandDoesNotBlockShutdownSubstring"
+    },
+    {
+     "in": "ls /etc/shutdown.conf",
+     "want": "allow",
+     "from": "TestValidateShellCommandDoesNotBlockShutdownSubstring"
+    }
+   ]
+  },
+  {
+   "group": "default readers stay read-only",
+   "env": {
+    "LABTETHER_SHELL_COMMAND_ALLOWLIST_MODE": "true",
+    "LABTETHER_SHELL_COMMAND_ALLOWLIST_PREFIXES": ""
+   },
+   "protect": [
+    "{state}"
+   ],
+   "skip_os": [
+    "windows"
+   ],
+   "cases": [
+    {
+     "in": "journalctl --vacuum-time=1s",
+     "want": "journalctl --vacuum-time changes system logs and is not allowed here",
+     "from": "TestValidateShellCommandKeepsDefaultReadersReadOnly"
+    },
+    {
+     "in": "journalctl --rotate",
+     "want": "journalctl --rotate changes system logs and is not allowed here",
+     "from": "TestValidateShellCommandKeepsDefaultReadersReadOnly"
+    },
+    {
+     "in": "journalctl --cursor-file=/tmp/cursor -n 1",
+     "want": "journalctl --cursor-file changes system logs and is not allowed here",
+     "from": "TestValidateShellCommandKeepsDefaultReadersReadOnly"
+    },
+    {
+     "in": "cat {state}/agent-token",
+     "want": "reading {state}/agent-token is not allowed here",
+     "from": "TestValidateShellCommandKeepsDefaultReadersReadOnly"
+    },
+    {
+     "in": "head -c 64 {state}/agent-token",
+     "want": "reading {state}/agent-token is not allowed here",
+     "from": "TestValidateShellCommandKeepsDefaultReadersReadOnly"
+    },
+    {
+     "in": "grep --file={state}/agent-token /dev/null",
+     "want": "reading {state}/agent-token is not allowed here",
+     "from": "TestValidateShellCommandKeepsDefaultReadersReadOnly"
+    },
+    {
+     "in": "grep -r token {tmp}",
+     "want": "recursive grep is not allowed here",
+     "from": "TestValidateShellCommandKeepsDefaultReadersReadOnly"
+    },
+    {
+     "in": "tail /etc/shadow",
+     "want": "reading /etc/shadow is not allowed here",
+     "from": "TestValidateShellCommandKeepsDefaultReadersReadOnly"
+    },
+    {
+     "in": "cat /proc/self/environ",
+     "want": "reading /proc/self/environ is not allowed here",
+     "from": "TestValidateShellCommandKeepsDefaultReadersReadOnly"
+    },
+    {
+     "in": "cat /root/.ssh/id_ed25519",
+     "want": "reading /root/.ssh/id_ed25519 is not allowed here",
+     "from": "TestValidateShellCommandKeepsDefaultReadersReadOnly"
+    },
+    {
+     "in": "journalctl -u sshd -n 50 --no-pager",
+     "want": "allow",
+     "from": "TestValidateShellCommandKeepsDefaultReadersReadOnly"
+    },
+    {
+     "in": "tail -n 100 /var/log/syslog",
+     "want": "allow",
+     "from": "TestValidateShellCommandKeepsDefaultReadersReadOnly"
+    },
+    {
+     "in": "grep -i error /var/log/syslog",
+     "want": "allow",
+     "from": "TestValidateShellCommandKeepsDefaultReadersReadOnly"
+    },
+    {
+     "in": "cat /etc/os-release",
+     "want": "allow",
+     "from": "TestValidateShellCommandKeepsDefaultReadersReadOnly"
+    },
+    {
+     "in": "head -c 64 {state}/./agent-token",
+     "want": "reading {state}/./agent-token is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "cat {state}/sub/../agent-token",
+     "want": "reading {state}/sub/../agent-token is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "cat {state}",
+     "want": "reading {state} is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "cat {state}/../other",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "cat {link}/agent-token",
+     "want": "reading {link}/agent-token is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "cat {link}/missing",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "cat /etc//shadow",
+     "want": "reading /etc//shadow is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "cat /etc/../etc/shadow",
+     "want": "reading /etc/../etc/shadow is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "cat /etc/shadow-",
+     "want": "reading /etc/shadow- is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "cat /etc/shadowx",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "cat /etc/sudoers.d/README",
+     "want": "reading /etc/sudoers.d/README is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "cat -- /etc/shadow",
+     "want": "reading /etc/shadow is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "head -c64 /etc/gshadow",
+     "want": "reading /etc/gshadow is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "tail --lines=5 /etc/master.passwd",
+     "want": "reading /etc/master.passwd is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "cat --x=/etc/shadow",
+     "want": "reading /etc/shadow is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "grep -f/etc/shadow x",
+     "want": "reading /etc/shadow is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "grep -ef/etc/shadow x",
+     "want": "reading /etc/shadow is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "grep -if /etc/shadow",
+     "want": "reading /etc/shadow is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "cat ~/.ssh/id_rsa",
+     "want": "reading ~/.ssh/id_rsa is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "cat /home/demo/.ssh/id_rsa.pub",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "cat /home/demo/.ssh/authorized_keys",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "cat /etc/ssh/ssh_host_ed25519_key",
+     "want": "reading /etc/ssh/ssh_host_ed25519_key is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "cat /etc/ssh/ssh_host_ed25519_key.pub",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "cat /proc/1/environ",
+     "want": "reading /proc/1/environ is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "cat /proc/self/mem",
+     "want": "reading /proc/self/mem is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "cat /proc/self/status",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "cat -",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "cat",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "cat shutdown.log",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "grep -R x /etc",
+     "want": "recursive grep is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "grep -ri x /var/log",
+     "want": "recursive grep is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "grep -ir x /var/log",
+     "want": "recursive grep is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "grep --recursive x /var/log",
+     "want": "recursive grep is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "grep --dereference-recursive x /var/log",
+     "want": "recursive grep is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "grep -d recurse x /var/log",
+     "want": "recursive grep is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "grep -drecurse x /var/log",
+     "want": "recursive grep is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "grep --directories=recurse x /var/log",
+     "want": "recursive grep is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "grep --directories recurse x /var/log",
+     "want": "recursive grep is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "grep -dskip x /var/log/syslog",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "grep -e -r /var/log/syslog",
+     "want": "recursive grep is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "grep -er x /var/log/syslog",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "grep -A2 -r x /var/log",
+     "want": "recursive grep is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "journalctl --vacuum-size=1G",
+     "want": "journalctl --vacuum-size changes system logs and is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "journalctl --vacuum-files=2",
+     "want": "journalctl --vacuum-files changes system logs and is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "journalctl --flush",
+     "want": "journalctl --flush changes system logs and is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "journalctl --sync",
+     "want": "journalctl --sync changes system logs and is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "journalctl --relinquish-var",
+     "want": "journalctl --relinquish-var changes system logs and is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "journalctl --smart-relinquish-var",
+     "want": "journalctl --smart-relinquish-var changes system logs and is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "journalctl --setup-keys",
+     "want": "journalctl --setup-keys changes system logs and is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "journalctl --update-catalog",
+     "want": "journalctl --update-catalog changes system logs and is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "journalctl --ROTATE",
+     "want": "journalctl --rotate changes system logs and is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "journalctl -n 5 --cursor-file /tmp/c",
+     "want": "journalctl --cursor-file changes system logs and is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "journalctl --vacuum-time",
+     "want": "journalctl --vacuum-time changes system logs and is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "journalctl --rot",
+     "want": "journalctl --rot can stand for --rotate, which changes system logs, and is not allowed here",
+     "from": "added",
+     "was": "allow",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; journalctl reads --rot as --rotate"
+    },
+    {
+     "in": "journalctl -u x --output=json",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "journalctl -n 5 --cursor-=/tmp/c",
+     "want": "journalctl --cursor- can stand for --cursor-file, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --cursor-file"
+    },
+    {
+     "in": "journalctl -n 5 --cursor-f=/tmp/c",
+     "want": "journalctl --cursor-f can stand for --cursor-file, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --cursor-file"
+    },
+    {
+     "in": "journalctl -n 5 --cursor-fi=/tmp/c",
+     "want": "journalctl --cursor-fi can stand for --cursor-file, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --cursor-file"
+    },
+    {
+     "in": "journalctl -n 5 --cursor-fil=/tmp/c",
+     "want": "journalctl --cursor-fil can stand for --cursor-file, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --cursor-file"
+    },
+    {
+     "in": "journalctl -n 5 --fl",
+     "want": "journalctl --fl can stand for --flush, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --flush"
+    },
+    {
+     "in": "journalctl -n 5 --flu",
+     "want": "journalctl --flu can stand for --flush, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --flush"
+    },
+    {
+     "in": "journalctl -n 5 --flus",
+     "want": "journalctl --flus can stand for --flush, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --flush"
+    },
+    {
+     "in": "journalctl -n 5 --rel",
+     "want": "journalctl --rel can stand for --relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --relinquish-var"
+    },
+    {
+     "in": "journalctl -n 5 --reli",
+     "want": "journalctl --reli can stand for --relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --relinquish-var"
+    },
+    {
+     "in": "journalctl -n 5 --relin",
+     "want": "journalctl --relin can stand for --relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --relinquish-var"
+    },
+    {
+     "in": "journalctl -n 5 --relinq",
+     "want": "journalctl --relinq can stand for --relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --relinquish-var"
+    },
+    {
+     "in": "journalctl -n 5 --relinqu",
+     "want": "journalctl --relinqu can stand for --relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --relinquish-var"
+    },
+    {
+     "in": "journalctl -n 5 --relinqui",
+     "want": "journalctl --relinqui can stand for --relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --relinquish-var"
+    },
+    {
+     "in": "journalctl -n 5 --relinquis",
+     "want": "journalctl --relinquis can stand for --relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --relinquish-var"
+    },
+    {
+     "in": "journalctl -n 5 --relinquish",
+     "want": "journalctl --relinquish can stand for --relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --relinquish-var"
+    },
+    {
+     "in": "journalctl -n 5 --relinquish-",
+     "want": "journalctl --relinquish- can stand for --relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --relinquish-var"
+    },
+    {
+     "in": "journalctl -n 5 --relinquish-v",
+     "want": "journalctl --relinquish-v can stand for --relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --relinquish-var"
+    },
+    {
+     "in": "journalctl -n 5 --relinquish-va",
+     "want": "journalctl --relinquish-va can stand for --relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --relinquish-var"
+    },
+    {
+     "in": "journalctl -n 5 --rot",
+     "want": "journalctl --rot can stand for --rotate, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --rotate"
+    },
+    {
+     "in": "journalctl -n 5 --rota",
+     "want": "journalctl --rota can stand for --rotate, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --rotate"
+    },
+    {
+     "in": "journalctl -n 5 --rotat",
+     "want": "journalctl --rotat can stand for --rotate, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --rotate"
+    },
+    {
+     "in": "journalctl -n 5 --se",
+     "want": "journalctl --se can stand for --setup-keys, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --setup-keys"
+    },
+    {
+     "in": "journalctl -n 5 --set",
+     "want": "journalctl --set can stand for --setup-keys, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --setup-keys"
+    },
+    {
+     "in": "journalctl -n 5 --setu",
+     "want": "journalctl --setu can stand for --setup-keys, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --setup-keys"
+    },
+    {
+     "in": "journalctl -n 5 --setup",
+     "want": "journalctl --setup can stand for --setup-keys, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --setup-keys"
+    },
+    {
+     "in": "journalctl -n 5 --setup-",
+     "want": "journalctl --setup- can stand for --setup-keys, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --setup-keys"
+    },
+    {
+     "in": "journalctl -n 5 --setup-k",
+     "want": "journalctl --setup-k can stand for --setup-keys, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --setup-keys"
+    },
+    {
+     "in": "journalctl -n 5 --setup-ke",
+     "want": "journalctl --setup-ke can stand for --setup-keys, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --setup-keys"
+    },
+    {
+     "in": "journalctl -n 5 --setup-key",
+     "want": "journalctl --setup-key can stand for --setup-keys, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --setup-keys"
+    },
+    {
+     "in": "journalctl -n 5 --sm",
+     "want": "journalctl --sm can stand for --smart-relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --smart-relinquish-var"
+    },
+    {
+     "in": "journalctl -n 5 --sma",
+     "want": "journalctl --sma can stand for --smart-relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --smart-relinquish-var"
+    },
+    {
+     "in": "journalctl -n 5 --smar",
+     "want": "journalctl --smar can stand for --smart-relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --smart-relinquish-var"
+    },
+    {
+     "in": "journalctl -n 5 --smart",
+     "want": "journalctl --smart can stand for --smart-relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --smart-relinquish-var"
+    },
+    {
+     "in": "journalctl -n 5 --smart-",
+     "want": "journalctl --smart- can stand for --smart-relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --smart-relinquish-var"
+    },
+    {
+     "in": "journalctl -n 5 --smart-r",
+     "want": "journalctl --smart-r can stand for --smart-relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --smart-relinquish-var"
+    },
+    {
+     "in": "journalctl -n 5 --smart-re",
+     "want": "journalctl --smart-re can stand for --smart-relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --smart-relinquish-var"
+    },
+    {
+     "in": "journalctl -n 5 --smart-rel",
+     "want": "journalctl --smart-rel can stand for --smart-relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --smart-relinquish-var"
+    },
+    {
+     "in": "journalctl -n 5 --smart-reli",
+     "want": "journalctl --smart-reli can stand for --smart-relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --smart-relinquish-var"
+    },
+    {
+     "in": "journalctl -n 5 --smart-relin",
+     "want": "journalctl --smart-relin can stand for --smart-relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --smart-relinquish-var"
+    },
+    {
+     "in": "journalctl -n 5 --smart-relinq",
+     "want": "journalctl --smart-relinq can stand for --smart-relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --smart-relinquish-var"
+    },
+    {
+     "in": "journalctl -n 5 --smart-relinqu",
+     "want": "journalctl --smart-relinqu can stand for --smart-relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --smart-relinquish-var"
+    },
+    {
+     "in": "journalctl -n 5 --smart-relinqui",
+     "want": "journalctl --smart-relinqui can stand for --smart-relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --smart-relinquish-var"
+    },
+    {
+     "in": "journalctl -n 5 --smart-relinquis",
+     "want": "journalctl --smart-relinquis can stand for --smart-relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --smart-relinquish-var"
+    },
+    {
+     "in": "journalctl -n 5 --smart-relinquish",
+     "want": "journalctl --smart-relinquish can stand for --smart-relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --smart-relinquish-var"
+    },
+    {
+     "in": "journalctl -n 5 --smart-relinquish-",
+     "want": "journalctl --smart-relinquish- can stand for --smart-relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --smart-relinquish-var"
+    },
+    {
+     "in": "journalctl -n 5 --smart-relinquish-v",
+     "want": "journalctl --smart-relinquish-v can stand for --smart-relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --smart-relinquish-var"
+    },
+    {
+     "in": "journalctl -n 5 --smart-relinquish-va",
+     "want": "journalctl --smart-relinquish-va can stand for --smart-relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --smart-relinquish-var"
+    },
+    {
+     "in": "journalctl -n 5 --syn",
+     "want": "journalctl --syn can stand for --sync, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --sync"
+    },
+    {
+     "in": "journalctl -n 5 --up",
+     "want": "journalctl --up can stand for --update-catalog, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --update-catalog"
+    },
+    {
+     "in": "journalctl -n 5 --upd",
+     "want": "journalctl --upd can stand for --update-catalog, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --update-catalog"
+    },
+    {
+     "in": "journalctl -n 5 --upda",
+     "want": "journalctl --upda can stand for --update-catalog, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --update-catalog"
+    },
+    {
+     "in": "journalctl -n 5 --updat",
+     "want": "journalctl --updat can stand for --update-catalog, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --update-catalog"
+    },
+    {
+     "in": "journalctl -n 5 --update",
+     "want": "journalctl --update can stand for --update-catalog, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --update-catalog"
+    },
+    {
+     "in": "journalctl -n 5 --update-",
+     "want": "journalctl --update- can stand for --update-catalog, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --update-catalog"
+    },
+    {
+     "in": "journalctl -n 5 --update-c",
+     "want": "journalctl --update-c can stand for --update-catalog, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --update-catalog"
+    },
+    {
+     "in": "journalctl -n 5 --update-ca",
+     "want": "journalctl --update-ca can stand for --update-catalog, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --update-catalog"
+    },
+    {
+     "in": "journalctl -n 5 --update-cat",
+     "want": "journalctl --update-cat can stand for --update-catalog, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --update-catalog"
+    },
+    {
+     "in": "journalctl -n 5 --update-cata",
+     "want": "journalctl --update-cata can stand for --update-catalog, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --update-catalog"
+    },
+    {
+     "in": "journalctl -n 5 --update-catal",
+     "want": "journalctl --update-catal can stand for --update-catalog, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --update-catalog"
+    },
+    {
+     "in": "journalctl -n 5 --update-catalo",
+     "want": "journalctl --update-catalo can stand for --update-catalog, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --update-catalog"
+    },
+    {
+     "in": "journalctl -n 5 --vacuum-f=1",
+     "want": "journalctl --vacuum-f can stand for --vacuum-files, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --vacuum-files"
+    },
+    {
+     "in": "journalctl -n 5 --vacuum-fi=1",
+     "want": "journalctl --vacuum-fi can stand for --vacuum-files, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --vacuum-files"
+    },
+    {
+     "in": "journalctl -n 5 --vacuum-fil=1",
+     "want": "journalctl --vacuum-fil can stand for --vacuum-files, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --vacuum-files"
+    },
+    {
+     "in": "journalctl -n 5 --vacuum-file=1",
+     "want": "journalctl --vacuum-file can stand for --vacuum-files, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --vacuum-files"
+    },
+    {
+     "in": "journalctl -n 5 --vacuum-s=1K",
+     "want": "journalctl --vacuum-s can stand for --vacuum-size, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --vacuum-size"
+    },
+    {
+     "in": "journalctl -n 5 --vacuum-si=1K",
+     "want": "journalctl --vacuum-si can stand for --vacuum-size, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --vacuum-size"
+    },
+    {
+     "in": "journalctl -n 5 --vacuum-siz=1K",
+     "want": "journalctl --vacuum-siz can stand for --vacuum-size, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --vacuum-size"
+    },
+    {
+     "in": "journalctl -n 5 --vacuum-t=1s",
+     "want": "journalctl --vacuum-t can stand for --vacuum-time, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --vacuum-time"
+    },
+    {
+     "in": "journalctl -n 5 --vacuum-ti=1s",
+     "want": "journalctl --vacuum-ti can stand for --vacuum-time, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --vacuum-time"
+    },
+    {
+     "in": "journalctl -n 5 --vacuum-tim=1s",
+     "want": "journalctl --vacuum-tim can stand for --vacuum-time, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; the VM's journalctl 257 takes it as --vacuum-time"
+    },
+    {
+     "in": "journalctl --ro",
+     "want": "journalctl --ro can stand for --rotate, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; journalctl refuses it as ambiguous"
+    },
+    {
+     "in": "journalctl --sy",
+     "want": "journalctl --sy can stand for --sync, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; journalctl refuses it as ambiguous"
+    },
+    {
+     "in": "journalctl --re",
+     "want": "journalctl --re can stand for --relinquish-var, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; journalctl refuses it as ambiguous"
+    },
+    {
+     "in": "journalctl --s",
+     "want": "journalctl --s can stand for an option that changes system logs and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; journalctl refuses it as ambiguous"
+    },
+    {
+     "in": "journalctl --vacuum=1s",
+     "want": "journalctl --vacuum can stand for an option that changes system logs and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; journalctl refuses it as ambiguous"
+    },
+    {
+     "in": "journalctl --curs=x",
+     "want": "journalctl --curs can stand for --cursor-file, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option; journalctl refuses it as ambiguous"
+    },
+    {
+     "in": "journalctl --ROT",
+     "want": "journalctl --rot can stand for --rotate, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option"
+    },
+    {
+     "in": "journalctl --Vacuum-T=1s",
+     "want": "journalctl --vacuum-t can stand for --vacuum-time, which changes system logs, and is not allowed here",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option"
+    },
+    {
+     "in": "journalctl --cursor=s=abc -n 5",
+     "want": "allow",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option"
+    },
+    {
+     "in": "journalctl --root=/srv/os -n 5",
+     "want": "allow",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option"
+    },
+    {
+     "in": "journalctl --reverse -n 5",
+     "want": "allow",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option"
+    },
+    {
+     "in": "journalctl --system --since=-1h",
+     "want": "allow",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option"
+    },
+    {
+     "in": "journalctl --user-unit=x --utc",
+     "want": "allow",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option"
+    },
+    {
+     "in": "journalctl -r -f -n 5",
+     "want": "allow",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option"
+    },
+    {
+     "in": "journalctl -n 5 --",
+     "want": "allow",
+     "from": "added",
+     "fault": "2 (command-rule-faults 2026-11-16): journalctl takes a shortened long option"
+    }
+   ]
+  },
+  {
+   "group": "a protected folder reached through a link",
+   "env": {},
+   "protect": [
+    "{link}"
+   ],
+   "skip_os": [
+    "windows"
+   ],
+   "cases": [
+    {
+     "in": "cat {state}/agent-token",
+     "want": "reading {state}/agent-token is not allowed here",
+     "from": "added"
+    },
+    {
+     "in": "cat {tmp}/other",
+     "want": "allow",
+     "from": "added"
+    }
+   ]
+  },
+  {
+   "group": "blank and relative protected paths are ignored",
+   "env": {},
+   "protect": [
+    "",
+    "  ",
+    "relative/state"
+   ],
+   "skip_os": [
+    "windows"
+   ],
+   "cases": [
+    {
+     "in": "cat {state}/agent-token",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "cat /etc/shadow",
+     "want": "reading /etc/shadow is not allowed here",
+     "from": "added"
+    }
+   ]
+  },
+  {
+   "group": "default rules",
+   "env": {},
+   "skip_os": [
+    "windows"
+   ],
+   "cases": [
+    {
+     "in": "uptime",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "UPTIME",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "  uptime  ",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "\tuptime",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "\"uptime\"",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "uptime -p",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "uptime \\;",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "systemctl status sshd",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "systemctl STATUS sshd",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "systemctl restart sshd",
+     "want": "command not in allowlist",
+     "from": "added"
+    },
+    {
+     "in": "docker ps -a",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "docker run x",
+     "want": "command not in allowlist",
+     "from": "added"
+    },
+    {
+     "in": "ps aux",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "top -b -n 1",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "df -h",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "free -m",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "du -sh /var",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "uname -a",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "docker images",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "ls -la /etc",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "cat /etc/inittab",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "systemctl status reboot.target",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "ls init",
+     "want": "command blocked by safety policy",
+     "from": "added"
+    },
+    {
+     "in": "grep init /var/log/syslog",
+     "want": "command blocked by safety policy",
+     "from": "added"
+    },
+    {
+     "in": "",
+     "want": "command is required",
+     "from": "added"
+    },
+    {
+     "in": "   ",
+     "want": "command is required",
+     "from": "added"
+    },
+    {
+     "in": "\"\"",
+     "want": "command is required",
+     "from": "added"
+    },
+    {
+     "in": "'' x",
+     "want": "command is required",
+     "from": "added"
+    },
+    {
+     "in": "echo ok rm -rf /tmp",
+     "want": "command blocked by safety policy",
+     "from": "added"
+    },
+    {
+     "in": "RM  -RF   /",
+     "want": "command blocked by safety policy",
+     "from": "added"
+    },
+    {
+     "in": "rm \"-rf\" /",
+     "want": "command blocked by safety policy",
+     "from": "added"
+    },
+    {
+     "in": "mkfs.ext4 /dev/sda",
+     "want": "command blocked by safety policy",
+     "from": "added"
+    },
+    {
+     "in": "cat mkfs.log",
+     "want": "command blocked by safety policy",
+     "from": "added"
+    },
+    {
+     "in": "systemctl  POWEROFF",
+     "want": "command blocked by safety policy",
+     "from": "added"
+    },
+    {
+     "in": "systemctl reboot",
+     "want": "command blocked by safety policy",
+     "from": "added"
+    },
+    {
+     "in": "systemctl halt",
+     "want": "command blocked by safety policy",
+     "from": "added"
+    },
+    {
+     "in": ":(){ :|:& };:",
+     "want": "shell control operator '|' is not supported",
+     "from": "added"
+    },
+    {
+     "in": "cmd.exe /c echo ok",
+     "want": "command not in allowlist",
+     "from": "added"
+    },
+    {
+     "in": "cmd /c echo ''",
+     "want": "cmd /c echo probe values must not be empty",
+     "from": "added"
+    },
+    {
+     "in": "cmd /c echo a ''",
+     "want": "cmd /c echo probe values must not be empty",
+     "from": "added"
+    },
+    {
+     "in": "sh -c uptime",
+     "want": "command not in allowlist",
+     "from": "added"
+    },
+    {
+     "in": "bash",
+     "want": "command not in allowlist",
+     "from": "added"
+    }
+   ]
+  },
+  {
+   "group": "links under /proc are followed",
+   "env": {},
+   "skip_os": [
+    "windows",
+    "darwin"
+   ],
+   "cases": [
+    {
+     "in": "cat /proc/self/root/etc/shadow",
+     "want": "reading /proc/self/root/etc/shadow is not allowed here",
+     "from": "added"
+    }
+   ]
+  },
+  {
+   "group": "blank substring setting keeps the default",
+   "env": {
+    "LABTETHER_SHELL_COMMAND_BLOCKED_SUBSTRINGS": " , "
+   },
+   "cases": [
+    {
+     "in": "cat mkfs.log",
+     "want": "command blocked by safety policy",
+     "from": "added"
+    },
+    {
+     "in": "uptime",
+     "want": "allow",
+     "from": "added"
+    }
+   ]
+  },
+  {
+   "group": "shell allowlist off with accept-risk",
+   "env": {
+    "LABTETHER_SHELL_COMMAND_ALLOWLIST_MODE": "false",
+    "LABTETHER_SHELL_COMMAND_ALLOWLIST_ACCEPT_RISK": "true"
+   },
+   "cases": [
+    {
+     "in": "echo hello",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "cat /etc/shadow",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "shutdown now",
+     "want": "command blocked by safety policy",
+     "from": "added"
+    },
+    {
+     "in": "uptime; id",
+     "want": "shell control operator ';' is not supported",
+     "from": "added"
+    },
+    {
+     "in": "rm -rf /",
+     "want": "command blocked by safety policy",
+     "from": "added"
+    }
+   ]
+  },
+  {
+   "group": "Go boolean forms for the shell switches",
+   "env": {
+    "LABTETHER_SHELL_COMMAND_ALLOWLIST_MODE": "0",
+    "LABTETHER_SHELL_COMMAND_ALLOWLIST_ACCEPT_RISK": "t"
+   },
+   "cases": [
+    {
+     "in": "echo hello",
+     "want": "allow",
+     "from": "added"
+    }
+   ]
+  },
+  {
+   "group": "exact rule",
+   "env": {
+    "LABTETHER_SHELL_COMMAND_ALLOWLIST_PREFIXES": "=uptime"
+   },
+   "cases": [
+    {
+     "in": "uptime",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "uptime -p",
+     "want": "command not in allowlist",
+     "from": "added"
+    }
+   ]
+  },
+  {
+   "group": "interpreter rule takes no extra arguments",
+   "env": {
+    "LABTETHER_SHELL_COMMAND_ALLOWLIST_PREFIXES": "bash,sh -c uptime"
+   },
+   "cases": [
+    {
+     "in": "bash",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "bash -c id",
+     "want": "command not in allowlist",
+     "from": "added"
+    },
+    {
+     "in": "sh -c uptime",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "sh -c uptime x",
+     "want": "command not in allowlist",
+     "from": "added"
+    }
+   ]
+  },
+  {
+   "group": "a quoted rule is one word",
+   "env": {
+    "LABTETHER_SHELL_COMMAND_ALLOWLIST_PREFIXES": "'systemctl status'"
+   },
+   "cases": [
+    {
+     "in": "systemctl status",
+     "want": "command not in allowlist",
+     "from": "added"
+    },
+    {
+     "in": "'systemctl status'",
+     "want": "allow",
+     "from": "added"
+    }
+   ]
+  },
+  {
+   "group": "a rule that does not parse is skipped",
+   "env": {
+    "LABTETHER_SHELL_COMMAND_ALLOWLIST_PREFIXES": "uptime;,df"
+   },
+   "cases": [
+    {
+     "in": "uptime",
+     "want": "command not in allowlist",
+     "from": "added"
+    },
+    {
+     "in": "df",
+     "want": "allow",
+     "from": "added"
+    }
+   ]
+  },
+  {
+   "group": "exact echo rule skips the value check",
+   "env": {
+    "LABTETHER_SHELL_COMMAND_ALLOWLIST_PREFIXES": "=cmd /c echo"
+   },
+   "cases": [
+    {
+     "in": "cmd /c echo",
+     "want": "allow",
+     "from": "added"
+    },
+    {
+     "in": "cmd /c echo ok",
+     "want": "command not in allowlist",
+     "from": "added"
+    }
+   ]
+  },
+  {
+   "group": "the first matching rule decides",
+   "env": {
+    "LABTETHER_SHELL_COMMAND_ALLOWLIST_PREFIXES": "cmd /c echo,=cmd /c echo"
+   },
+   "cases": [
+    {
+     "in": "cmd /c echo",
+     "want": "cmd /c is limited to an echo probe with a non-empty ASCII value",
+     "from": "added"
+    },
+    {
+     "in": "cmd /c echo ok",
+     "want": "allow",
+     "from": "added"
+    }
+   ]
+  },
+  {
+   "group": "shell allowlist off: the program's folder is still checked",
+   "env": {
+    "LABTETHER_SHELL_COMMAND_ALLOWLIST_MODE": "false",
+    "LABTETHER_SHELL_COMMAND_ALLOWLIST_ACCEPT_RISK": "true"
+   },
+   "skip_os": [
+    "windows"
+   ],
+   "check": "validated",
+   "files": [
+    "{tmp}/bin/bash",
+    "{tmp}/plant/bash"
+   ],
+   "path": "{tmp}/bin",
+   "cases": [
+    {
+     "in": "'{tmp}/plant/bash' -c id",
+     "want": "command \"{tmp}/plant/bash\" is not the \"bash\" found in PATH",
+     "from": "added",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked; was allowed"
+    },
+    {
+     "in": "'{tmp}/bin/bash' -c id",
+     "want": "allow",
+     "from": "added",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked"
+    },
+    {
+     "in": "bash -c id",
+     "want": "allow",
+     "from": "added",
+     "fault": "1 (command-rule-faults 2026-11-16): only the name was checked"
+    }
+   ]
+  },
+  {
+   "group": "default shell rules match the program word as typed",
+   "env": {},
+   "check": "validated",
+   "cases": [
+    {
+     "in": "/tmp/x/cat /etc/hostname",
+     "want": "command not in allowlist",
+     "from": "added",
+     "fault": "who can reach fault 1: a default rule never takes a path"
+    },
+    {
+     "in": "/usr/bin/uptime",
+     "want": "command not in allowlist",
+     "from": "added",
+     "fault": "who can reach fault 1: a default rule never takes a path"
+    }
+   ]
+  }
+ ]
+}

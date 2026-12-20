@@ -1,0 +1,14 @@
+[package]
+name = "labtether-ui-state"
+description = "Pure GPUI-free client state machines for the LabTether desktop and tray app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+labtether-client-core.workspace = true
+
+[lints]
+workspace = true

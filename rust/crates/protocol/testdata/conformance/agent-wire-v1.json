@@ -1,0 +1,275 @@
+{
+  "schema": "labtether-agent-wire-conformance/v1",
+  "cases": [
+    {
+      "name": "heartbeat",
+      "data_contract": "HeartbeatData",
+      "message": {
+        "type": "heartbeat",
+        "id": "heartbeat-1",
+        "data": {
+          "asset_id": "node-1",
+          "type": "device",
+          "name": "Node One",
+          "source": "agent",
+          "status": "online",
+          "platform": "linux",
+          "capabilities": [
+            "terminal",
+            "files"
+          ]
+        }
+      }
+    },
+    {
+      "name": "enrollment-challenge",
+      "data_contract": "EnrollmentChallengeData",
+      "message": {
+        "type": "enrollment.challenge",
+        "id": "enrollment-1",
+        "data": {
+          "connection_id": "connection-1",
+          "nonce": "bm9uY2U=",
+          "expires_at": "2026-07-24T00:00:00Z"
+        }
+      }
+    },
+    {
+      "name": "enrollment-proof",
+      "data_contract": "EnrollmentProofData",
+      "message": {
+        "type": "enrollment.proof",
+        "id": "enrollment-1",
+        "data": {
+          "connection_id": "connection-1",
+          "nonce": "bm9uY2U=",
+          "key_algorithm": "ed25519",
+          "public_key": "cHVibGljLWtleQ==",
+          "fingerprint": "SHA256:fixture",
+          "signature": "c2lnbmF0dXJl"
+        }
+      }
+    },
+    {
+      "name": "power-action",
+      "data_contract": "PowerActionData",
+      "message": {
+        "type": "power.action",
+        "id": "power-1",
+        "data": {
+          "request_id": "power-1",
+          "asset_id": "node-1",
+          "action": "reboot"
+        }
+      }
+    },
+    {
+      "name": "compose-discovery-legacy",
+      "data_contract": "DockerDiscoveryData",
+      "message": {
+        "type": "docker.discovery",
+        "id": "compose-discovery-legacy",
+        "data": {
+          "host_id": "node-1",
+          "engine": {
+            "version": "29",
+            "api_version": "1.52",
+            "os": "linux",
+            "arch": "amd64"
+          },
+          "containers": [],
+          "images": [],
+          "networks": [],
+          "volumes": [],
+          "compose_stacks": [
+            {
+              "name": "web",
+              "status": "running",
+              "config_file": "/srv/web/compose.yaml",
+              "containers": [
+                "container-web"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "compose-delta-legacy",
+      "data_contract": "DockerDiscoveryDeltaData",
+      "message": {
+        "type": "docker.discovery.delta",
+        "id": "compose-delta-legacy",
+        "data": {
+          "host_id": "node-1",
+          "compose_stacks": [
+            {
+              "name": "web",
+              "status": "running",
+              "config_file": "/srv/web/compose.yaml",
+              "containers": [
+                "container-web"
+              ]
+            }
+          ],
+          "replace_compose_stacks": true
+        }
+      }
+    },
+    {
+      "name": "compose-action-legacy",
+      "data_contract": "DockerComposeActionData",
+      "message": {
+        "type": "docker.compose.action",
+        "id": "compose-action-legacy",
+        "data": {
+          "request_id": "compose-legacy",
+          "stack_name": "web",
+          "action": "restart",
+          "config_dir": "/srv/web"
+        }
+      }
+    },
+    {
+      "name": "compose-discovery-v2",
+      "data_contract": "DockerDiscoveryData",
+      "message": {
+        "type": "docker.discovery",
+        "id": "compose-discovery-v2",
+        "data": {
+          "host_id": "node-1",
+          "engine": {
+            "version": "29",
+            "api_version": "1.52",
+            "os": "linux",
+            "arch": "amd64"
+          },
+          "containers": [],
+          "images": [],
+          "networks": [],
+          "volumes": [],
+          "compose_stacks": [
+            {
+              "name": "web",
+              "status": "running",
+              "config_file": "/srv/web/compose.yaml",
+              "containers": [
+                "container-web"
+              ],
+              "config_dir": "/srv/web",
+              "config_files": [
+                "/srv/web/compose.yaml",
+                "/srv/web/override production.yaml"
+              ]
+            },
+            {
+              "name": "ambiguous",
+              "status": "running",
+              "containers": [
+                "container-other"
+              ],
+              "selection_error": "conflicting config selection"
+            }
+          ],
+          "compose_action_version": 2,
+          "compose_endpoint_id": "b45725e06f1a7a1b76a0cab212e2752a316cc7b59df142380761acb66c708ddc"
+        }
+      }
+    },
+    {
+      "name": "compose-delta-v2",
+      "data_contract": "DockerDiscoveryDeltaData",
+      "message": {
+        "type": "docker.discovery.delta",
+        "id": "compose-delta-v2",
+        "data": {
+          "host_id": "node-1",
+          "compose_stacks": [
+            {
+              "name": "web",
+              "status": "running",
+              "config_file": "/srv/web/compose.yaml",
+              "containers": [
+                "container-web"
+              ],
+              "config_dir": "/srv/web",
+              "config_files": [
+                "/srv/web/compose.yaml",
+                "/srv/web/override production.yaml"
+              ]
+            }
+          ],
+          "replace_compose_stacks": true,
+          "compose_action_version": 2,
+          "compose_endpoint_id": "b45725e06f1a7a1b76a0cab212e2752a316cc7b59df142380761acb66c708ddc"
+        }
+      }
+    },
+    {
+      "name": "compose-action-v2",
+      "data_contract": "DockerComposeActionData",
+      "message": {
+        "type": "docker.compose.action.v2",
+        "id": "compose-action-v2",
+        "data": {
+          "request_id": "compose-v2",
+          "stack_name": "web",
+          "action": "restart",
+          "config_dir": "/srv/web",
+          "config_files": [
+            "/srv/web/compose.yaml",
+            "/srv/web/override production.yaml"
+          ],
+          "endpoint_id": "b45725e06f1a7a1b76a0cab212e2752a316cc7b59df142380761acb66c708ddc"
+        }
+      }
+    },
+    {
+      "name": "command result without exit code",
+      "data_contract": "CommandResultData",
+      "message": {
+        "type": "command.result",
+        "id": "job-1",
+        "data": {
+          "job_id": "job-1",
+          "session_id": "session-1",
+          "command_id": "command-1",
+          "status": "succeeded",
+          "output": "up 3 days"
+        }
+      }
+    },
+    {
+      "name": "command result with exit code zero",
+      "data_contract": "CommandResultData",
+      "message": {
+        "type": "command.result",
+        "id": "job-2",
+        "data": {
+          "job_id": "job-2",
+          "session_id": "session-1",
+          "command_id": "command-2",
+          "status": "succeeded",
+          "output": "",
+          "exit_code": 0
+        }
+      }
+    },
+    {
+      "name": "command result with failing exit code",
+      "data_contract": "CommandResultData",
+      "message": {
+        "type": "command.result",
+        "id": "job-3",
+        "data": {
+          "job_id": "job-3",
+          "session_id": "session-1",
+          "command_id": "command-3",
+          "status": "failed",
+          "output": "grep: no match",
+          "exit_code": 1
+        }
+      }
+    }
+  ]
+}

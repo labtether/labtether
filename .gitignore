@@ -32,6 +32,10 @@ go.work.sum
 # Swift
 .build/
 
+# Rust
+rust/target/
+*.rs.bk
+
 # Node
 node_modules/
 web/console/.next/
