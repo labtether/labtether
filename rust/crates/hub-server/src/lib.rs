@@ -1,6 +1,10 @@
 //! Axum HTTP API server and in-process loopback harness for the LabTether Rust hub.
 
+pub mod mcp;
+pub mod routes_admin;
+pub mod routes_fleet;
 pub mod tls;
+pub mod ws_broker;
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -20,6 +24,9 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio_rustls::TlsAcceptor;
 
+pub use mcp::{McpState, mcp_router};
+pub use routes_admin::{AdminApiState, admin_router};
+pub use routes_fleet::{FleetApiState, fleet_router};
 pub use tls::serve_pq_tls;
 
 /// Plans and records built-in schema migrations during Hub startup.
@@ -34,6 +41,9 @@ pub fn apply_builtin_migrations() -> Result<BTreeMap<u32, String>, MigrationErro
 #[derive(Clone)]
 pub struct AppState {
     engine: Arc<HubEngine>,
+    fleet: FleetApiState,
+    admin: AdminApiState,
+    mcp: McpState,
     applied_migrations: Arc<BTreeMap<u32, String>>,
 }
 
@@ -51,21 +61,39 @@ impl AppState {
     pub fn with_store(store: Arc<dyn HubStore>, api_token: &str, agent_token: &str) -> Self {
         let applied_migrations =
             apply_builtin_migrations().expect("built-in hub migrations must plan cleanly");
-        let engine = HubEngine::with_store(store);
+        let engine = HubEngine::with_store(Arc::clone(&store));
         if !api_token.is_empty() {
             engine.api_tokens.allow(api_token);
         }
         if !agent_token.is_empty() {
             engine.agent_tokens.allow(agent_token);
         }
+        let fleet = FleetApiState::with_store(Arc::clone(&store), api_token);
+        let admin = AdminApiState::new(Arc::clone(&store), api_token);
+        let mcp = McpState::new(store, api_token);
         Self {
             engine: Arc::new(engine),
+            fleet,
+            admin,
+            mcp,
             applied_migrations: Arc::new(applied_migrations),
         }
     }
 
     pub fn engine(&self) -> &Arc<HubEngine> {
         &self.engine
+    }
+
+    pub fn fleet(&self) -> &FleetApiState {
+        &self.fleet
+    }
+
+    pub fn admin(&self) -> &AdminApiState {
+        &self.admin
+    }
+
+    pub fn mcp(&self) -> &McpState {
+        &self.mcp
     }
 
     pub fn applied_migrations(&self) -> &BTreeMap<u32, String> {
@@ -78,6 +106,9 @@ impl AppState {
 }
 
 pub fn router(state: AppState) -> Router {
+    let fleet = state.fleet.clone();
+    let admin = state.admin.clone();
+    let mcp = state.mcp.clone();
     Router::new()
         .route("/healthz", get(healthz))
         .route("/api/v2/nodes", get(list_nodes))
@@ -85,6 +116,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v2/alerts/{asset_id}/ack", post(ack_alert))
         .route("/api/v2/agents/heartbeat", post(post_heartbeat))
         .with_state(state)
+        .merge(fleet_router(fleet))
+        .merge(admin_router(admin))
+        .merge(mcp_router(mcp))
 }
 
 async fn healthz() -> Json<HubHealth> {

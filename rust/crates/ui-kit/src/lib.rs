@@ -1,8 +1,12 @@
 //! Shared design tokens and WCAG AA contrast checks for LabTether's GPUI interface.
 
 #[cfg(feature = "gpui")]
+pub mod components;
+#[cfg(feature = "gpui")]
 pub mod primitives;
 
+#[cfg(feature = "gpui")]
+pub use components::{empty_panel, filter_pill, key_value_row, page_title, section_card};
 #[cfg(feature = "gpui")]
 pub use primitives::{action_button, metric_cell, nav_button, status_badge};
 

@@ -6,7 +6,9 @@ mod views;
 use gpui::{Context, IntoElement, ParentElement, Render, Styled, Task, Window, div, px};
 use labtether_client_core::ClientError;
 use labtether_ui_kit::{DARK_PALETTE, to_gpui_rgb};
-use labtether_ui_state::{DesktopState, Page};
+use labtether_ui_state::{
+    AccessUiEvent, AdminUiEvent, AutomationUiEvent, DesktopState, InfraUiEvent, Page,
+};
 
 pub use live::LiveHubConfig;
 use live::{HubUpdate, LiveHubWorker};
@@ -122,6 +124,34 @@ impl DesktopShell {
         cx.notify();
     }
 
+    pub(crate) fn handle_infra_event(&mut self, event: InfraUiEvent, cx: &mut Context<Self>) {
+        if self.state.infra.apply_event(event) {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn handle_access_event(&mut self, event: AccessUiEvent, cx: &mut Context<Self>) {
+        if self.state.access.apply_event(event) {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn handle_automation_event(
+        &mut self,
+        event: AutomationUiEvent,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.automation.apply_event(&event) {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn handle_admin_event(&mut self, event: AdminUiEvent, cx: &mut Context<Self>) {
+        if self.state.admin.apply_event(event) {
+            cx.notify();
+        }
+    }
+
     fn apply_hub_update(&mut self, update: HubUpdate, cx: &mut Context<Self>) {
         match update {
             HubUpdate::Synced { nodes, alerts } => {
@@ -176,7 +206,44 @@ impl Render for DesktopShell {
         let page_view = match self.state.active_page {
             Page::Dashboard => views::dashboard::render(&self.state, cx),
             Page::Devices => views::devices::render(&self.state, cx),
+            Page::Topology => {
+                views::topology::render(&self.state.infra, cx, Self::handle_infra_event)
+            }
+            Page::Services => {
+                views::services::render(&self.state.infra, cx, Self::handle_infra_event)
+            }
+            Page::Containers => {
+                views::containers::render(&self.state.infra, cx, Self::handle_infra_event)
+            }
+            Page::Terminal => {
+                views::terminal::render(&self.state.access, cx, Self::handle_access_event)
+            }
+            Page::Files => views::files::render(&self.state.access, cx, Self::handle_access_event),
+            Page::RemoteView => {
+                views::remote_view::render(&self.state.access, cx, Self::handle_access_event)
+            }
+            Page::Logs => views::logs::render(&self.state.access, cx, Self::handle_access_event),
             Page::Alerts => views::alerts::render(&self.state, cx),
+            Page::Actions => {
+                views::actions::render(&self.state.automation, cx, Self::handle_automation_event)
+            }
+            Page::Webhooks => {
+                views::webhooks::render(&self.state.automation, cx, Self::handle_automation_event)
+            }
+            Page::Schedules => {
+                views::schedules::render(&self.state.automation, cx, Self::handle_automation_event)
+            }
+            Page::Groups => views::groups::render(&self.state.infra, cx, Self::handle_infra_event),
+            Page::Health => {
+                views::health::render(&self.state.automation, cx, Self::handle_automation_event)
+            }
+            Page::Users => views::users::render(&self.state.admin, cx, Self::handle_admin_event),
+            Page::Security => {
+                views::security::render(&self.state.admin, cx, Self::handle_admin_event)
+            }
+            Page::AuditLog => {
+                views::audit_log::render(&self.state.admin, cx, Self::handle_admin_event)
+            }
             Page::Settings => views::settings::render(&self.state, cx),
         };
 

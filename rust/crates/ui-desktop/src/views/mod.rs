@@ -1,9 +1,24 @@
 //! Page views, shared shell chrome, and status/timestamp formatting for `DesktopShell`.
 
+pub(crate) mod actions;
 pub(crate) mod alerts;
+pub(crate) mod audit_log;
+pub(crate) mod containers;
 pub(crate) mod dashboard;
 pub(crate) mod devices;
+pub(crate) mod files;
+pub(crate) mod groups;
+pub(crate) mod health;
+pub(crate) mod logs;
+pub(crate) mod remote_view;
+pub(crate) mod schedules;
+pub(crate) mod security;
+pub(crate) mod services;
 pub(crate) mod settings;
+pub(crate) mod terminal;
+pub(crate) mod topology;
+pub(crate) mod users;
+pub(crate) mod webhooks;
 
 use gpui::{
     ClickEvent, Context, Div, FontWeight, InteractiveElement, ParentElement, SharedString,
@@ -18,7 +33,22 @@ pub(crate) fn page_nav_id(page: Page) -> &'static str {
     match page {
         Page::Dashboard => "nav-dashboard",
         Page::Devices => "nav-devices",
+        Page::Topology => "nav-topology",
+        Page::Services => "nav-services",
+        Page::Containers => "nav-containers",
+        Page::Terminal => "nav-terminal",
+        Page::Files => "nav-files",
+        Page::RemoteView => "nav-remote-view",
+        Page::Logs => "nav-logs",
         Page::Alerts => "nav-alerts",
+        Page::Actions => "nav-actions",
+        Page::Webhooks => "nav-webhooks",
+        Page::Schedules => "nav-schedules",
+        Page::Groups => "nav-groups",
+        Page::Health => "nav-health",
+        Page::Users => "nav-users",
+        Page::Security => "nav-security",
+        Page::AuditLog => "nav-audit-log",
         Page::Settings => "nav-settings",
     }
 }
@@ -33,8 +63,8 @@ pub(crate) fn render_sidebar(state: &DesktopState, cx: &Context<DesktopShell>) -
         .flex_col()
         .justify_between()
         .w(px(210.0))
-        .p(px(16.0))
-        .gap(px(16.0))
+        .p(px(12.0))
+        .gap(px(8.0))
         .bg(to_gpui_rgb(palette.panel))
         .border_r_1()
         .border_color(to_gpui_rgb(palette.border))
@@ -42,12 +72,12 @@ pub(crate) fn render_sidebar(state: &DesktopState, cx: &Context<DesktopShell>) -
             div()
                 .flex()
                 .flex_col()
-                .gap(px(8.0))
+                .gap(px(2.0))
                 .child(
                     div()
-                        .px(px(12.0))
-                        .py(px(6.0))
-                        .text_lg()
+                        .px(px(10.0))
+                        .py(px(4.0))
+                        .text_base()
                         .font_weight(FontWeight::BOLD)
                         .text_color(to_gpui_rgb(palette.text_primary))
                         .child("LabTether"),

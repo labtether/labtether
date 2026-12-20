@@ -1,7 +1,29 @@
 //! Pure client state machines for the LabTether desktop app (zero GPUI dependency).
 
+mod access;
+mod admin_ui;
+mod automation_ui;
+mod infra;
 mod settings;
 
+pub use access::{
+    AccessState, AccessUiEvent, DEFAULT_LOG_MAX_ROWS, DEFAULT_TERMINAL_MAX_LINES, FileBreadcrumb,
+    FileBrowserState, FileEntry, LogLevelFilter, LogRow, LogStreamState, RemoteProtocol,
+    RemoteSessionSummary, RemoteViewState, TerminalBuffer, TerminalSessionSummary,
+    format_byte_size, normalize_posix_path, safe_parent_path,
+};
+pub use admin_ui::{
+    AdminUiEvent, AdminUiState, ApiKeyItem, AuditCounts, AuditLogItem, AuditOutcome,
+    AuditOutcomeFilter, EnrollmentTokenItem, SecurityPosture, UserItem, UserRole,
+};
+pub use automation_ui::{
+    ActionItem, ActionRunStatus, AutomationUiEvent, AutomationUiState, DeliveryStatus,
+    HealthCheckItem, HealthStatus, HealthSummary, ScheduleItem, ScheduleKind, WebhookItem,
+};
+pub use infra::{
+    ContainerAction, ContainerCounts, ContainerItem, GroupItem, InfraState, InfraUiEvent,
+    ServiceItem, StatusCounts, TopologyEdgeItem, TopologyNodeItem,
+};
 pub use labtether_client_core::{AlertSummary, NodeSummary};
 pub use settings::{SettingsDraft, validate_hub_url};
 
@@ -11,18 +33,68 @@ const MAX_RECONNECT_BACKOFF_SECS: u32 = 30;
 pub enum Page {
     Dashboard,
     Devices,
+    Topology,
+    Services,
+    Containers,
+    Terminal,
+    Files,
+    RemoteView,
+    Logs,
     Alerts,
+    Actions,
+    Webhooks,
+    Schedules,
+    Groups,
+    Health,
+    Users,
+    Security,
+    AuditLog,
     Settings,
 }
 
 impl Page {
-    pub const ALL: [Page; 4] = [Page::Dashboard, Page::Devices, Page::Alerts, Page::Settings];
+    pub const ALL: [Page; 19] = [
+        Page::Dashboard,
+        Page::Devices,
+        Page::Topology,
+        Page::Services,
+        Page::Containers,
+        Page::Terminal,
+        Page::Files,
+        Page::RemoteView,
+        Page::Logs,
+        Page::Alerts,
+        Page::Actions,
+        Page::Webhooks,
+        Page::Schedules,
+        Page::Groups,
+        Page::Health,
+        Page::Users,
+        Page::Security,
+        Page::AuditLog,
+        Page::Settings,
+    ];
 
     pub const fn title(self) -> &'static str {
         match self {
             Page::Dashboard => "Dashboard",
             Page::Devices => "Devices",
+            Page::Topology => "Topology",
+            Page::Services => "Services",
+            Page::Containers => "Containers",
+            Page::Terminal => "Terminal",
+            Page::Files => "Files",
+            Page::RemoteView => "Remote View",
+            Page::Logs => "Logs",
             Page::Alerts => "Alerts",
+            Page::Actions => "Actions",
+            Page::Webhooks => "Webhooks",
+            Page::Schedules => "Schedules",
+            Page::Groups => "Groups",
+            Page::Health => "Health",
+            Page::Users => "Users",
+            Page::Security => "Security",
+            Page::AuditLog => "Audit Log",
             Page::Settings => "Settings",
         }
     }
@@ -59,6 +131,10 @@ pub struct DesktopState {
     pub search_query: String,
     pub selected_asset_id: Option<String>,
     pub settings: SettingsDraft,
+    pub infra: InfraState,
+    pub access: AccessState,
+    pub automation: AutomationUiState,
+    pub admin: AdminUiState,
     pub last_error: Option<String>,
 }
 
@@ -73,6 +149,10 @@ impl Default for DesktopState {
             search_query: String::new(),
             selected_asset_id: None,
             settings: SettingsDraft::default(),
+            infra: InfraState::default(),
+            access: AccessState::default(),
+            automation: AutomationUiState::default(),
+            admin: AdminUiState::default(),
             last_error: None,
         }
     }
