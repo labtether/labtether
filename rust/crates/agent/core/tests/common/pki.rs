@@ -35,8 +35,7 @@ impl TestPki {
 
     /// A TLS acceptor that presents the server certificate.
     pub fn acceptor(&self) -> TlsAcceptor {
-        #[allow(deprecated)]
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = labtether_pq_crypto::pq_crypto_provider();
         let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(self.server_key.clone()));
         let config = ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()

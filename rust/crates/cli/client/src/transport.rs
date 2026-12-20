@@ -15,11 +15,10 @@ use crate::proxy::ProxyEnv;
 /// the CLI for the whole 5 minute request limit.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
-#[allow(deprecated)] // ring avoids aws-lc native build dependencies in cross-platform CLI builds.
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     static PROVIDER: OnceLock<Arc<rustls::crypto::CryptoProvider>> = OnceLock::new();
     PROVIDER
-        .get_or_init(|| Arc::new(rustls::crypto::ring::default_provider()))
+        .get_or_init(labtether_pq_crypto::pq_crypto_provider)
         .clone()
 }
 

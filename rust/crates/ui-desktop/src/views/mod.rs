@@ -1,0 +1,154 @@
+//! Page views, shared shell chrome, and status/timestamp formatting for `DesktopShell`.
+
+pub(crate) mod alerts;
+pub(crate) mod dashboard;
+pub(crate) mod devices;
+pub(crate) mod settings;
+
+use gpui::{
+    ClickEvent, Context, Div, FontWeight, InteractiveElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, px,
+};
+use labtether_ui_kit::{DARK_PALETTE, Rgb, action_button, nav_button, status_badge, to_gpui_rgb};
+use labtether_ui_state::{ConnectionState, DesktopState, Page};
+
+use crate::DesktopShell;
+
+pub(crate) fn page_nav_id(page: Page) -> &'static str {
+    match page {
+        Page::Dashboard => "nav-dashboard",
+        Page::Devices => "nav-devices",
+        Page::Alerts => "nav-alerts",
+        Page::Settings => "nav-settings",
+    }
+}
+
+pub(crate) fn render_sidebar(state: &DesktopState, cx: &Context<DesktopShell>) -> Div {
+    let palette = DARK_PALETTE;
+    let status = connection_status_label(&state.connection);
+    let status_color = connection_status_color(&state.connection);
+
+    div()
+        .flex()
+        .flex_col()
+        .justify_between()
+        .w(px(210.0))
+        .p(px(16.0))
+        .gap(px(16.0))
+        .bg(to_gpui_rgb(palette.panel))
+        .border_r_1()
+        .border_color(to_gpui_rgb(palette.border))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .px(px(12.0))
+                        .py(px(6.0))
+                        .text_lg()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(to_gpui_rgb(palette.text_primary))
+                        .child("LabTether"),
+                )
+                .children(Page::ALL.into_iter().map(|page| {
+                    let id = page_nav_id(page);
+                    nav_button(id, page.title(), page == state.active_page)
+                        .debug_selector(move || id.to_owned())
+                        .on_click(cx.listener(move |shell, _event: &ClickEvent, _window, cx| {
+                            shell.select_page(page, cx);
+                        }))
+                })),
+        )
+        .child(div().px(px(4.0)).child(status_badge(status, status_color)))
+}
+
+pub(crate) fn render_error_banner(message: &str, cx: &Context<DesktopShell>) -> Div {
+    let palette = DARK_PALETTE;
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .p(px(12.0))
+        .gap(px(12.0))
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(to_gpui_rgb(palette.status_error))
+        .bg(to_gpui_rgb(palette.panel))
+        .child(
+            div()
+                .text_sm()
+                .text_color(to_gpui_rgb(palette.status_error))
+                .child(SharedString::from(message)),
+        )
+        .child(
+            action_button("dismiss-error", "Dismiss")
+                .debug_selector(|| "dismiss-error".to_owned())
+                .on_click(cx.listener(|shell, _event: &ClickEvent, _window, cx| {
+                    shell.dismiss_error(cx);
+                })),
+        )
+}
+
+pub(crate) fn connection_status_label(connection: &ConnectionState) -> String {
+    match connection {
+        ConnectionState::Disconnected => "Offline".to_owned(),
+        ConnectionState::Connecting => "Connecting".to_owned(),
+        ConnectionState::Connected => "Online".to_owned(),
+        ConnectionState::Reconnecting { delay_secs, .. } => {
+            format!("Reconnecting in {delay_secs}s")
+        }
+    }
+}
+
+pub(crate) fn connection_status_color(connection: &ConnectionState) -> Rgb {
+    match connection {
+        ConnectionState::Connected => DARK_PALETTE.status_online,
+        ConnectionState::Connecting | ConnectionState::Reconnecting { .. } => {
+            DARK_PALETTE.status_warn
+        }
+        ConnectionState::Disconnected => DARK_PALETTE.status_error,
+    }
+}
+
+pub(crate) fn node_status_label(status: &str) -> &'static str {
+    match status.trim().to_ascii_lowercase().as_str() {
+        "online" | "healthy" => "Online",
+        "degraded" | "warning" | "warn" => "Degraded",
+        _ => "Offline",
+    }
+}
+
+pub(crate) fn node_status_color(status: &str) -> Rgb {
+    match status.trim().to_ascii_lowercase().as_str() {
+        "online" | "healthy" => DARK_PALETTE.status_online,
+        "degraded" | "warning" | "warn" => DARK_PALETTE.status_warn,
+        _ => DARK_PALETTE.status_error,
+    }
+}
+
+pub(crate) fn format_unix_timestamp(unix: i64) -> String {
+    if unix <= 0 {
+        return "Never".to_owned();
+    }
+    if unix > 253_402_300_799 {
+        return format!("Unix {unix}");
+    }
+    let days = unix / 86_400;
+    let secs = unix % 86_400;
+    let hour = secs / 3_600;
+    let minute = (secs % 3_600) / 60;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02} UTC")
+}

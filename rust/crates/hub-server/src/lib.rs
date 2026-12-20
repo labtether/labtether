@@ -2,15 +2,15 @@
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use labtether_client_core::{HeartbeatAck, HubHealth, NodeSummary};
+use labtether_client_core::{AlertAckResponse, AlertSummary, HeartbeatAck, HubHealth, NodeSummary};
 use labtether_hub_core::{HubEngine, HubError};
-use labtether_hub_db::{MIGRATIONS, MigrationError, plan_migrations};
+use labtether_hub_db::{HubStore, MIGRATIONS, MemoryStore, MigrationError, plan_migrations};
 use labtether_protocol::HeartbeatData;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
@@ -26,7 +26,7 @@ pub fn apply_builtin_migrations() -> Result<BTreeMap<u32, String>, MigrationErro
 
 #[derive(Clone)]
 pub struct AppState {
-    engine: Arc<RwLock<HubEngine>>,
+    engine: Arc<HubEngine>,
     applied_migrations: Arc<BTreeMap<u32, String>>,
 }
 
@@ -38,9 +38,13 @@ impl Default for AppState {
 
 impl AppState {
     pub fn with_tokens(api_token: &str, agent_token: &str) -> Self {
+        Self::with_store(Arc::new(MemoryStore::new()), api_token, agent_token)
+    }
+
+    pub fn with_store(store: Arc<dyn HubStore>, api_token: &str, agent_token: &str) -> Self {
         let applied_migrations =
             apply_builtin_migrations().expect("built-in hub migrations must plan cleanly");
-        let mut engine = HubEngine::default();
+        let engine = HubEngine::with_store(store);
         if !api_token.is_empty() {
             engine.api_tokens.allow(api_token);
         }
@@ -48,9 +52,13 @@ impl AppState {
             engine.agent_tokens.allow(agent_token);
         }
         Self {
-            engine: Arc::new(RwLock::new(engine)),
+            engine: Arc::new(engine),
             applied_migrations: Arc::new(applied_migrations),
         }
+    }
+
+    pub fn engine(&self) -> &Arc<HubEngine> {
+        &self.engine
     }
 
     pub fn applied_migrations(&self) -> &BTreeMap<u32, String> {
@@ -58,9 +66,7 @@ impl AppState {
     }
 
     pub fn revoke_agent_token(&self, token: &str) {
-        if let Ok(mut guard) = self.engine.write() {
-            guard.agent_tokens.revoke(token);
-        }
+        self.engine.agent_tokens.revoke(token);
     }
 }
 
@@ -68,6 +74,8 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .route("/api/v2/nodes", get(list_nodes))
+        .route("/api/v2/alerts", get(list_alerts))
+        .route("/api/v2/alerts/{asset_id}/ack", post(ack_alert))
         .route("/api/v2/agents/heartbeat", post(post_heartbeat))
         .with_state(state)
 }
@@ -84,11 +92,11 @@ async fn list_nodes(
     headers: HeaderMap,
 ) -> Result<Json<Vec<NodeSummary>>, StatusCode> {
     let token = bearer_token(&headers).ok_or(StatusCode::UNAUTHORIZED)?;
-    let guard = state
+    let assets = state
         .engine
-        .read()
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let assets = guard.list_assets(token).map_err(map_hub_error)?;
+        .list_assets(token)
+        .await
+        .map_err(map_hub_error)?;
     let nodes = assets
         .into_iter()
         .map(|asset| NodeSummary {
@@ -103,18 +111,57 @@ async fn list_nodes(
     Ok(Json(nodes))
 }
 
+async fn list_alerts(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<AlertSummary>>, StatusCode> {
+    let token = bearer_token(&headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    let alerts = state
+        .engine
+        .list_alerts(token)
+        .await
+        .map_err(map_hub_error)?;
+    let summaries = alerts
+        .into_iter()
+        .map(|alert| AlertSummary {
+            asset_id: alert.asset_id,
+            asset_name: alert.asset_name,
+            summary: alert.summary,
+            active: alert.active,
+            acknowledged: alert.acknowledged,
+            updated_unix: alert.updated_unix,
+        })
+        .collect();
+    Ok(Json(summaries))
+}
+
+async fn ack_alert(
+    State(state): State<AppState>,
+    Path(asset_id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<AlertAckResponse>, StatusCode> {
+    let token = bearer_token(&headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    let acked = state
+        .engine
+        .acknowledge_alert(token, &asset_id)
+        .await
+        .map_err(map_hub_error)?;
+    Ok(Json(AlertAckResponse {
+        asset_id: acked.asset_id,
+        acknowledged: acked.acknowledged,
+    }))
+}
+
 async fn post_heartbeat(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(heartbeat): Json<HeartbeatData>,
 ) -> Result<Json<HeartbeatAck>, StatusCode> {
     let token = bearer_token(&headers).ok_or(StatusCode::UNAUTHORIZED)?;
-    let mut guard = state
+    let outcome = state
         .engine
-        .write()
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let outcome = guard
         .ingest_heartbeat(token, &heartbeat)
+        .await
         .map_err(map_hub_error)?;
     Ok(Json(HeartbeatAck {
         asset_id: outcome.asset_id,
@@ -132,6 +179,8 @@ fn map_hub_error(err: HubError) -> StatusCode {
     match err {
         HubError::Unauthorized => StatusCode::UNAUTHORIZED,
         HubError::InvalidAsset => StatusCode::BAD_REQUEST,
+        HubError::NotFound(_) => StatusCode::NOT_FOUND,
+        HubError::Storage(_) => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
 
@@ -144,7 +193,15 @@ pub struct TestHub {
 
 impl TestHub {
     pub async fn start(api_token: &str, agent_token: &str) -> Self {
-        let state = AppState::with_tokens(api_token, agent_token);
+        Self::start_with_store(Arc::new(MemoryStore::new()), api_token, agent_token).await
+    }
+
+    pub async fn start_with_store(
+        store: Arc<dyn HubStore>,
+        api_token: &str,
+        agent_token: &str,
+    ) -> Self {
+        let state = AppState::with_store(store, api_token, agent_token);
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind ephemeral loopback port");

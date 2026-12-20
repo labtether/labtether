@@ -31,6 +31,8 @@ jobs:
     outputs:
       run_headless: ${{ steps.affected.outputs.run_headless }}
       run_gpui: ${{ steps.affected.outputs.run_gpui }}
+      run_postgres: ${{ steps.affected.outputs.run_postgres }}
+      run_mobile_bindings: ${{ steps.affected.outputs.run_mobile_bindings }}
       run_macos: ${{ steps.affected.outputs.run_macos }}
       run_windows: ${{ steps.affected.outputs.run_windows }}
       headless_packages: ${{ steps.affected.outputs.headless_packages }}
@@ -129,6 +131,13 @@ jobs:
           done
           cargo clippy --locked --no-deps --all-targets "${pkg_args[@]}" -- -D warnings
           cargo test --locked "${pkg_args[@]}"
+      - name: Verify UniFFI Swift binding generation
+        if: needs.select.outputs.run_mobile_bindings == 'true'
+        run: |
+          set -euo pipefail
+          cargo xtask build-ios-xcframework --bindings-only --out-dir "${RUNNER_TEMP}/lt-ios-bindings"
+          test -f "${RUNNER_TEMP}/lt-ios-bindings/swift/labtether_mobile_ffi.swift"
+          test -f "${RUNNER_TEMP}/lt-ios-bindings/headers/module.modulemap"
       - name: Save Cargo registry cache
         if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') && steps.reg-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -143,6 +152,52 @@ jobs:
         with:
           path: rust/target/
           key: ${{ steps.target-cache.outputs.cache-primary-key }}
+
+  postgres:
+    name: Postgres migrations and backup/restore round-trip
+    needs: select
+    if: needs.select.outputs.run_postgres == 'true' && github.event_name != 'merge_group'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: labtether
+          POSTGRES_PASSWORD: labtether_ci_password
+          POSTGRES_DB: labtether_test
+        ports:
+          - 5432:5432
+        options: >-
+          --mount type=tmpfs,destination=/var/lib/postgresql
+          --health-cmd "pg_isready -h 127.0.0.1 -p 5432 -U labtether -d labtether_test"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install mold linker
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
+      - name: Ensure latest stable Rust
+        run: rustup update stable --no-self-update
+      - name: Restore Cargo registry cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+          key: rust-reg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: rust-reg-${{ runner.os }}-${{ runner.arch }}-
+      - name: Run live Postgres migration and backup/restore tests
+        env:
+          LABTETHER_TEST_DATABASE_URL: postgres://labtether:labtether_ci_password@127.0.0.1:5432/labtether_test
+        run: cargo test --locked -p labtether-hub-db --test postgres_roundtrip -- --nocapture
 
   gpui:
     name: GPUI desktop check (Linux)

@@ -20,6 +20,13 @@ const WINDOWS_CHECK_CRATES: &[&str] = &[
     "labtether-ui-desktop",
     "labtether-desktop",
 ];
+const POSTGRES_CHECK_CRATES: &[&str] = &[
+    "labtether-hub-db",
+    "labtether-hub-core",
+    "labtether-hub-server",
+    "labtether-hub-rs",
+];
+const MOBILE_FFI_CRATES: &[&str] = &["labtether-mobile-ffi"];
 const FORBIDDEN_PROTOCOL_DEPS: &[&str] = &["tokio", "hyper", "axum", "ureq", "gpui"];
 
 #[derive(Debug, Clone, Deserialize)]
@@ -63,6 +70,8 @@ struct PackageNode {
 pub struct AffectedPlan {
     pub headless_packages: Vec<String>,
     pub gpui_packages: Vec<String>,
+    pub run_postgres: bool,
+    pub run_mobile_bindings: bool,
     pub run_macos: bool,
     pub run_windows: bool,
 }
@@ -131,6 +140,14 @@ impl WorkspaceGraph {
             }
         }
         AffectedPlan {
+            run_postgres: self
+                .packages
+                .keys()
+                .any(|p| POSTGRES_CHECK_CRATES.contains(&p.as_str())),
+            run_mobile_bindings: self
+                .packages
+                .keys()
+                .any(|p| MOBILE_FFI_CRATES.contains(&p.as_str())),
             run_macos: !headless.is_empty() || !gpui.is_empty(),
             run_windows: !headless.is_empty() || !gpui.is_empty(),
             headless_packages: headless,
@@ -191,6 +208,12 @@ impl WorkspaceGraph {
             }
         }
 
+        let run_postgres = affected
+            .iter()
+            .any(|p| POSTGRES_CHECK_CRATES.contains(&p.as_str()));
+        let run_mobile_bindings = affected
+            .iter()
+            .any(|p| MOBILE_FFI_CRATES.contains(&p.as_str()));
         let run_macos = affected
             .iter()
             .any(|p| MACOS_CHECK_CRATES.contains(&p.as_str()));
@@ -201,6 +224,8 @@ impl WorkspaceGraph {
         AffectedPlan {
             headless_packages,
             gpui_packages,
+            run_postgres,
+            run_mobile_bindings,
             run_macos,
             run_windows,
         }
@@ -224,6 +249,11 @@ impl WorkspaceGraph {
                     errors.push(format!(
                         "{name}: labtether-protocol must use local workspace path, not {:?}",
                         dep.source
+                    ));
+                }
+                if dep.name == "ring" {
+                    errors.push(format!(
+                        "{name}: direct dependency on ring is forbidden; use labtether-pq-crypto / aws-lc-rs for post-quantum TLS"
                     ));
                 }
             }

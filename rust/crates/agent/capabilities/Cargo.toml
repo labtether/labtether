@@ -43,6 +43,7 @@ tokio-rustls.workspace = true
 
 # Test-only: certificates for the stand-in HTTPS services.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
+labtether-pq-crypto.workspace = true
 rcgen.workspace = true
 
 [lints]

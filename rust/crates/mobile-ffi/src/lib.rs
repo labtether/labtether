@@ -1,13 +1,16 @@
-//! Thin FFI boundary exposing `labtether-client-core` to the iOS SwiftUI shell.
+//! Thin UniFFI boundary exposing `labtether-client-core` to the iOS SwiftUI shell.
 //!
 //! Keeping API transport, auth headers, and decoding in Rust allows the iOS app to stay
 //! a thin SwiftUI view layer consuming a single `.xcframework`.
 
-use labtether_client_core::{ClientError, HubClient, HubHealth, NodeSummary};
+use labtether_client_core::{AlertSummary, ClientError, HubClient, HubHealth, NodeSummary};
 use thiserror::Error;
 use tokio::runtime::{Builder, Runtime};
 
-#[derive(Debug, Error)]
+uniffi::setup_scaffolding!();
+
+#[derive(Debug, Error, uniffi::Error)]
+#[uniffi(flat_error)]
 pub enum MobileError {
     #[error("invalid hub url: {0}")]
     InvalidUrl(String),
@@ -34,7 +37,22 @@ impl From<ClientError> for MobileError {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MobileHealth {
+    pub status: String,
+    pub version: String,
+}
+
+impl From<HubHealth> for MobileHealth {
+    fn from(health: HubHealth) -> Self {
+        Self {
+            status: health.status,
+            version: health.version,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MobileNode {
     pub asset_id: String,
     pub name: String,
@@ -57,27 +75,125 @@ impl From<NodeSummary> for MobileNode {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MobileAlert {
+    pub asset_id: String,
+    pub asset_name: String,
+    pub summary: String,
+    pub active: bool,
+    pub acknowledged: bool,
+    pub updated_unix: i64,
+}
+
+impl From<AlertSummary> for MobileAlert {
+    fn from(alert: AlertSummary) -> Self {
+        Self {
+            asset_id: alert.asset_id,
+            asset_name: alert.asset_name,
+            summary: alert.summary,
+            active: alert.active,
+            acknowledged: alert.acknowledged,
+            updated_unix: alert.updated_unix,
+        }
+    }
+}
+
+#[derive(uniffi::Object)]
 pub struct MobileHubClient {
     runtime: Runtime,
     inner: HubClient,
 }
 
+#[uniffi::export]
 impl MobileHubClient {
+    #[uniffi::constructor]
     pub fn new(base_url: String, token: Option<String>) -> Result<Self, MobileError> {
+        let inner = HubClient::new(&base_url, token)?;
         let runtime = Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|e| MobileError::Network(e.to_string()))?;
-        let inner = HubClient::new(&base_url, token)?;
         Ok(Self { runtime, inner })
     }
 
-    pub fn health_status(&self) -> Result<HubHealth, MobileError> {
-        Ok(self.runtime.block_on(self.inner.health())?)
+    pub fn health_status(&self) -> Result<MobileHealth, MobileError> {
+        let health = self.runtime.block_on(self.inner.health())?;
+        Ok(MobileHealth::from(health))
     }
 
     pub fn list_nodes(&self) -> Result<Vec<MobileNode>, MobileError> {
         let nodes = self.runtime.block_on(self.inner.list_nodes())?;
         Ok(nodes.into_iter().map(MobileNode::from).collect())
+    }
+
+    pub fn list_alerts(&self) -> Result<Vec<MobileAlert>, MobileError> {
+        let alerts = self.runtime.block_on(self.inner.list_alerts())?;
+        Ok(alerts.into_iter().map(MobileAlert::from).collect())
+    }
+
+    pub fn ack_alert(&self, asset_id: String) -> Result<bool, MobileError> {
+        let resp = self.runtime.block_on(self.inner.ack_alert(&asset_id))?;
+        Ok(resp.acknowledged)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use labtether_client_core::ClientError;
+
+    use super::{MobileError, MobileHubClient};
+
+    /// Risk: losing error distinctions across the FFI boundary prevents the iOS app from
+    /// prompting for re-authentication on 401/403 or surfacing network vs Hub failures.
+    #[test]
+    fn maps_client_errors_to_mobile_error_variants() {
+        assert!(matches!(
+            MobileError::from(ClientError::InvalidUrl("bad scheme".to_owned())),
+            MobileError::InvalidUrl(msg) if msg == "bad scheme"
+        ));
+        assert!(matches!(
+            MobileError::from(ClientError::Unauthorized),
+            MobileError::Unauthorized
+        ));
+        assert!(matches!(
+            MobileError::from(ClientError::Transport("connection refused".to_owned())),
+            MobileError::Network(msg) if msg == "connection refused"
+        ));
+        assert!(matches!(
+            MobileError::from(ClientError::HttpStatus {
+                status: 503,
+                message: "unavailable".to_owned(),
+            }),
+            MobileError::Hub(msg) if msg == "status 503: unavailable"
+        ));
+        assert!(matches!(
+            MobileError::from(ClientError::ResponseTooLarge),
+            MobileError::Hub(msg) if msg == "response too large"
+        ));
+    }
+
+    /// Risk: accepting malformed Hub URLs or path-traversal asset IDs at the FFI boundary
+    /// lets iOS callers trigger invalid requests instead of failing locally.
+    #[test]
+    fn rejects_invalid_hub_urls_and_alert_asset_ids() {
+        assert!(matches!(
+            MobileHubClient::new("file:///etc/passwd".to_owned(), None),
+            Err(MobileError::InvalidUrl(_))
+        ));
+        assert!(matches!(
+            MobileHubClient::new("http:///nodes".to_owned(), None),
+            Err(MobileError::InvalidUrl(_))
+        ));
+
+        let client = MobileHubClient::new("https://hub.example.test".to_owned(), None)
+            .expect("valid https url constructs client");
+        assert!(matches!(
+            client.ack_alert(String::new()),
+            Err(MobileError::InvalidUrl(_))
+        ));
+        assert!(matches!(
+            client.ack_alert("../escape".to_owned()),
+            Err(MobileError::InvalidUrl(_))
+        ));
     }
 }

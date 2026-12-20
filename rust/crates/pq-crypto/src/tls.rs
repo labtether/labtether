@@ -1,0 +1,107 @@
+//! Post-quantum TLS 1.3 providers and builders backed by `aws-lc-rs`.
+
+use std::sync::Arc;
+
+use rustls::crypto::{CryptoProvider, aws_lc_rs};
+use rustls::{ClientConfig, NamedGroup, RootCertStore, ServerConfig};
+use rustls_pki_types::{CertificateDer, PrivateKeyDer};
+
+use crate::PqError;
+
+/// Returns an `aws-lc-rs` [`CryptoProvider`] with hybrid `X25519MLKEM768`
+/// placed first in `kx_groups`.
+///
+/// Connections negotiate hybrid post-quantum key exchange whenever the peer
+/// supports it, while retaining fallback groups for external servers that do
+/// not yet advertise ML-KEM.
+pub fn pq_crypto_provider() -> Arc<CryptoProvider> {
+    let mut provider = aws_lc_rs::default_provider();
+    let pq_primary = aws_lc_rs::kx_group::X25519MLKEM768;
+    provider
+        .kx_groups
+        .retain(|group| group.name() != pq_primary.name());
+    provider.kx_groups.insert(0, pq_primary);
+    Arc::new(provider)
+}
+
+/// Returns an `aws-lc-rs` [`CryptoProvider`] restricted to hybrid
+/// `X25519MLKEM768` key exchange only.
+///
+/// Use this on internal LabTether links (Hub <-> Agent, Hub <-> Client) where
+/// classical-only key exchange downgrade must fail closed.
+pub fn pq_strict_crypto_provider() -> Arc<CryptoProvider> {
+    let mut provider = aws_lc_rs::default_provider();
+    provider.kx_groups = vec![aws_lc_rs::kx_group::X25519MLKEM768];
+    Arc::new(provider)
+}
+
+/// Returns `true` when `group` uses a post-quantum or hybrid ML-KEM key
+/// exchange algorithm.
+pub const fn is_post_quantum_kx(group: NamedGroup) -> bool {
+    matches!(
+        group,
+        NamedGroup::X25519MLKEM768
+            | NamedGroup::secp256r1MLKEM768
+            | NamedGroup::secp384r1MLKEM1024
+            | NamedGroup::MLKEM512
+            | NamedGroup::MLKEM768
+            | NamedGroup::MLKEM1024
+    )
+}
+
+/// Loads the operating system's native root certificates into a
+/// [`RootCertStore`].
+///
+/// Individual unreadable store entries are tolerated when at least one valid
+/// trust anchor loads; returns [`PqError::NativeCerts`] if none load.
+pub fn native_root_cert_store() -> Result<RootCertStore, PqError> {
+    let native = rustls_native_certs::load_native_certs();
+    let mut roots = RootCertStore::empty();
+    let (added, _) = roots.add_parsable_certificates(native.certs);
+    if added == 0 {
+        let detail = native.errors.into_iter().next().map_or_else(
+            || "no valid root certificates found".to_owned(),
+            |err| err.to_string(),
+        );
+        return Err(PqError::NativeCerts(detail));
+    }
+    Ok(roots)
+}
+
+/// Builds a [`ClientConfig`] backed by [`pq_strict_crypto_provider`] (when
+/// `strict_pq` is `true`) or [`pq_crypto_provider`] (when `strict_pq` is
+/// `false`).
+///
+/// When `strict_pq` is `true`, protocol versions are restricted to TLS 1.3 and
+/// only `X25519MLKEM768` is offered. Otherwise safe default protocol versions
+/// (TLS 1.3 preferred) and post-quantum-first key exchange groups are enabled.
+pub fn pq_client_config(roots: RootCertStore, strict_pq: bool) -> Result<ClientConfig, PqError> {
+    let builder = if strict_pq {
+        ClientConfig::builder_with_provider(pq_strict_crypto_provider())
+            .with_protocol_versions(&[&rustls::version::TLS13])?
+    } else {
+        ClientConfig::builder_with_provider(pq_crypto_provider())
+            .with_safe_default_protocol_versions()?
+    };
+    Ok(builder.with_root_certificates(roots).with_no_client_auth())
+}
+
+/// Builds a TLS 1.3 [`ServerConfig`] backed by [`pq_strict_crypto_provider`]
+/// (when `strict_pq` is `true`) or [`pq_crypto_provider`] (when `strict_pq` is
+/// `false`).
+pub fn pq_server_config(
+    certs: Vec<CertificateDer<'static>>,
+    key: PrivateKeyDer<'static>,
+    strict_pq: bool,
+) -> Result<ServerConfig, PqError> {
+    let provider = if strict_pq {
+        pq_strict_crypto_provider()
+    } else {
+        pq_crypto_provider()
+    };
+    let config = ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])?
+        .with_no_client_auth()
+        .with_single_cert(certs, key)?;
+    Ok(config)
+}

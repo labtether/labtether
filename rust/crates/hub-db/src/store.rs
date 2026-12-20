@@ -1,0 +1,304 @@
+//! Storage models, async `HubStore` trait, and thread-safe `MemoryStore`.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::RwLock;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::backup::HubSnapshot;
+
+/// Boxed future returned by object-safe [`HubStore`] methods.
+pub type StoreFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, StoreError>> + Send + 'a>>;
+
+#[derive(Debug, Error)]
+pub enum StoreError {
+    #[error("record not found: {0}")]
+    NotFound(String),
+    #[error("invalid snapshot: {0}")]
+    InvalidSnapshot(String),
+    #[error("store lock poisoned")]
+    LockPoisoned,
+    #[error("serialization failed: {0}")]
+    Serialization(#[from] serde_json::Error),
+    #[error("database migration failed: {0}")]
+    Migration(#[from] sqlx::migrate::MigrateError),
+    #[error("database query failed: {0}")]
+    Database(#[from] sqlx::Error),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredAsset {
+    pub asset_id: String,
+    pub name: String,
+    pub status: String,
+    pub platform: String,
+    pub capabilities: Vec<String>,
+    pub last_seen_unix: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredAlert {
+    pub asset_id: String,
+    #[serde(default)]
+    pub asset_name: String,
+    pub summary: String,
+    pub active: bool,
+    pub acknowledged: bool,
+    pub updated_unix: i64,
+}
+
+/// Returns current Unix time in whole seconds.
+pub fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Object-safe async persistence boundary shared by in-memory and Postgres Hub backends.
+pub trait HubStore: Send + Sync + fmt::Debug {
+    fn upsert_asset(&self, asset: StoredAsset) -> StoreFuture<'_, ()>;
+    fn list_assets(&self) -> StoreFuture<'_, Vec<StoredAsset>>;
+    fn upsert_alert(&self, alert: StoredAlert) -> StoreFuture<'_, ()>;
+    fn get_alert<'a>(&'a self, asset_id: &'a str) -> StoreFuture<'a, Option<StoredAlert>>;
+    fn list_alerts(&self) -> StoreFuture<'_, Vec<StoredAlert>>;
+    fn acknowledge_alert<'a>(&'a self, asset_id: &'a str) -> StoreFuture<'a, StoredAlert>;
+    fn export_snapshot(&self) -> StoreFuture<'_, HubSnapshot>;
+    fn restore_snapshot(&self, snapshot: HubSnapshot) -> StoreFuture<'_, ()>;
+}
+
+#[derive(Debug, Default)]
+struct MemoryState {
+    assets: BTreeMap<String, StoredAsset>,
+    alerts: BTreeMap<String, StoredAlert>,
+}
+
+/// Thread-safe in-memory [`HubStore`] for local runs and integration tests.
+#[derive(Debug, Default)]
+pub struct MemoryStore {
+    state: RwLock<MemoryState>,
+}
+
+impl MemoryStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn clear(&self) -> Result<(), StoreError> {
+        let mut guard = self.state.write().map_err(|_| StoreError::LockPoisoned)?;
+        guard.alerts.clear();
+        guard.assets.clear();
+        Ok(())
+    }
+}
+
+impl HubStore for MemoryStore {
+    fn upsert_asset(&self, asset: StoredAsset) -> StoreFuture<'_, ()> {
+        Box::pin(async move {
+            let mut guard = self.state.write().map_err(|_| StoreError::LockPoisoned)?;
+            let state = &mut *guard;
+            if let Some(alert) = state.alerts.get_mut(&asset.asset_id) {
+                alert.asset_name.clone_from(&asset.name);
+            }
+            state.assets.insert(asset.asset_id.clone(), asset);
+            Ok(())
+        })
+    }
+
+    fn list_assets(&self) -> StoreFuture<'_, Vec<StoredAsset>> {
+        Box::pin(async move {
+            let guard = self.state.read().map_err(|_| StoreError::LockPoisoned)?;
+            Ok(guard.assets.values().cloned().collect())
+        })
+    }
+
+    fn upsert_alert(&self, mut alert: StoredAlert) -> StoreFuture<'_, ()> {
+        Box::pin(async move {
+            let mut guard = self.state.write().map_err(|_| StoreError::LockPoisoned)?;
+            let state = &mut *guard;
+            let Some(asset) = state.assets.get(&alert.asset_id) else {
+                return Err(StoreError::NotFound(alert.asset_id));
+            };
+            alert.asset_name.clone_from(&asset.name);
+            state.alerts.insert(alert.asset_id.clone(), alert);
+            Ok(())
+        })
+    }
+
+    fn get_alert<'a>(&'a self, asset_id: &'a str) -> StoreFuture<'a, Option<StoredAlert>> {
+        let asset_id = asset_id.to_owned();
+        Box::pin(async move {
+            let guard = self.state.read().map_err(|_| StoreError::LockPoisoned)?;
+            let alert = guard.alerts.get(&asset_id).cloned().map(|mut item| {
+                if let Some(asset) = guard.assets.get(&item.asset_id) {
+                    item.asset_name.clone_from(&asset.name);
+                }
+                item
+            });
+            Ok(alert)
+        })
+    }
+
+    fn list_alerts(&self) -> StoreFuture<'_, Vec<StoredAlert>> {
+        Box::pin(async move {
+            let guard = self.state.read().map_err(|_| StoreError::LockPoisoned)?;
+            let alerts = guard
+                .alerts
+                .values()
+                .cloned()
+                .map(|mut item| {
+                    if let Some(asset) = guard.assets.get(&item.asset_id) {
+                        item.asset_name.clone_from(&asset.name);
+                    }
+                    item
+                })
+                .collect();
+            Ok(alerts)
+        })
+    }
+
+    fn acknowledge_alert<'a>(&'a self, asset_id: &'a str) -> StoreFuture<'a, StoredAlert> {
+        let asset_id = asset_id.to_owned();
+        Box::pin(async move {
+            let mut guard = self.state.write().map_err(|_| StoreError::LockPoisoned)?;
+            let state = &mut *guard;
+            let Some(alert) = state.alerts.get_mut(&asset_id) else {
+                return Err(StoreError::NotFound(asset_id));
+            };
+            alert.acknowledged = true;
+            alert.updated_unix = unix_now();
+            if let Some(asset) = state.assets.get(&alert.asset_id) {
+                alert.asset_name.clone_from(&asset.name);
+            }
+            Ok(alert.clone())
+        })
+    }
+
+    fn export_snapshot(&self) -> StoreFuture<'_, HubSnapshot> {
+        Box::pin(async move {
+            let guard = self.state.read().map_err(|_| StoreError::LockPoisoned)?;
+            let assets = guard.assets.values().cloned().collect();
+            let alerts = guard
+                .alerts
+                .values()
+                .cloned()
+                .map(|mut item| {
+                    if let Some(asset) = guard.assets.get(&item.asset_id) {
+                        item.asset_name.clone_from(&asset.name);
+                    }
+                    item
+                })
+                .collect();
+            Ok(HubSnapshot::new(assets, alerts))
+        })
+    }
+
+    fn restore_snapshot(&self, snapshot: HubSnapshot) -> StoreFuture<'_, ()> {
+        Box::pin(async move {
+            snapshot.validate()?;
+            let mut next_assets = BTreeMap::new();
+            for asset in snapshot.assets {
+                next_assets.insert(asset.asset_id.clone(), asset);
+            }
+            let mut next_alerts = BTreeMap::new();
+            for mut alert in snapshot.alerts {
+                if let Some(asset) = next_assets.get(&alert.asset_id) {
+                    alert.asset_name.clone_from(&asset.name);
+                }
+                next_alerts.insert(alert.asset_id.clone(), alert);
+            }
+            let mut guard = self.state.write().map_err(|_| StoreError::LockPoisoned)?;
+            guard.assets = next_assets;
+            guard.alerts = next_alerts;
+            Ok(())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::backup::HubSnapshot;
+
+    use super::{HubStore, MemoryStore, StoreError, StoredAlert, StoredAsset};
+
+    fn sample_asset(asset_id: &str, name: &str, status: &str) -> StoredAsset {
+        StoredAsset {
+            asset_id: asset_id.to_owned(),
+            name: name.to_owned(),
+            status: status.to_owned(),
+            platform: "linux".to_owned(),
+            capabilities: vec!["terminal".to_owned(), "files".to_owned()],
+            last_seen_unix: 1_700_000_000,
+        }
+    }
+
+    /// Risk: a backup snapshot that drops fields or fails to restore after a wipe breaks
+    /// Hub disaster recovery.
+    #[tokio::test]
+    async fn memory_store_backup_wipe_and_restore_round_trip() {
+        let store = MemoryStore::new();
+        let nas = sample_asset("node-01", "nas01", "degraded");
+        let pve = sample_asset("node-02", "pve01", "online");
+        store.upsert_asset(nas.clone()).await.expect("upsert nas");
+        store.upsert_asset(pve.clone()).await.expect("upsert pve");
+        store
+            .upsert_alert(StoredAlert {
+                asset_id: "node-01".to_owned(),
+                asset_name: "nas01".to_owned(),
+                summary: "nas01 reported status degraded".to_owned(),
+                active: true,
+                acknowledged: false,
+                updated_unix: 1_700_000_010,
+            })
+            .await
+            .expect("upsert alert");
+        let acked = store.acknowledge_alert("node-01").await.expect("ack alert");
+        assert!(acked.acknowledged);
+
+        let exported = store.export_snapshot().await.expect("export snapshot");
+        let raw_json = exported.to_json_vec().expect("encode json");
+
+        store.clear().expect("wipe store");
+        assert!(store.list_assets().await.unwrap().is_empty());
+        assert!(store.list_alerts().await.unwrap().is_empty());
+
+        let decoded = HubSnapshot::from_json_slice(&raw_json).expect("decode json");
+        store
+            .restore_snapshot(decoded)
+            .await
+            .expect("restore snapshot");
+
+        assert_eq!(store.list_assets().await.unwrap(), vec![nas, pve]);
+        assert_eq!(store.list_alerts().await.unwrap(), vec![acked]);
+    }
+
+    /// Risk: applying a corrupt or dangling snapshot could wipe live Hub data before failing.
+    #[tokio::test]
+    async fn restore_snapshot_rejects_invalid_snapshot_without_wiping_live_state() {
+        let store = MemoryStore::new();
+        let nas = sample_asset("node-01", "nas01", "online");
+        store.upsert_asset(nas.clone()).await.expect("upsert nas");
+
+        let dangling = HubSnapshot::new(
+            Vec::new(),
+            vec![StoredAlert {
+                asset_id: "missing-node".to_owned(),
+                asset_name: "ghost".to_owned(),
+                summary: "ghost reported status offline".to_owned(),
+                active: true,
+                acknowledged: false,
+                updated_unix: 1_700_000_020,
+            }],
+        );
+        assert!(matches!(
+            store.restore_snapshot(dangling).await,
+            Err(StoreError::InvalidSnapshot(_))
+        ));
+        assert_eq!(store.list_assets().await.unwrap(), vec![nas]);
+    }
+}

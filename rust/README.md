@@ -7,18 +7,19 @@ Unified Cargo workspace for LabTether's protocol, agent, CLI, hub, shared client
 | Path | Responsibility |
 |---|---|
 | `crates/protocol` | Wire message types shared by hub and agents (zero async/IO deps) |
+| `crates/pq-crypto` | Post-quantum TLS 1.3 (`X25519MLKEM768` via `aws-lc-rs`) and `AES-256-GCM` at-rest sealing |
 | `crates/agent/*` | Agent config, platform readers, security policy, core WS loop, capabilities, local API |
 | `crates/cli/*` | CLI HTTP client and OS config ACL support |
-| `crates/client-core` | Shared typed Hub API client for CLI, GPUI desktop, and iOS |
-| `crates/mobile-ffi` | Thin FFI boundary over `client-core` for the iOS SwiftUI shell (`xcframework`) |
-| `crates/hub-db` | Database schema migrations and repository traits |
+| `crates/client-core` | Shared typed post-quantum HTTPS Hub API client for CLI, GPUI desktop, and iOS |
+| `crates/mobile-ffi` | UniFFI `0.33` Swift boundary over `client-core` for `LabTetherCore.xcframework` |
+| `crates/hub-db` | `sqlx` Postgres migrations, store traits, and JSON backup/restore snapshots |
 | `crates/hub-core` | Hub domain logic (assets, enrollment, heartbeat ingestion, auth, alerts) |
 | `crates/hub-server` | Axum HTTP API and in-process test harness |
 | `crates/ui-state` | Pure client state machines with zero `gpui` dependency |
 | `crates/ui-kit` | WCAG AA design tokens and optional GPUI primitives |
 | `crates/ui-desktop` | GPUI desktop views |
 | `apps/*` | Thin binaries: `labtether-hub`, `labtether-agent`, `labtether-cli`, `labtether-desktop` |
-| `xtask` | Workspace automation (`affected`, `check`, `check-latest-gpui`, `verify-workspace`) |
+| `xtask` | Workspace automation (`affected`, `check`, `check-latest-gpui`, `build-ios-xcframework`, `verify-workspace`) |
 
 ## Common commands
 
@@ -27,6 +28,8 @@ Run from `rust/`:
 ```bash
 rustup update stable
 cargo xtask verify-workspace
+cargo xtask check-latest-gpui
+cargo xtask build-ios-xcframework --bindings-only --out-dir /tmp/lt-ios-bindings
 cargo xtask check --base origin/main
 cargo nextest run
 ```
@@ -40,6 +43,7 @@ cargo check -p labtether-desktop
 ## Testing rules
 
 - Always use the latest stable Rust (`rustup update stable`) and the latest non-yanked stable `gpui` release from crates.io.
+- All TLS uses post-quantum hybrid key exchange (`X25519MLKEM768` via `rustls` + `aws-lc-rs`, never `ring`) and `AES-256-GCM` for at-rest sealing.
 - Keep tests focused on security boundaries, migrations/state integrity, real in-process Hub/Agent/Client flows, and pure `ui-state` transitions.
 - Do not add getter-only, duplicate, or mock-mirror unit tests.
 - Keep `crates/ui-state` free of `gpui` and `crates/protocol` free of async/IO crates (`cargo xtask verify-workspace` enforces both).

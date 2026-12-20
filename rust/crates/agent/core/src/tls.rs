@@ -55,9 +55,8 @@ pub fn trust_mode(tls: &TlsSettings) -> TrustMode {
     }
 }
 
-#[allow(deprecated)] // ring avoids aws-lc native build dependencies in cross-platform agent builds.
 fn provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    labtether_pq_crypto::pq_crypto_provider()
 }
 
 fn read_pem_certs(path: &Path) -> Result<Vec<CertificateDer<'static>>, files::ReadError> {

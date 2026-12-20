@@ -1,6 +1,6 @@
 [package]
 name = "labtether-client-core"
-description = "Shared typed Hub API client for the LabTether CLI, GPUI desktop app, and iOS FFI layer"
+description = "Shared typed post-quantum HTTPS Hub API client for the LabTether CLI, GPUI desktop app, and iOS FFI layer"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,8 +11,11 @@ publish.workspace = true
 http.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
+hyper-rustls.workspace = true
 hyper-util = { workspace = true, features = ["client-legacy", "http1", "tokio"] }
+labtether-pq-crypto.workspace = true
 labtether-protocol.workspace = true
+rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
