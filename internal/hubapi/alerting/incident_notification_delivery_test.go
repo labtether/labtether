@@ -22,6 +22,7 @@ type incidentPushDeviceStoreStub struct {
 }
 
 func TestIncidentDispatchPublishesWebhookEventWithoutNotificationRuntime(t *testing.T) {
+	t.Parallel()
 	var eventType string
 	var eventData map[string]any
 	deps := &Deps{
@@ -145,6 +146,7 @@ func configureIncidentNotificationTest(
 }
 
 func TestIncidentCreationQueuesBoundedAPNsDeliveryWithoutBlockingHTTP(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	started := make(chan struct{})
 	release := make(chan struct{})
@@ -222,6 +224,7 @@ func TestIncidentCreationQueuesBoundedAPNsDeliveryWithoutBlockingHTTP(t *testing
 }
 
 func TestIncidentUpdatesNotifyOnlyMaterialStatusOrSeverityTransitions(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	adapter := &incidentNotificationAdapterStub{typ: notifications.ChannelTypeAPNs}
 	configureIncidentNotificationTest(t, deps, adapter, []persistence.PushDevice{
@@ -280,6 +283,7 @@ func TestIncidentUpdatesNotifyOnlyMaterialStatusOrSeverityTransitions(t *testing
 }
 
 func TestIncidentDeliveryUsesOnlyEnabledAPNsChannelsAndEligibleDevices(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	apnsAdapter := &incidentNotificationAdapterStub{typ: notifications.ChannelTypeAPNs}
 	webhookAdapter := &incidentNotificationAdapterStub{typ: notifications.ChannelTypeWebhook}
@@ -340,6 +344,7 @@ func TestIncidentDeliveryUsesOnlyEnabledAPNsChannelsAndEligibleDevices(t *testin
 }
 
 func TestIncidentGroupMaintenanceSuppressesCreationPush(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	adapter := &incidentNotificationAdapterStub{typ: notifications.ChannelTypeAPNs}
 	store := configureIncidentNotificationTest(t, deps, adapter, []persistence.PushDevice{
@@ -375,6 +380,7 @@ func TestIncidentGroupMaintenanceSuppressesCreationPush(t *testing.T) {
 }
 
 func TestBuildIncidentNotificationPayloadBoundsUnicodeFields(t *testing.T) {
+	t.Parallel()
 	payload := buildIncidentNotificationPayload(incidents.Incident{
 		ID:       "incident-bounds",
 		Title:    string(bytes.Repeat([]byte("🧪"), 100)),

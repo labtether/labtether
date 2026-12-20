@@ -6,6 +6,7 @@ import "testing"
 // "issues" and need to see which status was set; the stored audit type
 // ("incident.updated") must not show through.
 func TestIssueTimelineWords(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, eventType string
 		details         map[string]any

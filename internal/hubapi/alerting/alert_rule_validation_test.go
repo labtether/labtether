@@ -9,6 +9,7 @@ import (
 )
 
 func TestValidateCreateAlertRuleRequestAcceptsSyntheticCheckKind(t *testing.T) {
+	t.Parallel()
 	req := alerts.CreateRuleRequest{
 		Name:        "Synthetic Check Rule",
 		Kind:        alerts.RuleKindSyntheticCheck,
@@ -26,6 +27,7 @@ func TestValidateCreateAlertRuleRequestAcceptsSyntheticCheckKind(t *testing.T) {
 }
 
 func TestValidateUpdateAlertRuleRequestAllowsZeroWindowAndEvaluationInterval(t *testing.T) {
+	t.Parallel()
 	existing := alerts.Rule{TargetScope: alerts.TargetScopeAsset}
 	zero := 0
 	req := alerts.UpdateRuleRequest{
@@ -39,6 +41,7 @@ func TestValidateUpdateAlertRuleRequestAllowsZeroWindowAndEvaluationInterval(t *
 }
 
 func TestValidateUpdateAlertRuleRequestRejectsNegativeWindowAndEvaluationInterval(t *testing.T) {
+	t.Parallel()
 	existing := alerts.Rule{TargetScope: alerts.TargetScopeAsset}
 	negative := -1
 

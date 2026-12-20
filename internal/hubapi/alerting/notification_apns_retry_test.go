@@ -12,6 +12,7 @@ import (
 )
 
 func TestAPNsPartialRetryNarrowsDurableTargetsAfterEveryAttempt(t *testing.T) {
+	t.Parallel()
 	devices := []persistence.PushDevice{
 		enabledPushDevice("token-a", "com.labtether.mobile", "production"),
 		enabledPushDevice("token-b", "com.labtether.mobile", "production"),
@@ -137,6 +138,7 @@ func TestAPNsPartialRetryNarrowsDurableTargetsAfterEveryAttempt(t *testing.T) {
 }
 
 func TestAPNsPartialRetryStopsAtPersistedMaximumWithoutReplayingSuccesses(t *testing.T) {
+	t.Parallel()
 	devices := []persistence.PushDevice{
 		enabledPushDevice("success-token", "com.labtether.mobile", "production"),
 		enabledPushDevice("failed-token", "com.labtether.mobile", "production"),
@@ -213,6 +215,7 @@ func TestAPNsPartialRetryStopsAtPersistedMaximumWithoutReplayingSuccesses(t *tes
 }
 
 func TestAPNsGroupFailureRetriesOnlyFailedTopicEnvironmentGroup(t *testing.T) {
+	t.Parallel()
 	devices := []persistence.PushDevice{
 		enabledPushDevice("prod-a", "com.labtether.mobile", "production"),
 		enabledPushDevice("debug-a", "com.labtether.mobile.debug", "sandbox"),
@@ -263,6 +266,7 @@ func TestAPNsGroupFailureRetriesOnlyFailedTopicEnvironmentGroup(t *testing.T) {
 }
 
 func TestAPNsMalformedRetryRestrictionFailsClosedWithoutFleetFanout(t *testing.T) {
+	t.Parallel()
 	store := &apnsFanoutStoreStub{devices: []persistence.PushDevice{
 		enabledPushDevice("must-not-send", "com.labtether.mobile", "production"),
 	}}

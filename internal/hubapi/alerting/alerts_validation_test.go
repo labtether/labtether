@@ -8,6 +8,7 @@ import (
 )
 
 func TestValidateCreateAlertRuleRequestRejectsOutOfRangeDurations(t *testing.T) {
+	t.Parallel()
 	window := alerts.MaxDurationSeconds + 1
 	req := alerts.CreateRuleRequest{
 		Name:          "CPU",
@@ -25,6 +26,7 @@ func TestValidateCreateAlertRuleRequestRejectsOutOfRangeDurations(t *testing.T) 
 }
 
 func TestValidateUpdateAlertRuleRequestRejectsOutOfRangeDurations(t *testing.T) {
+	t.Parallel()
 	value := alerts.MaxDurationSeconds + 1
 	err := ValidateUpdateAlertRuleRequest(alerts.Rule{TargetScope: alerts.TargetScopeGlobal}, alerts.UpdateRuleRequest{
 		EvaluationIntervalSeconds: &value,

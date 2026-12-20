@@ -12,6 +12,7 @@ import (
 )
 
 func TestMetricThresholdAlertUsesBatchMetricSeriesQuery(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 
 	telemetryCounter := &countingTelemetryStore{TelemetryStore: sut.TelemetryStore}
@@ -58,6 +59,7 @@ func TestMetricThresholdAlertUsesBatchMetricSeriesQuery(t *testing.T) {
 }
 
 func TestMetricDeadmanAlertUsesBatchActivityQuery(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 
 	telemetryCounter := &countingTelemetryStore{TelemetryStore: sut.TelemetryStore}
@@ -95,6 +97,7 @@ func TestMetricDeadmanAlertUsesBatchActivityQuery(t *testing.T) {
 }
 
 func TestLogPatternAlertUsesSingleTargetedLogQuery(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 
 	logCounter := &countingLogStore{LogStore: sut.LogStore}
@@ -146,6 +149,7 @@ func TestLogPatternAlertUsesSingleTargetedLogQuery(t *testing.T) {
 }
 
 func TestMaybeAutoCreateIncidentUsesAtomicStore(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 
 	incidentCounter := &countingIncidentStore{IncidentStore: sut.IncidentStore}

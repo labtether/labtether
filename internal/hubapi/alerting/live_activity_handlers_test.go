@@ -108,6 +108,7 @@ func (a *liveActivityAdapterStub) setError(err error) {
 }
 
 func TestIncidentLiveActivityRegistrationEncryptsAndBindsExactOwnership(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	store := newLiveActivityStoreStub()
 	deps.LiveActivityStore = store
@@ -195,6 +196,7 @@ func TestIncidentLiveActivityRegistrationEncryptsAndBindsExactOwnership(t *testi
 }
 
 func TestIncidentLiveActivityRegistrationRejectsMalformedToken(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	store := newLiveActivityStoreStub()
 	deps.LiveActivityStore = store
@@ -214,6 +216,7 @@ func TestIncidentLiveActivityRegistrationRejectsMalformedToken(t *testing.T) {
 }
 
 func TestIncidentLiveActivityRegistrationRejectsAPIKeyPrincipal(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	store := newLiveActivityStoreStub()
 	deps.LiveActivityStore = store
@@ -235,6 +238,7 @@ func TestIncidentLiveActivityRegistrationRejectsAPIKeyPrincipal(t *testing.T) {
 }
 
 func TestIncidentLiveActivityRegistrationReturnsTooManyRequestsAtQuota(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	store := newLiveActivityStoreStub()
 	store.upsertErr = persistence.ErrLiveActivityRegistrationLimit
@@ -263,6 +267,7 @@ func TestIncidentLiveActivityRegistrationReturnsTooManyRequestsAtQuota(t *testin
 }
 
 func TestIncidentLiveActivityDeregistrationDoesNotRequireIncidentOrEncryptionStores(t *testing.T) {
+	t.Parallel()
 	store := newLiveActivityStoreStub()
 	store.records["lat-orphan"] = persistence.LiveActivityPushToken{
 		ID: "lat-orphan", UserID: "user-1", DeviceID: "device-1",
@@ -283,6 +288,7 @@ func TestIncidentLiveActivityDeregistrationDoesNotRequireIncidentOrEncryptionSto
 }
 
 func TestIncidentLiveActivityContentChangeIgnoresPostmortemOnlyFields(t *testing.T) {
+	t.Parallel()
 	base := incidents.Incident{ID: "incident", Title: "Outage", Summary: "Investigating", Assignee: "Alice", Status: "open", Severity: "high", OpenedAt: time.Now().UTC()}
 	updated := base
 	updated.Title = "Database outage"
@@ -297,6 +303,7 @@ func TestIncidentLiveActivityContentChangeIgnoresPostmortemOnlyFields(t *testing
 }
 
 func TestIncidentLiveActivityDeliveryUsesPrivacyRoleAndDedicatedSender(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	store := newLiveActivityStoreStub()
 	secrets := liveActivitySecretsStub{}
@@ -346,6 +353,7 @@ func TestIncidentLiveActivityDeliveryUsesPrivacyRoleAndDedicatedSender(t *testin
 }
 
 func TestIncidentTransitionSchedulesLiveActivityWithoutNotificationStore(t *testing.T) {
+	t.Parallel()
 	called := make(chan liveActivityDispatchJobForTest, 1)
 	deps := &Deps{
 		DispatchIncidentLiveActivity: func(incident incidents.Incident, event string) {

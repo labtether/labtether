@@ -33,6 +33,9 @@ func RecoverMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+// safeGoRestartDelay controls the restart backoff after SafeGo exits or panics.
+var safeGoRestartDelay = time.Second
+
 // SafeGo launches fn in a goroutine with panic recovery. If fn panics, the
 // panic is logged with the goroutine name and fn is restarted after a 1-second
 // backoff. The goroutine exits when ctx is cancelled. If wg is non-nil, it is
@@ -60,7 +63,7 @@ func SafeGo(ctx context.Context, wg *sync.WaitGroup, name string, fn func(ctx co
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(time.Second):
+			case <-time.After(safeGoRestartDelay):
 			}
 		}
 	}()

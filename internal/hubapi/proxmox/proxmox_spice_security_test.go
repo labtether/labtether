@@ -1,8 +1,9 @@
 package proxmox
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -98,9 +99,9 @@ func TestParseSPICEHostSubjectSupportsRealUnescapedCommaValues(t *testing.T) {
 	}
 }
 
-func newSPICETestCA(t *testing.T, commonName string) (string, *x509.Certificate, *rsa.PrivateKey) {
+func newSPICETestCA(t *testing.T, commonName string) (string, *x509.Certificate, *ecdsa.PrivateKey) {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatalf("generate SPICE test CA key: %v", err)
 	}
@@ -124,9 +125,9 @@ func newSPICETestCA(t *testing.T, commonName string) (string, *x509.Certificate,
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})), certificate, key
 }
 
-func newSPICETestLeaf(t *testing.T, caCertificate *x509.Certificate, caKey *rsa.PrivateKey, subject pkix.Name) *x509.Certificate {
+func newSPICETestLeaf(t *testing.T, caCertificate *x509.Certificate, caKey *ecdsa.PrivateKey, subject pkix.Name) *x509.Certificate {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatalf("generate SPICE test leaf key: %v", err)
 	}
@@ -135,7 +136,7 @@ func newSPICETestLeaf(t *testing.T, caCertificate *x509.Certificate, caKey *rsa.
 		Subject:      subject,
 		NotBefore:    time.Now().Add(-time.Hour),
 		NotAfter:     time.Now().Add(time.Hour),
-		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, caCertificate, &key.PublicKey, caKey)

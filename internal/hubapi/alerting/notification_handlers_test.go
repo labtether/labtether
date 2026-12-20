@@ -35,6 +35,7 @@ func newTestAlertingDeps(t *testing.T) *Deps {
 }
 
 func TestHandleNotificationChannelActionsRejectsExtraPathSegments(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 
 	req := httptest.NewRequest(http.MethodGet, "/notifications/channels/channel-1/extra", nil)
@@ -47,6 +48,7 @@ func TestHandleNotificationChannelActionsRejectsExtraPathSegments(t *testing.T) 
 }
 
 func TestValidateCreateRouteRequestRejectsUnsupportedGroupingAndRepeatSettings(t *testing.T) {
+	t.Parallel()
 	err := ValidateCreateRouteRequest(notifications.CreateRouteRequest{
 		Name:                  "Critical route",
 		ChannelIDs:            []string{"chan-1"},
@@ -61,6 +63,7 @@ func TestValidateCreateRouteRequestRejectsUnsupportedGroupingAndRepeatSettings(t
 }
 
 func TestNotificationChannelTestIsRateLimitedBeforeDelivery(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	var gotBucket string
 	var gotLimit int

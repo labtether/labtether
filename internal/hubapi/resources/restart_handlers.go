@@ -12,6 +12,8 @@ import (
 
 const RestartSettingsRoute = "/settings/restart"
 
+var restartSelfDelay = 300 * time.Millisecond
+
 var HubRestartSelf = func() error {
 	proc, err := os.FindProcess(os.Getpid())
 	if err != nil {
@@ -48,8 +50,11 @@ func (d *Deps) HandleRestartSettings(w http.ResponseWriter, r *http.Request) {
 		Message:  "Backend restart requested. The hub will restart automatically only if it is managed by Docker or another process supervisor.",
 	})
 
+	delay := restartSelfDelay
 	go func() {
-		time.Sleep(300 * time.Millisecond)
+		if delay > 0 {
+			time.Sleep(delay)
+		}
 		if err := HubRestartSelf(); err != nil {
 			// Best effort only.
 		}

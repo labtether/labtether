@@ -1,8 +1,9 @@
 package desktop
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -128,7 +129,7 @@ func TestDirectSPICETLSDoesNotFallBackToPlaintext(t *testing.T) {
 func makeSPICETestCertificate(t *testing.T, host string) (tls.Certificate, string) {
 	t.Helper()
 	now := time.Now()
-	caKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatalf("generate CA key: %v", err)
 	}
@@ -150,7 +151,7 @@ func makeSPICETestCertificate(t *testing.T, host string) (tls.Certificate, strin
 		t.Fatalf("parse CA certificate: %v", err)
 	}
 
-	serverKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	serverKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatalf("generate server key: %v", err)
 	}
@@ -159,7 +160,7 @@ func makeSPICETestCertificate(t *testing.T, host string) (tls.Certificate, strin
 		Subject:      pkix.Name{CommonName: host},
 		NotBefore:    now.Add(-time.Minute),
 		NotAfter:     now.Add(time.Hour),
-		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
 	if ip := net.ParseIP(host); ip != nil {

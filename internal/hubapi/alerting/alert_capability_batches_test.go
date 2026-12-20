@@ -52,6 +52,7 @@ func (s *observedCapabilityBatches) GetResourceCapabilitySetsContext(ctx context
 // recover this already-firing rule. Exercise the actual automatic worker, then
 // prove an incomplete/error read cannot recover it either.
 func TestAutomaticCapabilitySelectionBeyond5000PreservesFiring(t *testing.T) {
+	t.Parallel()
 	d := newTestAlertingDeps(t)
 	defer d.WaitForNotificationDispatches()
 	d.CapabilityIDsFromSet = resources.CapabilityIDsFromSet

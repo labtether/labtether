@@ -43,6 +43,7 @@ func (s *correlatedTimelineStore) ListIncidentEvents(incidentID string, limit in
 }
 
 func TestIncidentCorrelationKeepsWindowEventsBehindRecentlyUpdatedOldRows(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	incident := createTimelineTestIncident(t, deps)
 	events := &correlatedTimelineStore{}

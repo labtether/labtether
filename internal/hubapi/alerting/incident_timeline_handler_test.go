@@ -43,6 +43,7 @@ func createTimelineTestIncident(t *testing.T, deps *Deps) incidents.Incident {
 }
 
 func TestHandleIncidentActionsTimelineReturnsEventsAndForwardsLimit(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	incident := createTimelineTestIncident(t, deps)
 	occurredAt := time.Date(2026, time.July, 13, 3, 4, 5, 0, time.UTC)
@@ -101,6 +102,7 @@ func TestHandleIncidentActionsTimelineReturnsEventsAndForwardsLimit(t *testing.T
 }
 
 func TestHandleIncidentActionsTimelineRejectsMissingIncidentBeforeListingEvents(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	eventStore := &recordingIncidentEventStore{}
 	deps.IncidentEventStore = eventStore
@@ -118,6 +120,7 @@ func TestHandleIncidentActionsTimelineRejectsMissingIncidentBeforeListingEvents(
 }
 
 func TestHandleIncidentActionsTimelineHandlesUnavailableAndFailedEventStore(t *testing.T) {
+	t.Parallel()
 	t.Run("unavailable", func(t *testing.T) {
 		deps := newTestAlertingDeps(t)
 		incident := createTimelineTestIncident(t, deps)
@@ -147,6 +150,7 @@ func TestHandleIncidentActionsTimelineHandlesUnavailableAndFailedEventStore(t *t
 }
 
 func TestHandleIncidentActionsTimelineAllowsOnlyGet(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	incident := createTimelineTestIncident(t, deps)
 	deps.IncidentEventStore = &recordingIncidentEventStore{}

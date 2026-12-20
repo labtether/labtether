@@ -57,6 +57,7 @@ func (a *blockingNotificationAdapter) Send(_ context.Context, _ map[string]any, 
 }
 
 func TestDispatchAlertNotifications_SendsWebhookAndEmail(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 
 	store := newNotificationStoreStub()
@@ -126,6 +127,7 @@ func TestDispatchAlertNotifications_SendsWebhookAndEmail(t *testing.T) {
 }
 
 func TestDispatchAlertNotifications_MaintenanceSuppressesDelivery(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	sut.GroupMaintenanceStore = &maintenanceOnlyGroupMaintenanceStore{}
 	groupID := mustCreateGroup(t, sut, "Notification Maintenance", "notification-maintenance")
@@ -179,6 +181,7 @@ func TestDispatchAlertNotifications_MaintenanceSuppressesDelivery(t *testing.T) 
 }
 
 func TestDispatchAlertNotifications_RecordsFailureWhenAdapterSendFails(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 
 	store := newNotificationStoreStub()
@@ -233,6 +236,7 @@ func TestDispatchAlertNotifications_RecordsFailureWhenAdapterSendFails(t *testin
 }
 
 func TestDispatchAlertNotificationsDoesNotBlockCallerOnSlowChannel(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 
 	store := newNotificationStoreStub()
@@ -287,6 +291,7 @@ func TestDispatchAlertNotificationsDoesNotBlockCallerOnSlowChannel(t *testing.T)
 }
 
 func TestRetryPendingNotifications_UsesStoredPayloadAndClearsFailureMetadataOnSuccess(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 
 	store := newNotificationStoreStub()
@@ -360,6 +365,7 @@ func TestRetryPendingNotifications_UsesStoredPayloadAndClearsFailureMetadataOnSu
 }
 
 func TestRouteMatchesAlert_CanonicalKindAndCapabilityMatchers(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	now := time.Now().UTC()
 	group, err := sut.GroupStore.CreateGroup(groups.CreateRequest{
@@ -431,6 +437,7 @@ func TestRouteMatchesAlert_CanonicalKindAndCapabilityMatchers(t *testing.T) {
 }
 
 func TestValidateCreateRouteRequest_RejectsDeprecatedMatcherKeys(t *testing.T) {
+	t.Parallel()
 	err := alertingpkg.ValidateCreateRouteRequest(notifications.CreateRouteRequest{
 		Name:     "Legacy matcher route",
 		Matchers: map[string]any{"target_kind": "vm"},
@@ -444,6 +451,7 @@ func TestValidateCreateRouteRequest_RejectsDeprecatedMatcherKeys(t *testing.T) {
 }
 
 func TestValidateUpdateRouteRequest_RejectsDeprecatedMatcherKeys(t *testing.T) {
+	t.Parallel()
 	matchers := map[string]any{"target_class": "compute"}
 	err := alertingpkg.ValidateUpdateRouteRequest(notifications.UpdateRouteRequest{
 		Matchers: &matchers,

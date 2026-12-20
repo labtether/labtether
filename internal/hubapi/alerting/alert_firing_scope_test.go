@@ -98,6 +98,7 @@ func assetAScope() alerts.FiringScope {
 }
 
 func TestAlertFiringScopeUsesConditionWitnesses(t *testing.T) {
+	t.Parallel()
 	t.Run("metric same read and immutable refire", func(t *testing.T) {
 		d, raw := firingScopeDeps(t)
 		metric := &scopeTelemetryRead{MemoryTelemetryStore: persistence.NewMemoryTelemetryStore()}

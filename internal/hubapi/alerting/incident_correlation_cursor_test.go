@@ -22,6 +22,7 @@ import (
 // Protect retained older incidents and events against the former newest-100
 // cutoffs, and protect successful effects against cancellation/failure replay.
 func TestIncidentCorrelationPagesRetainedHistoryAndResumesFailedEffects(t *testing.T) {
+	t.Parallel()
 	t.Run("older active incidents and four scoped sources", func(t *testing.T) {
 		d := newTestAlertingDeps(t)
 		sink := &correlatedTimelineStore{}

@@ -15,6 +15,7 @@ import (
 )
 
 func TestResolveRuleTargetAssets_CanonicalKinds(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 
 	_, err := sut.AssetStore.UpsertAssetHeartbeat(assets.HeartbeatRequest{
@@ -70,6 +71,7 @@ func TestResolveRuleTargetAssets_CanonicalKinds(t *testing.T) {
 }
 
 func TestResolveRuleTargetAssets_GlobalRuleWithNonMatchingTargetsDoesNotFallbackToAllAssets(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 
 	_, err := sut.AssetStore.UpsertAssetHeartbeat(assets.HeartbeatRequest{
@@ -118,6 +120,7 @@ func TestResolveRuleTargetAssets_GlobalRuleWithNonMatchingTargetsDoesNotFallback
 }
 
 func TestEvaluateMetricThreshold_WithCapabilitySelectorPredicate(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	now := time.Now().UTC()
 
@@ -183,6 +186,7 @@ func TestEvaluateMetricThreshold_WithCapabilitySelectorPredicate(t *testing.T) {
 }
 
 func TestValidateAlertRuleTargets_RejectsDeprecatedSelectorKeys(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 
 	err := sut.AlertingDeps().ValidateAlertRuleTargets([]alerts.RuleTargetInput{

@@ -72,6 +72,7 @@ func (s *evaluatorMetricOverflow) MetricSeriesBatchContext(ctx context.Context, 
 // worker must release its waiter/mutex and never recover an alert using an
 // incomplete or canceled read; a new caller must still be able to use the owner.
 func TestAlertEvaluatorCancellationPreservesStateAndResumes(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{"global inventory", "condition", "manual condition", "manual authorization groups", "manual authorization assets"} {
 		t.Run(phase, func(t *testing.T) {
 			d := newTestAlertingDeps(t)

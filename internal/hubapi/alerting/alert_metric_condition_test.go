@@ -18,6 +18,7 @@ import (
 )
 
 func TestMetricRuleConditionContractThroughCreateUpdateAndEvaluation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name            string
 		limits          map[string]any

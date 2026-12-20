@@ -13,6 +13,7 @@ import (
 )
 
 func TestHandleIncidentsListGroupFilterReturnsServiceUnavailableWithoutGroupStore(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	deps.GroupStore = nil
 
@@ -26,6 +27,7 @@ func TestHandleIncidentsListGroupFilterReturnsServiceUnavailableWithoutGroupStor
 }
 
 func TestHandleIncidentLinkAlertUsesAuthenticatedActor(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 
 	createReq := httptest.NewRequest(
@@ -68,6 +70,7 @@ func TestHandleIncidentLinkAlertUsesAuthenticatedActor(t *testing.T) {
 }
 
 func TestHandleIncidentsCreateUsesAuthenticatedActor(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	req := httptest.NewRequest(
 		http.MethodPost,
@@ -93,6 +96,7 @@ func TestHandleIncidentsCreateUsesAuthenticatedActor(t *testing.T) {
 }
 
 func TestHandleIncidentsCreateReturnsServiceUnavailableWithoutGroupStore(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	deps.GroupStore = nil
 
@@ -107,6 +111,7 @@ func TestHandleIncidentsCreateReturnsServiceUnavailableWithoutGroupStore(t *test
 }
 
 func TestHandleIncidentActionsUpdateReturnsServiceUnavailableWithoutGroupStore(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 
 	createPayload := []byte(`{"title":"Update Group Incident","severity":"medium"}`)
@@ -142,6 +147,7 @@ func TestHandleIncidentActionsUpdateReturnsServiceUnavailableWithoutGroupStore(t
 }
 
 func TestHandleIncidentActionsDeleteRemovesIncident(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 
 	createPayload := []byte(`{"title":"Delete Incident","severity":"medium"}`)

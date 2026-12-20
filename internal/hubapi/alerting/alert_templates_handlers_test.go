@@ -15,6 +15,7 @@ import (
 )
 
 func TestHandleAlertTemplatesListsMobileTemplates(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	deps.WebServiceHealthLogSource = collectors.WebServiceHealthLogSource
 
@@ -64,6 +65,7 @@ func TestHandleAlertTemplatesListsMobileTemplates(t *testing.T) {
 }
 
 func TestHandleAlertTemplateActionsEnableCreatesAndDeDupeRules(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	deps.WebServiceHealthLogSource = collectors.WebServiceHealthLogSource
 
@@ -134,6 +136,7 @@ func TestHandleAlertTemplateActionsEnableCreatesAndDeDupeRules(t *testing.T) {
 }
 
 func TestHandleAlertTemplateActionsEnableServiceTemplate(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	deps.WebServiceHealthLogSource = collectors.WebServiceHealthLogSource
 
@@ -168,6 +171,7 @@ func TestHandleAlertTemplateActionsEnableServiceTemplate(t *testing.T) {
 }
 
 func TestHandleAlertTemplateActionsEnableStarterTemplateForAssetTargets(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	deps.WebServiceHealthLogSource = collectors.WebServiceHealthLogSource
 

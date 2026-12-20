@@ -8,6 +8,7 @@ import (
 )
 
 func TestValidateCreateChannelRequestAcceptsNtfyAndGotify(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		channelType string
 		config      map[string]any

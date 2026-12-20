@@ -54,7 +54,12 @@ func TestRecoverMiddleware_PassesThrough(t *testing.T) {
 }
 
 func TestSafeGo_RecoversAndRestarts(t *testing.T) {
+	prevDelay := safeGoRestartDelay
+	safeGoRestartDelay = time.Millisecond
+	t.Cleanup(func() { safeGoRestartDelay = prevDelay })
+
 	var count atomic.Int32
+	restarted := make(chan struct{})
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
@@ -64,19 +69,16 @@ func TestSafeGo_RecoversAndRestarts(t *testing.T) {
 		if n <= 2 {
 			panic("intentional panic")
 		}
+		if n == 3 {
+			close(restarted)
+		}
 		<-ctx.Done()
 	})
 
-	deadline := time.After(5 * time.Second)
-	for {
-		if count.Load() >= 3 {
-			break
-		}
-		select {
-		case <-deadline:
-			t.Fatalf("timed out waiting for restarts, count=%d", count.Load())
-		case <-time.After(100 * time.Millisecond):
-		}
+	select {
+	case <-restarted:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for restarts, count=%d", count.Load())
 	}
 
 	cancel()
@@ -86,12 +88,19 @@ func TestSafeGo_RecoversAndRestarts(t *testing.T) {
 func TestSafeGo_WaitGroupTracking(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
+	started := make(chan struct{})
+	var startedOnce sync.Once
 
 	SafeGo(ctx, &wg, "wg-test", func(ctx context.Context) {
+		startedOnce.Do(func() { close(started) })
 		<-ctx.Done()
 	})
 
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("SafeGo goroutine did not start")
+	}
 	cancel()
 
 	done := make(chan struct{})

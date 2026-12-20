@@ -18,6 +18,7 @@ import (
 // menu bar and the Windows tray until the app restarted: the Hub deleted the
 // alert without telling the agent. The agent must get "resolved".
 func TestDeletingAFiringRuleTellsTheAgentItEnded(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	assetStore := persistence.NewMemoryAssetStore()
 	if _, err := assetStore.UpsertAssetHeartbeat(assets.HeartbeatRequest{AssetID: "node-a", Type: "host", Source: "agent", Status: "online"}); err != nil {

@@ -15,6 +15,7 @@ import (
 )
 
 func TestLiveActivityFanoutUsesFixedWorkerBound(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	store := newLiveActivityStoreStub()
 	secrets := liveActivitySecretsStub{}
@@ -77,6 +78,7 @@ func TestLiveActivityFanoutUsesFixedWorkerBound(t *testing.T) {
 }
 
 func TestLiveActivityDeliveryUsesFixedWorkerPool(t *testing.T) {
+	t.Parallel()
 	const registrationCount = 256
 
 	deps := newTestAlertingDeps(t)

@@ -64,6 +64,7 @@ func restrictedAlertRequest(method, path string, body []byte, allowed ...string)
 }
 
 func TestRestrictedAlertRuleAndInstanceCollectionsDoNotLeakSecretTargets(t *testing.T) {
+	t.Parallel()
 	d := newTestAlertingDeps(t)
 	allowedRule, err := d.AlertStore.CreateAlertRule(alerts.CreateRuleRequest{
 		Name: "allowed", Targets: []alerts.RuleTargetInput{{AssetID: "asset-a"}},
@@ -143,6 +144,7 @@ func (s pagedAlertRuleStore) ListAlertRules(filter persistence.AlertRuleFilter) 
 }
 
 func TestRestrictedAlertRulePagingCountsOnlyVisibleRules(t *testing.T) {
+	t.Parallel()
 	d := newTestAlertingDeps(t)
 	rules := make([]alerts.Rule, 0, 502)
 	for i := range 500 {
@@ -198,6 +200,7 @@ func (s pagedAlertInstanceStore) ListAlertInstances(filter persistence.AlertInst
 }
 
 func TestRestrictedAlertInstancePagingCountsOnlyVisibleInstances(t *testing.T) {
+	t.Parallel()
 	d := newTestAlertingDeps(t)
 	hiddenRule, err := d.AlertStore.CreateAlertRule(alerts.CreateRuleRequest{
 		Name: "hidden", Targets: []alerts.RuleTargetInput{{AssetID: "asset-b"}},
@@ -269,6 +272,7 @@ func (s pagedIncidentStore) ListIncidentAlertLinks(string, int) ([]incidents.Ale
 }
 
 func TestRestrictedIncidentPagingCountsOnlyVisibleIncidents(t *testing.T) {
+	t.Parallel()
 	d := newTestAlertingDeps(t)
 	d.DependencyStore = &authorizationDependencyStore{incidentAssets: map[string][]incidents.IncidentAsset{}}
 	listed := make([]incidents.Incident, 0, 502)
@@ -308,6 +312,7 @@ func TestRestrictedIncidentPagingCountsOnlyVisibleIncidents(t *testing.T) {
 }
 
 func TestRestrictedAlertSilencesFailClosed(t *testing.T) {
+	t.Parallel()
 	d := newTestAlertingDeps(t)
 	rec := httptest.NewRecorder()
 	d.HandleAlertSilences(rec, restrictedAlertRequest(http.MethodGet, "/alerts/silences", nil, "asset-a"))
@@ -342,6 +347,7 @@ func TestRestrictedAlertSilencesFailClosed(t *testing.T) {
 }
 
 func TestRestrictedIncidentCollectionAndWritesEnforcePrimaryAsset(t *testing.T) {
+	t.Parallel()
 	d := newTestAlertingDeps(t)
 	d.DependencyStore = &authorizationDependencyStore{incidentAssets: map[string][]incidents.IncidentAsset{}}
 	testutil.CreateTestAsset(t, d.AssetStore, "asset-a", "server", "Allowed")

@@ -28,6 +28,7 @@ func (a *notificationAuditAdapter) Send(context.Context, map[string]any, map[str
 }
 
 func TestNotificationChannelLifecycleAuditIsAttributedAndRedacted(t *testing.T) {
+	t.Parallel()
 	const (
 		actorID       = "apikey:key_notification_audit"
 		webhookSecret = "https://hooks.example.invalid/NOTIFICATION_WEBHOOK_SECRET_CANARY"
@@ -205,6 +206,7 @@ func TestNotificationChannelLifecycleAuditIsAttributedAndRedacted(t *testing.T) 
 }
 
 func TestNotificationChannelTestAuditUsesControlledOutcomes(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name         string
 		enabled      bool
@@ -290,6 +292,7 @@ func TestNotificationChannelTestAuditUsesControlledOutcomes(t *testing.T) {
 }
 
 func TestNotificationChannelAuditAttributesCookieAndAPIKeyActors(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		actorID string

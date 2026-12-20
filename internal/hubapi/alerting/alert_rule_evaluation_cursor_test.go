@@ -58,6 +58,7 @@ func (s *observedRulePages) RecordAlertEvaluationContext(ctx context.Context, id
 }
 
 func TestAutomaticAlertRulePagingResumesBeyond500(t *testing.T) {
+	t.Parallel()
 	d := newTestAlertingDeps(t)
 	store := &observedRulePages{MemoryAlertStore: persistence.NewMemoryAlertStore(), considered: map[string]int{}}
 	d.AlertStore = store
@@ -194,6 +195,7 @@ func (s *observedRuleAssetReads) GetAssetContext(ctx context.Context, id string)
 // A single-asset rule must still fire when the unrelated fleet cannot be listed.
 // Drive the real automatic owner and retain the real Memory asset/metric stores.
 func TestAutomaticExplicitAssetRuleAvoidsFleetInventory(t *testing.T) {
+	t.Parallel()
 	d := newTestAlertingDeps(t)
 	defer d.WaitForNotificationDispatches()
 	store := &observedRuleAssetReads{MemoryAssetStore: d.AssetStore.(*persistence.MemoryAssetStore)}

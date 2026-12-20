@@ -15,6 +15,7 @@ import (
 )
 
 func TestValidateSilenceRequestBoundsMatchers(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	valid := alerts.CreateSilenceRequest{
 		Matchers: map[string]string{"severity": "critical"},
@@ -57,6 +58,7 @@ func TestValidateSilenceRequestBoundsMatchers(t *testing.T) {
 }
 
 func TestCreateAlertSilenceUsesAuthenticatedActor(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	now := time.Now().UTC()
 	payload, err := json.Marshal(alerts.CreateSilenceRequest{
@@ -90,6 +92,7 @@ func TestCreateAlertSilenceUsesAuthenticatedActor(t *testing.T) {
 }
 
 func TestCreateAlertRuleUsesAuthenticatedActor(t *testing.T) {
+	t.Parallel()
 	deps := newTestAlertingDeps(t)
 	payload := []byte(`{
 		"name":"CPU high",

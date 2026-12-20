@@ -18,6 +18,7 @@ func suppressingGuardrails(groupID string, _ time.Time) (groupfeatures.GroupMain
 }
 
 func TestMaintenanceSuppressesTargetedAlertAsPending(t *testing.T) {
+	t.Parallel()
 	instanceStore := persistence.NewMemoryAlertInstanceStore()
 	deps := &Deps{
 		AlertInstanceStore: instanceStore,
@@ -43,6 +44,7 @@ func TestMaintenanceSuppressesTargetedAlertAsPending(t *testing.T) {
 }
 
 func TestMaintenanceSuppressionLiftingPromotesFreshFiringInstance(t *testing.T) {
+	t.Parallel()
 	instanceStore := persistence.NewMemoryAlertInstanceStore()
 	suppressed := true
 	deps := &Deps{
@@ -79,6 +81,7 @@ func TestMaintenanceSuppressionLiftingPromotesFreshFiringInstance(t *testing.T) 
 }
 
 func TestMaintenanceSuppressesResolvedBroadcastDelivery(t *testing.T) {
+	t.Parallel()
 	instanceStore := persistence.NewMemoryAlertInstanceStore()
 	rule := alerts.Rule{
 		ID:       "rule-1",
@@ -122,6 +125,7 @@ func TestMaintenanceSuppressesResolvedBroadcastDelivery(t *testing.T) {
 }
 
 func TestNotificationPayloadGroupIDsAreBoundedToStringValues(t *testing.T) {
+	t.Parallel()
 	groupIDs := notificationPayloadGroupIDs(map[string]any{
 		"group_ids": []any{" group-1 ", 42, "", "group-2", "group-1"},
 	})

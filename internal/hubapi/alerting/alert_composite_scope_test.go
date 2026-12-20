@@ -19,6 +19,7 @@ func (failedCompositeSnapshot) ReadFiringAlertInstances(context.Context, []strin
 // Saturation cannot turn a still-active composite into a recovery, and every
 // positive branch contributes its saved scope, even beyond the first page.
 func TestCompositeFiringSnapshotIsCompleteAndFailClosed(t *testing.T) {
+	t.Parallel()
 	d, _ := firingScopeDeps(t)
 	child := scopeRule(t, d, alerts.RuleKindHeartbeatStale, map[string]any{"max_stale_seconds": 60}, false)
 	owner := d.AlertInstanceStore.(persistence.AlertInstanceFiringStore)

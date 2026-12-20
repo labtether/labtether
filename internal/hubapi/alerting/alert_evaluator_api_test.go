@@ -14,6 +14,7 @@ import (
 // TestAlertLogPatternRule evaluates a log_pattern rule by seeding log events
 // with matching messages and verifying the alert fires when min_occurrences is met.
 func TestAlertLogPatternRule(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	ctx := context.Background()
 
@@ -64,6 +65,7 @@ func TestAlertLogPatternRule(t *testing.T) {
 // TestAlertLogPatternBelowThreshold verifies a log_pattern rule does NOT fire
 // when occurrences are below the min_occurrences threshold.
 func TestAlertLogPatternBelowThreshold(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	ctx := context.Background()
 
@@ -111,6 +113,7 @@ func TestAlertLogPatternBelowThreshold(t *testing.T) {
 // TestAlertLogPatternGlobalSourceFieldFilters verifies global log_pattern rules
 // can filter by source and field_equals without requiring asset-scoped targets.
 func TestAlertLogPatternGlobalSourceFieldFilters(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	ctx := context.Background()
 
@@ -189,6 +192,7 @@ func TestAlertLogPatternGlobalSourceFieldFilters(t *testing.T) {
 // TestAlertHeartbeatStaleRule verifies the heartbeat_stale rule kind fires when
 // an asset's LastSeenAt is older than the configured window.
 func TestAlertHeartbeatStaleRule(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	ctx := context.Background()
 
@@ -231,6 +235,7 @@ func TestAlertHeartbeatStaleRule(t *testing.T) {
 // TestAlertHeartbeatStaleNotFiring verifies the heartbeat_stale rule does NOT
 // fire when all assets have recent heartbeats.
 func TestAlertHeartbeatStaleNotFiring(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	ctx := context.Background()
 
@@ -266,6 +271,7 @@ func TestAlertHeartbeatStaleNotFiring(t *testing.T) {
 // TestAlertMetricDeadmanRule verifies the metric_deadman rule fires when NO data
 // points exist within the window (the asset has stopped reporting).
 func TestAlertMetricDeadmanRule(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	ctx := context.Background()
 
@@ -302,6 +308,7 @@ func TestAlertMetricDeadmanRule(t *testing.T) {
 // TestAlertMetricDeadmanNotFiring verifies the deadman rule does NOT fire when
 // data points exist within the window.
 func TestAlertMetricDeadmanNotFiring(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	ctx := context.Background()
 
@@ -338,6 +345,7 @@ func TestAlertMetricDeadmanNotFiring(t *testing.T) {
 // TestAlertSyntheticCheckRule verifies the synthetic_check rule fires when
 // consecutive failures meet the threshold.
 func TestAlertSyntheticCheckRule(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	ctx := context.Background()
 
@@ -399,6 +407,7 @@ func TestAlertSyntheticCheckRule(t *testing.T) {
 // TestAlertSyntheticCheckNotFiring verifies the synthetic_check rule does NOT
 // fire when the most recent results include successes.
 func TestAlertSyntheticCheckNotFiring(t *testing.T) {
+	t.Parallel()
 	sut := hubdeps.New(t)
 	ctx := context.Background()
 
