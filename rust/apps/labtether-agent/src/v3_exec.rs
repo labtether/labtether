@@ -1,0 +1,196 @@
+//! In-process read-only diagnostic command allowlist for v3 Hub agent sessions.
+//!
+//! Executes strictly in-process without spawning shells or external binaries.
+
+use std::time::Instant;
+
+use labtether_agent_core::v3_loop::V3CommandExecutor;
+use labtether_agent_core::ws_transport::AgentCommandReply;
+use labtether_protocol::CommandRequestData;
+
+const MAX_COMMAND_BYTES: usize = 512;
+const MAX_ECHO_ARGS: usize = 32;
+const REJECTED_MESSAGE: &str = "command not permitted by agent policy";
+
+/// Executes a bounded read-only diagnostic allowlist without spawning processes.
+pub struct HostCommandExecutor {
+    hostname: String,
+    version: String,
+    started_at: Instant,
+}
+
+impl HostCommandExecutor {
+    pub fn new(hostname: String, version: String) -> Self {
+        Self {
+            hostname,
+            version,
+            started_at: Instant::now(),
+        }
+    }
+}
+
+impl V3CommandExecutor for HostCommandExecutor {
+    fn execute(&self, command: CommandRequestData) -> AgentCommandReply {
+        let raw = command.command.as_str();
+        if raw.bytes().any(|b| b < 0x20 || b == 0x7f) {
+            return rejected_reply();
+        }
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.len() > MAX_COMMAND_BYTES || has_shell_metachar(trimmed) {
+            return rejected_reply();
+        }
+
+        let tokens: Vec<&str> = trimmed.split_ascii_whitespace().collect();
+        let Some((&program, args)) = tokens.split_first() else {
+            return rejected_reply();
+        };
+
+        match program {
+            "version" if args.is_empty() => {
+                ok_reply(format!("labtether-agent-rs {}", self.version))
+            }
+            "hostname" if args.is_empty() => {
+                let host = if self.hostname.is_empty() {
+                    "unknown".to_owned()
+                } else {
+                    self.hostname.clone()
+                };
+                ok_reply(host)
+            }
+            "whoami" if args.is_empty() => ok_reply(current_username()),
+            "uptime" if args.is_empty() => read_uptime(self.started_at),
+            "uname" if is_allowed_uname_args(args) => read_uname(args, &self.hostname),
+            "echo" if args.len() <= MAX_ECHO_ARGS && args.iter().all(|a| is_safe_echo_arg(a)) => {
+                ok_reply(args.join(" "))
+            }
+            _ => rejected_reply(),
+        }
+    }
+}
+
+fn has_shell_metachar(text: &str) -> bool {
+    text.chars().any(|c| {
+        matches!(
+            c,
+            ';' | '|'
+                | '&'
+                | '$'
+                | '`'
+                | '>'
+                | '<'
+                | '('
+                | ')'
+                | '{'
+                | '}'
+                | '\\'
+                | '"'
+                | '\''
+                | '*'
+                | '?'
+                | '['
+                | ']'
+                | '~'
+                | '#'
+                | '!'
+                | '%'
+        )
+    })
+}
+
+fn is_allowed_uname_args(args: &[&str]) -> bool {
+    matches!(args, [] | ["-a" | "-s" | "-n" | "-r" | "-m"])
+}
+
+fn is_safe_echo_arg(arg: &str) -> bool {
+    !arg.is_empty()
+        && arg.chars().all(|c| {
+            c.is_ascii_alphanumeric()
+                || matches!(c, '-' | '_' | '.' | ':' | '/' | ',' | '=' | '+' | '@')
+        })
+}
+
+fn current_username() -> String {
+    std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .map(|value| value.trim().to_owned())
+        .ok()
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "unknown".to_owned())
+}
+
+fn ok_reply(output: String) -> AgentCommandReply {
+    AgentCommandReply {
+        status: "ok".to_owned(),
+        output,
+        exit_code: Some(0),
+    }
+}
+
+fn rejected_reply() -> AgentCommandReply {
+    AgentCommandReply {
+        status: "rejected".to_owned(),
+        output: REJECTED_MESSAGE.to_owned(),
+        exit_code: Some(126),
+    }
+}
+
+fn kernel_release() -> String {
+    #[cfg(target_os = "linux")]
+    if let Ok(raw) = std::fs::read_to_string("/proc/sys/kernel/osrelease") {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_owned();
+        }
+    }
+    "unknown".to_owned()
+}
+
+fn read_uname(args: &[&str], hostname: &str) -> AgentCommandReply {
+    let host = if hostname.is_empty() {
+        "unknown"
+    } else {
+        hostname
+    };
+    let text = match args {
+        [] | ["-s"] => std::env::consts::OS.to_owned(),
+        ["-m"] => std::env::consts::ARCH.to_owned(),
+        ["-n"] => host.to_owned(),
+        ["-r"] => kernel_release(),
+        ["-a"] => format!(
+            "{} {} {} {}",
+            std::env::consts::OS,
+            host,
+            kernel_release(),
+            std::env::consts::ARCH
+        ),
+        _ => return rejected_reply(),
+    };
+    ok_reply(text)
+}
+
+#[cfg(target_os = "linux")]
+fn read_uptime(started_at: Instant) -> AgentCommandReply {
+    if let Ok(raw) = std::fs::read_to_string("/proc/uptime")
+        && let Some(secs) = raw
+            .split_ascii_whitespace()
+            .next()
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|s| s.is_finite() && *s >= 0.0)
+    {
+        return ok_reply(format!("up {}s", secs.floor() as u64));
+    }
+    ok_reply(format!("agent up {}s", started_at.elapsed().as_secs()))
+}
+
+#[cfg(target_os = "windows")]
+fn read_uptime(started_at: Instant) -> AgentCommandReply {
+    match labtether_agent_platform::windows::read_windows_uptime_seconds() {
+        Ok(secs) => ok_reply(format!("up {secs}s")),
+        Err(_) => ok_reply(format!("agent up {}s", started_at.elapsed().as_secs())),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn read_uptime(started_at: Instant) -> AgentCommandReply {
+    ok_reply(format!("agent up {}s", started_at.elapsed().as_secs()))
+}

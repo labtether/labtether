@@ -68,7 +68,7 @@ derive_ws_url() {
     http://*) ws="ws://${trimmed#http://}" ;;
     *) die "cannot derive WebSocket URL from ${trimmed}" ;;
   esac
-  case "${ws}" in */ws/agent) printf '%s\n' "${ws}" ;; *) printf '%s/ws/agent\n' "${ws}" ;; esac
+  case "${ws}" in */api/v2/agents/ws) printf '%s\n' "${ws}" ;; *) printf '%s/api/v2/agents/ws\n' "${ws}" ;; esac
 }
 
 xml_esc() { printf '%s' "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g; s/'"'"'/\&apos;/g'; }

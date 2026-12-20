@@ -70,7 +70,7 @@ $allowInsecure = Test-SafeUrl -Url $HubUrl -Label "-HubUrl"
 $hubUri = [Uri]$HubUrl
 $wsScheme = if ($hubUri.Scheme -eq "https") { "wss" } else { "ws" }
 $wsUrl = "$wsScheme`://$($hubUri.Authority)$($hubUri.AbsolutePath.TrimEnd('/'))"
-if ($wsUrl -notmatch '/ws/agent$') { $wsUrl = "$wsUrl/ws/agent" }
+if ($wsUrl -notmatch '/api/v2/agents/ws$') { $wsUrl = "$wsUrl/api/v2/agents/ws" }
 
 $arch = switch ($env:PROCESSOR_ARCHITECTURE.ToUpperInvariant()) {
     "AMD64" { "amd64" }

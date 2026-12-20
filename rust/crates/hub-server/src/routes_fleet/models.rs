@@ -64,10 +64,16 @@ pub struct GroupMaintenanceRequest {
 pub struct GroupRecord {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub slug: String,
     pub description: String,
     pub asset_ids: Vec<String>,
+    #[serde(default)]
+    pub node_count: u32,
     pub maintenance_windows: Vec<MaintenanceWindowRecord>,
     pub created_unix: i64,
+    #[serde(default)]
+    pub updated_unix: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,6 +146,12 @@ pub struct SavedActionRecord {
     pub name: String,
     pub description: String,
     pub steps: Vec<ActionStep>,
+    #[serde(default)]
+    pub step_count: u32,
+    #[serde(default)]
+    pub targets: Vec<String>,
+    #[serde(default)]
+    pub created_by: String,
     pub created_unix: i64,
     pub last_run_id: Option<String>,
     pub last_run_unix: Option<i64>,
@@ -196,6 +208,8 @@ pub struct WebhookRecord {
     pub events: Vec<String>,
     pub has_secret: bool,
     pub enabled: bool,
+    #[serde(default)]
+    pub created_by: String,
     pub created_unix: i64,
 }
 

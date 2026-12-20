@@ -51,6 +51,9 @@ pub(super) async fn create_group(
     )
     .map_err(ApiError::bad_request)?;
 
+    let slug = slugify_ascii(&name);
+    let node_count = asset_ids.len() as u32;
+    let created_unix = unix_now();
     let mut guard = state
         .data
         .write()
@@ -59,13 +62,38 @@ pub(super) async fn create_group(
     let record = GroupRecord {
         id: id.clone(),
         name,
+        slug,
         description,
         asset_ids,
+        node_count,
         maintenance_windows: Vec::new(),
-        created_unix: unix_now(),
+        created_unix,
+        updated_unix: created_unix,
     };
     guard.groups.insert(id, record.clone());
     Ok((StatusCode::CREATED, Json(record)))
+}
+
+fn slugify_ascii(name: &str) -> String {
+    let mut slug = String::with_capacity(name.len());
+    let mut prev_dash = true;
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash {
+            slug.push('-');
+            prev_dash = true;
+        }
+    }
+    while slug.ends_with('-') {
+        slug.pop();
+    }
+    if slug.is_empty() {
+        "group".to_owned()
+    } else {
+        slug
+    }
 }
 
 pub(super) async fn add_group_maintenance(
@@ -91,6 +119,7 @@ pub(super) async fn add_group_maintenance(
     if !guard.groups.contains_key(&group_id) {
         return Err(ApiError::not_found(format!("group '{group_id}' not found")));
     }
+    let now = unix_now();
     let id = guard.next_prefixed_id("mw");
     let window = MaintenanceWindowRecord {
         id,
@@ -101,10 +130,11 @@ pub(super) async fn add_group_maintenance(
         suppress_alerts: req.suppress_alerts,
         block_actions: req.block_actions,
         block_updates: req.block_updates,
-        created_unix: unix_now(),
+        created_unix: now,
     };
     if let Some(group) = guard.groups.get_mut(&group_id) {
         group.maintenance_windows.push(window.clone());
+        group.updated_unix = now;
     }
     Ok(Json(window))
 }

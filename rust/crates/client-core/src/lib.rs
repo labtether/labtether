@@ -1,7 +1,10 @@
 //! Shared typed Hub HTTP client for LabTether desktop, CLI, and mobile clients.
 
 pub mod endpoints;
+pub mod raw_http;
 pub mod v3_mutations;
+
+pub use raw_http::{RawHttpHeader, RawHttpResponse};
 
 use http::header::{AUTHORIZATION, CONTENT_TYPE};
 use http::{Method, Request, StatusCode};
@@ -87,8 +90,18 @@ impl HubClient {
     /// Creates a Hub client backed by post-quantum TLS 1.3 (`X25519MLKEM768` preferred)
     /// using the host operating system's root certificates.
     pub fn new(base_url: &str, token: Option<String>) -> Result<Self, ClientError> {
+        Self::new_with_strict_pq(base_url, token, false)
+    }
+
+    /// Creates a Hub client using the host operating system's root certificates and optional
+    /// strict post-quantum mode (rejects servers that cannot negotiate `X25519MLKEM768`).
+    pub fn new_with_strict_pq(
+        base_url: &str,
+        token: Option<String>,
+        strict_pq: bool,
+    ) -> Result<Self, ClientError> {
         let roots = native_root_cert_store().unwrap_or_else(|_| RootCertStore::empty());
-        Self::with_root_certs(base_url, token, roots, false)
+        Self::with_root_certs(base_url, token, roots, strict_pq)
     }
 
     /// Creates a Hub client with explicit trust anchors and optional strict post-quantum mode
@@ -255,5 +268,10 @@ mod tests {
             HubClient::new("http:///nodes", None),
             Err(ClientError::InvalidUrl(_))
         ));
+        assert!(matches!(
+            HubClient::new_with_strict_pq("file:///etc/passwd", None, true),
+            Err(ClientError::InvalidUrl(_))
+        ));
+        assert!(HubClient::new_with_strict_pq("https://hub.example.test", None, true).is_ok());
     }
 }

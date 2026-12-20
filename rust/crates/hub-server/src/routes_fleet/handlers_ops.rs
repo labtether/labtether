@@ -64,6 +64,15 @@ pub(super) async fn create_action(
         });
     }
 
+    let step_count = steps.len() as u32;
+    let mut seen_targets = BTreeSet::new();
+    let mut targets = Vec::with_capacity(steps.len());
+    for step in &steps {
+        if seen_targets.insert(step.target.clone()) {
+            targets.push(step.target.clone());
+        }
+    }
+
     let mut guard = state
         .data
         .write()
@@ -74,6 +83,9 @@ pub(super) async fn create_action(
         name,
         description,
         steps,
+        step_count,
+        targets,
+        created_by: "api-token".to_owned(),
         created_unix: unix_now(),
         last_run_id: None,
         last_run_unix: None,
@@ -250,6 +262,7 @@ pub(super) async fn create_webhook(
         events,
         has_secret: !req.secret.is_empty(),
         enabled: req.enabled,
+        created_by: "api-token".to_owned(),
         created_unix: unix_now(),
     };
     guard.webhooks.push(record.clone());

@@ -13,6 +13,7 @@ use crate::{ClientError, HubClient};
 pub struct GroupSummary {
     pub id: String,
     pub name: String,
+    #[serde(default)]
     pub slug: String,
     #[serde(default)]
     pub parent_group_id: Option<String>,
@@ -20,6 +21,7 @@ pub struct GroupSummary {
     pub sort_order: i32,
     #[serde(default)]
     pub node_count: u32,
+    #[serde(default)]
     pub updated_unix: i64,
 }
 
@@ -72,10 +74,14 @@ pub struct LogEntrySummary {
 pub struct AlertRuleSummary {
     pub id: String,
     pub name: String,
+    #[serde(default)]
     pub status: String,
+    #[serde(default)]
     pub kind: String,
     pub severity: String,
+    #[serde(default)]
     pub target_scope: String,
+    #[serde(default)]
     pub updated_unix: i64,
 }
 
@@ -86,6 +92,7 @@ pub struct AlertSilenceSummary {
     pub matchers: BTreeMap<String, String>,
     #[serde(default)]
     pub reason: Option<String>,
+    #[serde(default)]
     pub created_by: String,
     pub starts_unix: i64,
     pub ends_unix: i64,
@@ -101,6 +108,7 @@ pub struct ActionSummary {
     pub step_count: u32,
     #[serde(default)]
     pub targets: Vec<String>,
+    #[serde(default)]
     pub created_by: String,
 }
 
@@ -121,6 +129,10 @@ pub struct ActionStepResult {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActionRunResponse {
     pub action_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_count: Option<u32>,
     #[serde(default)]
     pub steps: Vec<ActionStepResult>,
 }
@@ -149,6 +161,7 @@ pub struct WebhookSummary {
     #[serde(default)]
     pub events: Vec<String>,
     pub enabled: bool,
+    #[serde(default)]
     pub created_by: String,
     #[serde(default)]
     pub last_triggered_unix: Option<i64>,
@@ -464,5 +477,53 @@ mod tests {
         assert_json_round_trip::<WhoAmIResponse>(
             r#"{"user_id":"demo-user","role":"admin","auth_type":"api_key","key_id":"key-1","scopes":["assets:read"],"allowed_assets":["node-01"]}"#,
         );
+    }
+
+    /// Risk: `hub-server` fleet/admin payloads carry both legacy (`created_unix`, `metric`) and
+    /// canonical (`updated_unix`, `kind`) fields, or omit optional fields; clients must decode them.
+    #[test]
+    fn endpoint_dtos_decode_hub_server_fleet_and_admin_payloads() {
+        let group: GroupSummary = serde_json::from_str(
+            r#"{"id":"grp-1","name":"Core","slug":"core","description":"Primary","asset_ids":["node-01"],"node_count":1,"maintenance_windows":[],"created_unix":1700000001,"updated_unix":1700000001}"#,
+        )
+        .expect("decode fleet group");
+        assert_eq!(group.slug, "core");
+        assert_eq!(group.node_count, 1);
+        assert_eq!(group.updated_unix, 1_700_000_001);
+
+        let action: ActionSummary = serde_json::from_str(
+            r#"{"id":"act-1","name":"Restart","description":"Reload","steps":[],"step_count":0,"targets":[],"created_unix":1700000002}"#,
+        )
+        .expect("decode fleet action");
+        assert_eq!(action.created_by, "");
+
+        let run: ActionRunResponse = serde_json::from_str(
+            r#"{"id":"run-1","action_id":"act-1","status":"queued","step_count":2,"created_unix":1700000003}"#,
+        )
+        .expect("decode fleet action run");
+        assert_eq!(run.status.as_deref(), Some("queued"));
+        assert_eq!(run.step_count, Some(2));
+        assert!(run.steps.is_empty());
+
+        let hook: WebhookSummary = serde_json::from_str(
+            r#"{"id":"wh-1","name":"Alerts","url":"https://hooks.example.test","events":["alert.firing"],"has_secret":true,"enabled":true,"created_unix":1700000004}"#,
+        )
+        .expect("decode fleet webhook");
+        assert_eq!(hook.created_by, "");
+
+        let rule: AlertRuleSummary = serde_json::from_str(
+            r#"{"id":"rule-1","name":"High CPU","metric":"cpu_percent","kind":"cpu_percent","status":"enabled","comparator":"gt","threshold":90.0,"severity":"warning","target_scope":"fleet","enabled":true,"created_unix":1700000005,"updated_unix":1700000005}"#,
+        )
+        .expect("decode admin alert rule");
+        assert_eq!(rule.kind, "cpu_percent");
+        assert_eq!(rule.status, "enabled");
+        assert_eq!(rule.target_scope, "fleet");
+        assert_eq!(rule.updated_unix, 1_700_000_005);
+
+        let silence: AlertSilenceSummary = serde_json::from_str(
+            r#"{"id":"sil-1","starts_unix":1700000000,"ends_unix":1700003600}"#,
+        )
+        .expect("decode admin alert silence");
+        assert_eq!(silence.created_by, "");
     }
 }

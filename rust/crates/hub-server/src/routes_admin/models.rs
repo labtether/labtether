@@ -1,5 +1,7 @@
 //! Request and response models for Hub admin API routes.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 fn yes() -> bool {
@@ -48,6 +50,10 @@ pub struct AlertRule {
     #[serde(default)]
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub kind: String,
     pub metric: String,
     #[serde(default)]
     pub comparator: String,
@@ -56,10 +62,14 @@ pub struct AlertRule {
     pub severity: String,
     #[serde(default)]
     pub asset_id: Option<String>,
+    #[serde(default)]
+    pub target_scope: String,
     #[serde(default = "yes")]
     pub enabled: bool,
     #[serde(default)]
     pub created_unix: i64,
+    #[serde(default)]
+    pub updated_unix: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,6 +77,8 @@ pub struct AlertRule {
 pub struct AlertSilence {
     pub id: String,
     pub matcher: String,
+    #[serde(default)]
+    pub matchers: BTreeMap<String, String>,
     pub reason: String,
     pub created_by: String,
     pub starts_unix: i64,

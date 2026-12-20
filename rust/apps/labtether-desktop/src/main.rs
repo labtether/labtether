@@ -15,9 +15,16 @@ fn non_empty_env(name: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
+fn parse_strict_pq(raw: Option<&str>) -> bool {
+    let Some(value) = raw else {
+        return true;
+    };
+    let trimmed = value.trim();
+    trimmed != "0" && !trimmed.eq_ignore_ascii_case("false")
+}
+
 fn strict_pq_from_env() -> bool {
-    non_empty_env("LABTETHER_TLS_STRICT_PQ")
-        .is_some_and(|raw| matches!(raw.to_ascii_lowercase().as_str(), "1" | "true"))
+    parse_strict_pq(non_empty_env("LABTETHER_TLS_STRICT_PQ").as_deref())
 }
 
 fn startup_from_env() -> (DesktopState, Option<LiveHubConfig>) {
@@ -93,4 +100,24 @@ fn main() {
             })
             .detach();
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_strict_pq;
+
+    /// Risk: leaving `LABTETHER_TLS_STRICT_PQ` unset could silently downgrade the desktop app
+    /// from post-quantum TLS 1.3 (`X25519MLKEM768`), or an explicit `0`/`false` opt-out could
+    /// fail to disable strict PQ mode.
+    #[test]
+    fn parse_strict_pq_defaults_true_unless_explicitly_disabled() {
+        assert!(parse_strict_pq(None));
+        assert!(parse_strict_pq(Some("")));
+        assert!(parse_strict_pq(Some("true")));
+        assert!(parse_strict_pq(Some("1")));
+        assert!(!parse_strict_pq(Some("false")));
+        assert!(!parse_strict_pq(Some("0")));
+        assert!(!parse_strict_pq(Some("FALSE")));
+        assert!(!parse_strict_pq(Some(" false ")));
+    }
 }

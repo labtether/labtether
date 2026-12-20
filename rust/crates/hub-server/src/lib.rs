@@ -87,6 +87,16 @@ impl AppState {
     }
 
     pub fn with_store(store: Arc<dyn HubStore>, api_token: &str, agent_token: &str) -> Self {
+        Self::with_store_and_tls(store, api_token, agent_token, true, true)
+    }
+
+    pub fn with_store_and_tls(
+        store: Arc<dyn HubStore>,
+        api_token: &str,
+        agent_token: &str,
+        tls_enabled: bool,
+        strict_pq: bool,
+    ) -> Self {
         let applied_migrations =
             apply_builtin_migrations().expect("built-in hub migrations must plan cleanly");
         let engine = HubEngine::with_store(Arc::clone(&store));
@@ -138,8 +148,8 @@ impl AppState {
             Arc::clone(&api_tokens),
             Some(Arc::clone(&store)),
             Some(connectors.clone()),
-            true,
-            true,
+            tls_enabled,
+            strict_pq,
         );
         let ws = WsApiState::new(
             api_tokens,
@@ -407,7 +417,7 @@ impl TestHub {
         let server_config =
             pq_server_config(certs, key, strict_pq).expect("build post-quantum TLS server config");
         let acceptor = TlsAcceptor::from(Arc::new(server_config));
-        let state = AppState::with_store(store, api_token, agent_token);
+        let state = AppState::with_store_and_tls(store, api_token, agent_token, true, strict_pq);
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind ephemeral loopback port");

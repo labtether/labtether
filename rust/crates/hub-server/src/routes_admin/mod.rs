@@ -269,6 +269,10 @@ async fn create_rule(
         .map(|a| a.trim().into())
         .filter(|a: &String| !a.is_empty());
     r.created_unix = unix_now();
+    r.status = if r.enabled { "enabled" } else { "disabled" }.into();
+    r.kind = r.metric.clone();
+    r.target_scope = r.asset_id.clone().unwrap_or_else(|| "fleet".into());
+    r.updated_unix = r.created_unix;
     s.wr(&h, |g| {
         r.id = g.id("rule");
         g.audit(&s.principal, "alert.rule.created", &r.id, r.name.clone());
@@ -293,6 +297,15 @@ async fn create_silence(
     }
     sil.created_by = s.principal.to_string();
     sil.created_unix = now;
+    if sil.matchers.is_empty() {
+        let (key, value) = match sil.matcher.split_once('=') {
+            Some((k, v)) if !k.trim().is_empty() && !v.trim().is_empty() => {
+                (k.trim().to_owned(), v.trim().to_owned())
+            }
+            _ => ("asset_id".to_owned(), sil.matcher.clone()),
+        };
+        sil.matchers.insert(key, value);
+    }
     s.wr(&h, |g| {
         sil.id = g.id("silence");
         g.audit(

@@ -5,7 +5,9 @@
 
 pub mod client_v3;
 pub mod models;
+pub mod models_extra;
 pub mod mutations_v3;
+pub mod pq_transport;
 
 pub use client_v3::{MobileActionRunResult, MobileV3Client};
 use labtether_client_core::{AlertSummary, ClientError, HubClient, HubHealth, NodeSummary};
@@ -13,10 +15,12 @@ pub use models::{
     MobileAction, MobileAuditEvent, MobileContainer, MobileGroup, MobileHealthCheck,
     MobileLogEntry, MobileSchedule, MobileService, MobileWhoAmI,
 };
+pub use models_extra::{MobileAlertRule, MobileAlertSilence, MobileTopologyEdge, MobileWebhook};
 pub use mutations_v3::{
     MobileCommandResult, MobileConnectedAgent, MobileContainerActionResult, MobilePowerResult,
     MobileRemoteViewTicket, MobileSecurityPosture, MobileV3Ops,
 };
+pub use pq_transport::{MobileHttpHeader, MobilePqTransport, MobileRawHttpResponse};
 use thiserror::Error;
 use tokio::runtime::{Builder, Runtime};
 
@@ -111,6 +115,14 @@ impl From<AlertSummary> for MobileAlert {
     }
 }
 
+fn build_hub_client(inner: HubClient) -> Result<MobileHubClient, MobileError> {
+    let runtime = Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| MobileError::Network(e.to_string()))?;
+    Ok(MobileHubClient { runtime, inner })
+}
+
 #[derive(uniffi::Object)]
 pub struct MobileHubClient {
     runtime: Runtime,
@@ -122,11 +134,18 @@ impl MobileHubClient {
     #[uniffi::constructor]
     pub fn new(base_url: String, token: Option<String>) -> Result<Self, MobileError> {
         let inner = HubClient::new(&base_url, token)?;
-        let runtime = Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| MobileError::Network(e.to_string()))?;
-        Ok(Self { runtime, inner })
+        build_hub_client(inner)
+    }
+
+    #[uniffi::constructor]
+    pub fn with_ca_pem(
+        base_url: String,
+        token: Option<String>,
+        ca_pem: Vec<u8>,
+        strict_pq: bool,
+    ) -> Result<Self, MobileError> {
+        let inner = HubClient::with_ca_pem(&base_url, token, &ca_pem, strict_pq)?;
+        build_hub_client(inner)
     }
 
     pub fn health_status(&self) -> Result<MobileHealth, MobileError> {
@@ -207,6 +226,32 @@ mod tests {
         assert!(matches!(
             client.ack_alert("../escape".to_owned()),
             Err(MobileError::InvalidUrl(_))
+        ));
+    }
+
+    /// Risk: accepting empty or malformed CA PEM bundles in `MobileHubClient::with_ca_pem`
+    /// would silently construct a client without valid trust anchors instead of failing closed.
+    #[test]
+    fn with_ca_pem_rejects_empty_and_invalid_pem() {
+        assert!(matches!(
+            MobileHubClient::with_ca_pem(
+                "https://hub.example.test".to_owned(),
+                None,
+                Vec::new(),
+                true,
+            ),
+            Err(MobileError::Network(_))
+        ));
+        let invalid =
+            b"-----BEGIN CERTIFICATE-----\nnot-valid-der\n-----END CERTIFICATE-----\n".to_vec();
+        assert!(matches!(
+            MobileHubClient::with_ca_pem(
+                "https://hub.example.test".to_owned(),
+                None,
+                invalid,
+                true,
+            ),
+            Err(MobileError::Network(_))
         ));
     }
 }
