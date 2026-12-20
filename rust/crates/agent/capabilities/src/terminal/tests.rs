@@ -385,12 +385,7 @@ fn tmux_control_mode_persists_across_detach_and_kills_cleanly() {
     if look_path("tmux", policy.search_path()).is_err() {
         return;
     }
-    let base =
-        if std::env::temp_dir().as_os_str().len() > 60 && std::path::Path::new("/tmp").is_dir() {
-            std::path::PathBuf::from("/tmp")
-        } else {
-            std::env::temp_dir()
-        };
+    let base = crate::tests::short_temp_base();
     let tmp = base.join(format!("lt-tmux-test-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&tmp);
     let tmux_env = vec![("TMUX_TMPDIR".to_owned(), tmp.to_string_lossy().into_owned())];

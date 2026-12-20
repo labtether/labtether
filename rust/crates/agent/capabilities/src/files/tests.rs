@@ -31,13 +31,7 @@ struct TestDir(PathBuf);
 
 impl TestDir {
     fn new_short(name: &str) -> Self {
-        let base = if std::env::temp_dir().as_os_str().len() > 60
-            && std::path::Path::new("/tmp").is_dir()
-        {
-            PathBuf::from("/tmp")
-        } else {
-            std::env::temp_dir()
-        };
+        let base = crate::tests::short_temp_base();
         let path = base.join(format!("ltf-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap();

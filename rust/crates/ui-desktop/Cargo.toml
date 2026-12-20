@@ -12,5 +12,9 @@ gpui.workspace = true
 labtether-ui-kit = { workspace = true, features = ["gpui"] }
 labtether-ui-state.workspace = true
 
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+labtether-client-core.workspace = true
+
 [lints]
 workspace = true

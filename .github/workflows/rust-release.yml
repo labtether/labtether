@@ -21,8 +21,36 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify:
+    name: Verify workspace and latest stable gpui
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/labtether/ci-toolchain@sha256:f8951ec8d989612e7ee417402b0ea21c1c2f9e511182fb71d8ee843b1f5e4339
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Restore Cargo registry cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /usr/local/cargo/registry/index/
+            /usr/local/cargo/registry/cache/
+          key: rust-reg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: rust-reg-${{ runner.os }}-${{ runner.arch }}-
+      - name: Verify workspace invariants and latest gpui release
+        run: |
+          set -euo pipefail
+          cargo xtask verify-workspace
+          cargo xtask check-latest-gpui
+
   build-linux:
     name: Build Linux (${{ matrix.arch }})
+    needs: verify
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -59,6 +87,7 @@ jobs:
 
   build-macos:
     name: Build macOS (universal)
+    needs: verify
     runs-on: macos-latest
     timeout-minutes: 35
     defaults:
@@ -96,6 +125,7 @@ jobs:
 
   build-windows:
     name: Build Windows (amd64)
+    needs: verify
     runs-on: windows-latest
     timeout-minutes: 35
     defaults:

@@ -168,28 +168,6 @@ jobs:
           set -euo pipefail
           rustup update stable --no-self-update
           rustup component add clippy rustfmt
-      - name: Verify gpui matches latest stable release
-        run: |
-          python3 - <<'PY'
-          import json, tomllib, urllib.request
-          with open("Cargo.lock", "rb") as f:
-              lock = tomllib.load(f)
-          for crate_name in ("gpui", "gpui_platform"):
-              locked = [p["version"] for p in lock.get("package", []) if p.get("name") == crate_name]
-              if not locked:
-                  raise SystemExit(f"{crate_name} not found in Cargo.lock")
-              req = urllib.request.Request(
-                  f"https://crates.io/api/v1/crates/{crate_name}",
-                  headers={"User-Agent": "labtether-ci"},
-              )
-              with urllib.request.urlopen(req, timeout=20) as resp:
-                  latest = json.loads(resp.read())["crate"]["max_stable_version"]
-              if locked[0] != latest:
-                  raise SystemExit(
-                      f"{crate_name} in Cargo.lock is {locked[0]}, but latest stable on crates.io is {latest}; update {crate_name}"
-                  )
-              print(f"{crate_name} {locked[0]} matches latest stable on crates.io")
-          PY
       - name: Read Rust version for cache key
         id: rustc
         run: echo "version=$(rustc --version | awk '{print $2 "-" $3}' | tr -dc 'A-Za-z0-9._-')" >> "${GITHUB_OUTPUT}"
@@ -200,17 +178,27 @@ jobs:
           path: rust/target/
           key: rust-gpui-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('rust/Cargo.lock') }}
           restore-keys: rust-gpui-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-
+      - name: Verify gpui matches latest stable release
+        run: cargo xtask check-latest-gpui
       - name: Clippy and test GPUI crates
         env:
           PACKAGES: ${{ needs.select.outputs.gpui_packages }}
         run: |
           set -euo pipefail
           pkg_args=()
+          has_ui_desktop=false
           for pkg in ${PACKAGES}; do
             pkg_args+=(-p "${pkg}")
+            if [[ "${pkg}" == "labtether-ui-desktop" ]]; then
+              has_ui_desktop=true
+            fi
           done
           cargo clippy --locked --no-deps --all-targets "${pkg_args[@]}" -- -D warnings
-          cargo test --locked "${pkg_args[@]}"
+          test_args=("${pkg_args[@]}")
+          if [[ "${has_ui_desktop}" != "true" ]]; then
+            test_args+=(-p labtether-ui-desktop)
+          fi
+          cargo test --locked "${test_args[@]}"
       - name: Save GPUI target cache
         if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') && steps.gpui-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

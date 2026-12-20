@@ -1,5 +1,6 @@
 //! Workspace task runner (`cargo xtask`) replacing bash/Python CI glue for Rust + GPUI.
 
+mod gpui_version;
 mod graph;
 
 use std::env;
@@ -30,6 +31,7 @@ fn run() -> Result<(), String> {
 
     match cmd {
         "verify-workspace" => cmd_verify_workspace(),
+        "check-latest-gpui" => gpui_version::check_latest_gpui(&rust_root()),
         "affected" => cmd_affected(rest),
         "check" => cmd_check(rest),
         "-h" | "--help" | "help" => {
@@ -47,6 +49,7 @@ fn print_usage() {
     println!(
         "Usage:\n  \
          cargo xtask verify-workspace\n  \
+         cargo xtask check-latest-gpui\n  \
          cargo xtask affected [--base <ref>] [--head <ref>] [--all] [--github-output <path>]\n  \
          cargo xtask check [--base <ref>] [--head <ref>] [--all] [--include-gpui]"
     );

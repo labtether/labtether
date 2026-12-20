@@ -18,7 +18,7 @@ Unified Cargo workspace for LabTether's protocol, agent, CLI, hub, shared client
 | `crates/ui-kit` | WCAG AA design tokens and optional GPUI primitives |
 | `crates/ui-desktop` | GPUI desktop views |
 | `apps/*` | Thin binaries: `labtether-hub`, `labtether-agent`, `labtether-cli`, `labtether-desktop` |
-| `xtask` | Workspace automation (`affected`, `check`, `verify-workspace`) |
+| `xtask` | Workspace automation (`affected`, `check`, `check-latest-gpui`, `verify-workspace`) |
 
 ## Common commands
 

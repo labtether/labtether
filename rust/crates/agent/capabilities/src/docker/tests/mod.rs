@@ -72,12 +72,7 @@ impl Folder {
     pub fn new(name: &str, files: &BTreeMap<String, String>) -> Self {
         // A Unix socket path holds at most 107 bytes; the lab runner's
         // temporary folder can be too long for one.
-        let base = std::env::temp_dir();
-        let base = if base.as_os_str().len() > 60 {
-            PathBuf::from("/tmp")
-        } else {
-            base
-        };
+        let base = crate::tests::short_temp_base();
         let dir = base.join(format!("lt-docker-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for (path, body) in files {

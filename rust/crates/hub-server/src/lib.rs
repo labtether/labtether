@@ -1,5 +1,6 @@
 //! Axum HTTP API server and in-process loopback harness for the LabTether Rust hub.
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};
 
@@ -9,17 +10,36 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use labtether_client_core::{HeartbeatAck, HubHealth, NodeSummary};
 use labtether_hub_core::{HubEngine, HubError};
+use labtether_hub_db::{MIGRATIONS, MigrationError, plan_migrations};
 use labtether_protocol::HeartbeatData;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
-#[derive(Clone, Default)]
+/// Plans and records built-in schema migrations during Hub startup.
+pub fn apply_builtin_migrations() -> Result<BTreeMap<u32, String>, MigrationError> {
+    let mut applied = BTreeMap::new();
+    for migration in plan_migrations(MIGRATIONS, &applied)? {
+        applied.insert(migration.version, migration.checksum_hex());
+    }
+    Ok(applied)
+}
+
+#[derive(Clone)]
 pub struct AppState {
     engine: Arc<RwLock<HubEngine>>,
+    applied_migrations: Arc<BTreeMap<u32, String>>,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self::with_tokens("", "")
+    }
 }
 
 impl AppState {
     pub fn with_tokens(api_token: &str, agent_token: &str) -> Self {
+        let applied_migrations =
+            apply_builtin_migrations().expect("built-in hub migrations must plan cleanly");
         let mut engine = HubEngine::default();
         if !api_token.is_empty() {
             engine.api_tokens.allow(api_token);
@@ -29,7 +49,12 @@ impl AppState {
         }
         Self {
             engine: Arc::new(RwLock::new(engine)),
+            applied_migrations: Arc::new(applied_migrations),
         }
+    }
+
+    pub fn applied_migrations(&self) -> &BTreeMap<u32, String> {
+        &self.applied_migrations
     }
 
     pub fn revoke_agent_token(&self, token: &str) {

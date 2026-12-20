@@ -48,6 +48,35 @@ pub(crate) fn commands() -> Commands {
     Commands::new(policy)
 }
 
+/// Returns a short writable base directory for tests that bind Unix sockets
+/// (`sun_path` max 107 bytes), falling back from `/tmp` to `/var/tmp` when
+/// `/tmp` is full on a shared host.
+#[cfg(target_os = "linux")]
+pub(crate) fn short_temp_base() -> std::path::PathBuf {
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static PROBE_SEQ: AtomicU64 = AtomicU64::new(0);
+    let env_tmp = std::env::temp_dir();
+    if env_tmp.as_os_str().len() <= 60 {
+        return env_tmp;
+    }
+    let seq = PROBE_SEQ.fetch_add(1, Ordering::Relaxed);
+    for candidate in ["/tmp", "/var/tmp"] {
+        let dir = Path::new(candidate);
+        if !dir.is_dir() {
+            continue;
+        }
+        let probe = dir.join(format!(".lt-probe-{}-{seq}", std::process::id()));
+        let ok = std::fs::write(&probe, b"ok").is_ok();
+        let _ = std::fs::remove_file(&probe);
+        if ok {
+            return PathBuf::from(candidate);
+        }
+    }
+    env_tmp
+}
+
 /// The macOS build starts no program.
 #[cfg(target_os = "macos")]
 pub(crate) fn commands() -> Commands {

@@ -12,12 +12,15 @@ axum.workspace = true
 http.workspace = true
 labtether-client-core.workspace = true
 labtether-hub-core.workspace = true
+labtether-hub-db.workspace = true
 labtether-protocol.workspace = true
 serde.workspace = true
 tokio = { workspace = true, features = ["net", "rt", "sync"] }
 
 [dev-dependencies]
+labtether-cli-client.workspace = true
 labtether-mobile-ffi.workspace = true
+serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]
