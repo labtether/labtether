@@ -159,19 +159,20 @@ jobs:
             bash -euo pipefail -c '
               node -e "if (process.versions.node !== process.env.NODE_VERSION) process.exit(1)"
               test "$(npm --version)" = "${NPM_VERSION}"
-              markdownlint-cli2 --version | grep -Fq "${MARKDOWNLINT_VERSION}"
-              playwright-core --version | grep -Fq "${PLAYWRIGHT_VERSION}"
+              ml_out="$(markdownlint-cli2 --version)"; grep -Fq "${MARKDOWNLINT_VERSION}" <<<"${ml_out}"
+              pw_out="$(playwright-core --version)"; grep -Fq "${PLAYWRIGHT_VERSION}" <<<"${pw_out}"
               cloc --version
               openssl version
               jq --version
               python3 --version
-              perl -v | head -n 2
-              git config --system --get-all safe.directory | grep -Fx "*"
-              fc-list : family | grep -Fq "Liberation Sans"
-              fc-list : family | grep -Fq "FreeSans"
-              fc-list : family | grep -Fq "Noto Color Emoji"
-              fc-list : family | grep -Fq "Unifont"
-              fc-list : family | grep -Fq "DejaVu Sans"
+              perl_out="$(perl -v)"; printf "%s\n" "${perl_out}" | sed -n "1,2p"
+              safe_dirs="$(git config --system --get-all safe.directory)"; grep -Fx "*" <<<"${safe_dirs}"
+              fonts="$(fc-list : family)"
+              grep -Fq "Liberation Sans" <<<"${fonts}"
+              grep -Fq "FreeSans" <<<"${fonts}"
+              grep -Fq "Noto Color Emoji" <<<"${fonts}"
+              grep -Fq "Unifont" <<<"${fonts}"
+              grep -Fq "DejaVu Sans" <<<"${fonts}"
               node -e '\''
                 const { chromium } = require("playwright-core");
                 (async () => {

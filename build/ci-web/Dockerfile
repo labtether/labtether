@@ -52,17 +52,18 @@ RUN npm install --global --no-audit --no-fund "playwright-core@${PLAYWRIGHT_VERS
 
 RUN node -e "if (process.versions.node !== process.argv[1]) process.exit(1)" "${NODE_VERSION}" && \
     test "$(npm --version)" = "${NPM_VERSION}" && \
-    markdownlint-cli2 --version | grep -Fq "${MARKDOWNLINT_VERSION}" && \
-    playwright-core --version | grep -Fq "${PLAYWRIGHT_VERSION}" && \
+    ml_out="$(markdownlint-cli2 --version)" && grep -Fq "${MARKDOWNLINT_VERSION}" <<<"${ml_out}" && \
+    pw_out="$(playwright-core --version)" && grep -Fq "${PLAYWRIGHT_VERSION}" <<<"${pw_out}" && \
     cloc --version && \
     openssl version && \
     jq --version && \
     python3 --version && \
-    perl -v | head -n 2 && \
-    git config --system --get-all safe.directory | grep -Fx '*' && \
-    find "${PLAYWRIGHT_BROWSERS_PATH}" -maxdepth 3 -type f \( -name chrome -o -name chrome-headless-shell \) | grep -q . && \
-    fc-list : family | grep -Fq 'Liberation Sans' && \
-    fc-list : family | grep -Fq 'FreeSans' && \
-    fc-list : family | grep -Fq 'Noto Color Emoji' && \
-    fc-list : family | grep -Fq 'Unifont' && \
-    fc-list : family | grep -Fq 'DejaVu Sans'
+    perl_out="$(perl -v)" && printf '%s\n' "${perl_out}" | sed -n '1,2p' && \
+    safe_dirs="$(git config --system --get-all safe.directory)" && grep -Fx '*' <<<"${safe_dirs}" && \
+    browsers="$(find "${PLAYWRIGHT_BROWSERS_PATH}" -maxdepth 3 -type f \( -name chrome -o -name chrome-headless-shell \))" && test -n "${browsers}" && \
+    fonts="$(fc-list : family)" && \
+    grep -Fq 'Liberation Sans' <<<"${fonts}" && \
+    grep -Fq 'FreeSans' <<<"${fonts}" && \
+    grep -Fq 'Noto Color Emoji' <<<"${fonts}" && \
+    grep -Fq 'Unifont' <<<"${fonts}" && \
+    grep -Fq 'DejaVu Sans' <<<"${fonts}"
