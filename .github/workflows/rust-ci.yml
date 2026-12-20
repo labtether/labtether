@@ -26,9 +26,7 @@ concurrency:
 jobs:
   select:
     name: Select affected Rust crates
-    runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/labtether/ci-toolchain@sha256:f8951ec8d989612e7ee417402b0ea21c1c2f9e511182fb71d8ee843b1f5e4339
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       run_headless: ${{ steps.affected.outputs.run_headless }}
@@ -46,10 +44,12 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            /usr/local/cargo/registry/index/
-            /usr/local/cargo/registry/cache/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
           key: rust-reg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
           restore-keys: rust-reg-${{ runner.os }}-${{ runner.arch }}-
+      - name: Install mold linker
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
       - name: Verify workspace invariants and compute affected crates
         id: affected
         working-directory: rust
@@ -74,12 +74,10 @@ jobs:
           fi
 
   headless:
-    name: Rust headless (fmt, clippy, nextest)
+    name: Rust headless (fmt, clippy, test)
     needs: select
     if: needs.select.outputs.run_headless == 'true'
-    runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/labtether/ci-toolchain@sha256:f8951ec8d989612e7ee417402b0ea21c1c2f9e511182fb71d8ee843b1f5e4339
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
       run:
@@ -89,6 +87,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Install mold linker
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
       - name: Ensure latest stable Rust
         run: |
           set -euo pipefail
@@ -106,8 +106,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            /usr/local/cargo/registry/index/
-            /usr/local/cargo/registry/cache/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
           key: rust-reg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
           restore-keys: rust-reg-${{ runner.os }}-${{ runner.arch }}-
       - name: Restore target cache
@@ -128,14 +128,14 @@ jobs:
             pkg_args+=(-p "${pkg}")
           done
           cargo clippy --locked --no-deps --all-targets "${pkg_args[@]}" -- -D warnings
-          cargo nextest run --locked --no-tests=pass "${pkg_args[@]}"
+          cargo test --locked "${pkg_args[@]}"
       - name: Save Cargo registry cache
         if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') && steps.reg-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            /usr/local/cargo/registry/index/
-            /usr/local/cargo/registry/cache/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
           key: ${{ steps.reg-cache.outputs.cache-primary-key }}
       - name: Save target cache
         if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') && steps.target-cache.outputs.cache-hit != 'true'
