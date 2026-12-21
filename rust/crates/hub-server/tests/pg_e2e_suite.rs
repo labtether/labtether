@@ -1,0 +1,10 @@
+//! Consolidated live PostgreSQL and full v3 end-to-end integration suite.
+
+#[path = "suite/pki.rs"]
+mod pki;
+
+#[path = "suite/full_v3_e2e.rs"]
+mod full_v3_e2e;
+
+#[path = "suite/pg_restart_persistence.rs"]
+mod pg_restart_persistence;

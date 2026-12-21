@@ -256,10 +256,10 @@ impl HubClient {
 mod tests {
     use super::{ClientError, HubClient};
 
-    /// Risk: accepting non-HTTP schemes like `file://` or hostless URLs lets callers
-    /// construct malformed client endpoints instead of failing at configuration time.
-    #[test]
-    fn rejects_non_http_and_hostless_urls() {
+    /// Risk: accepting non-HTTP schemes like `file://`, hostless URLs, or traversal alert IDs
+    /// lets callers construct malformed or escaped endpoints instead of failing locally.
+    #[tokio::test]
+    async fn rejects_non_http_hostless_urls_and_invalid_ack_alert_ids() {
         assert!(matches!(
             HubClient::new("file:///etc/passwd", None),
             Err(ClientError::InvalidUrl(_))
@@ -272,6 +272,15 @@ mod tests {
             HubClient::new_with_strict_pq("file:///etc/passwd", None, true),
             Err(ClientError::InvalidUrl(_))
         ));
-        assert!(HubClient::new_with_strict_pq("https://hub.example.test", None, true).is_ok());
+        let client = HubClient::new_with_strict_pq("https://hub.example.test", None, true)
+            .expect("valid https url");
+        assert!(matches!(
+            client.ack_alert("").await,
+            Err(ClientError::InvalidUrl(_))
+        ));
+        assert!(matches!(
+            client.ack_alert("../escape").await,
+            Err(ClientError::InvalidUrl(_))
+        ));
     }
 }

@@ -41,14 +41,14 @@ cargo xtask check-latest-gpui
 cargo xtask cutover-audit
 ```
 
-`cargo xtask cutover-audit` requires wiring `cutover_audit` into `rust/xtask/src/main.rs`. It checks:
+`cargo xtask cutover-audit` (also run as part of `cargo xtask check-policy`) checks:
 
-- `no_ring_in_lockfile`: zero `name = "ring"` packages in `Cargo.lock`
+- `no_ring_in_lockfile`: zero active `ring` packages in `Cargo.lock`
 - `forbid_unsafe_workspace`: `unsafe_code = "forbid"` in `[workspace.lints.rust]`
 - `latest_stable_toolchain`: `channel = "stable"` in `rust-toolchain.toml`
 - `pq_tls_everywhere`: `X25519MLKEM768` enforced in `pq-crypto` and wired in `hub-server`, `client-core`, `agent/core`, and `ui-desktop`
 - `all_19_gpui_pages`: all 19 page variants and view files present
-- `postgres_migrations_and_tests`: migrations `0001` through `0008` and 7 Postgres round-trip tests present
+- `postgres_migrations_and_tests`: migrations `0001` through `0008` and consolidated Postgres round-trip test suites (`pg_core.rs`, `pg_domains.rs`) present
 - `connectors_wired`: all 4 connector crates in `[workspace].members` and `hub-server` dependencies
 - `production_deploy_assets`: `deploy/Dockerfile.hub`, `deploy/Dockerfile.agent`, and `deploy/docker-compose.v3.yml` present
 
@@ -174,6 +174,6 @@ Copy the rebuilt `dist/ios/LabTetherCore.xcframework` and generated Swift bindin
    ```bash
    docker compose -f rust/deploy/docker-compose.v3.yml down
    ```
-3. Restore the legacy v2 Hub database from the pre-cutover backup, then start a pinned v2.x release image from GitHub Container Registry.
+3. Restore the legacy v2 Hub database from the pre-cutover backup, then start a pinned v2.x release image by tag and digest from GitHub Container Registry (for example `ghcr.io/labtether/labtether:<v2-tag>@sha256:<digest>`).
 4. Repoint DNS or the reverse proxy for `hub.example.test` to the legacy Hub address if changed during cutover.
 5. Verify `/healthz` responds, check agent reconnects on hosts such as `nas01`, and retain `/var/lib/labtether/backups/pre-rollback.json` for diagnosis.

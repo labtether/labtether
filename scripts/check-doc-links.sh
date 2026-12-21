@@ -6,7 +6,7 @@ cd "$ROOT"
 
 check_file() {
   case "$1" in
-    README.md|CONTRIBUTING.md|rust/docs/*) return 0 ;;
+    README.md|AGENTS.md|CONTRIBUTING.md|docs/SECURITY.md|docs/internal/OPERATIONS.md|rust/README.md|rust/docs/*) return 0 ;;
     *) return 1 ;;
   esac
 }

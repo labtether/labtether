@@ -15,11 +15,13 @@ const MACOS_CHECK_CRATES: &[&str] = &[
 ];
 const WINDOWS_CHECK_CRATES: &[&str] = &[
     "labtether-cli-platform",
+    "labtether-cli-rs",
     "labtether-agent-platform",
     "labtether-agent-rs",
     "labtether-ui-desktop",
     "labtether-desktop",
 ];
+const MAX_TEST_BINARIES: usize = 2;
 const POSTGRES_CHECK_CRATES: &[&str] = &[
     "labtether-hub-db",
     "labtether-hub-core",
@@ -42,6 +44,13 @@ pub struct PackageInfo {
     pub manifest_path: String,
     pub publish: Option<Vec<String>>,
     pub dependencies: Vec<DependencyInfo>,
+    #[serde(default)]
+    pub targets: Vec<TargetInfo>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TargetInfo {
+    pub kind: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -63,6 +72,7 @@ struct PackageNode {
     edition: String,
     publish_disabled: bool,
     deps: Vec<DependencyInfo>,
+    test_binaries: usize,
     is_gpui: bool,
 }
 
@@ -109,6 +119,11 @@ impl WorkspaceGraph {
             }
 
             let publish_disabled = matches!(pkg.publish.as_deref(), Some([]));
+            let test_binaries = pkg
+                .targets
+                .iter()
+                .filter(|t| t.kind.iter().any(|k| k == "test"))
+                .count();
             packages.insert(
                 pkg.name,
                 PackageNode {
@@ -116,6 +131,7 @@ impl WorkspaceGraph {
                     edition: pkg.edition,
                     publish_disabled,
                     deps: pkg.dependencies,
+                    test_binaries,
                     is_gpui,
                 },
             );
@@ -244,6 +260,12 @@ impl WorkspaceGraph {
             if !node.publish_disabled {
                 errors.push(format!("{name}: must set publish = false"));
             }
+            if node.test_binaries > MAX_TEST_BINARIES {
+                errors.push(format!(
+                    "{name}: has {} integration test binaries (max {MAX_TEST_BINARIES}); consolidate into shared suite binaries",
+                    node.test_binaries
+                ));
+            }
             for dep in &node.deps {
                 if dep.name == "labtether-protocol" && dep.path.is_none() {
                     errors.push(format!(
@@ -302,8 +324,16 @@ fn is_ui_kit(name: &str) -> bool {
 fn is_workspace_global(rel: &str) -> bool {
     matches!(
         rel,
-        "Cargo.toml" | "Cargo.lock" | "rust-toolchain.toml" | "deny.toml" | ".cargo/config.toml"
-    ) || rel == "crates/agent/clippy.toml"
+        "Cargo.toml"
+            | "Cargo.lock"
+            | "rust-toolchain.toml"
+            | "deny.toml"
+            | "clippy.toml"
+            | ".cargo/config.toml"
+            | ".config/nextest.toml"
+            | "crates/agent/clippy.toml"
+            | "apps/labtether-agent/clippy.toml"
+    )
 }
 
 fn normalize_path(raw: &str) -> String {
@@ -315,13 +345,19 @@ fn normalize_path(raw: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{CargoMetadata, DependencyInfo, PackageInfo, WorkspaceGraph};
+    use super::{CargoMetadata, DependencyInfo, PackageInfo, TargetInfo, WorkspaceGraph};
 
     fn dep(name: &str, path: Option<&str>) -> DependencyInfo {
         DependencyInfo {
             name: name.to_owned(),
             source: path.is_none().then(|| "registry".to_owned()),
             path: path.map(str::to_owned),
+        }
+    }
+
+    fn test_target(_name: &str) -> TargetInfo {
+        TargetInfo {
+            kind: vec!["test".to_owned()],
         }
     }
 
@@ -335,6 +371,7 @@ mod tests {
                     manifest_path: "/repo/rust/crates/protocol/Cargo.toml".to_owned(),
                     publish: Some(vec![]),
                     dependencies: vec![],
+                    targets: vec![test_target("conformance"), test_target("validation")],
                 },
                 PackageInfo {
                     name: "labtether-client-core".to_owned(),
@@ -345,6 +382,7 @@ mod tests {
                         "labtether-protocol",
                         Some("/repo/rust/crates/protocol"),
                     )],
+                    targets: vec![],
                 },
                 PackageInfo {
                     name: "labtether-ui-state".to_owned(),
@@ -355,6 +393,7 @@ mod tests {
                         "labtether-client-core",
                         Some("/repo/rust/crates/client-core"),
                     )],
+                    targets: vec![],
                 },
                 PackageInfo {
                     name: "labtether-ui-desktop".to_owned(),
@@ -365,6 +404,7 @@ mod tests {
                         dep("labtether-ui-state", Some("/repo/rust/crates/ui-state")),
                         dep("gpui", None),
                     ],
+                    targets: vec![test_target("desktop_suite")],
                 },
                 PackageInfo {
                     name: "labtether-cli-rs".to_owned(),
@@ -372,13 +412,14 @@ mod tests {
                     manifest_path: "/repo/rust/apps/labtether-cli/Cargo.toml".to_owned(),
                     publish: Some(vec![]),
                     dependencies: vec![],
+                    targets: vec![test_target("integration")],
                 },
             ],
         })
     }
 
     /// Risk: editing a shared core crate skips downstream crates, or editing a leaf CLI crate
-    /// unnecessarily triggers GPUI/macOS/Windows jobs.
+    /// skips Windows CLI checks or unnecessarily triggers GPUI/macOS jobs.
     #[test]
     fn affected_selection_propagates_reverse_deps_and_isolates_leaf_edits() {
         let graph = sample_graph();
@@ -387,7 +428,7 @@ mod tests {
         assert_eq!(leaf.headless_packages, vec!["labtether-cli-rs"]);
         assert!(leaf.gpui_packages.is_empty());
         assert!(!leaf.run_macos);
-        assert!(!leaf.run_windows);
+        assert!(leaf.run_windows);
 
         let core = graph.select_affected(&["rust/crates/protocol/src/wire.rs".to_owned()]);
         assert_eq!(
@@ -403,9 +444,10 @@ mod tests {
         assert!(core.run_windows);
     }
 
-    /// Risk: accidental `gpui` import in `ui-state` or git-pinned protocol breaks build isolation.
+    /// Risk: accidental `gpui` import in `ui-state`, IO deps in `protocol`, or proliferating
+    /// integration test binaries break build isolation and link speed.
     #[test]
-    fn invariants_catch_forbidden_dependencies() {
+    fn invariants_catch_forbidden_dependencies_and_excess_test_binaries() {
         let graph = sample_graph();
         assert!(graph.verify_invariants().is_empty());
 
@@ -418,6 +460,7 @@ mod tests {
                     manifest_path: "/repo/rust/crates/protocol/Cargo.toml".to_owned(),
                     publish: Some(vec![]),
                     dependencies: vec![dep("tokio", None)],
+                    targets: vec![test_target("a"), test_target("b"), test_target("c")],
                 },
                 PackageInfo {
                     name: "labtether-ui-state".to_owned(),
@@ -425,10 +468,12 @@ mod tests {
                     manifest_path: "/repo/rust/crates/ui-state/Cargo.toml".to_owned(),
                     publish: Some(vec![]),
                     dependencies: vec![dep("gpui", None)],
+                    targets: vec![],
                 },
             ],
         });
         let errs = bad.verify_invariants();
-        assert_eq!(errs.len(), 2);
+        assert_eq!(errs.len(), 3);
+        assert!(errs.iter().any(|e| e.contains("integration test binaries")));
     }
 }

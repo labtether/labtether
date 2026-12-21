@@ -108,7 +108,7 @@ gpui_platform = "0.3.0"
 http = "1.5"
 http-body-util = "0.1.5"
 hyper = { version = "1.12", default-features = false, features = ["client", "http1", "server"] }
-hyper-rustls = { version = "0.27.11", default-features = false, features = ["aws-lc-rs", "http1", "http2", "tls12"] }
+hyper-rustls = { version = "0.27.11", default-features = false, features = ["aws-lc-rs", "http1", "tls12"] }
 hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
 jiff = "0.2.45"
 libc = "0.2.191"
@@ -128,7 +128,7 @@ tokio = { version = "1.54", default-features = false }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws-lc-rs", "tls12"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 uniffi = "0.33.0"
-ureq = { version = "3.5.2", default-features = false, features = ["rustls-no-provider", "socks-proxy"] }
+ureq = { version = "3.5.2", default-features = false, features = ["rustls-no-provider"] }
 url = "2.5.8"
 windows-sys = "0.61.2"
 
@@ -140,16 +140,71 @@ unsafe_code = "forbid"
 
 # Lab VMs and CI build without debuginfo or incremental artifacts to keep target/ small and link fast.
 [profile.dev]
+opt-level = 1
 debug = false
 incremental = false
+
+[profile.dev.package."*"]
+opt-level = 1
+debug = false
+
+# Keep proc-macros unoptimized so compile time stays fast in dev/test builds.
+[profile.dev.package.syn]
+opt-level = 0
+
+[profile.dev.package.serde_derive]
+opt-level = 0
+
+[profile.dev.package.tokio-macros]
+opt-level = 0
+
+[profile.dev.package.thiserror-impl]
+opt-level = 0
+
+[profile.dev.package.displaydoc]
+opt-level = 0
+
+[profile.dev.package.yoke-derive]
+opt-level = 0
+
+[profile.dev.package.zerofrom-derive]
+opt-level = 0
+
+[profile.dev.package.zerovec-derive]
+opt-level = 0
+
+# Optimize hot post-quantum crypto and hashing crates in dev/test builds.
+[profile.dev.package.aws-lc-rs]
+opt-level = 2
+
+[profile.dev.package.aws-lc-sys]
+opt-level = 2
+
+[profile.dev.package.sha2]
+opt-level = 2
+
+[profile.dev.build-override]
+opt-level = 1
+debug = false
+strip = "none"
 
 [profile.test]
 debug = false
 incremental = false
+strip = "debuginfo"
+
+[profile.test.build-override]
+opt-level = 1
+debug = false
+strip = "none"
 
 [profile.release]
+opt-level = 2
 debug = false
 incremental = false
 strip = true
 lto = "thin"
-codegen-units = 4
+codegen-units = 16
+
+[profile.release.build-override]
+opt-level = 0

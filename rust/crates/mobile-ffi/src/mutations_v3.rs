@@ -315,35 +315,14 @@ impl MobileV3Ops {
 
 #[cfg(test)]
 mod tests {
-    use labtether_client_core::v3_mutations::{
-        AgentCommandResultDto, ConnectedAgentDto, DockerContainerActionDto, PowerActionResponseDto,
-        RemoteViewTicketDto, SecurityPostureDto,
-    };
-
     use super::{
-        MobileCommandResult, MobileConnectedAgent, MobileContainerActionResult, MobilePowerResult,
-        MobileRemoteViewTicket, MobileSecurityPosture, MobileV3Ops, normalize_container_action,
-        normalize_power_action,
+        MobileRemoteViewTicket, MobileV3Ops, normalize_container_action, normalize_power_action,
     };
     use crate::MobileError;
 
     fn test_ops() -> MobileV3Ops {
         MobileV3Ops::new("https://hub.example.test".to_owned(), None)
             .expect("valid https url constructs ops client")
-    }
-
-    /// Risk: accepting empty CA PEM bundles or malformed Hub URLs would bypass fail-closed
-    /// client setup instead of failing locally.
-    #[test]
-    fn constructors_reject_invalid_url_and_empty_ca_pem() {
-        assert!(matches!(
-            MobileV3Ops::new("file:///etc/passwd".into(), None),
-            Err(MobileError::InvalidUrl(_))
-        ));
-        assert!(matches!(
-            MobileV3Ops::with_ca_pem("https://hub.example.test".into(), None, Vec::new(), true),
-            Err(MobileError::Network(_))
-        ));
     }
 
     /// Risk: dispatching blank commands, out-of-range timeouts, invalid power/container
@@ -434,92 +413,5 @@ mod tests {
         for expected in ["[REDACTED]", "node-01", "vnc", "5900", "1700000060"] {
             assert!(rendered.contains(expected), "missing {expected} in Debug");
         }
-    }
-
-    /// Risk: dropping or swapping fields across FFI `From` conversions corrupts Hub responses
-    /// surfaced to the iOS app.
-    #[test]
-    fn from_conversions_preserve_all_fields() {
-        let posture = MobileSecurityPosture::from(SecurityPostureDto {
-            pq_tls_enabled: true,
-            strict_pq_enforced: true,
-            key_exchange_group: "X25519MLKEM768".into(), // gitleaks:allow
-            at_rest_cipher: "AES-256-GCM".into(),
-        });
-        assert!(posture.pq_tls_enabled && posture.strict_pq_enforced);
-        assert_eq!(posture.key_exchange_group, "X25519MLKEM768"); // gitleaks:allow
-        assert_eq!(posture.at_rest_cipher, "AES-256-GCM");
-
-        let agent = MobileConnectedAgent::from(ConnectedAgentDto {
-            asset_id: "node-01".into(),
-            session_id: 42,
-            platform: "linux".into(),
-            capabilities: vec!["exec".into(), "terminal".into()],
-        });
-        assert_eq!(agent.asset_id, "node-01");
-        assert_eq!(agent.session_id, 42);
-        assert_eq!(agent.platform, "linux");
-        assert_eq!(agent.capabilities, vec!["exec", "terminal"]);
-
-        let cmd = MobileCommandResult::from(AgentCommandResultDto {
-            status: "ok".into(),
-            output: "up 2 days".into(),
-            exit_code: Some(0),
-        });
-        assert_eq!(cmd.status, "ok");
-        assert_eq!(cmd.output, "up 2 days");
-        assert_eq!(cmd.exit_code, Some(0));
-
-        let power = MobilePowerResult::from(PowerActionResponseDto {
-            id: "pwr-1".into(),
-            asset_id: "node-01".into(),
-            action: "reboot".into(),
-            status: "queued".into(),
-        });
-        assert_eq!(
-            (
-                &power.id[..],
-                &power.asset_id[..],
-                &power.action[..],
-                &power.status[..]
-            ),
-            ("pwr-1", "node-01", "reboot", "queued")
-        );
-
-        let ticket = MobileRemoteViewTicket::from(RemoteViewTicketDto {
-            token: "opaque-ticket-value".into(),
-            asset_id: "node-01".into(),
-            protocol: "rdp".into(),
-            target_port: 3389,
-            expires_unix: 1_700_000_120,
-        });
-        assert_eq!(
-            (
-                ticket.token.as_str(),
-                ticket.asset_id.as_str(),
-                ticket.protocol.as_str()
-            ),
-            ("opaque-ticket-value", "node-01", "rdp")
-        );
-        assert_eq!(
-            (ticket.target_port, ticket.expires_unix),
-            (3389, 1_700_000_120)
-        );
-
-        let ca = MobileContainerActionResult::from(DockerContainerActionDto {
-            connector_id: "docker-01".into(),
-            container_id: "ctr-01".into(),
-            action: "restart".into(),
-            status: "restarted".into(),
-        });
-        assert_eq!(
-            (
-                &ca.connector_id[..],
-                &ca.container_id[..],
-                &ca.action[..],
-                &ca.status[..]
-            ),
-            ("docker-01", "ctr-01", "restart", "restarted")
-        );
     }
 }

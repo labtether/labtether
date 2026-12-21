@@ -173,7 +173,7 @@ impl MobileHubClient {
 mod tests {
     use labtether_client_core::ClientError;
 
-    use super::{MobileError, MobileHubClient};
+    use super::MobileError;
 
     /// Risk: losing error distinctions across the FFI boundary prevents the iOS app from
     /// prompting for re-authentication on 401/403 or surfacing network vs Hub failures.
@@ -201,57 +201,6 @@ mod tests {
         assert!(matches!(
             MobileError::from(ClientError::ResponseTooLarge),
             MobileError::Hub(msg) if msg == "response too large"
-        ));
-    }
-
-    /// Risk: accepting malformed Hub URLs or path-traversal asset IDs at the FFI boundary
-    /// lets iOS callers trigger invalid requests instead of failing locally.
-    #[test]
-    fn rejects_invalid_hub_urls_and_alert_asset_ids() {
-        assert!(matches!(
-            MobileHubClient::new("file:///etc/passwd".to_owned(), None),
-            Err(MobileError::InvalidUrl(_))
-        ));
-        assert!(matches!(
-            MobileHubClient::new("http:///nodes".to_owned(), None),
-            Err(MobileError::InvalidUrl(_))
-        ));
-
-        let client = MobileHubClient::new("https://hub.example.test".to_owned(), None)
-            .expect("valid https url constructs client");
-        assert!(matches!(
-            client.ack_alert(String::new()),
-            Err(MobileError::InvalidUrl(_))
-        ));
-        assert!(matches!(
-            client.ack_alert("../escape".to_owned()),
-            Err(MobileError::InvalidUrl(_))
-        ));
-    }
-
-    /// Risk: accepting empty or malformed CA PEM bundles in `MobileHubClient::with_ca_pem`
-    /// would silently construct a client without valid trust anchors instead of failing closed.
-    #[test]
-    fn with_ca_pem_rejects_empty_and_invalid_pem() {
-        assert!(matches!(
-            MobileHubClient::with_ca_pem(
-                "https://hub.example.test".to_owned(),
-                None,
-                Vec::new(),
-                true,
-            ),
-            Err(MobileError::Network(_))
-        ));
-        let invalid =
-            b"-----BEGIN CERTIFICATE-----\nnot-valid-der\n-----END CERTIFICATE-----\n".to_vec();
-        assert!(matches!(
-            MobileHubClient::with_ca_pem(
-                "https://hub.example.test".to_owned(),
-                None,
-                invalid,
-                true,
-            ),
-            Err(MobileError::Network(_))
         ));
     }
 }

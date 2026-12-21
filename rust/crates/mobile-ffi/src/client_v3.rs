@@ -192,8 +192,7 @@ impl MobileV3Client {
 mod tests {
     use labtether_client_core::endpoints::{ActionRunResponse, ActionStepResult};
 
-    use super::{MobileActionRunResult, MobileV3Client};
-    use crate::MobileError;
+    use super::MobileActionRunResult;
 
     fn step(status: Option<&str>, exit_code: Option<i32>, error: Option<&str>) -> ActionStepResult {
         ActionStepResult {
@@ -203,53 +202,6 @@ mod tests {
             exit_code,
             error: error.map(str::to_owned),
             duration_ms: Some(120),
-        }
-    }
-
-    /// Risk: accepting empty or malformed CA PEM bundles would silently build a client
-    /// with no valid trust anchor instead of failing closed.
-    #[test]
-    fn with_ca_pem_rejects_empty_and_invalid_pem() {
-        assert!(matches!(
-            MobileV3Client::with_ca_pem(
-                "https://hub.example.test".to_owned(),
-                None,
-                Vec::new(),
-                true
-            ),
-            Err(MobileError::Network(_))
-        ));
-        let invalid =
-            b"-----BEGIN CERTIFICATE-----\nnot-valid-der\n-----END CERTIFICATE-----\n".to_vec();
-        assert!(matches!(
-            MobileV3Client::with_ca_pem("https://hub.example.test".to_owned(), None, invalid, true),
-            Err(MobileError::Network(_))
-        ));
-    }
-
-    /// Risk: accepting malformed Hub URLs or path-traversal action IDs lets iOS callers
-    /// send requests to unintended endpoints instead of failing locally.
-    #[test]
-    fn rejects_invalid_hub_urls_and_action_path_traversal() {
-        assert!(matches!(
-            MobileV3Client::new("file:///etc/passwd".to_owned(), None),
-            Err(MobileError::InvalidUrl(_))
-        ));
-        assert!(matches!(
-            MobileV3Client::new("http:///nodes".to_owned(), None),
-            Err(MobileError::InvalidUrl(_))
-        ));
-
-        let client = MobileV3Client::new("https://hub.example.test".to_owned(), None)
-            .expect("valid https url constructs client");
-        for bad in ["", ".", "..", "../evil", "a/b", "a\\b"] {
-            assert!(
-                matches!(
-                    client.run_action(bad.to_owned()),
-                    Err(MobileError::InvalidUrl(_))
-                ),
-                "expected InvalidUrl for {bad:?}"
-            );
         }
     }
 

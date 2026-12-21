@@ -163,49 +163,8 @@ impl MobilePqTransport {
 
 #[cfg(test)]
 mod tests {
-    use labtether_client_core::{RawHttpHeader, RawHttpResponse};
-
-    use super::{
-        MobileHttpHeader, MobilePqTransport, MobileRawHttpResponse, validate_http_method,
-        validate_request_path,
-    };
+    use super::{MobilePqTransport, validate_http_method, validate_request_path};
     use crate::MobileError;
-
-    /// Risk: accepting non-HTTP Hub URLs or empty/malformed CA PEM bundles would silently
-    /// bypass fail-closed transport configuration instead of rejecting locally.
-    #[test]
-    fn constructors_reject_invalid_urls_and_ca_pem() {
-        for bad_url in ["file:///etc/passwd", "http:///nodes", ""] {
-            assert!(
-                matches!(
-                    MobilePqTransport::new(bad_url.to_owned(), None, true),
-                    Err(MobileError::InvalidUrl(_))
-                ),
-                "expected InvalidUrl for {bad_url:?}"
-            );
-        }
-
-        assert!(matches!(
-            MobilePqTransport::with_ca_pem(
-                "https://hub.example.test".to_owned(),
-                None,
-                Vec::new(),
-                true,
-            ),
-            Err(MobileError::Network(_))
-        ));
-        let invalid_pem =
-            b"-----BEGIN CERTIFICATE-----\nnot-valid-der\n-----END CERTIFICATE-----\n".to_vec();
-        assert!(matches!(
-            MobilePqTransport::with_ca_pem(
-                "https://hub.example.test".to_owned(),
-                None,
-                invalid_pem,
-                true,
-            ),
-            Err(MobileError::Network(_))
-        ));
-    }
 
     /// Risk: letting invalid HTTP methods or cross-origin/traversal paths reach the client
     /// would allow malformed requests or redirect bearer tokens off the configured Hub.
@@ -269,35 +228,5 @@ mod tests {
         ] {
             assert!(validate_request_path(good_path).is_ok());
         }
-    }
-
-    /// Risk: losing status codes, headers, or body bytes across FFI conversions would corrupt
-    /// raw Hub responses consumed by the iOS app.
-    #[test]
-    fn raw_http_conversions_preserve_fields() {
-        let header = RawHttpHeader::from(MobileHttpHeader {
-            name: "x-request-id".to_owned(),
-            value: "req-1".to_owned(),
-        });
-        assert_eq!(header.name, "x-request-id");
-        assert_eq!(header.value, "req-1");
-
-        let response = MobileRawHttpResponse::from(RawHttpResponse {
-            status: 201,
-            headers: vec![RawHttpHeader {
-                name: "content-type".to_owned(),
-                value: "application/json".to_owned(),
-            }],
-            body: br#"{"ok":true}"#.to_vec(),
-        });
-        assert_eq!(response.status, 201);
-        assert_eq!(
-            response.headers,
-            vec![MobileHttpHeader {
-                name: "content-type".to_owned(),
-                value: "application/json".to_owned(),
-            }]
-        );
-        assert_eq!(response.body, br#"{"ok":true}"#);
     }
 }

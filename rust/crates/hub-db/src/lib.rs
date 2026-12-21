@@ -9,6 +9,8 @@ pub mod pg_automation;
 pub mod pg_groups;
 pub mod pg_secrets;
 pub mod pg_telemetry_ops;
+#[doc(hidden)]
+pub mod pg_test_db;
 mod postgres;
 mod store;
 

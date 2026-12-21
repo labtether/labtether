@@ -1,7 +1,10 @@
+# syntax=docker/dockerfile:1.7
 # Build context: rust/
-# Example: docker build -f rust/deploy/Dockerfile.agent -t labtether-agent-rs:local rust
+# Example: DOCKER_BUILDKIT=1 docker build -f rust/deploy/Dockerfile.agent -t labtether-agent-rs:local rust
 
 FROM rust:slim-bookworm AS builder
+
+ARG TARGETARCH
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -22,14 +25,17 @@ COPY apps apps
 COPY crates crates
 COPY xtask xtask
 
-RUN cargo +stable build --locked --release -p labtether-agent-rs
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
+    --mount=type=cache,id=labtether-agent-target-${TARGETARCH},target=/src/target,sharing=locked \
+    cargo +stable build --locked --release -p labtether-agent-rs \
+    && install -m 0755 /src/target/release/labtether-agent-rs /usr/local/bin/labtether-agent-rs
 
 FROM debian:bookworm-slim AS runtime
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
-        curl \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 65532 nonroot \
     && useradd --system --uid 65532 --gid 65532 \
@@ -41,13 +47,13 @@ LABEL org.opencontainers.image.title="labtether-agent-rs" \
       org.opencontainers.image.source="https://github.com/labtether/labtether" \
       org.opencontainers.image.licenses="Apache-2.0"
 
-COPY --from=builder /src/target/release/labtether-agent-rs /usr/local/bin/labtether-agent-rs
+COPY --from=builder /usr/local/bin/labtether-agent-rs /usr/local/bin/labtether-agent-rs
 
 ENV LABTETHER_AGENT_LOCAL_BIND_ADDRESS="127.0.0.1" \
     AGENT_PORT="8090"
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-    CMD ["/bin/sh", "-ec", "port=\"${AGENT_PORT:-8090}\"; bind=\"${LABTETHER_AGENT_LOCAL_BIND_ADDRESS:-127.0.0.1}\"; case \"$bind\" in \"\"|\"0.0.0.0\"|\"::\"|\"localhost\"|\"127.0.0.1\"|\"::1\") host=\"127.0.0.1\" ;; *) host=\"$bind\" ;; esac; exec curl -fsS -o /dev/null \"http://${host}:${port}/healthz\""]
+    CMD ["/usr/local/bin/labtether-agent-rs", "healthcheck", "--timeout-secs", "4"]
 
 USER 65532:65532
 

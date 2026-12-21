@@ -6,7 +6,8 @@
 
 use std::io::{self, Write};
 
-use serde::Serialize;
+use serde::ser::{SerializeMap, SerializeSeq};
+use serde::{Serialize, Serializer as SerdeSerializer};
 use serde_json::ser::{CharEscape, Formatter};
 use serde_json::{Serializer, Value};
 
@@ -145,6 +146,34 @@ impl Formatter for GoFormatter {
     }
 }
 
+/// Serializes a `serde_json::Value` with lexicographically sorted object keys
+/// even when workspace feature unification enables `serde_json/preserve_order`.
+struct SortedValue<'a>(&'a Value);
+
+impl Serialize for SortedValue<'_> {
+    fn serialize<S: SerdeSerializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.0 {
+            Value::Array(items) => {
+                let mut seq = serializer.serialize_seq(Some(items.len()))?;
+                for item in items {
+                    seq.serialize_element(&SortedValue(item))?;
+                }
+                seq.end()
+            }
+            Value::Object(map) => {
+                let mut entries: Vec<(&String, &Value)> = map.iter().collect();
+                entries.sort_by_key(|(a, _)| *a);
+                let mut obj = serializer.serialize_map(Some(entries.len()))?;
+                for (k, v) in entries {
+                    obj.serialize_entry(k, &SortedValue(v))?;
+                }
+                obj.end()
+            }
+            other => other.serialize(serializer),
+        }
+    }
+}
+
 /// Encodes `value` the Go way: `indent` for `json.Encoder.SetIndent("",
 /// "  ")`, compact for `json.Marshal`.
 pub fn encode(value: &Value, numbers: Numbers, indent: bool) -> String {
@@ -156,7 +185,7 @@ pub fn encode(value: &Value, numbers: Numbers, indent: bool) -> String {
         has_value: false,
     };
     let mut serializer = Serializer::with_formatter(&mut out, formatter);
-    value
+    SortedValue(value)
         .serialize(&mut serializer)
         .expect("writing to memory cannot fail");
     String::from_utf8(out).expect("serde_json writes UTF-8")

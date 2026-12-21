@@ -93,7 +93,7 @@ jobs:
   build-macos:
     name: Build macOS (universal)
     needs: verify
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 35
     defaults:
       run:
@@ -138,7 +138,7 @@ jobs:
   build-windows:
     name: Build Windows (amd64)
     needs: verify
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 35
     defaults:
       run:

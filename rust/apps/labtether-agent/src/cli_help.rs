@@ -38,6 +38,7 @@ pub(crate) fn print_top_level_help<W: Write>(settings: &Settings, out: &mut W) {
         out,
         "  identity    Show device identity and key fingerprint"
     );
+    let _ = writeln!(out, "  healthcheck Probe the local agent /healthz endpoint");
     let _ = writeln!(out, "  help        Show this help message");
     let _ = writeln!(out);
     let _ = writeln!(

@@ -11,7 +11,6 @@ use labtether_client_core::endpoints::{
 };
 use labtether_client_core::{ClientError, HubClient};
 use labtether_hub_core::TokenRegistry;
-use labtether_hub_db::MemoryStore;
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
@@ -206,9 +205,7 @@ async fn hub_client_decodes_all_compat_endpoints_and_audit_limits() {
 async fn containers_filtering_and_security_posture_report_exact_state() {
     let tokens = Arc::new(TokenRegistry::default());
     tokens.allow(API_TOKEN);
-    let store = Arc::new(MemoryStore::new());
-    let state = V2CompatState::with_dependencies(tokens, Some(store), None, true, true);
-    assert!(state.store().is_some() && state.connectors().is_none());
+    let state = V2CompatState::with_tokens_and_tls_posture(tokens, true, true);
     assert!(state.tls_enabled() && state.strict_pq());
 
     state.set_containers(vec![

@@ -19,7 +19,7 @@ concurrency:
 jobs:
   stale:
     name: Close stale pull requests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
       actions: write # the action keeps its progress in the Actions cache
