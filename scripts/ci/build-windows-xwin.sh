@@ -52,7 +52,7 @@ case "${1:-}" in
     cl_flags="${cl_flags} /imsvc${XWIN_DIR}/sdk/include/um /imsvc${XWIN_DIR}/sdk/include/shared"
     export CFLAGS_x86_64_pc_windows_msvc="${cl_flags}"
     export CXXFLAGS_x86_64_pc_windows_msvc="${cl_flags}"
-    export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="-Lnative=${XWIN_DIR}/crt/lib/x86_64 -Lnative=${XWIN_DIR}/sdk/lib/um/x86_64 -Lnative=${XWIN_DIR}/sdk/lib/ucrt/x86_64"
+    export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="-Lnative=${XWIN_DIR}/crt/lib/x86_64 -Lnative=${XWIN_DIR}/sdk/lib/um/x86_64 -Lnative=${XWIN_DIR}/sdk/lib/ucrt/x86_64 -C linker=lld-link"
     cargo build --locked --release --target x86_64-pc-windows-msvc \
       -p labtether-agent-rs -p labtether-cli-rs
     out="../dist/windows-xwin-amd64"
