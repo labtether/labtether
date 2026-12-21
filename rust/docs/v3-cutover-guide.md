@@ -6,7 +6,7 @@ Run the Rust + GPUI v3 stack alongside the Go/Next.js v2 Hub until verification 
 
 Active repositories (4 total):
 
-- `labtether/labtether`: Hub monorepo (`rust/` workspace beside legacy Go Hub and Next.js console until cutover)
+- `labtether/labtether`: Unified v3 Rust + GPUI monorepo (`rust/` workspace plus `services/push-relay/`)
 - `labtether/labtether-ios`: Swift iOS app consuming `LabTetherCore.xcframework`
 - `labtether/labtether-homeassistant`: Home Assistant integration and add-on
 - `labtether/labtether-website`: Marketing site and docs
@@ -111,7 +111,7 @@ EOF
 docker compose -f docker-compose.v3.yml up -d --build
 ```
 
-Bookworm OpenSSL 3.0 `curl` cannot negotiate `X25519MLKEM768`. When `LABTETHER_TLS_CERT` and `LABTETHER_TLS_KEY` are mounted with `LABTETHER_TLS_STRICT_PQ=true`, probe `https://hub.example.test:8080/healthz` with a post-quantum-capable client (`labtether-cli-rs` or `labtether-hub-server` healthcheck) instead of the container `curl` healthcheck.
+`docker-compose.v3.yml` probes `/healthz` with `/usr/local/bin/labtether-hub-rs healthcheck`, which negotiates strict post-quantum TLS 1.3 (`X25519MLKEM768`) directly without shipping `curl` in the container image.
 
 ## CLI v3
 
@@ -133,7 +133,7 @@ Other `v3` commands: `whoami`, `groups`, `topology`, `services`, `actions`, `run
 
 ## GPUI Desktop
 
-Set `LABTETHER_TLS_STRICT_PQ=true` explicitly; the desktop binary defaults to `false` when unset.
+`labtether-desktop` defaults `LABTETHER_TLS_STRICT_PQ` to `true` when unset. Pass `LABTETHER_TLS_STRICT_PQ=false` only when connecting to a non-PQ legacy server.
 
 ```bash
 export LABTETHER_HUB_URL="https://hub.example.test:8080"
@@ -174,9 +174,6 @@ Copy the rebuilt `dist/ios/LabTetherCore.xcframework` and generated Swift bindin
    ```bash
    docker compose -f rust/deploy/docker-compose.v3.yml down
    ```
-3. Restore the legacy Go Hub database from the pre-cutover backup, then start the legacy stack from the repo root:
-   ```bash
-   docker compose -f deploy/compose/docker-compose.deploy.yml up -d
-   ```
+3. Restore the legacy v2 Hub database from the pre-cutover backup, then start a pinned v2.x release image from GitHub Container Registry.
 4. Repoint DNS or the reverse proxy for `hub.example.test` to the legacy Hub address if changed during cutover.
 5. Verify `/healthz` responds, check agent reconnects on hosts such as `nas01`, and retain `/var/lib/labtether/backups/pre-rollback.json` for diagnosis.

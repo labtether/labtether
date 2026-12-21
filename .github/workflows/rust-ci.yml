@@ -2,9 +2,6 @@ name: Rust + GPUI CI
 
 on:
   pull_request:
-    paths:
-      - rust/**
-      - .github/workflows/rust-ci.yml
   merge_group:
   workflow_dispatch:
   push:
@@ -42,7 +39,33 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+      - name: Check whether Rust inputs changed
+        id: rust-changed
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          FULL_MODE: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "${FULL_MODE}" == "true" || -z "${BASE_SHA}" || "${BASE_SHA}" =~ ^0+$ ]]; then
+            echo "changed=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            [[ "${BASE_SHA}" =~ ^[0-9a-fA-F]{40}$ ]]
+            auth="$(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w0)"
+            hdr="http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}"
+            git -c "${hdr}" fetch --no-tags --depth=1 origin "${BASE_SHA}" || \
+              git -c "${hdr}" fetch --no-tags --unshallow origin
+          fi
+          changed_files="$(git diff --no-renames --name-only "${BASE_SHA}" "${GITHUB_SHA}")"
+          if grep -Eq '^(rust/|\.github/workflows/rust-ci\.yml$)' <<<"${changed_files}"; then
+            echo "changed=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "changed=false" >> "${GITHUB_OUTPUT}"
+          fi
       - name: Restore Cargo registry cache
+        if: steps.rust-changed.outputs.changed == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -51,6 +74,7 @@ jobs:
           key: rust-reg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
           restore-keys: rust-reg-${{ runner.os }}-${{ runner.arch }}-
       - name: Install mold linker
+        if: steps.rust-changed.outputs.changed == 'true'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
       - name: Verify workspace invariants and compute affected crates
         id: affected
@@ -58,21 +82,27 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           FULL_MODE: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
-          GH_TOKEN: ${{ github.token }}
+          RUST_CHANGED: ${{ steps.rust-changed.outputs.changed }}
         run: |
           set -euo pipefail
+          if [[ "${RUST_CHANGED}" != "true" ]]; then
+            cat >> "${GITHUB_OUTPUT}" <<'EOF'
+          run_headless=false
+          run_gpui=false
+          run_postgres=false
+          run_mobile_bindings=false
+          run_macos=false
+          run_windows=false
+          headless_packages=
+          gpui_packages=
+          EOF
+            exit 0
+          fi
           cargo xtask verify-workspace
           cargo xtask cutover-audit
           if [[ "${FULL_MODE}" == "true" || -z "${BASE_SHA}" || "${BASE_SHA}" =~ ^0+$ ]]; then
             cargo xtask affected --all --github-output "${GITHUB_OUTPUT}"
           else
-            if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
-              [[ "${BASE_SHA}" =~ ^[0-9a-fA-F]{40}$ ]]
-              auth="$(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w0)"
-              hdr="http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}"
-              git -c "${hdr}" fetch --no-tags --depth=1 origin "${BASE_SHA}" || \
-                git -c "${hdr}" fetch --no-tags --unshallow origin
-            fi
             cargo xtask affected --base "${BASE_SHA}" --head "${GITHUB_SHA}" --github-output "${GITHUB_OUTPUT}"
           fi
 
@@ -311,5 +341,51 @@ jobs:
           persist-credentials: false
       - name: Ensure latest stable Rust
         run: rustup update stable --no-self-update
-      - name: Check Windows crates
-        run: cargo check --locked -p labtether-agent-platform -p labtether-agent-rs -p labtether-cli-platform -p labtether-cli-rs -p labtether-desktop
+      - name: Check Windows crates and CLI tests
+        run: |
+          cargo check --locked -p labtether-agent-platform -p labtether-agent-rs -p labtether-cli-platform -p labtether-cli-rs -p labtether-desktop
+          cargo test --locked -p labtether-cli-rs --bins
+
+  rust-ci-result:
+    name: Rust + GPUI CI result
+    needs: [select, headless, postgres, gpui, macos-check, windows-check]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require all selected Rust + GPUI checks to pass
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          jobs = json.loads(os.environ["NEEDS_JSON"])
+          event_name = os.environ["EVENT_NAME"]
+          if jobs["select"]["result"] != "success":
+              sys.exit("select failed")
+          out = jobs["select"].get("outputs") or {}
+          required = {"select"}
+          if out.get("run_headless") == "true":
+              required.add("headless")
+          if event_name != "merge_group":
+              for key, name in (
+                  ("run_postgres", "postgres"),
+                  ("run_gpui", "gpui"),
+                  ("run_macos", "macos-check"),
+                  ("run_windows", "windows-check"),
+              ):
+                  if out.get(key) == "true":
+                      required.add(name)
+          failed = [
+              name
+              for name, job in jobs.items()
+              if job["result"] not in (("success",) if name in required else ("success", "skipped"))
+          ]
+          if failed:
+              sys.exit("Rust CI failed: " + ", ".join(sorted(failed)))
+          print("All required Rust + GPUI checks passed.")
+          PY

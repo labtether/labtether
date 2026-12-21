@@ -21,9 +21,8 @@ else
 fi
 "${markdownlint_cmd[@]}" \
   "README.md" \
-  "docs/README.md" \
-  "docs/USER_GUIDE.md" \
-  "docs/wiki/**/*.md"
+  "CONTRIBUTING.md" \
+  "rust/docs/**/*.md"
 
 echo "Running docs link checks..."
 "$ROOT/scripts/check-doc-links.sh"

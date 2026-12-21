@@ -4,52 +4,13 @@
 # Windows
 Thumbs.db
 
-# Go
-bin/
-# Agent binaries are downloaded from GitHub Releases at build time.
-# They must not be committed to this repo.
-build/*
-!build/*.Dockerfile
-!build/Dockerfile
-!build/Dockerfile.agents
-!build/ci-toolchain/
-!build/ci-web/
-!build/s6/
-agent-dist/*
-!agent-dist/.keep
-/labtether
-/node-agent
-/linux-agent
-*.test
-coverage.out
-*.prof
-*.pprof
-__debug_bin*
-vendor/
-go.work
-go.work.sum
-
-# Swift
-.build/
-
 # Rust
 rust/target/
 *.rs.bk
+dist/
 
-# Node
+# Node (Push relay Worker and docs tooling)
 node_modules/
-web/console/.next/
-web/console/out/
-web/console/test-results/
-web/console/playwright-report/
-*.tsbuildinfo
-.eslintcache
-.stylelintcache
-.vitest-cache/
-vitest.config.ts.timestamp-*
-.turbo/
-.swc/
-.vercel/
 .cache/
 
 # Python
@@ -58,24 +19,14 @@ __pycache__/
 .pytest_cache/
 .venv/
 venv/
-.python-version
 
-# Env
+# Env and local runtime state
 .env
 .env.deploy
 .env*.local
-!.env.demo
-web/console/e2e/certs/*.pem
-
-# Temp
-tmp/
-
-# Local runtime data (secrets, TLS material)
-data/certs/
-data/install/
-
-# Backups
+data/
 backups/
+tmp/
 
 # Local AI tool state (shared AGENTS.md and CLAUDE.md are versioned)
 .claude/
@@ -93,30 +44,17 @@ backups/
 *.swo
 *~
 
-# Playwright MCP logs
+# Local artifacts and dumps
+/output/
+.superpowers/
 .playwright-mcp/
 .playwright-cli/
-
-# Local installed-product QA runtime material
-/output/qa/
-
-# Superpowers brainstorm cache
-.superpowers/
-
-# Loose screenshots (dev artifacts)
 /*.png
 /notes/*.png
-# README screenshots are committed — only ignore non-image files in screenshots/
 /screenshots/*
 !/screenshots/*.png
 !/screenshots/*.gif
-.gstack/
-
-# Local build artifacts
 .bin/
-
-# Runtime dumps / core files
-dump.rdb
 *.dump
 *.dmp
 core
@@ -124,5 +62,5 @@ core.*
 !rust/crates/agent/core/
 !rust/crates/agent/core/**
 
-# Task scratch folders (workspace rule: throwaway files live in work/)
+# Task scratch folders
 work/
