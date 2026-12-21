@@ -21,6 +21,11 @@ on:
         required: false
         default: false
         type: boolean
+      allow_unsigned_stable:
+        description: "Allow promoting an unsigned stable vX.Y.Z release (false enforces signed=true)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -28,6 +33,9 @@ permissions:
 concurrency:
   group: ${{ github.workflow }}-${{ inputs.version }}
   cancel-in-progress: false
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
   verify-seal:
@@ -53,36 +61,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Verify rc.yml run status and download sealed-candidate
+      - name: Verify rc.yml run origin, status, ancestry, and download sealed-candidate
         id: rc
         env:
           GH_TOKEN: ${{ github.token }}
           RC_RUN_ID: ${{ inputs.rc_run_id }}
-        run: |
-          set -euo pipefail
-          [[ "${RC_RUN_ID}" =~ ^[0-9]+$ ]]
-          meta="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RC_RUN_ID}")"
-          wf_path="$(jq -r '.path' <<<"${meta}")"
-          conclusion="$(jq -r '.conclusion' <<<"${meta}")"
-          head_sha="$(jq -r '.head_sha' <<<"${meta}")"
-          head_branch="$(jq -r '.head_branch' <<<"${meta}")"
-          if [[ "${wf_path}" != ".github/workflows/rc.yml" ]]; then
-            echo "::error::Run ${RC_RUN_ID} is ${wf_path}, not .github/workflows/rc.yml" >&2
-            exit 1
-          fi
-          if [[ "${conclusion}" != "success" ]]; then
-            echo "::error::Run ${RC_RUN_ID} conclusion is '${conclusion}', expected 'success'" >&2
-            exit 1
-          fi
-          if [[ "${head_branch}" != "main" ]]; then
-            echo "::error::Run ${RC_RUN_ID} ran on branch '${head_branch}', expected 'main'" >&2
-            exit 1
-          fi
-          mkdir -p sealed-candidate
-          gh run download "${RC_RUN_ID}" --repo "${GITHUB_REPOSITORY}" \
-            --name sealed-candidate --dir sealed-candidate
-          echo "head_sha=${head_sha}" >> "${GITHUB_OUTPUT}"
-          echo "conclusion=${conclusion}" >> "${GITHUB_OUTPUT}"
+        run: ./scripts/ci/promote-release.sh verify-rc-run
       - name: Verify candidate-manifest.json digests and policy invariants
         id: verify
         env:
@@ -90,25 +74,8 @@ jobs:
           GIT_SHA: ${{ steps.rc.outputs.head_sha }}
           RC_CONCLUSION: ${{ steps.rc.outputs.conclusion }}
           REF_NAME: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          (cd rust && ../scripts/ci/ensure-stable-rust.sh && cargo xtask verify-seal \
-            --candidate-dir ../sealed-candidate \
-            --version "${VERSION}" \
-            --git-sha "${GIT_SHA}" \
-            --ref "${REF_NAME}" \
-            --rc-conclusion "${RC_CONCLUSION}")
-          docker_repo="$(jq -r '.dockerImages[0].repository // ""' sealed-candidate/candidate-manifest.json)"
-          docker_digest="$(jq -r '.dockerImages[0].digest // ""' sealed-candidate/candidate-manifest.json)"
-          is_pre="false"
-          [[ "${VERSION}" == *-* ]] && is_pre="true"
-          {
-            echo "version=${VERSION}"
-            echo "git_sha=${GIT_SHA}"
-            echo "docker_repo=${docker_repo}"
-            echo "docker_digest=${docker_digest}"
-            echo "is_prerelease=${is_pre}"
-          } >> "${GITHUB_OUTPUT}"
+          ALLOW_UNSIGNED_STABLE: ${{ inputs.allow_unsigned_stable }}
+        run: ./scripts/ci/promote-release.sh verify-seal
 
   publish-docker:
     name: Re-tag immutable GHCR digest
@@ -119,31 +86,22 @@ jobs:
       contents: read
       packages: write
     steps:
-      - name: Re-tag verified GHCR digest without rebuilding
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci/promote-release.sh
+          sparse-checkout-cone-mode: false
+      - name: Verify OCI labels and re-tag verified GHCR digest without rebuilding
         env:
           DRY_RUN: ${{ inputs.dry_run }}
           VERSION: ${{ needs.verify-seal.outputs.version }}
+          GIT_SHA: ${{ needs.verify-seal.outputs.git_sha }}
           DOCKER_REPO: ${{ needs.verify-seal.outputs.docker_repo }}
           DOCKER_DIGEST: ${{ needs.verify-seal.outputs.docker_digest }}
           IS_PRE: ${{ needs.verify-seal.outputs.is_prerelease }}
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          if [[ -z "${DOCKER_REPO}" || -z "${DOCKER_DIGEST}" ]]; then
-            echo "No Docker digest recorded in candidate-manifest.json; skipping."
-            exit 0
-          fi
-          src="${DOCKER_REPO}@${DOCKER_DIGEST}"
-          if [[ "${DRY_RUN}" == "true" ]]; then
-            echo "[dry-run] would re-tag ${src} -> ${DOCKER_REPO}:${VERSION}"
-            exit 0
-          fi
-          echo "${GH_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
-          tags=(-t "${DOCKER_REPO}:${VERSION}")
-          if [[ "${IS_PRE}" != "true" ]]; then
-            tags+=(-t "${DOCKER_REPO}:latest")
-          fi
-          docker buildx imagetools create "${tags[@]}" "${src}"
+          GITHUB_ACTOR: ${{ github.actor }}
+        run: ./scripts/ci/promote-release.sh publish-docker
 
   publish-release:
     name: Publish GitHub Release
@@ -153,6 +111,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci/promote-release.sh
+          sparse-checkout-cone-mode: false
       - name: Download verified sealed-candidate and publish GitHub Release
         env:
           DRY_RUN: ${{ inputs.dry_run }}
@@ -161,39 +124,7 @@ jobs:
           VERSION: ${{ needs.verify-seal.outputs.version }}
           GIT_SHA: ${{ needs.verify-seal.outputs.git_sha }}
           IS_PRE: ${{ needs.verify-seal.outputs.is_prerelease }}
-        run: |
-          set -euo pipefail
-          if [[ "${DRY_RUN}" == "true" ]]; then
-            echo "[dry-run] would publish GitHub Release ${VERSION} from RC run ${RC_RUN_ID}"
-            exit 0
-          fi
-          mkdir -p sealed-candidate
-          gh run download "${RC_RUN_ID}" --repo "${GITHUB_REPOSITORY}" \
-            --name sealed-candidate --dir sealed-candidate
-          extra=()
-          if [[ "${IS_PRE}" == "true" ]]; then
-            extra+=(--prerelease)
-          else
-            extra+=(--prerelease=false)
-          fi
-          notes="Promoted from sealed rc.yml run ${RC_RUN_ID} (${GIT_SHA})."
-          if is_draft="$(gh release view "${VERSION}" --repo "${GITHUB_REPOSITORY}" --json isDraft -q .isDraft 2>/dev/null)"; then
-            if [[ "${is_draft}" != "true" ]]; then
-              echo "::error::Release ${VERSION} is already published; refusing to overwrite" >&2
-              exit 1
-            fi
-            gh release upload "${VERSION}" sealed-candidate/* --clobber --repo "${GITHUB_REPOSITORY}"
-            gh release edit "${VERSION}" --draft=false --target "${GIT_SHA}" "${extra[@]}" \
-              --title "LabTether ${VERSION}" --notes "${notes}" --repo "${GITHUB_REPOSITORY}"
-          else
-            create_extra=()
-            [[ "${IS_PRE}" == "true" ]] && create_extra+=(--prerelease)
-            gh release create "${VERSION}" sealed-candidate/* \
-              --repo "${GITHUB_REPOSITORY}" \
-              --target "${GIT_SHA}" "${create_extra[@]}" \
-              --title "LabTether ${VERSION}" \
-              --notes "${notes}"
-          fi
+        run: ./scripts/ci/promote-release.sh publish-release
 
   publish-downstream:
     name: Dispatch companion repo updates

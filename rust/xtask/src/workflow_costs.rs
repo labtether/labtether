@@ -118,7 +118,7 @@ fn check_r4_job_timeouts(name: &str, lines: &[&str], out: &mut Vec<String>) {
         return;
     };
 
-    let mut current_job: Option<(String, bool)> = None;
+    let mut current_job: Option<(String, bool, bool)> = None;
     for raw in &lines[jobs_idx + 1..] {
         let code = strip_comment(raw);
         let trimmed = code.trim();
@@ -130,24 +130,32 @@ fn check_r4_job_timeouts(name: &str, lines: &[&str], out: &mut Vec<String>) {
             break;
         }
         if ind == 2 && trimmed.ends_with(':') {
-            if let Some((job, has_timeout)) = current_job.take()
+            if let Some((job, has_timeout, is_caller)) = current_job.take()
                 && !has_timeout
+                && !is_caller
             {
                 out.push(format!(
                     "{name} [R4] job '{job}' is missing timeout-minutes"
                 ));
             }
             let job_name = trimmed.trim_end_matches(':').to_owned();
-            current_job = Some((job_name, false));
+            current_job = Some((job_name, false, false));
         } else if ind == 4
             && trimmed.starts_with("timeout-minutes:")
-            && let Some((_, has_timeout)) = current_job.as_mut()
+            && let Some((_, has_timeout, _)) = current_job.as_mut()
         {
             *has_timeout = true;
+        } else if ind == 4
+            && trimmed.starts_with("uses:")
+            && trimmed.contains("./.github/workflows/")
+            && let Some((_, _, is_caller)) = current_job.as_mut()
+        {
+            *is_caller = true;
         }
     }
-    if let Some((job, has_timeout)) = current_job
+    if let Some((job, has_timeout, is_caller)) = current_job
         && !has_timeout
+        && !is_caller
     {
         out.push(format!(
             "{name} [R4] job '{job}' is missing timeout-minutes"
@@ -245,10 +253,96 @@ fn check_r6_push_path_filters(name: &str, lines: &[&str], out: &mut Vec<String>)
     }
 }
 
+fn workflow_triggers_pr(lines: &[&str]) -> bool {
+    let Some(on_idx) = lines
+        .iter()
+        .position(|l| indent(l) == 0 && strip_comment(l).trim_start().starts_with("on:"))
+    else {
+        return false;
+    };
+    let header = strip_comment(lines[on_idx]).trim();
+    if let Some(rest) = header.strip_prefix("on:") {
+        let rest = rest.trim();
+        if !rest.is_empty() {
+            return rest.contains("pull_request");
+        }
+    }
+    for raw in &lines[on_idx + 1..] {
+        let code = strip_comment(raw);
+        let trimmed = code.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let ind = indent(code);
+        if ind == 0 {
+            break;
+        }
+        if ind == 2
+            && (trimmed == "pull_request:"
+                || trimmed == "pull_request"
+                || trimmed.starts_with("- pull_request"))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn find_step_with_value(lines: &[&str], idx: usize, key: &str) -> Option<String> {
+    let step_indent = indent(strip_comment(lines[idx]));
+    let is_list_item = strip_comment(lines[idx]).trim().starts_with("- ");
+    for next in &lines[idx + 1..] {
+        let next_code = strip_comment(next);
+        let next_trimmed = next_code.trim();
+        if next_trimmed.is_empty() {
+            continue;
+        }
+        let next_ind = indent(next_code);
+        let ended_step = if is_list_item {
+            next_ind <= step_indent
+                || (next_ind == step_indent + 2 && next_trimmed.starts_with("- "))
+        } else {
+            next_ind < step_indent || (next_ind == step_indent && next_trimmed.starts_with("- "))
+        };
+        if ended_step {
+            break;
+        }
+        if let Some(val) = next_trimmed.strip_prefix(key) {
+            return Some(val.trim().to_owned());
+        }
+    }
+    None
+}
+
+fn is_pr_safe_guard(expr: &str) -> bool {
+    expr.contains("github.event_name == 'push'")
+        || expr.contains("github.event_name == 'workflow_dispatch'")
+        || expr.contains("github.event_name != 'pull_request'")
+        || expr.contains("refs/heads/main")
+        || expr == "false"
+        || expr == "${{ false }}"
+}
+
 fn check_r7_no_pr_cache_writes(name: &str, lines: &[&str], out: &mut Vec<String>) {
+    let triggers_pr = workflow_triggers_pr(lines);
     for (idx, raw) in lines.iter().enumerate() {
         let code = strip_comment(raw);
         let trimmed = code.trim();
+        if triggers_pr && trimmed.contains("actions/cache@") {
+            out.push(format!(
+                "{name}:{} [R8] combined actions/cache@ writes from pull_request runs; split into restore + gated save",
+                idx + 1
+            ));
+        }
+        if triggers_pr && trimmed.contains("Swatinem/rust-cache@") {
+            let save_if = find_step_with_value(lines, idx, "save-if:");
+            if !save_if.as_deref().is_some_and(is_pr_safe_guard) {
+                out.push(format!(
+                    "{name}:{} [R8] Swatinem/rust-cache@ on pull_request workflow must set save-if away from pull_request runs",
+                    idx + 1
+                ));
+            }
+        }
         if !trimmed.contains("actions/cache/save@") {
             continue;
         }
@@ -365,5 +459,35 @@ jobs:
                 "expected {rule} in {errs:?}"
             );
         }
+
+        let pr_cache_bad = r#"
+name: PrCacheBad
+on:
+  pull_request:
+concurrency:
+  group: pr-cache-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/tool
+          key: tool-v1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: "rust -> target"
+"#;
+        let pr_errs = audit_workflow("pr-cache-bad.yml", pr_cache_bad);
+        assert!(
+            pr_errs.iter().any(|e| e.contains("actions/cache@")),
+            "expected combined actions/cache@ error in {pr_errs:?}"
+        );
+        assert!(
+            pr_errs.iter().any(|e| e.contains("Swatinem/rust-cache@")),
+            "expected unguarded rust-cache error in {pr_errs:?}"
+        );
     }
 }

@@ -6,8 +6,8 @@ NEXTEST_VER="0.9.140"
 NEXTEST_SHA="4ee9aaa0d0171a985a5d0eb735b87355894c1c455972e9674fb9fdbd1387c9a3"
 NEXTEST_URL="https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-${NEXTEST_VER}/cargo-nextest-${NEXTEST_VER}-x86_64-unknown-linux-gnu.tar.gz"
 
-DENY_VER="0.20.2"
-DENY_SHA="9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f"
+DENY_VER="0.22.3"
+DENY_SHA="f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c"
 DENY_URL="https://github.com/EmbarkStudios/cargo-deny/releases/download/${DENY_VER}/cargo-deny-${DENY_VER}-x86_64-unknown-linux-musl.tar.gz"
 
 cache_dir="${HOME}/.cache/labtether/rust-tools"

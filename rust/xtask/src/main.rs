@@ -92,6 +92,18 @@ fn print_usage() {
 }
 
 fn rust_root() -> PathBuf {
+    if let Some(raw) = env::var_os("LABTETHER_RUST_ROOT").filter(|v| !v.is_empty()) {
+        return PathBuf::from(raw);
+    }
+    if let Ok(cwd) = env::current_dir() {
+        if cwd.join("Cargo.toml").is_file() && cwd.join("xtask/Cargo.toml").is_file() {
+            return cwd;
+        }
+        let nested = cwd.join("rust");
+        if nested.join("Cargo.toml").is_file() && nested.join("xtask/Cargo.toml").is_file() {
+            return nested;
+        }
+    }
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("xtask lives inside rust/")

@@ -1,6 +1,10 @@
 # syntax=docker/dockerfile:1.7
 # Build context: rust/
 # Example: DOCKER_BUILDKIT=1 docker build -f rust/deploy/Dockerfile.hub -t labtether-hub-rs:local rust
+# CI prebuilt: docker buildx build -f rust/deploy/Dockerfile.hub --build-arg HUB_BINARY_STAGE=prebuilt \
+#   --build-context hub-binary-files=prebuilt-bin rust
+
+ARG HUB_BINARY_STAGE=builder
 
 FROM rust:slim-trixie AS builder
 
@@ -33,7 +37,17 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     cargo +stable build --locked --release -p labtether-hub-rs \
     && install -m 0755 /src/target/release/labtether-hub-rs /usr/local/bin/labtether-hub-rs
 
+FROM scratch AS hub-binary-files
+
+FROM scratch AS prebuilt
+COPY --from=hub-binary-files /labtether-hub-rs /usr/local/bin/labtether-hub-rs
+
+FROM ${HUB_BINARY_STAGE} AS hub-bin
+
 FROM debian:trixie-slim AS runtime
+
+ARG LABTETHER_VERSION=dev
+ARG LABTETHER_REVISION=dev
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -47,9 +61,11 @@ RUN apt-get update \
 LABEL org.opencontainers.image.title="labtether-hub-rs" \
       org.opencontainers.image.description="LabTether Rust Hub server" \
       org.opencontainers.image.source="https://github.com/labtether/labtether" \
-      org.opencontainers.image.licenses="Apache-2.0"
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.version="${LABTETHER_VERSION}" \
+      org.opencontainers.image.revision="${LABTETHER_REVISION}"
 
-COPY --from=builder /usr/local/bin/labtether-hub-rs /usr/local/bin/labtether-hub-rs
+COPY --chmod=0755 --from=hub-bin /usr/local/bin/labtether-hub-rs /usr/local/bin/labtether-hub-rs
 
 ENV LABTETHER_LISTEN_ADDR="0.0.0.0:8080" \
     LABTETHER_TLS_STRICT_PQ="true"

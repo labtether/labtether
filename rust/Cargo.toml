@@ -188,7 +188,7 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.build-override]
-opt-level = 1
+opt-level = 0
 debug = false
 strip = "none"
 
@@ -198,17 +198,69 @@ incremental = false
 strip = "debuginfo"
 
 [profile.test.build-override]
-opt-level = 1
+opt-level = 0
 debug = false
 strip = "none"
 
+# Fast-compile release profile (matching MomentBackup/MetaTana): cold UI/network/async
+# crates compile at opt-level 2 with lto = false and codegen-units = 64 to saturate
+# release runners; hot crypto/compression crates stay at opt-level 3 and pure FFI
+# bindings drop to opt-level 1 below.
 [profile.release]
 opt-level = 2
 debug = false
 incremental = false
 strip = true
-lto = "thin"
+lto = false
+codegen-units = 64
+panic = "unwind"
+
+[profile.release.package.aws-lc-rs]
+opt-level = 3
 codegen-units = 16
+
+[profile.release.package.aws-lc-sys]
+opt-level = 3
+
+[profile.release.package.sha2]
+opt-level = 3
+codegen-units = 16
+
+[profile.release.package.ed25519-dalek]
+opt-level = 3
+codegen-units = 16
+
+[profile.release.package.curve25519-dalek]
+opt-level = 3
+codegen-units = 16
+
+[profile.release.package.aes]
+opt-level = 3
+codegen-units = 16
+
+[profile.release.package.flate2]
+opt-level = 3
+codegen-units = 16
+
+[profile.release.package.zlib-rs]
+opt-level = 3
+codegen-units = 16
+
+# Pure FFI binding wrappers: lower optimization trims release compile time.
+[profile.release.package.windows-sys]
+opt-level = 1
+
+[profile.release.package.windows]
+opt-level = 1
+
+[profile.release.package.winapi]
+opt-level = 1
+
+[profile.release.package.objc2-app-kit]
+opt-level = 1
+
+[profile.release.package.objc2-foundation]
+opt-level = 1
 
 [profile.release.build-override]
 opt-level = 0
