@@ -474,6 +474,7 @@ jobs:
   seal:
     name: Seal candidate manifest and optional draft release
     needs: [preflight, verify-policy, docker, smoke-docker, smoke-desktop]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.verify-policy.result == 'success' && needs.docker.result == 'success' && needs.smoke-docker.result == 'success' && needs.smoke-desktop.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
