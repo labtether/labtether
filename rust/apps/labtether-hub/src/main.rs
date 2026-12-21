@@ -1,8 +1,8 @@
 //! Thin entry point for the LabTether Rust hub server.
 
 mod addon_init;
+mod env_bootstrap;
 
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,55 +14,15 @@ use labtether_hub_server::daemons::scheduler::{SchedulerConfig, SchedulerDaemon}
 use labtether_hub_server::{
     AppState, parse_healthcheck_args, router, run_healthcheck, serve_pq_tls,
 };
-use labtether_pq_crypto::{load_pem_certs, load_pem_private_key};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
-struct TlsConfigPaths {
-    cert_path: String,
-    key_path: String,
-    strict_pq: bool,
+fn env_get(name: &str) -> Option<String> {
+    std::env::var(name).ok()
 }
 
 fn non_empty_env(name: &str) -> Option<String> {
-    std::env::var(name)
-        .ok()
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty())
-}
-
-fn parse_bool_env(name: &str, default: bool) -> Result<bool, String> {
-    let Some(raw) = non_empty_env(name) else {
-        return Ok(default);
-    };
-    match raw.to_ascii_lowercase().as_str() {
-        "1" | "true" => Ok(true),
-        "0" | "false" => Ok(false),
-        _ => Err(format!(
-            "invalid {name} value '{raw}': expected true, false, 1, or 0"
-        )),
-    }
-}
-
-fn tls_paths_from_env() -> Result<Option<TlsConfigPaths>, String> {
-    match (
-        non_empty_env("LABTETHER_TLS_CERT"),
-        non_empty_env("LABTETHER_TLS_KEY"),
-    ) {
-        (Some(cert_path), Some(key_path)) => {
-            let strict_pq = parse_bool_env("LABTETHER_TLS_STRICT_PQ", true)?;
-            Ok(Some(TlsConfigPaths {
-                cert_path,
-                key_path,
-                strict_pq,
-            }))
-        }
-        (Some(_), None) | (None, Some(_)) => Err(
-            "LABTETHER_TLS_CERT and LABTETHER_TLS_KEY must both be set when enabling TLS"
-                .to_owned(),
-        ),
-        (None, None) => Ok(None),
-    }
+    env_bootstrap::non_empty_env_with(&env_get, name)
 }
 
 #[tokio::main]
@@ -126,54 +86,24 @@ async fn main() {
         }
     }
 
-    let listen =
-        std::env::var("LABTETHER_LISTEN_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
-    let addr: SocketAddr = listen.parse().unwrap_or_else(|err| {
-        eprintln!("invalid LABTETHER_LISTEN_ADDR '{listen}': {err}");
-        std::process::exit(2);
-    });
-    let tls_paths = tls_paths_from_env().unwrap_or_else(|err| {
+    let tls_material = env_bootstrap::resolve_tls_material_with(&env_get).unwrap_or_else(|err| {
         eprintln!("labtether-hub: {err}");
         std::process::exit(2);
     });
-    let tls_material = tls_paths.map(|paths| {
-        let cert_pem = std::fs::read(&paths.cert_path).unwrap_or_else(|err| {
-            eprintln!(
-                "labtether-hub: failed to read LABTETHER_TLS_CERT '{}': {err}",
-                paths.cert_path
-            );
-            std::process::exit(1);
-        });
-        let key_pem = std::fs::read(&paths.key_path).unwrap_or_else(|err| {
-            eprintln!(
-                "labtether-hub: failed to read LABTETHER_TLS_KEY '{}': {err}",
-                paths.key_path
-            );
-            std::process::exit(1);
-        });
-        let certs = load_pem_certs(&cert_pem).unwrap_or_else(|err| {
-            eprintln!(
-                "labtether-hub: invalid LABTETHER_TLS_CERT '{}': {err}",
-                paths.cert_path
-            );
-            std::process::exit(1);
-        });
-        let key = load_pem_private_key(&key_pem).unwrap_or_else(|err| {
-            eprintln!(
-                "labtether-hub: invalid LABTETHER_TLS_KEY '{}': {err}",
-                paths.key_path
-            );
-            std::process::exit(1);
-        });
-        (certs, key, paths.strict_pq)
-    });
-
-    let api_token = std::env::var("LABTETHER_API_TOKEN").unwrap_or_default();
-    let agent_token = std::env::var("LABTETHER_AGENT_TOKEN").unwrap_or_default();
     let (tls_enabled, strict_pq) = match &tls_material {
-        Some((_, _, strict_pq)) => (true, *strict_pq),
+        Some(mat) => (true, mat.strict_pq),
         None => (false, false),
     };
+    let addr =
+        env_bootstrap::resolve_listen_addr_with(&env_get, tls_enabled).unwrap_or_else(|err| {
+            eprintln!("labtether-hub: {err}");
+            std::process::exit(2);
+        });
+    let api_token = env_bootstrap::resolve_api_token_with(&env_get).unwrap_or_else(|err| {
+        eprintln!("labtether-hub: {err}");
+        std::process::exit(2);
+    });
+    let agent_token = std::env::var("LABTETHER_AGENT_TOKEN").unwrap_or_default();
 
     let state = match non_empty_env("DATABASE_URL") {
         Some(url) => match PostgresStore::connect_and_migrate(&url).await {
@@ -265,11 +195,21 @@ async fn main() {
     daemon_handles.push(maintenance.spawn(daemon_shutdown_rx));
 
     let app = router(state);
-    let server_result = if let Some((certs, key, strict_pq)) = tls_material {
-        eprintln!("labtether-hub: listening on https://{addr} (PQ TLS 1.3, strict_pq={strict_pq})");
-        serve_pq_tls(listener, app, certs, key, strict_pq, shutdown_signal())
-            .await
-            .map_err(|err| format!("hub TLS server exited with error: {err}"))
+    let server_result = if let Some(tls) = tls_material {
+        eprintln!(
+            "labtether-hub: listening on https://{addr} (PQ TLS 1.3, strict_pq={})",
+            tls.strict_pq
+        );
+        serve_pq_tls(
+            listener,
+            app,
+            tls.certs,
+            tls.key,
+            tls.strict_pq,
+            shutdown_signal(),
+        )
+        .await
+        .map_err(|err| format!("hub TLS server exited with error: {err}"))
     } else {
         eprintln!("labtether-hub: listening on http://{addr}");
         axum::serve(listener, app)

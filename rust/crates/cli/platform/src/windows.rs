@@ -3,9 +3,9 @@
 //! current user, LocalSystem and the Administrators group, and a read-back
 //! that checks a file still has only those entries.
 //!
-//! This is the only file in the workspace with `unsafe` code. Every block
-//! calls a documented Win32 function with buffers this file owns and sizes,
-//! and frees what Windows allocates before returning.
+//! Win32 ACL calls require `unsafe`; keep each block minimal and documented.
+//! Every block calls a documented Win32 function with buffers this file owns
+//! and sizes, and frees what Windows allocates before returning.
 #![allow(unsafe_code)]
 
 use std::fs::File;

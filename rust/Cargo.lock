@@ -3228,6 +3228,7 @@ dependencies = [
  "labtether-agent-core",
  "labtether-agent-platform",
  "labtether-agent-security",
+ "labtether-agent-windows-sys",
  "labtether-pq-crypto",
  "labtether-protocol",
  "log",
@@ -3316,6 +3317,7 @@ name = "labtether-agent-platform"
 version = "0.1.0"
 dependencies = [
  "labtether-agent-macos-sys",
+ "labtether-agent-windows-sys",
  "log",
  "rustix",
  "serde",
@@ -3333,6 +3335,7 @@ dependencies = [
  "labtether-agent-local-api",
  "labtether-agent-platform",
  "labtether-agent-security",
+ "labtether-agent-windows-sys",
  "labtether-protocol",
  "log",
  "rustix",
@@ -3349,6 +3352,13 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "labtether-agent-windows-sys"
+version = "0.1.0"
+dependencies = [
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3400,11 +3410,14 @@ dependencies = [
  "hyper-util",
  "labtether-pq-crypto",
  "labtether-protocol",
+ "rcgen",
  "rustls",
+ "rustls-pki-types",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-rustls",
  "url",
 ]
 
@@ -3534,8 +3547,11 @@ dependencies = [
  "labtether-hub-db",
  "labtether-hub-server",
  "labtether-pq-crypto",
+ "rcgen",
+ "rustls-pki-types",
  "serde_json",
  "tokio",
+ "url",
 ]
 
 [[package]]

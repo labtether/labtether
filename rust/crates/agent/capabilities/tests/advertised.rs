@@ -75,7 +75,7 @@ const BACKENDS: &[(&str, &[&str])] = &[
     ("network_backend", &["ifconfig"]),
     ("network_action_backend", &["netplan", "nmcli", "none"]),
     ("power_actions", &["reboot,shutdown"]),
-    ("service_backend", &["systemd", "none"]),
+    ("service_backend", &["systemd", "scm", "none"]),
     ("terminal_reports_tmux_detach", &["true"]),
     (
         "package_backend",

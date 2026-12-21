@@ -30,5 +30,8 @@ rustix.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 labtether-agent-security.workspace = true
 
+[target.'cfg(target_os = "windows")'.dependencies]
+labtether-agent-windows-sys.workspace = true
+
 [lints]
 workspace = true

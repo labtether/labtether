@@ -2,9 +2,8 @@
 //!
 //! Pure parsers, validators, and JSON serialization compile on Linux, macOS, and
 //! Windows so every CI target runs the same unit tests. Live collectors stay
-//! behind `#[cfg(target_os = "windows")]` and call `%SystemRoot%\System32\sc.exe`
-//! or Windows PowerShell with explicit argument arrays, no shell interpolation,
-//! and no `unsafe` code.
+//! behind `#[cfg(target_os = "windows")]` and call native Win32 APIs via
+//! `labtether-agent-windows-sys` with no subprocesses and no `unsafe` code.
 
 use labtether_agent_platform::windows::{
     ServiceRuntimeState, parse_sc_query_state, validate_windows_service_name,
@@ -276,63 +275,41 @@ pub fn snapshot_to_json(snapshot: &WindowsInventorySnapshot) -> serde_json::Valu
     })
 }
 
-#[cfg(target_os = "windows")]
-const PS_PROCESS_QUERY: &str = "Get-Process | Select-Object Id,ProcessName,WorkingSet64,CPU | ConvertTo-Csv -NoTypeInformation";
-
-#[cfg(target_os = "windows")]
-fn system32_tool(relative: &str, fallback: &str) -> std::path::PathBuf {
-    if let Some(root) = std::env::var_os("SystemRoot").filter(|r| !r.is_empty()) {
-        let candidate = std::path::PathBuf::from(root)
-            .join("System32")
-            .join(relative);
-        if candidate.is_file() {
-            return candidate;
-        }
-    }
-    std::path::PathBuf::from(fallback)
-}
-
-#[cfg(target_os = "windows")]
-fn run_checked(tool: std::path::PathBuf, args: &[&str]) -> std::io::Result<String> {
-    let output = std::process::Command::new(tool).args(args).output()?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let detail: String = stderr.trim().chars().take(256).collect();
-        let message = if detail.is_empty() {
-            format!("command exited with status {}", output.status)
-        } else {
-            format!("command exited with status {}: {detail}", output.status)
-        };
-        return Err(std::io::Error::other(message));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-/// Lists Windows services via `%SystemRoot%\System32\sc.exe query state= all`.
+/// Lists Windows services via Win32 SCM.
 #[cfg(target_os = "windows")]
 pub fn collect_windows_services() -> std::io::Result<Vec<WindowsServiceSummary>> {
-    let sc = system32_tool("sc.exe", "sc.exe");
-    let out = run_checked(sc, &["query", "state=", "all"])?;
-    Ok(parse_sc_query_all(&out))
+    Ok(labtether_agent_windows_sys::list_services()?
+        .into_iter()
+        .map(|svc| WindowsServiceSummary {
+            name: svc.name,
+            display_name: svc.display_name,
+            state: match svc.state {
+                labtether_agent_windows_sys::ServiceState::Running => ServiceRuntimeState::Running,
+                labtether_agent_windows_sys::ServiceState::Stopped => ServiceRuntimeState::Stopped,
+                labtether_agent_windows_sys::ServiceState::StartPending => {
+                    ServiceRuntimeState::StartPending
+                }
+                labtether_agent_windows_sys::ServiceState::StopPending => {
+                    ServiceRuntimeState::StopPending
+                }
+                labtether_agent_windows_sys::ServiceState::Unknown => ServiceRuntimeState::Unknown,
+            },
+        })
+        .collect())
 }
 
-/// Lists top Windows processes sorted by working set via PowerShell CSV output.
+/// Lists top Windows processes sorted by working set via Win32 ToolHelp/PSAPI.
 #[cfg(target_os = "windows")]
 pub fn collect_windows_processes(max_rows: usize) -> std::io::Result<Vec<WindowsProcessSummary>> {
-    if max_rows == 0 {
-        return Ok(Vec::new());
-    }
-    let ps = system32_tool(r"WindowsPowerShell\v1.0\powershell.exe", "powershell.exe");
-    let out = run_checked(
-        ps,
-        &[
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            PS_PROCESS_QUERY,
-        ],
-    )?;
-    Ok(parse_windows_process_csv(&out, max_rows))
+    Ok(labtether_agent_windows_sys::list_processes(max_rows)?
+        .into_iter()
+        .map(|proc_info| WindowsProcessSummary {
+            pid: proc_info.pid,
+            name: proc_info.name,
+            working_set_bytes: proc_info.working_set_bytes,
+            cpu_seconds: normalize_cpu_seconds(proc_info.cpu_seconds).unwrap_or(0.0),
+        })
+        .collect())
 }
 
 #[cfg(test)]

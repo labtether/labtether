@@ -14,7 +14,9 @@ use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
-use labtether_pq_crypto::{native_root_cert_store, pq_client_config};
+use labtether_pq_crypto::{
+    native_root_cert_store, pq_client_config, pq_client_config_with_spki_pin,
+};
 use labtether_protocol::HeartbeatData;
 use rustls::RootCertStore;
 use serde::{Deserialize, Serialize};
@@ -112,6 +114,29 @@ impl HubClient {
         roots: RootCertStore,
         strict_pq: bool,
     ) -> Result<Self, ClientError> {
+        let tls_config = pq_client_config(roots, strict_pq)
+            .map_err(|e| ClientError::Transport(e.to_string()))?;
+        Self::from_tls_config(base_url, token, tls_config)
+    }
+
+    /// Creates a Hub client pinned to a single SPKI SHA-256 digest and optional strict
+    /// post-quantum mode (rejects servers that cannot negotiate `X25519MLKEM768`).
+    pub fn with_spki_pin(
+        base_url: &str,
+        token: Option<String>,
+        spki_sha256: [u8; 32],
+        strict_pq: bool,
+    ) -> Result<Self, ClientError> {
+        let tls_config = pq_client_config_with_spki_pin(spki_sha256, strict_pq)
+            .map_err(|e| ClientError::Transport(e.to_string()))?;
+        Self::from_tls_config(base_url, token, tls_config)
+    }
+
+    fn from_tls_config(
+        base_url: &str,
+        token: Option<String>,
+        tls_config: rustls::ClientConfig,
+    ) -> Result<Self, ClientError> {
         let trimmed = base_url.trim();
         if trimmed.starts_with("http:///") || trimmed.starts_with("https:///") {
             return Err(ClientError::InvalidUrl(
@@ -124,8 +149,6 @@ impl HubClient {
                 "hub url must use http or https with a host".to_owned(),
             ));
         }
-        let tls_config = pq_client_config(roots, strict_pq)
-            .map_err(|e| ClientError::Transport(e.to_string()))?;
         let connector = HttpsConnectorBuilder::new()
             .with_tls_config(tls_config)
             .https_or_http()

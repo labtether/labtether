@@ -22,6 +22,9 @@ serde_json.workspace = true
 labtether-agent-macos-sys.workspace = true
 log.workspace = true
 
+[target.'cfg(target_os = "windows")'.dependencies]
+labtether-agent-windows-sys.workspace = true
+
 [dev-dependencies]
 serde_json.workspace = true
 

@@ -58,22 +58,23 @@ pub fn probe(pid: i32) -> Result<(), Errno> {
     alive(test_kill_process(pid))
 }
 
-/// Non-Unix parent process probe (`tasklist` on Windows).
-#[cfg(not(unix))]
+/// Native Win32 parent process probe (`OpenProcess` + `WaitForSingleObject`).
+#[cfg(target_os = "windows")]
+pub fn probe(pid: i32) -> Result<(), String> {
+    let raw = u32::try_from(pid)
+        .ok()
+        .filter(|&v| v > 0)
+        .ok_or_else(|| "invalid process ID".to_owned())?;
+    labtether_agent_windows_sys::probe_parent_pid(raw)
+}
+
+/// Fallback probe for non-Unix, non-Windows targets.
+#[cfg(all(not(unix), not(target_os = "windows")))]
 pub fn probe(pid: i32) -> Result<(), String> {
     if pid <= 0 {
         return Err("invalid process ID".to_owned());
     }
-    let output = std::process::Command::new("tasklist")
-        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
-        .output()
-        .map_err(|err| err.to_string())?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    if stdout.contains(&format!("\"{pid}\"")) {
-        Ok(())
-    } else {
-        Err("process exited".to_owned())
-    }
+    Err("parent PID monitoring unsupported on this platform".to_owned())
 }
 
 /// A permission refusal means the process exists and belongs to someone

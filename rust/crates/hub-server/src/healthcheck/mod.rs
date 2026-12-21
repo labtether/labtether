@@ -103,13 +103,19 @@ where
             .map(|v| v.trim().to_owned())
             .filter(|v| !v.is_empty())
     };
-    let tls_from_env =
-        non_empty("LABTETHER_TLS_CERT").is_some() && non_empty("LABTETHER_TLS_KEY").is_some();
+    let tls_from_env = (non_empty("LABTETHER_TLS_CERT").is_some()
+        && non_empty("LABTETHER_TLS_KEY").is_some())
+        || non_empty("LABTETHER_TLS_MODE").is_some_and(|mode| mode.eq_ignore_ascii_case("auto"));
 
-    if ca_cert_path.is_none()
-        && let Some(ca_env) = non_empty("LABTETHER_HEALTHCHECK_CA")
-    {
-        ca_cert_path = Some(PathBuf::from(ca_env));
+    if ca_cert_path.is_none() {
+        if let Some(ca_env) = non_empty("LABTETHER_HEALTHCHECK_CA") {
+            ca_cert_path = Some(PathBuf::from(ca_env));
+        } else if tls_from_env && let Some(share_dir) = non_empty("LABTETHER_CA_SHARE_DIR") {
+            let candidate = PathBuf::from(share_dir).join("ca.crt");
+            if candidate.is_file() {
+                ca_cert_path = Some(candidate);
+            }
+        }
     }
 
     let strict_pq = match strict_pq {

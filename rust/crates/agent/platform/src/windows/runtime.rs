@@ -2,7 +2,7 @@
 //!
 //! Pure types and parsers always compile for cross-platform unit tests. Live
 //! calls stay behind `#[cfg(target_os = "windows")]`, reuse `super::live`, and
-//! run read-only PowerShell cmdlets with explicit args and no `unsafe`.
+//! call native Win32 APIs via `labtether-agent-windows-sys` with no `unsafe`.
 
 #![cfg_attr(not(target_os = "windows"), allow(dead_code))]
 
@@ -107,6 +107,8 @@ fn disk_for_root<'a>(disks: &'a [WindowsDiskMetric], root: &Path) -> Option<&'a 
 pub struct Sampler {
     paths: SysPaths,
     prev_net: Option<(f64, f64, Instant)>,
+    #[cfg(target_os = "windows")]
+    prev_cpu: Option<labtether_agent_windows_sys::CpuTimes>,
 }
 
 impl Sampler {
@@ -114,6 +116,8 @@ impl Sampler {
         Self {
             paths,
             prev_net: None,
+            #[cfg(target_os = "windows")]
+            prev_cpu: None,
         }
     }
 
@@ -154,9 +158,13 @@ impl Sampler {
         #[cfg(target_os = "windows")]
         {
             use super::live;
+            let cpu = live::read_windows_cpu_times().ok().and_then(|curr| {
+                let prev = self.prev_cpu.replace(curr)?;
+                curr.busy_percent_since(prev)
+            });
             let net = interfaces::interface_rows().ok().map(|r| net_totals(&r));
             let s = self.apply(
-                live::read_windows_cpu_percent().ok(),
+                cpu,
                 live::read_windows_memory_metric().ok().as_ref(),
                 live::read_windows_disk_metrics().ok().as_deref(),
                 net,
@@ -192,29 +200,19 @@ fn split_csv(line: &str) -> Option<Vec<String>> {
     })
 }
 
-#[cfg(target_os = "windows")]
-fn run_ps(script: &str) -> std::io::Result<String> {
-    let ps = std::env::var_os("SystemRoot")
-        .map(|r| PathBuf::from(r).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"))
-        .filter(|p| p.is_file())
-        .unwrap_or_else(|| "powershell.exe".into());
-    let out = std::process::Command::new(ps)
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .output()?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        let msg: String = err.trim().chars().take(256).collect();
-        return Err(std::io::Error::other(format!("exit {}: {msg}", out.status)));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
-/// Returns the host name from `COMPUTERNAME` on Windows, or empty.
+/// Returns the host name via Win32 (`GetComputerNameExW`) or `COMPUTERNAME`.
 pub fn host_name() -> String {
     #[cfg(target_os = "windows")]
-    return std::env::var("COMPUTERNAME")
-        .map(|s| s.trim().into())
-        .unwrap_or_default();
+    {
+        if let Ok(name) = labtether_agent_windows_sys::computer_name()
+            && !name.is_empty()
+        {
+            return name;
+        }
+        return std::env::var("COMPUTERNAME")
+            .map(|s| s.trim().into())
+            .unwrap_or_default();
+    }
     #[cfg(not(target_os = "windows"))]
     String::new()
 }
@@ -395,9 +393,6 @@ pub mod interfaces {
     use super::{split_csv, strip_bom};
     use std::{io, net::IpAddr};
 
-    #[cfg(target_os = "windows")]
-    const PS_NET: &str = "$s=@{};Get-NetAdapterStatistics -EA 0|%{$s[$_.Name]=$_};$a=@{};Get-NetIPAddress -EA 0|%{$k=$_.InterfaceAlias;$v=\"$($_.IPAddress)/$($_.PrefixLength)\";if($a.ContainsKey($k)){$a[$k]+=$v}else{$a[$k]=@($v)}};Get-NetAdapter|%{$t=$s[$_.Name];$rp=if($t){[uint64]$t.ReceivedUnicastPackets+[uint64]$t.ReceivedMulticastPackets+[uint64]$t.ReceivedBroadcastPackets}else{0};$tp=if($t){[uint64]$t.SentUnicastPackets+[uint64]$t.SentMulticastPackets+[uint64]$t.SentBroadcastPackets}else{0};[PSCustomObject]@{Name=$_.Name;Status=$_.Status;MacAddress=$_.MacAddress;Mtu=$_.MtuSize;Ips=($a[$_.Name]-join';');RxBytes=if($t){$t.ReceivedBytes}else{0};TxBytes=if($t){$t.SentBytes}else{0};RxPackets=$rp;TxPackets=$tp}}|ConvertTo-Csv -NoType";
-
     /// One row, matching `protocol.NetInterface`.
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct InterfaceRow {
@@ -476,93 +471,25 @@ pub mod interfaces {
     /// The interface list of this host.
     pub fn interface_rows() -> io::Result<Vec<InterfaceRow>> {
         #[cfg(target_os = "windows")]
-        return Ok(parse_interface_csv(&super::run_ps(PS_NET)?));
+        return Ok(labtether_agent_windows_sys::list_interfaces()?
+            .into_iter()
+            .map(|r| InterfaceRow {
+                name: r.name,
+                state: if r.up { "up" } else { "down" },
+                mac: r.mac,
+                mtu: r.mtu.max(0),
+                ips: r.ips,
+                rx_bytes: r.rx_bytes,
+                tx_bytes: r.tx_bytes,
+                rx_packets: r.rx_packets,
+                tx_packets: r.tx_packets,
+            })
+            .collect());
         #[cfg(not(target_os = "windows"))]
         Err(io::Error::new(io::ErrorKind::Unsupported, "windows only"))
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn d(id: &str, total: u64, free: u64, used_percent: f64) -> WindowsDiskMetric {
-        let (device_id, used_bytes) = (id.into(), total.saturating_sub(free));
-        WindowsDiskMetric {
-            device_id,
-            total_bytes: total,
-            free_bytes: free,
-            used_bytes,
-            used_percent,
-        }
-    }
-
-    /// Risk: bad `SystemDrive` overrides could point checks at an invalid path.
-    #[test]
-    fn sys_paths_normalizes_drive() {
-        assert_eq!(default_root(Some("d:/")), PathBuf::from(r"D:\"));
-        assert_eq!(default_root(Some("bad\0:")), PathBuf::from(r"C:\"));
-        assert_eq!(default_root(None), PathBuf::from(r"C:\"));
-        assert_eq!(SysPaths::new(r"E:\").root, PathBuf::from(r"E:\"));
-    }
-
-    /// Risk: mount conversion could drop roots, leak zero-size disks or drop error sources.
-    #[test]
-    fn mounts_convert_and_report_root_free() {
-        let disks = [
-            d("C:", 1000, 250, 75.0),
-            d(r"D:\", 2000, 1500, 25.0),
-            d("E:", 0, 0, 0.0),
-        ];
-        let list = mounts::mount_list_from(&disks);
-        assert_eq!(list.mounts.len(), 2);
-        assert_eq!(list.mounts[0].mount_point, r"C:\");
-        assert_eq!(list.mounts[0].used, 750);
-        assert_eq!(root_avail(&disks, Path::new(r"c:\")), "250");
-        assert_eq!(root_avail(&disks, Path::new(r"Z:\")), "");
-        let err = mounts::MountListError::MountTable(std::io::Error::other("cim"));
-        assert!(err.to_string().contains("mount table") && Error::source(&err).is_some());
-    }
-
-    /// Risk: malformed CSV, redacted MACs, loopbacks or IPv6 zones could corrupt network/metadata output.
-    #[test]
-    fn interfaces_parse_and_pick_identity() {
-        let csv = "\u{feff}\"RxPackets\",\"TxPackets\",\"RxBytes\",\"TxBytes\",\"Ips\",\"Mtu\",\"MacAddress\",\"Status\",\"Name\"\r\n\"10\",\"20\",\"1000\",\"2000\",\"127.0.0.1/8\",\"1500\",\"00-00-00-00-00-00\",\"Up\",\"Loopback Pseudo-Interface 1\"\r\n\"30\",\"40\",\"3000\",\"4000\",\"fe80::1%12/64;192.0.2.10/24;bad/99\",\"1500\",\"AA-BB-CC-DD-EE-FF\",\"Up\",\"Ethernet, Primary\"\r\n\"5\",\"6\",\"500\",\"600\",\"198.51.100.7/24\",\"1400\",\"02-00-00-00-00-00\",\"Disconnected\",\"Wi-Fi\"\r\n";
-        let rows = interfaces::parse_interface_csv(csv);
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].mac, "aa:bb:cc:dd:ee:ff");
-        assert_eq!(rows[1].mac, "");
-        assert_eq!(rows[0].ips, vec!["fe80::1/64", "192.0.2.10/24"]);
-        assert_eq!(net_totals(&rows), (3500, 4600));
-        let meta = finish_meta(BTreeMap::new(), &rows, true);
-        assert_eq!(meta["ip_address"], "192.0.2.10");
-        assert_eq!(meta["tailscale_installed"], "true");
-    }
-
-    /// Risk: counter resets, zero dt, NaN metrics or bad PATH entries could emit bogus telemetry or paths.
-    #[test]
-    fn sample_clamps_and_rates_safely() {
-        let t0 = Instant::now();
-        let t1 = t0 + std::time::Duration::from_secs(10);
-        let mem = WindowsMemoryMetric {
-            total_bytes: 1000,
-            free_bytes: 400,
-            used_bytes: 600,
-            used_percent: 60.0,
-        };
-        let disks = [d("C:", 1000, 200, 80.0)];
-        let (m, ds) = (Some(&mem), Some(&disks[..]));
-        let mut s = Sampler::new(SysPaths::new(r"C:\"));
-        let s1 = s.apply(Some(f64::NAN), m, ds, Some((1000, 2000)), t0);
-        let s2 = s.apply(Some(125.0), m, ds, Some((1500, 1000)), t1);
-        assert_eq!(s1.cpu_percent, 0.0);
-        assert_eq!(s1.disk_percent, 80.0);
-        assert_eq!(s2.cpu_percent, 100.0);
-        assert_eq!(s2.net_tx_bytes_per_sec, 0.0);
-        assert!((s2.net_rx_bytes_per_sec - 50.0).abs() < f64::EPSILON);
-        let z = s.apply(None, None, None, Some((1600, 1200)), t1);
-        assert_eq!(z.net_rx_bytes_per_sec, 0.0);
-        assert_eq!(s.apply(None, None, None, None, t1).net_rx_bytes, 0.0);
-        assert!(!cmd_exists("dir/cmd", r"C:\Tools"));
-    }
-}
+#[path = "runtime_tests.rs"]
+mod tests;

@@ -2,7 +2,6 @@
 
 use labtether_client_core::HubClient;
 use labtether_client_core::endpoints::{ActionRunResponse, ActionStepResult};
-use tokio::runtime::{Builder, Runtime};
 
 use crate::MobileError;
 use crate::models::{
@@ -10,6 +9,7 @@ use crate::models::{
     MobileService, MobileWhoAmI,
 };
 use crate::models_extra::{MobileAlertRule, MobileAlertSilence, MobileTopologyEdge, MobileWebhook};
+use crate::runtime::{parse_spki_pin, shared_runtime};
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MobileActionRunResult {
@@ -78,16 +78,12 @@ fn summarize_action_status(steps: &[ActionStepResult]) -> String {
 }
 
 fn build_client(inner: HubClient) -> Result<MobileV3Client, MobileError> {
-    let runtime = Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| MobileError::Network(e.to_string()))?;
-    Ok(MobileV3Client { runtime, inner })
+    let _ = shared_runtime()?;
+    Ok(MobileV3Client { inner })
 }
 
 #[derive(uniffi::Object)]
 pub struct MobileV3Client {
-    runtime: Runtime,
     inner: HubClient,
 }
 
@@ -96,6 +92,16 @@ impl MobileV3Client {
     #[uniffi::constructor]
     pub fn new(base_url: String, token: Option<String>) -> Result<Self, MobileError> {
         let inner = HubClient::new(&base_url, token)?;
+        build_client(inner)
+    }
+
+    #[uniffi::constructor]
+    pub fn new_with_strict_pq(
+        base_url: String,
+        token: Option<String>,
+        strict_pq: bool,
+    ) -> Result<Self, MobileError> {
+        let inner = HubClient::new_with_strict_pq(&base_url, token, strict_pq)?;
         build_client(inner)
     }
 
@@ -110,53 +116,65 @@ impl MobileV3Client {
         build_client(inner)
     }
 
+    #[uniffi::constructor]
+    pub fn with_spki_pin(
+        base_url: String,
+        token: Option<String>,
+        spki_sha256: Vec<u8>,
+        strict_pq: bool,
+    ) -> Result<Self, MobileError> {
+        let pin = parse_spki_pin(&spki_sha256)?;
+        let inner = HubClient::with_spki_pin(&base_url, token, pin, strict_pq)?;
+        build_client(inner)
+    }
+
     pub fn whoami(&self) -> Result<MobileWhoAmI, MobileError> {
-        let info = self.runtime.block_on(self.inner.whoami())?;
+        let info = shared_runtime()?.block_on(self.inner.whoami())?;
         Ok(MobileWhoAmI::from(info))
     }
 
     pub fn list_groups(&self) -> Result<Vec<MobileGroup>, MobileError> {
-        let groups = self.runtime.block_on(self.inner.list_groups())?;
+        let groups = shared_runtime()?.block_on(self.inner.list_groups())?;
         Ok(groups.into_iter().map(MobileGroup::from).collect())
     }
 
     pub fn list_topology_edges(&self) -> Result<Vec<MobileTopologyEdge>, MobileError> {
-        let edges = self.runtime.block_on(self.inner.list_topology_edges())?;
+        let edges = shared_runtime()?.block_on(self.inner.list_topology_edges())?;
         Ok(edges.into_iter().map(MobileTopologyEdge::from).collect())
     }
 
     pub fn list_services(&self) -> Result<Vec<MobileService>, MobileError> {
-        let services = self.runtime.block_on(self.inner.list_services())?;
+        let services = shared_runtime()?.block_on(self.inner.list_services())?;
         Ok(services.into_iter().map(MobileService::from).collect())
     }
 
     pub fn list_alert_rules(&self) -> Result<Vec<MobileAlertRule>, MobileError> {
-        let rules = self.runtime.block_on(self.inner.list_alert_rules())?;
+        let rules = shared_runtime()?.block_on(self.inner.list_alert_rules())?;
         Ok(rules.into_iter().map(MobileAlertRule::from).collect())
     }
 
     pub fn list_alert_silences(&self) -> Result<Vec<MobileAlertSilence>, MobileError> {
-        let silences = self.runtime.block_on(self.inner.list_alert_silences())?;
+        let silences = shared_runtime()?.block_on(self.inner.list_alert_silences())?;
         Ok(silences.into_iter().map(MobileAlertSilence::from).collect())
     }
 
     pub fn list_actions(&self) -> Result<Vec<MobileAction>, MobileError> {
-        let actions = self.runtime.block_on(self.inner.list_actions())?;
+        let actions = shared_runtime()?.block_on(self.inner.list_actions())?;
         Ok(actions.into_iter().map(MobileAction::from).collect())
     }
 
     pub fn run_action(&self, action_id: String) -> Result<MobileActionRunResult, MobileError> {
-        let result = self.runtime.block_on(self.inner.run_action(&action_id))?;
+        let result = shared_runtime()?.block_on(self.inner.run_action(&action_id))?;
         Ok(MobileActionRunResult::from(result))
     }
 
     pub fn list_schedules(&self) -> Result<Vec<MobileSchedule>, MobileError> {
-        let schedules = self.runtime.block_on(self.inner.list_schedules())?;
+        let schedules = shared_runtime()?.block_on(self.inner.list_schedules())?;
         Ok(schedules.into_iter().map(MobileSchedule::from).collect())
     }
 
     pub fn list_webhooks(&self) -> Result<Vec<MobileWebhook>, MobileError> {
-        let webhooks = self.runtime.block_on(self.inner.list_webhooks())?;
+        let webhooks = shared_runtime()?.block_on(self.inner.list_webhooks())?;
         Ok(webhooks.into_iter().map(MobileWebhook::from).collect())
     }
 
@@ -166,7 +184,7 @@ impl MobileV3Client {
         level: Option<String>,
         limit: Option<u32>,
     ) -> Result<Vec<MobileLogEntry>, MobileError> {
-        let entries = self.runtime.block_on(self.inner.list_logs(
+        let entries = shared_runtime()?.block_on(self.inner.list_logs(
             asset_id.as_deref(),
             level.as_deref(),
             limit,
@@ -178,12 +196,12 @@ impl MobileV3Client {
         &self,
         limit: Option<u32>,
     ) -> Result<Vec<MobileAuditEvent>, MobileError> {
-        let events = self.runtime.block_on(self.inner.list_audit_events(limit))?;
+        let events = shared_runtime()?.block_on(self.inner.list_audit_events(limit))?;
         Ok(events.into_iter().map(MobileAuditEvent::from).collect())
     }
 
     pub fn list_health_checks(&self) -> Result<Vec<MobileHealthCheck>, MobileError> {
-        let checks = self.runtime.block_on(self.inner.list_health_checks())?;
+        let checks = shared_runtime()?.block_on(self.inner.list_health_checks())?;
         Ok(checks.into_iter().map(MobileHealthCheck::from).collect())
     }
 }

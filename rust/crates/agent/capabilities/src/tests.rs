@@ -77,8 +77,8 @@ pub(crate) fn short_temp_base() -> std::path::PathBuf {
     env_tmp
 }
 
-/// The macOS build starts no program.
-#[cfg(target_os = "macos")]
+/// Non-Linux builds start no program through `Commands`.
+#[cfg(not(target_os = "linux"))]
 pub(crate) fn commands() -> Commands {
     Commands::none()
 }
