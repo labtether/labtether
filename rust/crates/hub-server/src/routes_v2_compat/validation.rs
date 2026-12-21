@@ -13,7 +13,7 @@ pub(super) fn parse_optional_id(raw: &str) -> Result<Option<String>, ApiError> {
 
 pub(super) fn reject_ws_or_ctrl(value: &str, field: &str) -> Result<(), ApiError> {
     if value.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err(ApiError::bad(format!(
+        return Err(ApiError::bad_request(format!(
             "{field} must not contain whitespace or control characters"
         )));
     }
@@ -28,10 +28,10 @@ pub(super) fn check_text(
 ) -> Result<String, ApiError> {
     let trimmed = value.trim();
     if required && trimmed.is_empty() {
-        return Err(ApiError::bad(format!("{field} is required")));
+        return Err(ApiError::bad_request(format!("{field} is required")));
     }
     if trimmed.len() > max_len {
-        return Err(ApiError::bad(format!(
+        return Err(ApiError::bad_request(format!(
             "{field} exceeds {max_len} characters"
         )));
     }
@@ -52,7 +52,9 @@ pub(super) fn check_opt(
 
 pub(super) fn normalize_ports(raw_ports: &[String]) -> Result<Vec<String>, ApiError> {
     if raw_ports.len() > MAX_PORTS {
-        return Err(ApiError::bad(format!("ports exceeds {MAX_PORTS} entries")));
+        return Err(ApiError::bad_request(format!(
+            "ports exceeds {MAX_PORTS} entries"
+        )));
     }
     raw_ports
         .iter()
@@ -77,7 +79,7 @@ pub(super) fn validate_optional_http_url(
     let valid = (lower.starts_with("http://") && lower.len() > 7)
         || (lower.starts_with("https://") && lower.len() > 8);
     if !valid {
-        return Err(ApiError::bad("url must use http or https scheme"));
+        return Err(ApiError::bad_request("url must use http or https scheme"));
     }
     Ok(Some(url))
 }
@@ -101,9 +103,9 @@ fn pct_decode(input: &str) -> Result<String, ApiError> {
             let hex = bytes
                 .get(i + 1..i + 3)
                 .and_then(|pair| std::str::from_utf8(pair).ok())
-                .ok_or_else(|| ApiError::bad("invalid percent-encoding in query"))?;
+                .ok_or_else(|| ApiError::bad_request("invalid percent-encoding in query"))?;
             let val = u8::from_str_radix(hex, 16)
-                .map_err(|_| ApiError::bad("invalid percent-encoding in query"))?;
+                .map_err(|_| ApiError::bad_request("invalid percent-encoding in query"))?;
             out.push(val);
             i += 3;
         } else {
@@ -111,5 +113,5 @@ fn pct_decode(input: &str) -> Result<String, ApiError> {
             i += 1;
         }
     }
-    String::from_utf8(out).map_err(|_| ApiError::bad("query parameter must be valid utf-8"))
+    String::from_utf8(out).map_err(|_| ApiError::bad_request("query parameter must be valid utf-8"))
 }

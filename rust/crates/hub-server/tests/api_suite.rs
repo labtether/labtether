@@ -14,3 +14,6 @@ mod live_client_wire_contract;
 
 #[path = "suite/ws_broker_roundtrip.rs"]
 mod ws_broker_roundtrip;
+
+#[path = "suite/parity_and_revocation.rs"]
+mod parity_and_revocation;

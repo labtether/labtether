@@ -7,10 +7,7 @@ use labtether_hub_core::secrets::EnrollmentTokenRecord;
 use serde::{Deserialize, Serialize};
 
 /// JSON error payload returned by authentication and enrollment routes.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ErrorBody {
-    pub error: String,
-}
+pub use crate::http_util::ErrorBody;
 
 /// Mechanism used to authenticate a request to a protected route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

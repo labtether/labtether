@@ -254,6 +254,17 @@ impl PowerController {
         &self.requests
     }
 
+    /// Hydrates a persisted power action audit record without re-evaluating guardrails.
+    pub fn import_request(&mut self, request: PowerRequest) {
+        if !self
+            .requests
+            .iter()
+            .any(|r| r.request_id == request.request_id)
+        {
+            self.requests.push(request);
+        }
+    }
+
     pub fn requests_for_asset(&self, asset_id: &str) -> Vec<&PowerRequest> {
         let Ok(normalized) = normalize_asset_id(asset_id) else {
             return Vec::new();

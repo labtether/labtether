@@ -234,6 +234,65 @@ impl UpdatePlanner {
         self.plans.values().collect()
     }
 
+    /// Hydrates a persisted update plan record into the planner.
+    pub fn import_plan(&mut self, plan: UpdatePlan) {
+        self.plans.insert(plan.plan_id.clone(), plan);
+    }
+
+    /// Halts/cancels an update plan, marking remaining pending targets as skipped.
+    pub fn cancel_plan(
+        &mut self,
+        plan_id: &str,
+        reason: &str,
+        now_unix: i64,
+    ) -> Result<&UpdatePlan, OperationsError> {
+        let key = plan_id.trim().to_owned();
+        let plan = self
+            .plans
+            .get_mut(&key)
+            .ok_or_else(|| OperationsError::NotFound(key.clone()))?;
+        if plan.status.is_terminal() {
+            return Err(OperationsError::InvalidTransition {
+                from: plan.status.as_str().to_owned(),
+                to: UpdatePlanStatus::Halted.as_str().to_owned(),
+            });
+        }
+        for target in &mut plan.targets {
+            if matches!(
+                target.state,
+                UpdateTargetState::Pending | UpdateTargetState::Running
+            ) {
+                target.state = UpdateTargetState::Skipped;
+                target.updated_unix = now_unix;
+            }
+        }
+        plan.status = UpdatePlanStatus::Halted;
+        plan.halt_reason = if reason.trim().is_empty() {
+            "cancelled".to_owned()
+        } else {
+            reason.trim().to_owned()
+        };
+        plan.updated_unix = now_unix;
+        plan.completed_unix = Some(now_unix);
+        Ok(plan)
+    }
+
+    /// Removes a non-running update plan from the planner.
+    pub fn delete_plan(&mut self, plan_id: &str) -> Result<UpdatePlan, OperationsError> {
+        let key = plan_id.trim();
+        let Some(plan) = self.plans.get(key) else {
+            return Err(OperationsError::NotFound(key.to_owned()));
+        };
+        if plan.status == UpdatePlanStatus::Running {
+            return Err(OperationsError::Conflict(
+                "cannot delete a running update plan".to_owned(),
+            ));
+        }
+        self.plans
+            .remove(key)
+            .ok_or_else(|| OperationsError::NotFound(key.to_owned()))
+    }
+
     /// Returns pending asset IDs in the earliest incomplete stage when no target
     /// from an earlier stage is still pending or running.
     pub fn next_stage_assets(&self, plan_id: &str) -> Result<Vec<String>, OperationsError> {

@@ -87,6 +87,43 @@ pub struct PgUpdatePlanRow {
     pub completed_unix: Option<i64>,
 }
 
+#[derive(sqlx::FromRow)]
+struct RawUpdatePlanRow {
+    plan_id: String,
+    name: String,
+    strategy: String,
+    batch_size: i32,
+    failure_threshold: i32,
+    status: String,
+    halt_reason: String,
+    scopes: Json<Vec<String>>,
+    dry_run: bool,
+    created_by: String,
+    created_unix: i64,
+    updated_unix: i64,
+    completed_unix: Option<i64>,
+}
+
+impl From<RawUpdatePlanRow> for PgUpdatePlanRow {
+    fn from(row: RawUpdatePlanRow) -> Self {
+        Self {
+            plan_id: row.plan_id,
+            name: row.name,
+            strategy: row.strategy,
+            batch_size: row.batch_size,
+            failure_threshold: row.failure_threshold,
+            status: row.status,
+            halt_reason: row.halt_reason,
+            scopes: row.scopes.0,
+            dry_run: row.dry_run,
+            created_by: row.created_by,
+            created_unix: row.created_unix,
+            updated_unix: row.updated_unix,
+            completed_unix: row.completed_unix,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, sqlx::FromRow)]
 pub struct PgPowerRequestRow {
     pub request_id: String,
@@ -255,6 +292,48 @@ impl PgTelemetryOpsRepo {
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    /// Lists all staged update plans ordered newest first.
+    pub async fn list_update_plans(&self) -> Result<Vec<PgUpdatePlanRow>, PgTelemetryOpsError> {
+        let rows = sqlx::query_as::<Postgres, RawUpdatePlanRow>(
+            "SELECT \
+                 plan_id, name, strategy, batch_size, failure_threshold, status, halt_reason, \
+                 scopes, dry_run, created_by, created_unix, updated_unix, completed_unix \
+             FROM update_plans \
+             ORDER BY created_unix DESC, plan_id ASC",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(PgUpdatePlanRow::from).collect())
+    }
+
+    /// Deletes an update plan by `plan_id`. Returns `true` if a row was removed.
+    pub async fn delete_update_plan(&self, plan_id: &str) -> Result<bool, PgTelemetryOpsError> {
+        let result = sqlx::query::<Postgres>("DELETE FROM update_plans WHERE plan_id = $1")
+            .bind(plan_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// Lists power action audit rows, optionally filtered by `asset_id`.
+    pub async fn list_power_requests(
+        &self,
+        asset_id: Option<&str>,
+    ) -> Result<Vec<PgPowerRequestRow>, PgTelemetryOpsError> {
+        let rows = sqlx::query_as::<Postgres, PgPowerRequestRow>(
+            "SELECT \
+                 request_id, asset_id, action, status, actor_id, reason, mac_address, \
+                 created_unix, updated_unix \
+             FROM power_requests \
+             WHERE ($1::TEXT IS NULL OR asset_id = $1) \
+             ORDER BY created_unix DESC, request_id ASC",
+        )
+        .bind(asset_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
     }
 
     /// Inserts a power action audit row. `asset_id` is not FK-constrained so offline records stay valid.

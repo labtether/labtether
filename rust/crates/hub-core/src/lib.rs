@@ -46,8 +46,8 @@ pub struct HeartbeatOutcome {
 
 #[derive(Debug)]
 pub struct HubEngine {
-    pub api_tokens: TokenRegistry,
-    pub agent_tokens: TokenRegistry,
+    pub api_tokens: Arc<TokenRegistry>,
+    pub agent_tokens: Arc<TokenRegistry>,
     store: Arc<dyn HubStore>,
 }
 
@@ -63,9 +63,21 @@ impl HubEngine {
     }
 
     pub fn with_store(store: Arc<dyn HubStore>) -> Self {
+        Self::with_store_and_tokens(
+            store,
+            Arc::new(TokenRegistry::default()),
+            Arc::new(TokenRegistry::default()),
+        )
+    }
+
+    pub fn with_store_and_tokens(
+        store: Arc<dyn HubStore>,
+        api_tokens: Arc<TokenRegistry>,
+        agent_tokens: Arc<TokenRegistry>,
+    ) -> Self {
         Self {
-            api_tokens: TokenRegistry::default(),
-            agent_tokens: TokenRegistry::default(),
+            api_tokens,
+            agent_tokens,
             store,
         }
     }

@@ -53,10 +53,7 @@ pub struct ProbeRequest {
 }
 
 /// JSON error payload returned by connector routes.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ErrorBody {
-    pub error: String,
-}
+pub use crate::http_util::ErrorBody;
 
 pub(super) fn normalize_registration(
     id: impl Into<String>,

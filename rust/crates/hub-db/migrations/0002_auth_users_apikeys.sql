@@ -1,4 +1,4 @@
--- Authentication users, sessions, and scoped API keys (PostgreSQL 18, idempotent).
+-- Authentication users, sessions, and scoped API keys (PostgreSQL 19, idempotent).
 
 CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,

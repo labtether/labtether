@@ -10,6 +10,8 @@ use axum::{Json, Router};
 use labtether_hub_db::{HubStore, MemoryStore, StoreError};
 use serde_json::{Map, Value, json};
 
+use crate::http_util::{ct_eq, extract_bearer};
+
 const JSONRPC_VERSION: &str = "2.0";
 const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
 const MAX_ASSET_ID_BYTES: usize = 255;
@@ -45,12 +47,8 @@ impl McpState {
 
     fn authorize(&self, headers: &HeaderMap) -> bool {
         let expected = self.bearer_token.as_bytes();
-        let candidate = headers
-            .get(http::header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.strip_prefix("Bearer "))
-            .filter(|s| !s.is_empty());
-        matches!(candidate.map(str::as_bytes), Some(t) if !expected.is_empty() && constant_time_eq(t, expected))
+        let candidate = extract_bearer(headers);
+        matches!(candidate.map(str::as_bytes), Some(t) if !expected.is_empty() && ct_eq(t, expected))
     }
 }
 
@@ -292,14 +290,6 @@ fn rpc_error(id: Value, code: i64, message: &str) -> Response {
         Json(json!({ "jsonrpc": JSONRPC_VERSION, "id": id, "error": { "code": code, "message": message } })),
     )
         .into_response()
-}
-
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    let mut diff = a.len() ^ b.len();
-    for i in 0..a.len().max(b.len()) {
-        diff |= usize::from(a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0));
-    }
-    diff == 0
 }
 
 #[cfg(test)]

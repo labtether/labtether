@@ -260,19 +260,29 @@ impl PgSecretsRepo {
             });
         }
 
-        for (scope, name, version, ciphertext) in updates {
+        if !updates.is_empty() {
+            let scopes: Vec<&str> = updates.iter().map(|(s, _, _, _)| s.as_str()).collect();
+            let names: Vec<&str> = updates.iter().map(|(_, n, _, _)| n.as_str()).collect();
+            let versions: Vec<i64> = updates.iter().map(|(_, _, v, _)| *v).collect();
+            let ciphertexts: Vec<&[u8]> = updates.iter().map(|(_, _, _, c)| c.as_slice()).collect();
+
             let result = sqlx::query::<Postgres>(
-                "UPDATE encrypted_secrets SET ciphertext = $1, updated_unix = $2 \
-                 WHERE scope = $3 AND name = $4 AND version = $5",
+                "UPDATE encrypted_secrets AS s \
+                 SET ciphertext = u.ciphertext, updated_unix = $5 \
+                 FROM UNNEST($1::text[], $2::text[], $3::bigint[], $4::bytea[]) \
+                     AS u(scope, name, version, ciphertext) \
+                 WHERE s.scope = u.scope AND s.name = u.name AND s.version = u.version",
             )
-            .bind(ciphertext.as_slice())
+            .bind(&scopes)
+            .bind(&names)
+            .bind(&versions)
+            .bind(&ciphertexts)
             .bind(now_unix)
-            .bind(scope.as_str())
-            .bind(name.as_str())
-            .bind(*version)
             .execute(&mut *tx)
             .await?;
-            if result.rows_affected() != 1 {
+
+            if result.rows_affected() as usize != updates.len() {
+                let (scope, name, _, _) = &updates[0];
                 return Err(PgSecretsError::SecretVersionConflict {
                     scope: scope.clone(),
                     name: name.clone(),

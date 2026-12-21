@@ -10,7 +10,7 @@ use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const POSTGRES_IMAGE: &str = "postgres:18-alpine";
+const POSTGRES_IMAGE: &str = "postgres:19-alpine";
 const PG_USER: &str = "labtether";
 const PG_PASS: &str = "smoke_test_pw";
 const PG_DB: &str = "labtether_smoke";

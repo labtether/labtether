@@ -310,7 +310,7 @@ All retention values are user-configurable per source/integration.
 - Recommended validation loop after performance-sensitive changes:
   - `just check` (line-limit, privacy, docs, push-relay)
   - `just rust-check` (`cargo fmt`, `cargo clippy`, `cargo deny check`, `cargo xtask check-policy`, `cargo nextest run --profile gate`)
-  - `just check-linux` (full Linux + PostgreSQL 18 parallel `nextest` run on the Linux QA host)
+  - `just check-linux` (full Linux + PostgreSQL 19 parallel `nextest` run on the Linux QA host)
 
 ---
 

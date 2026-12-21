@@ -208,43 +208,34 @@ impl PgAuthRepo {
         Ok(rows)
     }
 
-    /// Sets `users.disabled` and, when disabling, revokes all active sessions in one transaction.
+    /// Sets `users.disabled` and, when disabling, revokes all active sessions in a single CTE.
     pub async fn set_user_disabled(
         &self,
         user_id: &str,
         disabled: bool,
         updated_unix: i64,
     ) -> Result<PgUserRow, StoreError> {
-        let mut tx = self.pool.begin().await?;
         let row = sqlx::query_as::<Postgres, PgUserRow>(
-            "UPDATE users \
-             SET disabled = $2, updated_unix = $3 \
-             WHERE id = $1 \
-             RETURNING id, username, display_name, role, password_hash, disabled, created_unix, updated_unix",
+            "WITH updated_user AS ( \
+                 UPDATE users \
+                 SET disabled = $2, updated_unix = $3 \
+                 WHERE id = $1 \
+                 RETURNING id, username, display_name, role, password_hash, disabled, created_unix, updated_unix \
+             ), revoked_sessions AS ( \
+                 UPDATE sessions \
+                 SET revoked = TRUE \
+                 WHERE $2 = TRUE AND NOT revoked AND user_id IN (SELECT id FROM updated_user) \
+             ) \
+             SELECT id, username, display_name, role, password_hash, disabled, created_unix, updated_unix \
+             FROM updated_user",
         )
         .bind(user_id)
         .bind(disabled)
         .bind(updated_unix)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&self.pool)
         .await?;
 
-        let Some(row) = row else {
-            return Err(StoreError::NotFound(user_id.to_owned()));
-        };
-
-        if disabled {
-            sqlx::query::<Postgres>(
-                "UPDATE sessions \
-                 SET revoked = TRUE \
-                 WHERE user_id = $1 AND NOT revoked",
-            )
-            .bind(user_id)
-            .execute(&mut *tx)
-            .await?;
-        }
-
-        tx.commit().await?;
-        Ok(row)
+        row.ok_or_else(|| StoreError::NotFound(user_id.to_owned()))
     }
 
     /// Inserts a new session row into `sessions`.
@@ -342,6 +333,20 @@ impl PgAuthRepo {
         .fetch_optional(&self.pool)
         .await?;
         Ok(row.map(PgApiKeyRow::from))
+    }
+
+    /// Lists all API keys across all users ordered by creation time and id.
+    pub async fn list_api_keys(&self) -> Result<Vec<PgApiKeyRow>, StoreError> {
+        let rows = sqlx::query_as::<Postgres, ApiKeyDbRow>(
+            "SELECT \
+                 id, user_id, name, key_prefix, key_hash, scopes, \
+                 created_unix, last_used_unix, expires_unix, revoked \
+             FROM api_keys \
+             ORDER BY created_unix ASC, id ASC",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(PgApiKeyRow::from).collect())
     }
 
     /// Lists all API keys belonging to `user_id`, ordered by creation time and id.

@@ -20,7 +20,7 @@ use sqlx::Postgres;
 const API_TOKEN: &str = "api-token-pg-restart";
 const AGENT_TOKEN: &str = "agent-token-pg-restart";
 
-/// Risk: dropping and reconnecting the Hub against PostgreSQL 18 could lose persisted domain
+/// Risk: dropping and reconnecting the Hub against PostgreSQL 19 could lose persisted domain
 /// rows, break hash-chained audit verification, or stop serving heartbeat-registered nodes.
 #[tokio::test]
 async fn postgres_domain_state_and_nodes_survive_hub_restart() {

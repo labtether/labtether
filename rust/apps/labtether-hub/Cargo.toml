@@ -10,15 +10,17 @@ publish.workspace = true
 [[bin]]
 name = "labtether-hub-rs"
 path = "src/main.rs"
-test = false
 
 [dependencies]
+aws-lc-rs.workspace = true
 axum.workspace = true
+data-encoding.workspace = true
 labtether-hub-core.workspace = true
 labtether-hub-db.workspace = true
 labtether-hub-server.workspace = true
 labtether-pq-crypto.workspace = true
-tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync"] }
+serde_json.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 
 [lints]
 workspace = true

@@ -4,6 +4,7 @@
 
 mod handlers;
 mod models;
+mod pg_sync;
 mod rollouts;
 
 #[cfg(test)]
@@ -13,19 +14,19 @@ mod tests;
 
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use axum::body::{Body, to_bytes};
+use axum::Router;
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
-use axum::{Json, Router};
 use labtether_hub_core::TokenRegistry;
 use labtether_hub_core::groups::GroupManager;
 use labtether_hub_core::operations::{
     OperationsError, PowerController, RuntimeSettingsStore, UpdatePlanner,
 };
 use labtether_protocol::canonical_enrollment_asset_id;
-use serde::de::DeserializeOwned;
 
+use crate::http_util;
+pub(super) use crate::http_util::{ApiError, read_json_body, read_optional_json_body};
+use crate::pg_backing::PgHubRepos;
 use crate::ws_broker::{AgentBroker, BrokerError};
 
 use handlers::{
@@ -53,6 +54,7 @@ pub struct OpsControlState {
     updates: Arc<RwLock<UpdatePlanner>>,
     groups: Arc<RwLock<GroupManager>>,
     agents: Arc<AgentBroker>,
+    pg: Option<Arc<PgHubRepos>>,
 }
 
 impl Default for OpsControlState {
@@ -85,7 +87,25 @@ impl OpsControlState {
             updates,
             groups,
             agents,
+            pg: None,
         }
+    }
+
+    pub fn with_pg(mut self, pg: Option<Arc<PgHubRepos>>) -> Self {
+        self.pg = pg;
+        self
+    }
+
+    pub fn pg_repos(&self) -> Option<&Arc<PgHubRepos>> {
+        self.pg.as_ref()
+    }
+
+    /// Hydrates runtime settings, power audit records, and update rollouts from PostgreSQL.
+    pub async fn hydrate_from_pg(&self) -> Result<(), String> {
+        let Some(pg) = &self.pg else {
+            return Ok(());
+        };
+        pg_sync::hydrate_ops_control(pg, &self.power, &self.settings, &self.updates).await
     }
 
     /// Builds fresh in-memory state allowing `api_token` when non-empty.
@@ -160,43 +180,7 @@ pub(super) fn require_asset_id(raw: &str) -> Result<String, ApiError> {
 }
 
 pub(super) fn require_bearer(state: &OpsControlState, headers: &HeaderMap) -> Result<(), ApiError> {
-    let token = headers
-        .get(http::header::AUTHORIZATION)
-        .and_then(|val| val.to_str().ok())
-        .and_then(|raw| raw.strip_prefix("Bearer "))
-        .filter(|s| !s.is_empty())
-        .ok_or_else(ApiError::unauthorized)?;
-    state
-        .api_tokens
-        .verify(token)
-        .map_err(|_| ApiError::unauthorized())
-}
-
-pub(super) async fn read_json_body<T: DeserializeOwned>(
-    body: Body,
-    limit: usize,
-) -> Result<T, ApiError> {
-    let bytes = to_bytes(body, limit)
-        .await
-        .map_err(|_| ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "request body too large"))?;
-    let Json(parsed) =
-        Json::<T>::from_bytes(&bytes).map_err(|err| ApiError::bad_request(err.to_string()))?;
-    Ok(parsed)
-}
-
-pub(super) async fn read_optional_json_body<T: DeserializeOwned + Default>(
-    body: Body,
-    limit: usize,
-) -> Result<T, ApiError> {
-    let bytes = to_bytes(body, limit)
-        .await
-        .map_err(|_| ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "request body too large"))?;
-    if bytes.is_empty() {
-        return Ok(T::default());
-    }
-    let Json(parsed) =
-        Json::<T>::from_bytes(&bytes).map_err(|err| ApiError::bad_request(err.to_string()))?;
-    Ok(parsed)
+    http_util::require_bearer(&state.api_tokens, headers)
 }
 
 pub(super) fn read_lock<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
@@ -205,53 +189,6 @@ pub(super) fn read_lock<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
 
 pub(super) fn write_lock<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
     lock.write().unwrap_or_else(PoisonError::into_inner)
-}
-
-#[derive(Debug)]
-pub(super) struct ApiError {
-    status: StatusCode,
-    message: String,
-}
-
-impl ApiError {
-    fn new(status: StatusCode, message: impl Into<String>) -> Self {
-        Self {
-            status,
-            message: message.into(),
-        }
-    }
-
-    fn unauthorized() -> Self {
-        Self::new(StatusCode::UNAUTHORIZED, "valid bearer token required")
-    }
-
-    pub(super) fn bad_request(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::BAD_REQUEST, message)
-    }
-
-    pub(super) fn not_found(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::NOT_FOUND, message)
-    }
-
-    pub(super) fn conflict(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::CONFLICT, message)
-    }
-
-    pub(super) fn internal(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::INTERNAL_SERVER_ERROR, message)
-    }
-}
-
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        (
-            self.status,
-            Json(ErrorBody {
-                error: self.message,
-            }),
-        )
-            .into_response()
-    }
 }
 
 pub(super) fn map_operations_error(err: OperationsError) -> ApiError {

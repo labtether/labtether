@@ -1,21 +1,22 @@
 //! Thin entry point for the LabTether Rust hub server.
 
-use std::net::SocketAddr;
-use std::sync::{Arc, RwLock};
+mod addon_init;
 
-use labtether_hub_core::alerting::AlertingEngine;
-use labtether_hub_core::automation::{CommandPolicy, JobQueue, ScheduleManager};
-use labtether_hub_core::groups::GroupManager;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
 use labtether_hub_db::cli_migrate::{parse_db_cli_command, run_db_cli_command};
-use labtether_hub_db::{HubStore, MemoryStore, PostgresStore};
+use labtether_hub_db::{MemoryStore, PostgresStore};
 use labtether_hub_server::daemons::alert_evaluator::{AlertEvaluatorConfig, AlertEvaluatorDaemon};
+use labtether_hub_server::daemons::maintenance::{MaintenanceConfig, MaintenanceDaemon};
 use labtether_hub_server::daemons::scheduler::{SchedulerConfig, SchedulerDaemon};
 use labtether_hub_server::{
     AppState, parse_healthcheck_args, router, run_healthcheck, serve_pq_tls,
 };
 use labtether_pq_crypto::{load_pem_certs, load_pem_private_key};
 use tokio::net::TcpListener;
-use tokio::sync::{RwLock as AsyncRwLock, watch};
+use tokio::sync::watch;
 
 struct TlsConfigPaths {
     cert_path: String,
@@ -67,6 +68,20 @@ fn tls_paths_from_env() -> Result<Option<TlsConfigPaths>, String> {
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    match addon_init::parse_addon_init_args(&args) {
+        Ok(Some(cfg)) => {
+            if let Err(err) = addon_init::run_addon_init(&cfg).await {
+                eprintln!("labtether-hub: addon-init failed: {err}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        Ok(None) => {}
+        Err(err) => {
+            eprintln!("labtether-hub: {err}");
+            std::process::exit(2);
+        }
+    }
     match parse_healthcheck_args(&args) {
         Ok(Some(cfg)) => match run_healthcheck(&cfg).await {
             Ok(report) => {
@@ -160,11 +175,22 @@ async fn main() {
         None => (false, false),
     };
 
-    let store: Arc<dyn HubStore> = match non_empty_env("DATABASE_URL") {
+    let state = match non_empty_env("DATABASE_URL") {
         Some(url) => match PostgresStore::connect_and_migrate(&url).await {
             Ok(pg) => {
                 eprintln!("labtether-hub: store backend = postgres (migrations applied)");
-                Arc::new(pg)
+                let app_state = AppState::with_postgres(
+                    Arc::new(pg),
+                    &api_token,
+                    &agent_token,
+                    tls_enabled,
+                    strict_pq,
+                );
+                if let Err(err) = app_state.hydrate_from_postgres().await {
+                    eprintln!("labtether-hub: failed to hydrate postgres domain state: {err}");
+                    std::process::exit(1);
+                }
+                app_state
             }
             Err(err) => {
                 eprintln!("labtether-hub: failed to initialize postgres store: {err}");
@@ -173,11 +199,22 @@ async fn main() {
         },
         None => {
             eprintln!("labtether-hub: store backend = in-memory (DATABASE_URL not set)");
-            Arc::new(MemoryStore::new())
+            AppState::with_store_and_tls(
+                Arc::new(MemoryStore::new()),
+                &api_token,
+                &agent_token,
+                tls_enabled,
+                strict_pq,
+            )
         }
     };
-    let state =
-        AppState::with_store_and_tls(store, &api_token, &agent_token, tls_enabled, strict_pq);
+
+    if let Some(ca_path) =
+        non_empty_env("LABTETHER_CA_CERT").or_else(|| non_empty_env("LABTETHER_HEALTHCHECK_CA"))
+        && let Ok(pem) = std::fs::read_to_string(&ca_path)
+    {
+        state.parity().set_ca_pem(Some(pem));
+    }
 
     let listener = TcpListener::bind(addr).await.unwrap_or_else(|err| {
         eprintln!("failed to bind {addr}: {err}");
@@ -186,23 +223,46 @@ async fn main() {
 
     let (daemon_shutdown_tx, daemon_shutdown_rx) = watch::channel(false);
     let mut daemon_handles = Vec::new();
+
+    // Wire AlertEvaluatorDaemon to live shared AlertingEngine and GroupManager.
     let alert_daemon = AlertEvaluatorDaemon::new(
         AlertEvaluatorConfig::default(),
         Arc::clone(state.store()),
-        Arc::new(RwLock::new(AlertingEngine::new())),
-        Arc::new(RwLock::new(GroupManager::new())),
+        Arc::clone(state.alerting()),
+        Arc::clone(state.groups()),
         state.events().clone(),
     );
     daemon_handles.push(alert_daemon.spawn(daemon_shutdown_rx.clone()));
+
+    // Wire SchedulerDaemon to live shared ScheduleManager and JobQueue.
     if let Ok(scheduler) = SchedulerDaemon::from_config(
         SchedulerConfig::default(),
-        Arc::new(AsyncRwLock::new(ScheduleManager::new(
-            CommandPolicy::default(),
-        ))),
-        Arc::new(AsyncRwLock::new(JobQueue::default())),
+        Arc::clone(state.schedules()),
+        Arc::clone(state.jobs()),
     ) {
-        daemon_handles.push(scheduler.spawn(daemon_shutdown_rx));
+        daemon_handles.push(scheduler.spawn(daemon_shutdown_rx.clone()));
     }
+
+    // Spawn CollectorDaemon sharing HubStore, TelemetryStore, and SyntheticRegistry.
+    daemon_handles.push(
+        state
+            .collector()
+            .clone()
+            .spawn(Duration::from_secs(60), daemon_shutdown_rx.clone()),
+    );
+
+    // Spawn cleanly-cancellable maintenance loops (sessions, retention, webhook retries).
+    let maintenance = MaintenanceDaemon::new(
+        MaintenanceConfig::default(),
+        Arc::clone(state.auth().auth()),
+        state.parity().clone(),
+        Arc::clone(state.telemetry()),
+        Arc::clone(state.synthetics()),
+        Arc::clone(state.ops_control().settings()),
+        Arc::clone(state.jobs()),
+        state.pg_repos().cloned(),
+    );
+    daemon_handles.push(maintenance.spawn(daemon_shutdown_rx));
 
     let app = router(state);
     let server_result = if let Some((certs, key, strict_pq)) = tls_material {
