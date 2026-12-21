@@ -24,6 +24,25 @@ case "${1:-}" in
     "${RUNNER_TEMP}/xwin-bin/xwin" --accept-license splat --output "${XWIN_DIR}"
     ;;
   build)
+    # Ubuntu's clang/lld/llvm packages keep clang-cl/lld-link/llvm-lib in /usr/lib/llvm-*/bin.
+    llvm_bin="$(dirname "$(readlink -f "$(command -v clang)")")"
+    if [[ -d "${llvm_bin}" ]]; then
+      export PATH="${llvm_bin}:${PATH}"
+    fi
+    mkdir -p "${RUNNER_TEMP}/xwin-bin"
+    if ! command -v clang-cl >/dev/null 2>&1; then
+      ln -sf "$(command -v clang)" "${RUNNER_TEMP}/xwin-bin/clang-cl"
+      export PATH="${RUNNER_TEMP}/xwin-bin:${PATH}"
+    fi
+    if ! command -v lld-link >/dev/null 2>&1; then
+      ln -sf "$(command -v lld)" "${RUNNER_TEMP}/xwin-bin/lld-link"
+      export PATH="${RUNNER_TEMP}/xwin-bin:${PATH}"
+    fi
+    if ! command -v llvm-lib >/dev/null 2>&1; then
+      ln -sf "$(command -v llvm-ar)" "${RUNNER_TEMP}/xwin-bin/llvm-lib"
+      export PATH="${RUNNER_TEMP}/xwin-bin:${PATH}"
+    fi
+    command -v clang-cl lld-link llvm-lib
     export CC_x86_64_pc_windows_msvc=clang-cl
     export CXX_x86_64_pc_windows_msvc=clang-cl
     export AR_x86_64_pc_windows_msvc=llvm-lib
