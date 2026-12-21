@@ -2,7 +2,7 @@
 # Build context: rust/
 # Example: DOCKER_BUILDKIT=1 docker build -f rust/deploy/Dockerfile.hub -t labtether-hub-rs:local rust
 
-FROM rust:slim-bookworm AS builder
+FROM rust:slim-trixie AS builder
 
 ARG TARGETARCH
 
@@ -33,7 +33,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     cargo +stable build --locked --release -p labtether-hub-rs \
     && install -m 0755 /src/target/release/labtether-hub-rs /usr/local/bin/labtether-hub-rs
 
-FROM debian:bookworm-slim AS runtime
+FROM debian:trixie-slim AS runtime
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \

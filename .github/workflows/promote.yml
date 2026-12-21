@@ -170,17 +170,29 @@ jobs:
           mkdir -p sealed-candidate
           gh run download "${RC_RUN_ID}" --repo "${GITHUB_REPOSITORY}" \
             --name sealed-candidate --dir sealed-candidate
-          if gh release view "${VERSION}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            gh release upload "${VERSION}" sealed-candidate/* --clobber --repo "${GITHUB_REPOSITORY}"
-            gh release edit "${VERSION}" --draft=false --repo "${GITHUB_REPOSITORY}"
+          extra=()
+          if [[ "${IS_PRE}" == "true" ]]; then
+            extra+=(--prerelease)
           else
-            extra=()
-            [[ "${IS_PRE}" == "true" ]] && extra+=(--prerelease)
+            extra+=(--prerelease=false)
+          fi
+          notes="Promoted from sealed rc.yml run ${RC_RUN_ID} (${GIT_SHA})."
+          if is_draft="$(gh release view "${VERSION}" --repo "${GITHUB_REPOSITORY}" --json isDraft -q .isDraft 2>/dev/null)"; then
+            if [[ "${is_draft}" != "true" ]]; then
+              echo "::error::Release ${VERSION} is already published; refusing to overwrite" >&2
+              exit 1
+            fi
+            gh release upload "${VERSION}" sealed-candidate/* --clobber --repo "${GITHUB_REPOSITORY}"
+            gh release edit "${VERSION}" --draft=false --target "${GIT_SHA}" "${extra[@]}" \
+              --title "LabTether ${VERSION}" --notes "${notes}" --repo "${GITHUB_REPOSITORY}"
+          else
+            create_extra=()
+            [[ "${IS_PRE}" == "true" ]] && create_extra+=(--prerelease)
             gh release create "${VERSION}" sealed-candidate/* \
               --repo "${GITHUB_REPOSITORY}" \
-              --target "${GIT_SHA}" "${extra[@]}" \
+              --target "${GIT_SHA}" "${create_extra[@]}" \
               --title "LabTether ${VERSION}" \
-              --notes "Promoted from sealed rc.yml run ${RC_RUN_ID} (${GIT_SHA})."
+              --notes "${notes}"
           fi
 
   publish-downstream:
