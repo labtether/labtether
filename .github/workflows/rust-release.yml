@@ -25,6 +25,8 @@ jobs:
     name: Verify workspace and latest stable gpui
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold
     defaults:
       run:
         shell: bash
@@ -63,8 +65,10 @@ jobs:
         include:
           - arch: amd64
             runner: ubuntu-24.04
+            rustflags_var: CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS
           - arch: arm64
             runner: ubuntu-24.04-arm
+            rustflags_var: CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS
     defaults:
       run:
         shell: bash
@@ -78,8 +82,11 @@ jobs:
       - name: Ensure latest stable Rust
         run: rustup update stable --no-self-update
       - name: Build release binaries
+        env:
+          RUSTFLAGS_VAR: ${{ matrix.rustflags_var }}
         run: |
           set -euo pipefail
+          export "${RUSTFLAGS_VAR}=-C link-arg=-fuse-ld=mold"
           cargo build --locked --release -p labtether-hub-rs -p labtether-agent-rs -p labtether-cli-rs
           out="../dist/linux-${{ matrix.arch }}"
           mkdir -p "${out}"

@@ -93,7 +93,6 @@ jobs:
         id: affected
         working-directory: rust
         env:
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: ""
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           FULL_MODE: ${{ github.event_name == 'workflow_dispatch' }}
           CACHE_REFRESH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -115,6 +114,8 @@ jobs:
     if: needs.select.outputs.run_headless == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold
     defaults:
       run:
         shell: bash
@@ -200,6 +201,8 @@ jobs:
     if: needs.select.outputs.run_postgres == 'true' && github.event_name != 'merge_group'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold
     services:
       postgres:
         image: postgres:18-alpine
@@ -269,6 +272,8 @@ jobs:
     if: needs.select.outputs.run_gpui == 'true' && github.event_name != 'merge_group'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    env:
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold
     defaults:
       run:
         shell: bash

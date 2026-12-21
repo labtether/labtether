@@ -28,6 +28,8 @@ COPY xtask xtask
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,id=labtether-hub-target-${TARGETARCH},target=/src/target,sharing=locked \
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-fuse-ld=mold" \
+    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-fuse-ld=mold" \
     cargo +stable build --locked --release -p labtether-hub-rs \
     && install -m 0755 /src/target/release/labtether-hub-rs /usr/local/bin/labtether-hub-rs
 

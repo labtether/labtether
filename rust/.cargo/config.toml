@@ -4,11 +4,5 @@ xtask = "run --package xtask --"
 [env]
 AWS_LC_SYS_USE_SYSTEM = { value = "0", force = true }
 
-[target.x86_64-unknown-linux-gnu]
-rustflags = ["-C", "link-arg=-fuse-ld=mold"]
-
-[target.aarch64-unknown-linux-gnu]
-rustflags = ["-C", "link-arg=-fuse-ld=mold"]
-
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "linker=rust-lld.exe"]

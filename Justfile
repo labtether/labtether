@@ -18,11 +18,18 @@ check:
 
 # Loop 2: Rust workspace format, policy, deny, clippy, and nextest (run on QA host).
 rust-check:
-    cd rust && cargo fmt --all -- --check
-    cd rust && cargo xtask check-policy
-    @if command -v cargo-deny >/dev/null 2>&1; then (cd rust && cargo deny check); fi
-    cd rust && cargo clippy --locked --no-deps --all-targets -- -D warnings
-    cd rust && cargo nextest run --locked --profile gate
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ "$(uname -s)" == "Linux" ]] && command -v mold >/dev/null 2>&1; then
+      export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-fuse-ld=mold"
+      export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-fuse-ld=mold"
+    fi
+    cd rust
+    cargo fmt --all -- --check
+    cargo xtask check-policy
+    if command -v cargo-deny >/dev/null 2>&1; then cargo deny check; fi
+    cargo clippy --locked --no-deps --all-targets -- -D warnings
+    cargo nextest run --locked --profile gate
 
 # Run full Linux Rust + PostgreSQL checks on the Linux QA host under LabTether's lease.
 check-linux:
@@ -46,6 +53,10 @@ check-linux:
     ssh "{{linux_host}}" "flock -w 1800 '{{linux_lock}}' bash -euo pipefail -c '
       export CARGO_TARGET_DIR=\"{{linux_target_dir}}\"
       export CARGO_BUILD_JOBS=\"\${CARGO_BUILD_JOBS:-4}\"
+      if command -v mold >/dev/null 2>&1; then
+        export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=\"-C link-arg=-fuse-ld=mold\"
+        export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=\"-C link-arg=-fuse-ld=mold\"
+      fi
       cd \"${stage}/rust\"
       cargo fmt --all -- --check
       cargo xtask check-policy
