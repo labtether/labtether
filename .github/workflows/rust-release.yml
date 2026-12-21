@@ -192,7 +192,14 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
+          extra_args=()
+          if [[ "${VERSION}" == *-* ]]; then
+            extra_args+=(--prerelease)
+          fi
           gh release create "${VERSION}" release-assets/* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --target "${GITHUB_SHA}" \
             --draft \
+            "${extra_args[@]}" \
             --title "LabTether ${VERSION}" \
             --notes "Unsigned Rust + GPUI release assets pending signing and homelab smoke verification."
