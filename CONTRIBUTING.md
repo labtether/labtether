@@ -35,23 +35,27 @@ On Linux, install GPUI desktop build dependencies (`pkg-config`,
 
 ## Running Checks
 
-Run the full local suite:
+Run the local check loop with `just` (or `make`):
 
 ```bash
-make check
+just check
 ```
 
-Individual targets:
+Common targets in [Justfile](Justfile) and [Makefile](Makefile):
 
 ```bash
-make fmt              # cargo fmt --all
-make lint             # cargo clippy --locked --workspace --all-targets -- -D warnings
-make test             # cargo test --locked --workspace
-make audit            # cargo xtask verify-workspace && cargo xtask cutover-audit
-make push-relay-test  # node --test in services/push-relay
-make check-docs       # markdown lint and broken-link check
-make check-line-limit # 500 code-line limit and personal-info scan
+just version              # print hub/VERSION
+just check                # line-limit, private-info, docs, push-relay, and Rust policy checks
+just rust-check           # fmt, clippy, cargo deny, xtask check-policy, and cargo nextest (headless)
+just check-linux          # run full Linux Rust + PG suite on the Linux QA host
+just smoke-docker         # build and smoke-test hardened v3 Hub Docker image
+just smoke-desktop        # run GPUI desktop crate checks and tests
+just build-ios-xcframework # build LabTetherCore.xcframework for iOS
 ```
+
+Equivalent `make` targets (`make fmt`, `make lint`, `make test`, `make audit`,
+`make push-relay-test`, `make check-docs`, `make check-line-limit`) remain
+available.
 
 ## Code Style And Invariants
 

@@ -1,13 +1,10 @@
 # LabTether Operations
 
-For day-to-day operator workflows, start with:
-- [SOLO_OPERATIONS.md](SOLO_OPERATIONS.md)
-- [REMOTE_ACCESS.md](REMOTE_ACCESS.md)
-
-For go-live and public-release prep, use:
-- [wiki/operations/production-deployment-checklist.md](wiki/operations/production-deployment-checklist.md)
-- [wiki/operations/release-readiness-checklist.md](wiki/operations/release-readiness-checklist.md)
-- [wiki/reference/supported-release-matrix.md](wiki/reference/supported-release-matrix.md)
+For v3 Rust + GPUI deployment, backup/restore, CLI, and rollback workflows, start with:
+- [v3-cutover-guide.md](../../rust/docs/v3-cutover-guide.md)
+- [SECURITY.md](../SECURITY.md)
+- [SECRET_ROTATION.md](SECRET_ROTATION.md)
+- [MONITORING.md](MONITORING.md)
 
 ## API Key Operations
 
@@ -311,25 +308,9 @@ All retention values are user-configurable per source/integration.
   - Home, Devices, Services, and More tab realtime refresh handlers are now visibility-aware on iOS so hidden tabs do not keep doing heartbeat-driven refresh work in the foreground.
   - Shared iOS list/screen backdrops now use a static ambient gradient instead of a forever-drifting full-screen animation to reduce baseline GPU/CPU heat.
 - Recommended validation loop after performance-sensitive changes:
-  - review [PERFORMANCE_CHECKLIST.md](PERFORMANCE_CHECKLIST.md) first.
-  - `go vet ./...`
-  - `go test ./...`
-  - `cd web/console && npm run -s tsc -- --noEmit`
-  - `make perf-gate`
-  - run reduced perf-contract threshold checks on apples artifacts:
-    - `scripts/perf/backend-hotspot-thresholds.sh --summary <run-dir>/summary.json`
-    - threshold runs expect `query_stats_enabled=true`; if false, enable `pg_stat_statements` in the target runtime first.
-  - capture targeted query plans for planner/index validation:
-    - `scripts/perf/backend-hotspot-explain.sh --scenario projected-group --output <run-dir>/explain-projected-group.json`
-  - authenticated `pprof` capture on `/debug/pprof/profile` and `/debug/pprof/heap` under representative load.
-  - repeatable apples harness run:
-    - `scripts/perf/backend-hotspot-apples.sh --label <tag>`
-  - for production-mode console checks, mirror static assets into the standalone bundle before launching the built server:
-    - `cd web/console && npm run build`
-    - `mkdir -p .next/standalone/.next && rm -rf .next/standalone/.next/static .next/standalone/public`
-    - `cp -R .next/static .next/standalone/.next/static && cp -R public .next/standalone/public`
-    - `HOSTNAME=127.0.0.1 PORT=4173 node .next/standalone/server.js`
-  - locale-prefixed console routes are validated against the raw request URL in `web/console/proxy.ts`; use the standalone launch above when verifying `/en/...` redirects so the middleware behavior matches production.
+  - `just check` (line-limit, privacy, docs, push-relay)
+  - `just rust-check` (`cargo fmt`, `cargo clippy`, `cargo deny check`, `cargo xtask check-policy`, `cargo nextest run --profile gate`)
+  - `just check-linux` (full Linux + PostgreSQL 18 parallel `nextest` run on the Linux QA host)
 
 ---
 

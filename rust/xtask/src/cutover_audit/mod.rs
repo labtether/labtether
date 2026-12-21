@@ -36,13 +36,15 @@ const OFFICIAL_PAGES: &[&str] = &[
     "Settings",
 ];
 const PG_TESTS: &[&str] = &[
-    "postgres_roundtrip.rs",
-    "pg_auth_roundtrip.rs",
-    "pg_secrets_roundtrip.rs",
-    "pg_groups_roundtrip.rs",
-    "pg_alerting_roundtrip.rs",
-    "pg_automation_roundtrip.rs",
-    "pg_telemetry_ops_roundtrip.rs",
+    "pg_core.rs",
+    "pg_domains.rs",
+    "pg_suite/core_roundtrip.rs",
+    "pg_suite/auth_roundtrip.rs",
+    "pg_suite/secrets_roundtrip.rs",
+    "pg_suite/groups_roundtrip.rs",
+    "pg_suite/alerting_roundtrip.rs",
+    "pg_suite/automation_roundtrip.rs",
+    "pg_suite/telemetry_ops_roundtrip.rs",
 ];
 const CONNECTORS: &[(&str, &str)] = &[
     ("crates/connectors/proxmox", "labtether-connector-proxmox"),
@@ -300,7 +302,7 @@ fn check_db(root: &Path) -> AuditCheck {
     );
     done(
         "postgres_migrations_and_tests",
-        "migrations 0001-0008 and 7 Postgres tests present",
+        "migrations 0001-0008 and consolidated Postgres suites present",
         bad,
     )
 }

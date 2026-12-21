@@ -7,6 +7,7 @@
 
 mod cli;
 mod cli_help;
+mod healthcheck;
 mod logger;
 mod parent;
 mod v3_exec;
@@ -124,6 +125,9 @@ fn main() -> ExitCode {
     {
         println!("labtether-agent-rs {VERSION}");
         return ExitCode::SUCCESS;
+    }
+    if let Some(code) = healthcheck::maybe_run(&cli_args) {
+        return code;
     }
     let host_name = hostname();
     if cli_args.is_empty() {

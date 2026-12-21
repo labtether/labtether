@@ -1,6 +1,6 @@
 # LabTether Rust + GPUI Workspace
 
-Unified Cargo workspace for LabTether's protocol, agent, CLI, hub, shared client core, mobile FFI boundary, and GPUI desktop app. It ships beside the existing Go/Next.js hub until each component reaches parity on the lab machines.
+Unified Cargo workspace for LabTether's protocol, agent, CLI, hub, shared client core, mobile FFI boundary, connectors, and GPUI desktop app.
 
 ## Layout
 
@@ -19,7 +19,7 @@ Unified Cargo workspace for LabTether's protocol, agent, CLI, hub, shared client
 | `crates/ui-kit` | WCAG AA design tokens and optional GPUI primitives |
 | `crates/ui-desktop` | GPUI desktop views |
 | `apps/*` | Thin binaries: `labtether-hub`, `labtether-agent`, `labtether-cli`, `labtether-desktop` |
-| `xtask` | Workspace automation (`affected`, `check`, `check-latest-gpui`, `build-ios-xcframework`, `verify-workspace`) |
+| `xtask` | Workspace automation (`affected`, `build-ios-xcframework`, `check`, `check-latest-gpui`, `check-policy`, `cutover-audit`, `package-release`, `smoke-docker`, `verify-workspace`, `workflow-costs`) |
 
 ## Common commands
 
@@ -27,11 +27,11 @@ Run from `rust/`:
 
 ```bash
 rustup update stable
-cargo xtask verify-workspace
+cargo xtask check-policy
 cargo xtask check-latest-gpui
 cargo xtask build-ios-xcframework --bindings-only --out-dir /tmp/lt-ios-bindings
 cargo xtask check --base origin/main
-cargo nextest run
+cargo nextest run --profile gate
 ```
 
 To check the GPUI desktop app (requires Wayland/XKB/Vulkan headers on Linux, or native macOS/Windows):

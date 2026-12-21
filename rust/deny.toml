@@ -1,8 +1,12 @@
 [graph]
+# Keep all-features = false: optional `labtether-mobile-ffi/bindgen-cli` pulls
+# `uniffi_bindgen 0.33.0` -> `askama 0.16.1` -> `basic-toml 0.1.10` (RUSTSEC-2026-0374,
+# build-time Swift bindgen CLI only; no upstream upgrade yet).
 all-features = false
 
 [advisories]
 version = 2
+yanked = "deny"
 ignore = [
   { id = "RUSTSEC-2026-0192", reason = "ttf-parser 0.25.1 is a transitive dependency of gpui 0.3.0 with no upstream release upgrade yet" },
 ]
@@ -30,7 +34,13 @@ wildcards = "deny"
 allow-wildcard-paths = true
 deny = [
   { name = "ring", reason = "Use aws-lc-rs with prefer-post-quantum (X25519MLKEM768) instead of ring" },
+  { name = "openssl-sys", reason = "Use rustls with aws-lc-rs (X25519MLKEM768) instead of OpenSSL" },
+  { name = "native-tls", reason = "Use rustls with aws-lc-rs (X25519MLKEM768) instead of native-tls" },
 ]
+
+[[bans.features]]
+crate = "rustls"
+deny = ["ring"]
 
 [sources]
 unknown-registry = "deny"

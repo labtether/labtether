@@ -1,0 +1,8 @@
+target/
+**/target/
+.git/
+.DS_Store
+docs/
+deploy/
+**/*.md
+*.log

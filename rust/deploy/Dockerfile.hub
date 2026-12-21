@@ -1,7 +1,10 @@
+# syntax=docker/dockerfile:1.7
 # Build context: rust/
-# Example: docker build -f rust/deploy/Dockerfile.hub -t labtether-hub-rs:local rust
+# Example: DOCKER_BUILDKIT=1 docker build -f rust/deploy/Dockerfile.hub -t labtether-hub-rs:local rust
 
 FROM rust:slim-bookworm AS builder
+
+ARG TARGETARCH
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -22,7 +25,13 @@ COPY apps apps
 COPY crates crates
 COPY xtask xtask
 
-RUN cargo +stable build --locked --release -p labtether-hub-rs
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
+    --mount=type=cache,id=labtether-hub-target-${TARGETARCH},target=/src/target,sharing=locked \
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-fuse-ld=mold" \
+    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-fuse-ld=mold" \
+    cargo +stable build --locked --release -p labtether-hub-rs \
+    && install -m 0755 /src/target/release/labtether-hub-rs /usr/local/bin/labtether-hub-rs
 
 FROM debian:bookworm-slim AS runtime
 
@@ -40,17 +49,17 @@ LABEL org.opencontainers.image.title="labtether-hub-rs" \
       org.opencontainers.image.source="https://github.com/labtether/labtether" \
       org.opencontainers.image.licenses="Apache-2.0"
 
-COPY --from=builder /src/target/release/labtether-hub-rs /usr/local/bin/labtether-hub-rs
+COPY --from=builder /usr/local/bin/labtether-hub-rs /usr/local/bin/labtether-hub-rs
 
 ENV LABTETHER_LISTEN_ADDR="0.0.0.0:8080" \
     LABTETHER_TLS_STRICT_PQ="true"
 
 EXPOSE 8080
 
-# Uses the built-in post-quantum TLS 1.3 (X25519MLKEM768) healthcheck subcommand
-# so strict-PQ HTTPS probes work inside Bookworm without curl or OpenSSL 3.5.
+# Built-in Rust healthcheck probes /healthz over strict post-quantum TLS 1.3
+# (X25519MLKEM768) using runtime env vars without shipping curl or shell scripts.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-    CMD ["/bin/sh", "-ec", "addr=\"${LABTETHER_LISTEN_ADDR:-127.0.0.1:8080}\"; port=\"${addr##*:}\"; set -- healthcheck --timeout-secs 4; if [ -n \"${LABTETHER_TLS_CERT:-}\" ] && [ -n \"${LABTETHER_TLS_KEY:-}\" ]; then set -- \"$@\" --url \"https://127.0.0.1:${port}\"; if [ -n \"${LABTETHER_HEALTHCHECK_CA:-}\" ]; then set -- \"$@\" --ca-cert \"$LABTETHER_HEALTHCHECK_CA\"; fi; case \"${LABTETHER_TLS_STRICT_PQ:-true}\" in 0|false|FALSE) set -- \"$@\" --no-strict-pq ;; esac; else set -- \"$@\" --url \"http://127.0.0.1:${port}\"; fi; exec /usr/local/bin/labtether-hub-rs \"$@\""]
+    CMD ["/usr/local/bin/labtether-hub-rs", "healthcheck", "--timeout-secs", "4"]
 
 USER 65532:65532
 

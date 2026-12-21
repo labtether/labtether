@@ -15,25 +15,19 @@ LabTether is a privileged control plane. It can connect to hosts, run commands,
 move files, collect telemetry, and install or update agents. A Hub compromise
 can therefore become a fleet compromise.
 
-The review covers these repositories:
+The review covers the active LabTether v3 repositories:
 
-- `labtether/labtether` (Hub and console)
-- `labtether/labtether-agent`
-- `labtether/labtether-cli`
-- `labtether/labtether-homeassistant`
-- `labtether/labtether-ios`
-- `labtether/labtether-linux`
-- `labtether/labtether-mac`
-- `labtether/labtether-website`
-- `labtether/labtether-win`
-- `labtether/protocol`
+- `labtether/labtether` (Unified Rust + GPUI monorepo: hub, agents, CLI, protocol, pq-crypto, connectors, desktop app, mobile FFI, and iOS push relay Worker)
+- `labtether/labtether-ios` (SwiftUI iOS app backed by `LabTetherCore.xcframework`)
+- `labtether/labtether-homeassistant` (Home Assistant integration and Supervisor add-on)
+- `labtether/labtether-website` (Marketing site and docs)
 
-The private `labtether/demo-repository` was visible in the organization list
-but was not available in the local workspace. Its source still needs the same
-review before the organization-wide audit can be called complete.
+Archived v2 repositories (`protocol`, `labtether-agent`, `labtether-cli`,
+`labtether-linux`, `labtether-mac`, `labtether-win`, `demo-repository`) are
+read-only and replaced by `rust/` in `labtether/labtether`.
 
-Production systems are not part of a source review. In particular, Proxmox VM
-102 is excluded and must not be queried or used as test evidence.
+Production systems are not part of a source review and must not be queried or
+used as test evidence.
 
 ## Security rules
 
@@ -261,14 +255,11 @@ change does not authorize native signing, publication or production operations:
 
 | Repository | Required proof |
 |---|---|
-| Hub | Go tests and race checks, `govulncheck`, console test/lint/build, dependency audit, CodeQL, container/release smoke |
-| Go agent and Linux | Go tests and race checks, `go vet`, `govulncheck`, cross-platform builds, release-contract checks |
-| Protocol and CLI | Go tests, `go vet`, `govulncheck`, backward/forward compatibility fixtures |
-| Website | supported Node/npm install, dependency policy, test/lint/build, Cloudflare worker runtime smoke |
-| Home Assistant | supported Python matrix, component/add-on tests, dependency audit, packaging validation |
-| Windows | Windows-host build/test/package, runtime metadata inspection, signature/install/uninstall proof |
-| macOS and iOS | build/test on supported Xcode, entitlement review, archive/signature inspection, update/install proof where applicable |
-| All repositories | workflow lint, secret scan, dependency alerts, protected-branch checks, artifact inventory |
+| Hub (`labtether/labtether`) | `cargo fmt`, `cargo clippy -D warnings`, `cargo deny check`, `cargo xtask check-policy`, `cargo nextest` (headless + GPUI + live Postgres 18), push-relay `node --test`, CodeQL, `smoke-docker` |
+| iOS (`labtether/labtether-ios`) | `LabTetherCore.xcframework` PQ TLS 1.3 handshake checks, Xcode build/test, entitlement review, archive/signature inspection |
+| Home Assistant (`labtether/labtether-homeassistant`) | supported Python matrix, component/add-on tests, dependency audit, packaging validation |
+| Website (`labtether/labtether-website`) | supported Node/npm install, dependency policy, test/lint/build, Cloudflare worker runtime smoke |
+| All repositories | workflow lint (`actionlint`), secret scan (`gitleaks`), 500-line limit, private-info scan, protected-branch checks, artifact inventory |
 
 ## Finding records and cadence
 

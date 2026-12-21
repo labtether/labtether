@@ -112,11 +112,13 @@ Read user-facing text once against this list before you ship it.
 - Report what actually passed. A build does not prove runtime behavior, a mock
   does not prove a live result, and a backup is not a restore.
 - Run these checks before pushing:
-  - `python3 scripts/ci/check-line-limit.py` and
-    `python3 scripts/ci/check-private-info.py`
-  - From `rust/`: `cargo fmt --all -- --check`, `cargo xtask verify-workspace`,
-    `cargo xtask cutover-audit`, `cargo clippy --locked --no-deps --all-targets -p <pkg> -- -D warnings`,
-    and `cargo test --locked -p <pkg>`
+  - `just check` (runs `python3 scripts/ci/check-line-limit.py`,
+    `python3 scripts/ci/check-private-info.py`, `./scripts/check-docs.sh`,
+    and `node --test` in `services/push-relay/`)
+  - From `rust/` (or via `just rust-check` / `just check-linux` on the Linux
+    QA host): `cargo fmt --all -- --check`, `cargo xtask check-policy`,
+    `cargo deny check`, `cargo clippy --locked --no-deps --all-targets -p <pkg> -- -D warnings`,
+    and `cargo nextest run --locked --profile gate -p <pkg>`
   - From `services/push-relay/`: `node --test` when changing the push relay
   - `./scripts/check-docs.sh` when changing docs
 - Merge with `gh pr merge <number> --auto`. This repo uses a merge queue: when
@@ -128,6 +130,7 @@ Read user-facing text once against this list before you ship it.
 
 ## This repo
 
+- `Justfile` / `VERSION` — developer task runner (`check`, `rust-check`, `check-linux`, `smoke-docker`, `smoke-desktop`, `build-ios-xcframework`) and repo version
 - `rust/crates/protocol`, `rust/crates/pq-crypto` — wire types and post-quantum TLS/AEAD
 - `rust/crates/hub-db`, `rust/crates/hub-core`, `rust/crates/hub-server` — PostgreSQL 18 hub backend, HTTP/WS/MCP server
 - `rust/crates/agent/*` — cross-platform host agent (Linux, macOS, Windows)

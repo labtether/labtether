@@ -21,7 +21,11 @@ else
 fi
 "${markdownlint_cmd[@]}" \
   "README.md" \
+  "AGENTS.md" \
   "CONTRIBUTING.md" \
+  "docs/SECURITY.md" \
+  "docs/internal/OPERATIONS.md" \
+  "rust/README.md" \
   "rust/docs/**/*.md"
 
 echo "Running docs link checks..."

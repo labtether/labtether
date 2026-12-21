@@ -144,10 +144,8 @@ impl AppState {
             )),
             Arc::clone(&agents),
         );
-        let v2_compat = V2CompatState::with_dependencies(
+        let v2_compat = V2CompatState::with_tokens_and_tls_posture(
             Arc::clone(&api_tokens),
-            Some(Arc::clone(&store)),
-            Some(connectors.clone()),
             tls_enabled,
             strict_pq,
         );

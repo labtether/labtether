@@ -21,11 +21,9 @@ use labtether_client_core::endpoints::{
     AuditEventSummary, ContainerSummary, HealthCheckSummary, ServiceSummary, TopologyEdgeSummary,
 };
 use labtether_hub_core::TokenRegistry;
-use labtether_hub_db::HubStore;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::routes_connectors::ConnectorsApiState;
 use handlers::{
     append_audit_event, get_security_posture, list_audit_events, list_containers, list_edges,
     list_synthetic_checks, list_web_services, upsert_container, upsert_edge,
@@ -101,8 +99,6 @@ impl CompatRecords {
 #[derive(Clone, Default)]
 pub struct V2CompatState {
     api_tokens: Arc<TokenRegistry>,
-    store: Option<Arc<dyn HubStore>>,
-    connectors: Option<ConnectorsApiState>,
     inner: Arc<RwLock<CompatRecords>>,
 }
 
@@ -120,7 +116,7 @@ impl V2CompatState {
     }
 
     pub fn with_tokens(api_tokens: Arc<TokenRegistry>) -> Self {
-        Self::with_dependencies(api_tokens, None, None, false, false)
+        Self::with_tokens_and_tls_posture(api_tokens, false, false)
     }
 
     pub fn with_tls_posture(api_token: &str, tls_enabled: bool, strict_pq: bool) -> Self {
@@ -132,10 +128,8 @@ impl V2CompatState {
         state
     }
 
-    pub fn with_dependencies(
+    pub fn with_tokens_and_tls_posture(
         api_tokens: Arc<TokenRegistry>,
-        store: Option<Arc<dyn HubStore>>,
-        connectors: Option<ConnectorsApiState>,
         tls_enabled: bool,
         strict_pq: bool,
     ) -> Self {
@@ -145,8 +139,6 @@ impl V2CompatState {
         };
         Self {
             api_tokens,
-            store,
-            connectors,
             inner: Arc::new(RwLock::new(inner)),
         }
     }
@@ -157,14 +149,6 @@ impl V2CompatState {
 
     pub fn revoke_token(&self, token: &str) {
         self.api_tokens.revoke(token);
-    }
-
-    pub fn store(&self) -> Option<&Arc<dyn HubStore>> {
-        self.store.as_ref()
-    }
-
-    pub fn connectors(&self) -> Option<&ConnectorsApiState> {
-        self.connectors.as_ref()
     }
 
     pub fn tls_enabled(&self) -> bool {

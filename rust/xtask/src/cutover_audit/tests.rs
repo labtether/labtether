@@ -111,7 +111,7 @@ fn detects_failures_on_synthetic_fixtures() {
     let gone = [
         "crates/ui-desktop/src/views/remote_view.rs",
         "crates/hub-db/migrations/0008_m.sql",
-        "crates/hub-db/tests/pg_auth_roundtrip.rs",
+        "crates/hub-db/tests/pg_suite/auth_roundtrip.rs",
         "deploy/docker-compose.v3.yml",
     ];
     for rel in gone {
@@ -122,7 +122,7 @@ fn detects_failures_on_synthetic_fixtures() {
     assert!(!r2.passed && d("pq_tls_everywhere").contains("ui-desktop"));
     assert!(d("all_19_gpui_pages").contains("remote_view.rs"));
     assert!(d("postgres_migrations_and_tests").contains("0008_*.sql"));
-    assert!(d("postgres_migrations_and_tests").contains("pg_auth_roundtrip.rs"));
+    assert!(d("postgres_migrations_and_tests").contains("pg_suite/auth_roundtrip.rs"));
     assert!(d("connectors_wired").contains("labtether-connector-storage"));
     assert!(d("production_deploy_assets").contains("docker-compose.v3.yml"));
 }

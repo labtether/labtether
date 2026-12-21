@@ -1,0 +1,11 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+too-many-lines-threshold = 120
+
+disallowed-methods = [
+  { path = "rustls::ClientConfig::builder", reason = "use labtether_pq_crypto::pq_client_config (or builder_with_provider with aws-lc-rs PQ provider)", allow-invalid = true },
+  { path = "rustls::ServerConfig::builder", reason = "use labtether_pq_crypto::pq_server_config (or builder_with_provider with aws-lc-rs PQ provider)", allow-invalid = true },
+  { path = "rustls::crypto::CryptoProvider::install_default", reason = "pass an explicit post-quantum CryptoProvider via builder_with_provider instead of mutating process-global state", allow-invalid = true },
+  { path = "rustls::crypto::ring::default_provider", reason = "ring is banned; use aws-lc-rs with prefer-post-quantum (X25519MLKEM768)", allow-invalid = true },
+]

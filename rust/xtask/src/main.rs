@@ -3,7 +3,10 @@
 mod cutover_audit;
 mod gpui_version;
 mod graph;
+mod policy;
 mod release;
+mod smoke_docker;
+mod workflow_costs;
 mod xcframework;
 
 use std::env;
@@ -35,6 +38,9 @@ fn run() -> Result<(), String> {
     match cmd {
         "verify-workspace" => cmd_verify_workspace(),
         "cutover-audit" => cmd_cutover_audit(),
+        "workflow-costs" => cmd_workflow_costs(),
+        "check-policy" => cmd_check_policy(),
+        "smoke-docker" => smoke_docker::cmd_smoke_docker(rest),
         "check-latest-gpui" => gpui_version::check_latest_gpui(&rust_root()),
         "build-ios-xcframework" => xcframework::cmd_build_ios_xcframework(rest),
         "package-release" => cmd_package_release(rest),
@@ -56,6 +62,9 @@ fn print_usage() {
         "Usage:\n  \
          cargo xtask verify-workspace\n  \
          cargo xtask cutover-audit\n  \
+         cargo xtask workflow-costs\n  \
+         cargo xtask check-policy\n  \
+         cargo xtask smoke-docker --image <image_ref> [--dry-run]\n  \
          cargo xtask check-latest-gpui\n  \
          cargo xtask build-ios-xcframework [--out-dir <path>] [--dry-run] [--bindings-only]\n  \
          cargo xtask package-release --version <semver> --target <triple> --bin-dir <dir> --out-dir <dir> [--binary <name>] [--git-sha <sha>] [--dry-run]\n  \
@@ -142,6 +151,30 @@ fn cmd_cutover_audit() -> Result<(), String> {
         Ok(())
     } else {
         Err("v3 cutover audit failed".to_owned())
+    }
+}
+
+fn cmd_workflow_costs() -> Result<(), String> {
+    let violations = workflow_costs::check_workflow_costs(&repo_root())?;
+    if violations.is_empty() {
+        println!("workflow cost checks ok (R1-R8)");
+        return Ok(());
+    }
+    for err in &violations {
+        eprintln!("  - {err}");
+    }
+    Err(format!("{} workflow cost violation(s)", violations.len()))
+}
+
+fn cmd_check_policy() -> Result<(), String> {
+    let graph = load_graph()?;
+    let results = policy::run_all_policies(&graph, &rust_root(), &repo_root());
+    match policy::summarize_results(&results) {
+        Ok(report) => {
+            println!("{report}");
+            Ok(())
+        }
+        Err(report) => Err(report),
     }
 }
 
