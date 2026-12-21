@@ -74,7 +74,14 @@ def is_code(path):
 
 
 def sources(root, names):
-    omitted = exclusions(root)
+    exact_omitted = set()
+    dir_prefixes = []
+    for entry in exclusions(root):
+        normalized = entry["path"].rstrip("/")
+        exact_omitted.add(normalized)
+        if (root / entry["path"]).is_dir():
+            dir_prefixes.append(normalized + "/")
+    dir_prefixes = tuple(dir_prefixes)
     selected = []
     for name in names:
         path = root / name
@@ -84,9 +91,7 @@ def sources(root, names):
             continue
         if not path.exists() or path.is_dir():
             continue  # Deleted files and Git submodules have no code here.
-        if any(name == entry["path"].rstrip("/") or (
-                (root / entry["path"]).is_dir()
-                and name.startswith(entry["path"].rstrip("/") + "/")) for entry in omitted):
+        if name in exact_omitted or (dir_prefixes and name.startswith(dir_prefixes)):
             continue
         if is_code(path):
             if "\n" in str(path) or "\r" in str(path):
@@ -95,53 +100,43 @@ def sources(root, names):
     return selected
 
 
-def default_cloc_cache_path():
-    cache_home = os.environ.get("XDG_CACHE_HOME")
-    base = Path(cache_home) if cache_home else Path.home() / ".cache"
-    return base / "labtether" / "cloc-2.10.pl"
-
-
-def _save_cloc_cache(cache_path, payload):
-    tmp_path = None
-    try:
-        cache_path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=cache_path.parent, delete=False) as tmp:
-            tmp_path = Path(tmp.name)
-            tmp.write(payload)
-        os.replace(tmp_path, cache_path)
-        return cache_path
-    except OSError:
-        if tmp_path is not None:
-            try:
-                tmp_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-        return None
-
-
 def pinned_cloc(given, temporary):
     if given:
         path = Path(given).resolve()
         payload = path.read_bytes()
-    else:
-        cache_path = default_cloc_cache_path()
-        if cache_path.is_file():
-            payload = cache_path.read_bytes()
-            if hashlib.sha256(payload).hexdigest() == CLOC_SHA256:
-                return cache_path
-        path = temporary / "cloc"
-        with urllib.request.urlopen(CLOC_URL, timeout=30) as response:
-            payload = response.read()
         if hashlib.sha256(payload).hexdigest() != CLOC_SHA256:
             raise ValueError("cloc checksum mismatch; expected the pinned 2.10 source")
-        saved = _save_cloc_cache(cache_path, payload)
-        if saved is not None:
-            return saved
-        path.write_bytes(payload)
         return path
+
+    cache_root = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache"))
+    cache_path = cache_root / "labtether" / "cloc-2.10.pl"
+    if cache_path.is_symlink():
+        raise ValueError(f"cached cloc must not be a symlink: {cache_path}")
+    if cache_path.is_file():
+        payload = cache_path.read_bytes()
+        if hashlib.sha256(payload).hexdigest() != CLOC_SHA256:
+            raise ValueError("cloc checksum mismatch; expected the pinned 2.10 source")
+        return cache_path
+
+    with urllib.request.urlopen(CLOC_URL, timeout=30) as response:
+        payload = response.read()
     if hashlib.sha256(payload).hexdigest() != CLOC_SHA256:
         raise ValueError("cloc checksum mismatch; expected the pinned 2.10 source")
-    return path
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        fd, temp_name = tempfile.mkstemp(prefix=".cloc-2.10-", dir=cache_path.parent)
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(payload)
+            os.replace(temp_name, cache_path)
+        except Exception:
+            Path(temp_name).unlink(missing_ok=True)
+            raise
+        return cache_path
+    except OSError:
+        path = temporary / "cloc"
+        path.write_bytes(payload)
+        return path
 
 
 def count(root, names, cloc, temporary):
@@ -165,8 +160,11 @@ def count(root, names, cloc, temporary):
         counts.append({"file": str(Path(name).relative_to(root)), **values})
     counted = {row["file"] for row in counts}
     for path in files:
-        if str(path.relative_to(root)) not in counted and path.read_text().strip():
-            raise ValueError(f"cloc did not recognize source: {path}")
+        if str(path.relative_to(root)) not in counted:
+            if path.stat().st_size == 0:
+                continue
+            if path.read_text().strip():
+                raise ValueError(f"cloc did not recognize source: {path}")
     return sorted(counts, key=lambda row: (-row["code"], row["file"]))
 
 

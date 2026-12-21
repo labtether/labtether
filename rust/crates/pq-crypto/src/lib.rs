@@ -2,15 +2,19 @@
 //!
 //! - [`tls`]: `rustls` + `aws-lc-rs` providers and client/server builders that
 //!   prefer or enforce hybrid `X25519MLKEM768` key exchange over TLS 1.3.
+//! - [`pinning`]: Strict ASN.1 DER SubjectPublicKeyInfo (SPKI) SHA-256 pinning
+//!   verifier and client TLS config builder.
 //! - [`aead`]: 256-bit authenticated encryption at rest (`AES-256-GCM`) with
 //!   random 96-bit nonces and key-material scrubbing.
 
 #![forbid(unsafe_code)]
 
 pub mod aead;
+pub mod pinning;
 pub mod tls;
 
 pub use aead::*;
+pub use pinning::*;
 pub use tls::*;
 
 /// Errors returned by post-quantum TLS configuration and at-rest encryption.
@@ -27,6 +31,10 @@ pub enum PqError {
     /// Parsing a PEM-encoded certificate or private key failed.
     #[error("invalid PEM material: {0}")]
     InvalidPem(String),
+
+    /// Parsing a DER-encoded X.509 certificate failed.
+    #[error("invalid DER certificate: {0}")]
+    InvalidDer(String),
 
     /// Operating system random byte generation failed.
     #[error("cryptographic random generation failed")]

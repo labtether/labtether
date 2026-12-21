@@ -68,6 +68,8 @@ mod users;
 #[cfg(target_os = "linux")]
 mod webservices;
 pub mod windows_caps;
+#[cfg(target_os = "windows")]
+mod windows_pages;
 #[cfg(target_os = "linux")]
 mod wol;
 
@@ -82,6 +84,8 @@ pub use docker::test_endpoint as test_docker_endpoint;
 pub const PAGES: &[fn(&mut Features, &Settings)] = &[
     disks::register,
     network::register,
+    #[cfg(target_os = "windows")]
+    windows_pages::register,
     #[cfg(target_os = "linux")]
     processes::register,
     #[cfg(target_os = "linux")]

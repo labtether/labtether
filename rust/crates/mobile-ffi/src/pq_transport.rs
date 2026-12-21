@@ -1,9 +1,9 @@
 //! Raw post-quantum HTTP transport exposed over UniFFI for iOS clients.
 
 use labtether_client_core::{HubClient, RawHttpHeader, RawHttpResponse};
-use tokio::runtime::{Builder, Runtime};
 
 use crate::MobileError;
+use crate::runtime::{parse_spki_pin, shared_runtime};
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MobileHttpHeader {
@@ -102,16 +102,12 @@ fn validate_request_path(path: &str) -> Result<(), MobileError> {
 }
 
 fn build_transport(inner: HubClient) -> Result<MobilePqTransport, MobileError> {
-    let runtime = Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| MobileError::Network(e.to_string()))?;
-    Ok(MobilePqTransport { runtime, inner })
+    let _ = shared_runtime()?;
+    Ok(MobilePqTransport { inner })
 }
 
 #[derive(uniffi::Object)]
 pub struct MobilePqTransport {
-    runtime: Runtime,
     inner: HubClient,
 }
 
@@ -138,6 +134,18 @@ impl MobilePqTransport {
         build_transport(inner)
     }
 
+    #[uniffi::constructor]
+    pub fn with_spki_pin(
+        base_url: String,
+        token: Option<String>,
+        spki_sha256: Vec<u8>,
+        strict_pq: bool,
+    ) -> Result<Self, MobileError> {
+        let pin = parse_spki_pin(&spki_sha256)?;
+        let inner = HubClient::with_spki_pin(&base_url, token, pin, strict_pq)?;
+        build_transport(inner)
+    }
+
     pub fn execute_raw(
         &self,
         method: String,
@@ -150,7 +158,7 @@ impl MobilePqTransport {
         validate_request_path(&path)?;
         let raw_headers: Vec<RawHttpHeader> =
             headers.into_iter().map(RawHttpHeader::from).collect();
-        let response = self.runtime.block_on(self.inner.send_raw_request(
+        let response = shared_runtime()?.block_on(self.inner.send_raw_request(
             &method,
             &path,
             &raw_headers,

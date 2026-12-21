@@ -19,8 +19,11 @@ labtether-hub-core.workspace = true
 labtether-hub-db.workspace = true
 labtether-hub-server.workspace = true
 labtether-pq-crypto.workspace = true
+rcgen.workspace = true
+rustls-pki-types.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+url.workspace = true
 
 [lints]
 workspace = true

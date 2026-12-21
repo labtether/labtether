@@ -1,0 +1,250 @@
+//! Win32 Service Control Manager (SCM) query, list, start, and stop calls.
+
+use std::io;
+use std::ptr::{null, null_mut};
+
+use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, GetLastError};
+use windows_sys::Win32::System::Services::{
+    CloseServiceHandle, ControlService, ENUM_SERVICE_STATUS_PROCESSW, EnumServicesStatusExW,
+    OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, SC_ENUM_PROCESS_INFO, SC_HANDLE,
+    SC_MANAGER_CONNECT, SC_MANAGER_ENUMERATE_SERVICE, SC_STATUS_PROCESS_INFO, SERVICE_CONTROL_STOP,
+    SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START, SERVICE_START_PENDING, SERVICE_STATE_ALL,
+    SERVICE_STATUS, SERVICE_STATUS_PROCESS, SERVICE_STOP, SERVICE_STOP_PENDING, SERVICE_STOPPED,
+    SERVICE_WIN32, StartServiceW,
+};
+
+use crate::to_wide;
+
+/// Normalized Windows service runtime state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceState {
+    Running,
+    Stopped,
+    StartPending,
+    StopPending,
+    Unknown,
+}
+
+/// One enumerated Windows Win32 service entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceEntry {
+    pub name: String,
+    pub display_name: String,
+    pub state: ServiceState,
+}
+
+struct ScHandle(SC_HANDLE);
+
+impl Drop for ScHandle {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: `self.0` is a valid non-null SCM or service handle owned
+            // uniquely by this guard and closed exactly once.
+            unsafe { CloseServiceHandle(self.0) };
+        }
+    }
+}
+
+fn map_state(raw: u32) -> ServiceState {
+    match raw {
+        SERVICE_STOPPED => ServiceState::Stopped,
+        SERVICE_START_PENDING => ServiceState::StartPending,
+        SERVICE_STOP_PENDING => ServiceState::StopPending,
+        SERVICE_RUNNING => ServiceState::Running,
+        _ => ServiceState::Unknown,
+    }
+}
+
+fn open_scm(access: u32) -> io::Result<ScHandle> {
+    // SAFETY: null machine and database names open the local active SCM.
+    let handle = unsafe { OpenSCManagerW(null(), null(), access) };
+    if handle.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(ScHandle(handle))
+}
+
+fn open_service(scm: &ScHandle, name: &str, access: u32) -> io::Result<ScHandle> {
+    let name_w = to_wide(name);
+    // SAFETY: `scm.0` is an open SCM handle and `name_w` is NUL-terminated.
+    let handle = unsafe { OpenServiceW(scm.0, name_w.as_ptr(), access) };
+    if handle.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(ScHandle(handle))
+}
+
+fn wide_ptr_to_string(ptr: *const u16) -> String {
+    if ptr.is_null() {
+        return String::new();
+    }
+    let mut len = 0usize;
+    loop {
+        // SAFETY: `ptr` comes from Windows SCM's `ENUM_SERVICE_STATUS_PROCESSW`
+        // buffer and points to a NUL-terminated UTF-16 string within that buffer.
+        let unit = unsafe { *ptr.add(len) };
+        if unit == 0 {
+            break;
+        }
+        len += 1;
+    }
+    // SAFETY: `ptr..ptr + len` is the initialized UTF-16 slice just scanned above.
+    let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
+    String::from_utf16_lossy(slice)
+}
+
+/// Queries the current runtime state of one Windows service by name.
+pub fn query_service_state(name: &str) -> io::Result<ServiceState> {
+    let scm = open_scm(SC_MANAGER_CONNECT)?;
+    let svc = open_service(&scm, name, SERVICE_QUERY_STATUS)?;
+    let mut info = SERVICE_STATUS_PROCESS {
+        dwServiceType: 0,
+        dwCurrentState: 0,
+        dwControlsAccepted: 0,
+        dwWin32ExitCode: 0,
+        dwServiceSpecificExitCode: 0,
+        dwCheckPoint: 0,
+        dwWaitHint: 0,
+        dwProcessId: 0,
+        dwServiceFlags: 0,
+    };
+    let mut needed = 0u32;
+    // SAFETY: `svc.0` is open for `SERVICE_QUERY_STATUS`, `info` has size
+    // `size_of::<SERVICE_STATUS_PROCESS>()`, and `needed` is a valid out pointer.
+    let ok = unsafe {
+        QueryServiceStatusEx(
+            svc.0,
+            SC_STATUS_PROCESS_INFO,
+            (&mut info as *mut SERVICE_STATUS_PROCESS).cast(),
+            size_of::<SERVICE_STATUS_PROCESS>() as u32,
+            &mut needed,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(map_state(info.dwCurrentState))
+}
+
+/// Lists all Win32 services from the local SCM, sorted by `(name, display_name)`.
+pub fn list_services() -> io::Result<Vec<ServiceEntry>> {
+    let scm = open_scm(SC_MANAGER_ENUMERATE_SERVICE)?;
+    let mut resume = 0u32;
+    let mut needed = 0u32;
+    let mut count = 0u32;
+    // SAFETY: passing null/0 queries the required byte size for all services.
+    unsafe {
+        EnumServicesStatusExW(
+            scm.0,
+            SC_ENUM_PROCESS_INFO,
+            SERVICE_WIN32,
+            SERVICE_STATE_ALL,
+            null_mut(),
+            0,
+            &mut needed,
+            &mut count,
+            &mut resume,
+            null(),
+        )
+    };
+    // SAFETY: `GetLastError` reads the calling thread's last Win32 error code.
+    let err = unsafe { GetLastError() };
+    if err != ERROR_MORE_DATA && needed == 0 {
+        return Err(io::Error::from_raw_os_error(err as i32));
+    }
+
+    let align = align_of::<ENUM_SERVICE_STATUS_PROCESSW>();
+    let mut buf = vec![0u64; (needed as usize).saturating_add(align).div_ceil(8).max(1)];
+    let mut services = Vec::new();
+    let mut resume_handle = 0u32;
+    loop {
+        let mut bytes_needed = 0u32;
+        let mut returned = 0u32;
+        let byte_len = (buf.len() * 8) as u32;
+        // SAFETY: `buf` is 8-byte aligned with `byte_len` writable bytes;
+        // `EnumServicesStatusExW` writes `returned` entries and string data into it.
+        let ok = unsafe {
+            EnumServicesStatusExW(
+                scm.0,
+                SC_ENUM_PROCESS_INFO,
+                SERVICE_WIN32,
+                SERVICE_STATE_ALL,
+                buf.as_mut_ptr().cast(),
+                byte_len,
+                &mut bytes_needed,
+                &mut returned,
+                &mut resume_handle,
+                null(),
+            )
+        };
+        // SAFETY: reads the last Win32 error for the `EnumServicesStatusExW` call above.
+        let last_err = if ok == 0 {
+            unsafe { GetLastError() }
+        } else {
+            0
+        };
+        if ok == 0 && last_err != ERROR_MORE_DATA {
+            return Err(io::Error::from_raw_os_error(last_err as i32));
+        }
+
+        let ptr = buf.as_ptr() as *const ENUM_SERVICE_STATUS_PROCESSW;
+        // SAFETY: on success or `ERROR_MORE_DATA`, `returned` initialized entries
+        // reside at the start of `buf`, which stays live for this loop iteration.
+        let entries = unsafe { std::slice::from_raw_parts(ptr, returned as usize) };
+        for entry in entries {
+            let name = wide_ptr_to_string(entry.lpServiceName);
+            if name.is_empty() {
+                continue;
+            }
+            services.push(ServiceEntry {
+                name,
+                display_name: wide_ptr_to_string(entry.lpDisplayName),
+                state: map_state(entry.ServiceStatusProcess.dwCurrentState),
+            });
+        }
+        if ok != 0 {
+            break;
+        }
+        if bytes_needed as usize > buf.len() * 8 {
+            buf.resize((bytes_needed as usize).saturating_add(align).div_ceil(8), 0);
+        }
+    }
+
+    services.sort_by(|a, b| {
+        a.name
+            .cmp(&b.name)
+            .then_with(|| a.display_name.cmp(&b.display_name))
+    });
+    Ok(services)
+}
+
+/// Starts a Windows service via `StartServiceW`.
+pub fn start_service(name: &str) -> io::Result<()> {
+    let scm = open_scm(SC_MANAGER_CONNECT)?;
+    let svc = open_service(&scm, name, SERVICE_START)?;
+    // SAFETY: `svc.0` is open for `SERVICE_START`; passing 0/null starts with no args.
+    if unsafe { StartServiceW(svc.0, 0, null()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Requests a Windows service to stop via `ControlService(..., SERVICE_CONTROL_STOP)`.
+pub fn stop_service(name: &str) -> io::Result<()> {
+    let scm = open_scm(SC_MANAGER_CONNECT)?;
+    let svc = open_service(&scm, name, SERVICE_STOP)?;
+    let mut status = SERVICE_STATUS {
+        dwServiceType: 0,
+        dwCurrentState: 0,
+        dwControlsAccepted: 0,
+        dwWin32ExitCode: 0,
+        dwServiceSpecificExitCode: 0,
+        dwCheckPoint: 0,
+        dwWaitHint: 0,
+    };
+    // SAFETY: `svc.0` is open for `SERVICE_STOP` and `status` is a valid out pointer.
+    if unsafe { ControlService(svc.0, SERVICE_CONTROL_STOP, &mut status) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}

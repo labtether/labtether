@@ -129,6 +129,39 @@ fn main() -> ExitCode {
     if let Some(code) = healthcheck::maybe_run(&cli_args) {
         return code;
     }
+    #[cfg(target_os = "windows")]
+    match windows_host::parse_windows_service_args(&cli_args) {
+        Ok(Some(windows_host::WindowsServiceCommand::Status { service_name })) => {
+            match labtether_agent_platform::windows::query_windows_service_state(&service_name) {
+                Ok(state) => {
+                    println!("{service_name}: {}", state.as_str());
+                    return ExitCode::SUCCESS;
+                }
+                Err(err) => {
+                    eprintln!("labtether-agent-rs: failed to query {service_name}: {err}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        Ok(Some(windows_host::WindowsServiceCommand::PrintInstallHint {
+            service_name,
+            binary_path,
+        })) => match windows_host::format_sc_create_command(&service_name, &binary_path) {
+            Ok(argv) => {
+                println!("{}", argv.join(" "));
+                return ExitCode::SUCCESS;
+            }
+            Err(err) => {
+                eprintln!("labtether-agent-rs: {err}");
+                return ExitCode::FAILURE;
+            }
+        },
+        Ok(None) => {}
+        Err(err) => {
+            eprintln!("labtether-agent-rs: {err}");
+            return ExitCode::FAILURE;
+        }
+    }
     let host_name = hostname();
     if cli_args.is_empty() {
         match v3_mode::v3_config_from_env(&host_name, VERSION) {

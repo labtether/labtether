@@ -8,6 +8,7 @@ pub mod models;
 pub mod models_extra;
 pub mod mutations_v3;
 pub mod pq_transport;
+mod runtime;
 
 pub use client_v3::{MobileActionRunResult, MobileV3Client};
 use labtether_client_core::{AlertSummary, ClientError, HubClient, HubHealth, NodeSummary};
@@ -21,8 +22,8 @@ pub use mutations_v3::{
     MobileRemoteViewTicket, MobileSecurityPosture, MobileV3Ops,
 };
 pub use pq_transport::{MobileHttpHeader, MobilePqTransport, MobileRawHttpResponse};
+use runtime::{parse_spki_pin, shared_runtime};
 use thiserror::Error;
-use tokio::runtime::{Builder, Runtime};
 
 uniffi::setup_scaffolding!();
 
@@ -116,16 +117,12 @@ impl From<AlertSummary> for MobileAlert {
 }
 
 fn build_hub_client(inner: HubClient) -> Result<MobileHubClient, MobileError> {
-    let runtime = Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| MobileError::Network(e.to_string()))?;
-    Ok(MobileHubClient { runtime, inner })
+    let _ = shared_runtime()?;
+    Ok(MobileHubClient { inner })
 }
 
 #[derive(uniffi::Object)]
 pub struct MobileHubClient {
-    runtime: Runtime,
     inner: HubClient,
 }
 
@@ -134,6 +131,16 @@ impl MobileHubClient {
     #[uniffi::constructor]
     pub fn new(base_url: String, token: Option<String>) -> Result<Self, MobileError> {
         let inner = HubClient::new(&base_url, token)?;
+        build_hub_client(inner)
+    }
+
+    #[uniffi::constructor]
+    pub fn new_with_strict_pq(
+        base_url: String,
+        token: Option<String>,
+        strict_pq: bool,
+    ) -> Result<Self, MobileError> {
+        let inner = HubClient::new_with_strict_pq(&base_url, token, strict_pq)?;
         build_hub_client(inner)
     }
 
@@ -148,23 +155,35 @@ impl MobileHubClient {
         build_hub_client(inner)
     }
 
+    #[uniffi::constructor]
+    pub fn with_spki_pin(
+        base_url: String,
+        token: Option<String>,
+        spki_sha256: Vec<u8>,
+        strict_pq: bool,
+    ) -> Result<Self, MobileError> {
+        let pin = parse_spki_pin(&spki_sha256)?;
+        let inner = HubClient::with_spki_pin(&base_url, token, pin, strict_pq)?;
+        build_hub_client(inner)
+    }
+
     pub fn health_status(&self) -> Result<MobileHealth, MobileError> {
-        let health = self.runtime.block_on(self.inner.health())?;
+        let health = shared_runtime()?.block_on(self.inner.health())?;
         Ok(MobileHealth::from(health))
     }
 
     pub fn list_nodes(&self) -> Result<Vec<MobileNode>, MobileError> {
-        let nodes = self.runtime.block_on(self.inner.list_nodes())?;
+        let nodes = shared_runtime()?.block_on(self.inner.list_nodes())?;
         Ok(nodes.into_iter().map(MobileNode::from).collect())
     }
 
     pub fn list_alerts(&self) -> Result<Vec<MobileAlert>, MobileError> {
-        let alerts = self.runtime.block_on(self.inner.list_alerts())?;
+        let alerts = shared_runtime()?.block_on(self.inner.list_alerts())?;
         Ok(alerts.into_iter().map(MobileAlert::from).collect())
     }
 
     pub fn ack_alert(&self, asset_id: String) -> Result<bool, MobileError> {
-        let resp = self.runtime.block_on(self.inner.ack_alert(&asset_id))?;
+        let resp = shared_runtime()?.block_on(self.inner.ack_alert(&asset_id))?;
         Ok(resp.acknowledged)
     }
 }

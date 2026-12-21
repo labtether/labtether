@@ -3,6 +3,9 @@
 
 use std::fmt;
 
+use crate::MobileError;
+use crate::models::MobileContainer;
+use crate::runtime::{parse_spki_pin, shared_runtime};
 use labtether_client_core::HubClient;
 use labtether_client_core::endpoints::validate_path_segment;
 use labtether_client_core::v3_mutations::{
@@ -10,10 +13,6 @@ use labtether_client_core::v3_mutations::{
     PowerActionRequestDto, PowerActionResponseDto, RemoteViewTicketDto, RemoteViewTicketRequestDto,
     SecurityPostureDto,
 };
-use tokio::runtime::{Builder, Runtime};
-
-use crate::MobileError;
-use crate::models::MobileContainer;
 
 const MAX_COMMAND_TIMEOUT_SECS: i64 = 30;
 
@@ -144,11 +143,8 @@ impl From<DockerContainerActionDto> for MobileContainerActionResult {
 }
 
 fn build_ops(inner: HubClient) -> Result<MobileV3Ops, MobileError> {
-    let runtime = Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| MobileError::Network(e.to_string()))?;
-    Ok(MobileV3Ops { runtime, inner })
+    let _ = shared_runtime()?;
+    Ok(MobileV3Ops { inner })
 }
 
 fn validate_command(command: &str, timeout_secs: i64) -> Result<(), MobileError> {
@@ -194,7 +190,6 @@ fn normalize_container_action(action: &str) -> Result<String, MobileError> {
 
 #[derive(uniffi::Object)]
 pub struct MobileV3Ops {
-    runtime: Runtime,
     inner: HubClient,
 }
 
@@ -203,6 +198,16 @@ impl MobileV3Ops {
     #[uniffi::constructor]
     pub fn new(base_url: String, token: Option<String>) -> Result<Self, MobileError> {
         let inner = HubClient::new(&base_url, token)?;
+        build_ops(inner)
+    }
+
+    #[uniffi::constructor]
+    pub fn new_with_strict_pq(
+        base_url: String,
+        token: Option<String>,
+        strict_pq: bool,
+    ) -> Result<Self, MobileError> {
+        let inner = HubClient::new_with_strict_pq(&base_url, token, strict_pq)?;
         build_ops(inner)
     }
 
@@ -217,18 +222,30 @@ impl MobileV3Ops {
         build_ops(inner)
     }
 
+    #[uniffi::constructor]
+    pub fn with_spki_pin(
+        base_url: String,
+        token: Option<String>,
+        spki_sha256: Vec<u8>,
+        strict_pq: bool,
+    ) -> Result<Self, MobileError> {
+        let pin = parse_spki_pin(&spki_sha256)?;
+        let inner = HubClient::with_spki_pin(&base_url, token, pin, strict_pq)?;
+        build_ops(inner)
+    }
+
     pub fn security_posture(&self) -> Result<MobileSecurityPosture, MobileError> {
-        let posture = self.runtime.block_on(self.inner.get_security_posture())?;
+        let posture = shared_runtime()?.block_on(self.inner.get_security_posture())?;
         Ok(MobileSecurityPosture::from(posture))
     }
 
     pub fn list_containers(&self) -> Result<Vec<MobileContainer>, MobileError> {
-        let containers = self.runtime.block_on(self.inner.list_containers())?;
+        let containers = shared_runtime()?.block_on(self.inner.list_containers())?;
         Ok(containers.into_iter().map(MobileContainer::from).collect())
     }
 
     pub fn list_connected_agents(&self) -> Result<Vec<MobileConnectedAgent>, MobileError> {
-        let agents = self.runtime.block_on(self.inner.list_connected_agents())?;
+        let agents = shared_runtime()?.block_on(self.inner.list_connected_agents())?;
         Ok(agents.into_iter().map(MobileConnectedAgent::from).collect())
     }
 
@@ -244,9 +261,8 @@ impl MobileV3Ops {
             command,
             timeout: timeout_secs,
         };
-        let result = self
-            .runtime
-            .block_on(self.inner.dispatch_agent_command(asset_id, &payload))?;
+        let result =
+            shared_runtime()?.block_on(self.inner.dispatch_agent_command(asset_id, &payload))?;
         Ok(MobileCommandResult::from(result))
     }
 
@@ -266,9 +282,8 @@ impl MobileV3Ops {
             mac_address,
             force,
         };
-        let result = self
-            .runtime
-            .block_on(self.inner.trigger_power_action(asset_id, &payload))?;
+        let result =
+            shared_runtime()?.block_on(self.inner.trigger_power_action(asset_id, &payload))?;
         Ok(MobilePowerResult::from(result))
     }
 
@@ -289,9 +304,7 @@ impl MobileV3Ops {
             issued_for,
             ttl_seconds,
         };
-        let ticket = self
-            .runtime
-            .block_on(self.inner.issue_remote_view_ticket(&payload))?;
+        let ticket = shared_runtime()?.block_on(self.inner.issue_remote_view_ticket(&payload))?;
         Ok(MobileRemoteViewTicket::from(ticket))
     }
 
@@ -304,7 +317,7 @@ impl MobileV3Ops {
         let connector_id = validate_path_segment(&connector_id, "connector id")?;
         let container_id = validate_path_segment(&container_id, "container id")?;
         let action = normalize_container_action(&action)?;
-        let result = self.runtime.block_on(self.inner.docker_container_action(
+        let result = shared_runtime()?.block_on(self.inner.docker_container_action(
             connector_id,
             container_id,
             &action,

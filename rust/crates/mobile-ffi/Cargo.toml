@@ -22,7 +22,7 @@ bindgen-cli = ["uniffi/cli"]
 [dependencies]
 labtether-client-core.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt"] }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread"] }
 uniffi.workspace = true
 
 # UniFFI proc-macro scaffolding emits `extern "C"` FFI glue; handwritten code in this crate
