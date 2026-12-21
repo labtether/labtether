@@ -6,7 +6,7 @@ cd "$ROOT"
 
 check_file() {
   case "$1" in
-    README.md|docs/README.md|docs/USER_GUIDE.md|docs/wiki/*) return 0 ;;
+    README.md|CONTRIBUTING.md|rust/docs/*) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -33,7 +33,6 @@ while IFS= read -r file; do
         ;;
     esac
 
-    # strip anchor/query for file existence checks
     target="${target%%#*}"
     target="${target%%\?*}"
 

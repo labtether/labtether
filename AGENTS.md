@@ -1,6 +1,9 @@
 # AGENTS.md — Hub Repo
 
-Hub monorepo: API server, web console, DB migrator and shared Go packages.
+Unified LabTether v3 monorepo: Rust + GPUI workspace (`rust/` — hub server,
+agents, CLI, protocol, post-quantum cryptography, connectors, desktop app,
+mobile FFI, and `xtask`) plus the Cloudflare iOS push relay Worker
+(`services/push-relay/`).
 
 ## Read first
 
@@ -84,13 +87,22 @@ Read user-facing text once against this list before you ship it.
   `user@example.com`. `python3 scripts/ci/check-private-info.py` and CI block
   them; the workspace git hooks also block the exact private values.
 
+## Rust, GPUI and cryptography
+
+- Use the latest stable Rust (`channel = "stable"` in `rust/rust-toolchain.toml`)
+  and latest non-yanked `gpui` from crates.io (`0.3.0`). Run `rustup update stable`
+  before builds and checks.
+- Workspace lints set `unsafe_code = "forbid"`.
+- All TLS uses TLS 1.3 with hybrid `X25519MLKEM768` key exchange via `rustls` +
+  `aws-lc-rs` (`prefer-post-quantum`, zero active `ring` crates). Data at rest
+  uses `AES-256-GCM`.
+
 ## Checks
 
 - Hard limit: 500 code lines per handwritten file (source, tests, scripts,
   executable CI/build/config), counted by pinned `cloc 2.10`. Run
   `python3 scripts/ci/check-line-limit.py` here. Split by responsibility; do
-  not minify, number chunks or move code into data. Existing violations stay
-  open until the checker passes.
+  not minify, number chunks or move code into data.
 - Add or keep a test only when it catches a real fault or guards a user
   promise, and name that risk. Skip getter-only, duplicate and
   implementation-mirror tests. Docs-only edits need path, link, diff and
@@ -99,63 +111,37 @@ Read user-facing text once against this list before you ship it.
   spend cap and name what the run proves. Do not rerun for another green.
 - Report what actually passed. A build does not prove runtime behavior, a mock
   does not prove a live result, and a backup is not a restore.
-- CI runs on pull requests only. It does not run again on `main` after a
-  merge, so do not wait for one. Before a release, run `ci.yml` by hand on
-  `main`; that run does every check.
-- These checks fail most often in CI. Run the ones your change touches before
-  you push:
-  - `python3 scripts/ci/check-private-info.py` for any change.
-  - `bash scripts/ci/check-go-format.sh` and
-    `bash scripts/check-gosec-allowlist.sh` for Go changes.
-  - `./scripts/ci/test-deploy-hardening.sh` for compose or release-template
-    changes. It needs Docker, so run it on the Linux lab machine.
-  - The affected Playwright spec for console changes; `web-e2e-https` and
-    `web-visual-https` are the jobs that fail most.
-- Read a red run with `gh run view <run-id> --log-failed` and fix every failure
-  in one push. A new push cancels the run in progress.
+- Run these checks before pushing:
+  - `python3 scripts/ci/check-line-limit.py` and
+    `python3 scripts/ci/check-private-info.py`
+  - From `rust/`: `cargo fmt --all -- --check`, `cargo xtask verify-workspace`,
+    `cargo xtask cutover-audit`, `cargo clippy --locked --no-deps --all-targets -p <pkg> -- -D warnings`,
+    and `cargo test --locked -p <pkg>`
+  - From `services/push-relay/`: `node --test` when changing the push relay
+  - `./scripts/check-docs.sh` when changing docs
 - Merge with `gh pr merge <number> --auto`. This repo uses a merge queue: when
   the pull request's checks pass it joins the queue, which tests it on the
   newest `main` with a short CI pass and merges it. Do not run
   `gh pr update-branch`; the queue does that step.
 - Put related small fixes in one pull request. Each pull request costs one
-  full CI run plus one queue run.
+  CI run plus one queue run.
 
 ## This repo
 
-- API and runtime wiring: `cmd/labtether/`. Reusable behavior: `internal/`,
-  including `internal/hubapi/`. Migrations: `services/migrator/`.
-- Console: `web/console/`. Keep user-facing text in the existing i18n system
-  and keep the authentication, API and realtime event contracts intact.
-- Go: test the changed package, for example `go test ./internal/hubapi/agents`.
-- Console: from `web/console/`, run the affected Vitest file with
-  `npm test -- <test-file>`, and `npm run lint:types` for TypeScript changes.
-- Broader required checks live in `Makefile` and the matching CI workflow.
-  Live integration, backup, restore and remote-access scripts need a known,
-  allowed lab target.
-- Architecture: `docs/internal/`. Planning: `notes/TODO.md`. Dated QA and
-  release notes go stale; recheck them against the current branch and runtime
-  before claiming readiness.
-- Keep Hub's `github.com/labtether/protocol` pin equal to the Go agent's. Hub
-  releases only after the workspace prerequisite stage and its exact-version
-  public-asset checks pass.
-
-## Agent distribution
-
-Agent binaries are not stored in this repo. CI downloads them from GitHub
-Releases and bakes them into the image.
-
-- No `build-agent-*` Makefile targets; agents build in their own repos.
-- `agent-manifest.json` tracks versions and checksums.
-- `AgentCache` looks in `/data/agents/` (runtime cache), then
-  `/opt/labtether/agents/` (baked into the image).
-- Endpoints: `GET /api/v1/agent/binary`, `GET /api/v1/agent/releases/latest`,
-  `GET /api/v1/agent/manifest`, and admin-only `POST /api/v1/agent/cache/refresh`.
-- Settings: `LABTETHER_AGENT_DIR` (default `/opt/labtether/agents`) and
-  `LABTETHER_AGENT_CACHE_DIR` (default `/data/agents`). There is no runtime
-  GitHub refresh; `LABTETHER_AGENT_MANIFEST_REFRESH` was removed in 1.7.1.
+- `rust/crates/protocol`, `rust/crates/pq-crypto` — wire types and post-quantum TLS/AEAD
+- `rust/crates/hub-db`, `rust/crates/hub-core`, `rust/crates/hub-server` — PostgreSQL 18 hub backend, HTTP/WS/MCP server
+- `rust/crates/agent/*` — cross-platform host agent (Linux, macOS, Windows)
+- `rust/crates/cli/*`, `rust/crates/client-core`, `rust/crates/mobile-ffi` — CLI, shared PQ HTTP client, UniFFI iOS core
+- `rust/crates/connectors/*` — Proxmox, Docker, storage, and integration connectors
+- `rust/crates/ui-state`, `rust/crates/ui-kit`, `rust/crates/ui-desktop` — GPUI desktop UI (all 19 pages)
+- `rust/apps/*` — `labtether-hub-rs`, `labtether-agent-rs`, `labtether-cli-rs`, `labtether-desktop`
+- `rust/deploy/` — hardened Dockerfiles, `docker-compose.v3.yml`, and agent installers
+- `rust/xtask/` — workspace verification, affected-crate selector, cutover audit, iOS XCFramework builder
+- `services/push-relay/` — Cloudflare Worker push relay for the iOS app
 
 ## Sibling repos
 
-All live under `../`: `website/`, `labtether-agent/` (Go agent), `protocol/`,
-`mac-agent/`, `win-agent/`, `ios/`, `labtether-cli/` and
-`labtether-homeassistant/`. The workspace guide has the full map.
+Active sibling repos under `../`: `ios/` (`labtether-ios`),
+`labtether-homeassistant/`, and `website/` (`labtether-website`). Former
+standalone Go/Swift/C# repos (`protocol`, `labtether-agent`, `labtether-cli`,
+`mac-agent`, `win-agent`, `labtether-linux`) are archived and replaced by `rust/`.

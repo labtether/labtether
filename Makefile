@@ -1,227 +1,51 @@
-.PHONY: help fmt lint test check check-docs script-security build bootstrap install-compose upgrade-compose setup-doctor db-backup db-restore package-ha-addon-repo security-gosec coverage-portainer perf-gate dev-up dev-up-restart dev-backend dev-backend-bg dev-backend-bg-restart dev-backend-stop dev-frontend dev-frontend-bg dev-frontend-bg-restart dev-frontend-stop dev-stop-all db-migrate db-migrate-status compose-up compose-up-fast compose-down compose-logs smoke-test desktop-smoke-test integration-test check-port check-go check-docker check-docker-compose check-node check-npm check-ps check-find
+.PHONY: help fmt lint test audit check desktop hub-up hub-down push-relay-test check-docs check-line-limit
 
 help:
 	@echo "Targets:"
-	@echo "  fmt            - Run gofmt on Go sources"
-	@echo "  lint           - Run go vet"
-	@echo "  test           - Run go test ./..."
-	@echo "  check          - Quick validation: go vet + go test + tsc --noEmit"
-	@echo "  check-docs     - Docs quality gates: markdown lint + local broken-link check"
-	@echo "  script-security - Offline credential/TLS safety checks for shell request helpers"
-	@echo "  build          - Build hub binary to build/labtether"
-	@echo "  bootstrap      - One-command first-time setup (env + migrate + compose + smoke + doctor)"
-	@echo "  install-compose - Prepare .env.deploy and start the release-image deploy stack (VERSION=vX.Y.Z)"
-	@echo "  upgrade-compose - Pull and restart the release-image deploy stack at a new version (VERSION=vX.Y.Z)"
-	@echo "  setup-doctor   - Validate setup readiness and runtime health"
-	@echo "  db-backup      - Backup Postgres to backups/ (pg_dump + gzip)"
-	@echo "  db-restore     - Restore Postgres from backup file (BACKUP_FILE=path.sql.gz)"
-	@echo "  package-ha-addon-repo - Build Home Assistant add-on repository layout + tarball artifact"
-	@echo "  security-gosec - Run gosec with strict reviewed allowlist enforcement"
-	@echo "  coverage-portainer - Enforce strict Portainer-only 100% coverage gate"
-	@echo "  perf-gate      - Run backend hotspot perf-contract guard tests"
-	@echo "  dev-up         - Start backend + frontend dev runtimes in one command"
-	@echo "  dev-up-restart - Restart backend + frontend dev runtimes and print install command"
-	@echo "  dev-backend-bg - Build and run Go backend in the background (macOS direct process, Linux tmux)"
-	@echo "  dev-backend-bg-restart - Restart background backend runtime"
-	@echo "  dev-backend-stop - Stop background backend runtime"
-	@echo "  dev-frontend-bg - Run Next.js dev server in tmux session (background, default dev workflow)"
-	@echo "  dev-frontend-bg-restart - Restart frontend tmux session"
-	@echo "  dev-stop-all   - Stop backend/frontend and optionally clean up Simulator + Colima"
-	@echo "  dev-frontend-stop - Stop frontend tmux session"
-	@echo "  dev-backend    - Build and run Go backend locally (foreground, interactive debugging)"
-	@echo "  dev-frontend   - Run Next.js dev server (foreground, interactive debugging)"
-	@echo "  db-migrate     - Apply DB migrations"
-	@echo "  db-migrate-status - Show applied migrations and checksum status (requires psql)"
-	@echo "  compose-up     - Start full stack via Docker (rebuild images)"
-	@echo "  compose-up-fast - Start full stack via Docker using existing images"
-	@echo "  compose-down   - Stop Docker stack"
-	@echo "  compose-logs   - Tail Docker compose logs"
-	@echo "  smoke-test     - Run smoke tests against running backend"
-	@echo "  desktop-smoke-test - Run desktop session smoke checks against a real target"
-	@echo "  integration-test - Run async queue integration flow checks"
-	@echo "  check-port     - Validate port-3000 is free for local frontend run"
+	@echo "  fmt              - Format Rust workspace (cargo fmt)"
+	@echo "  lint             - Clippy check across Rust workspace (-D warnings)"
+	@echo "  test             - Run Rust workspace tests"
+	@echo "  audit            - Run workspace invariant and v3 cutover audit"
+	@echo "  check            - Run fmt, clippy, tests, audit, line-limit, and privacy check"
+	@echo "  desktop          - Launch GPUI desktop app (labtether-desktop)"
+	@echo "  hub-up           - Start PostgreSQL 18 + v3 Rust Hub via Docker Compose"
+	@echo "  hub-down         - Stop v3 Docker Compose stack"
+	@echo "  push-relay-test  - Run Cloudflare Push Relay Worker tests"
+	@echo "  check-docs       - Run markdown lint and local link checks"
+	@echo "  check-line-limit - Enforce 500 code-line limit and personal-info scan"
 
-check-go:
-	@command -v go >/dev/null 2>&1 || { echo "Missing required command: go"; exit 1; }
+fmt:
+	@cd rust && cargo fmt --all
 
-check-find:
-	@command -v find >/dev/null 2>&1 || { echo "Missing required command: find"; exit 1; }
+lint:
+	@cd rust && cargo clippy --locked --workspace --all-targets -- -D warnings
 
-check-docker:
-	@command -v docker >/dev/null 2>&1 || { echo "Missing required command: docker"; exit 1; }
+test:
+	@cd rust && cargo test --locked --workspace
 
-check-docker-compose:
-	@docker compose version >/dev/null 2>&1 || command -v docker-compose >/dev/null 2>&1 || { echo "Missing required command: docker compose (or docker-compose)"; exit 1; }
+audit:
+	@cd rust && cargo xtask verify-workspace && cargo xtask cutover-audit
 
-check-node:
-	@command -v node >/dev/null 2>&1 || { echo "Missing required command: node"; exit 1; }
+check: check-line-limit push-relay-test audit
+	@cd rust && cargo fmt --all -- --check
+	@cd rust && cargo clippy --locked --workspace --all-targets -- -D warnings
+	@cd rust && cargo test --locked --workspace
 
-check-npm:
-	@command -v npm >/dev/null 2>&1 || { echo "Missing required command: npm"; exit 1; }
+desktop:
+	@cd rust && cargo run --locked -p labtether-desktop
 
-check-ps:
-	@command -v ps >/dev/null 2>&1 || { echo "Missing required command: ps"; exit 1; }
+hub-up:
+	@cd rust/deploy && docker compose -f docker-compose.v3.yml up -d --build
 
-fmt: check-go check-find
-	@gofmt -w $$(find . -name '*.go' -not -path './vendor/*')
+hub-down:
+	@cd rust/deploy && docker compose -f docker-compose.v3.yml down
 
-lint: check-go
-	@go vet ./...
+push-relay-test:
+	@cd services/push-relay && node --test
 
-test: check-go
-	@go test ./...
-
-check: check-go check-node check-npm
-	@echo "Running go vet..."
-	@go vet ./...
-	@echo "Running go test..."
-	@go test ./...
-	@echo "Running tsc --noEmit..."
-	@cd web/console && npx tsc --noEmit
-	@echo "All checks passed."
-
-check-docs: check-node check-npm
+check-docs:
 	@./scripts/check-docs.sh
 
-script-security:
-	@./scripts/ci/test-script-security.sh
-
-build: check-go
-	@mkdir -p build
-	@go build -o build/labtether ./cmd/labtether
-	@echo "Built: build/labtether"
-
-bootstrap:
-	@./scripts/bootstrap.sh
-
-install-compose:
-	@./scripts/install-compose.sh --version "$(VERSION)"
-
-upgrade-compose:
-	@./scripts/upgrade-compose.sh --version "$(VERSION)"
-
-setup-doctor:
-	@./scripts/setup-doctor.sh
-
-db-backup:
-	@bash scripts/db-backup.sh
-
-db-restore:
-	@if [ -z "$(BACKUP_FILE)" ]; then \
-		echo "Usage: make db-restore BACKUP_FILE=backups/labtether_YYYYMMDD_HHMMSS.sql.gz"; \
-		exit 1; \
-	fi
-	@bash scripts/db-restore.sh --yes "$(BACKUP_FILE)"
-
-package-ha-addon-repo:
-	@if [ -z "$(VERSION)" ]; then \
-		echo "Usage: make package-ha-addon-repo VERSION=0.1.0 IMAGE_PREFIX=ghcr.io/<owner>/labtether-homeassistant-addon"; \
-		exit 1; \
-	fi
-	@if [ -z "$(IMAGE_PREFIX)" ]; then \
-		echo "Usage: make package-ha-addon-repo VERSION=0.1.0 IMAGE_PREFIX=ghcr.io/<owner>/labtether-homeassistant-addon"; \
-		exit 1; \
-	fi
-	@./scripts/release/package-ha-addon-repo.sh --version "$(VERSION)" --image-prefix "$(IMAGE_PREFIX)"
-
-security-gosec: check-go
-	@./scripts/check-gosec-allowlist.sh
-
-coverage-portainer: check-go
-	@./scripts/check-portainer-coverage.sh
-
-perf-gate: check-go
-	@./scripts/perf/backend-hotspot-gate.sh
-
-dev-up: check-go check-node check-npm
-	@./scripts/dev-up.sh
-
-dev-up-restart: check-go check-node check-npm
-	@./scripts/dev-up.sh --restart
-
-dev-backend: check-go
-	@./scripts/dev-backend-run.sh
-
-dev-backend-bg: check-go
-	@./scripts/dev-backend-bg.sh
-
-dev-backend-bg-restart: check-go
-	@./scripts/dev-backend-bg.sh --restart
-
-dev-backend-stop: check-go
-	@./scripts/dev-backend-stop.sh
-
-dev-frontend: check-node check-npm
-	@echo "Starting Next.js dev server on :3000..."
-	@cd web/console && npm run dev
-
-dev-frontend-bg: check-node check-npm
-	@./scripts/dev-frontend-bg.sh
-
-dev-frontend-bg-restart: check-node check-npm
-	@./scripts/dev-frontend-bg.sh --restart
-
-dev-frontend-stop: check-node check-npm
-	@./scripts/dev-frontend-stop.sh
-
-dev-stop-all: check-node check-npm
-	@./scripts/dev-stop-all.sh
-
-db-migrate: check-go
-	@./scripts/db-migrate.sh
-
-db-migrate-status:
-	@./scripts/db-migrate-status.sh
-
-check-port: check-ps
-	@if nc -z localhost 3000 2>/dev/null; then \
-		conflict=$$(pgrep -f 'next-server|next dev|node.*3000' 2>/dev/null | while read pid; do \
-			cmd=$$(ps -o comm= -p $$pid 2>/dev/null); \
-			if [ "$$cmd" != "ssh" ] && [ "$$cmd" != "com.docker.b" ] && [ "$$cmd" != "docker" ] && [ "$$cmd" != "vpnkit-bridg" ]; then \
-				echo "$$pid ($$cmd)"; \
-			fi; \
-		done); \
-		if [ -n "$$conflict" ]; then \
-			echo "ERROR: Port 3000 is in use by non-Docker processes:"; \
-			echo "$$conflict"; \
-			echo "Kill them first: pgrep -f 'next-server|next dev' | xargs kill -9"; \
-			exit 1; \
-		fi; \
-	fi
-
-compose-up: check-port check-docker-compose
-	@if docker compose version >/dev/null 2>&1; then \
-		docker compose up -d --build; \
-	else \
-		docker-compose up -d --build; \
-	fi
-
-compose-up-fast: check-port check-docker-compose
-	@if docker compose version >/dev/null 2>&1; then \
-		docker compose up -d; \
-	else \
-		docker-compose up -d; \
-	fi
-
-compose-down: check-docker-compose
-	@if docker compose version >/dev/null 2>&1; then \
-		docker compose down; \
-	else \
-		docker-compose down; \
-	fi
-
-compose-logs: check-docker-compose
-	@if docker compose version >/dev/null 2>&1; then \
-		docker compose logs -f --tail=200; \
-	else \
-		docker-compose logs -f --tail=200; \
-	fi
-
-smoke-test:
-	@./scripts/smoke-test.sh
-
-desktop-smoke-test:
-	@./scripts/desktop-smoke-test.sh
-
-integration-test:
-	@./scripts/integration-queue-flow.sh
+check-line-limit:
+	@python3 scripts/ci/check-line-limit.py
+	@python3 scripts/ci/check-private-info.py

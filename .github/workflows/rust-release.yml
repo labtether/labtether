@@ -23,10 +23,8 @@ concurrency:
 jobs:
   verify:
     name: Verify workspace and latest stable gpui
-    runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/labtether/ci-toolchain@sha256:f8951ec8d989612e7ee417402b0ea21c1c2f9e511182fb71d8ee843b1f5e4339
-    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     defaults:
       run:
         shell: bash
@@ -35,18 +33,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Install mold linker
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
+      - name: Ensure latest stable Rust
+        run: rustup update stable --no-self-update
       - name: Restore Cargo registry cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            /usr/local/cargo/registry/index/
-            /usr/local/cargo/registry/cache/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
           key: rust-reg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
           restore-keys: rust-reg-${{ runner.os }}-${{ runner.arch }}-
-      - name: Verify workspace invariants and latest gpui release
+      - name: Verify workspace invariants, cutover audit, and latest gpui release
         run: |
           set -euo pipefail
           cargo xtask verify-workspace
+          cargo xtask cutover-audit
           cargo xtask check-latest-gpui
 
   build-linux:
@@ -149,9 +152,9 @@ jobs:
       - name: Build Windows binaries
         shell: pwsh
         run: |
-          cargo build --locked --release -p labtether-cli-rs -p labtether-desktop
+          cargo build --locked --release -p labtether-agent-rs -p labtether-cli-rs -p labtether-desktop
           New-Item -ItemType Directory -Force -Path ..\dist\windows-amd64 | Out-Null
-          Copy-Item target\release\labtether-cli-rs.exe, target\release\labtether-desktop.exe ..\dist\windows-amd64\
+          Copy-Item target\release\labtether-agent-rs.exe, target\release\labtether-cli-rs.exe, target\release\labtether-desktop.exe ..\dist\windows-amd64\
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rust-windows-amd64

@@ -260,6 +260,11 @@ fn build_client(opts: &V3CliOptions) -> Result<HubClient, String> {
 
 fn read_ca_pem(path: &Path) -> Result<Vec<u8>, String> {
     let display = path.display();
+    let pre_meta =
+        std::fs::metadata(path).map_err(|err| format!("read TLS CA file {display}: {err}"))?;
+    if !pre_meta.is_file() {
+        return Err(format!("TLS CA file {display} must be a regular file"));
+    }
     let mut file = File::open(path).map_err(|err| format!("read TLS CA file {display}: {err}"))?;
     let meta = file
         .metadata()

@@ -3,18 +3,7 @@ name: CI
 on:
   pull_request:
   workflow_dispatch:
-  # The merge queue tests each pull request merged onto the newest main, so a
-  # pull request no longer has to be updated and tested again by hand. This
-  # run is the short one: no race detector, browser, perf or stack jobs.
   merge_group:
-  # main requires an up-to-date branch, so the pull request run already
-  # tested the merged code. Run on main only when dependencies change, to
-  # refresh the caches pull requests read.
-  push:
-    branches: ["main"]
-    paths:
-      - go.sum
-      - web/console/package-lock.json
 
 permissions:
   contents: read
@@ -23,17 +12,14 @@ defaults:
   run:
     shell: bash
 
-env:
-  DOCKER_BUILD_RECORD_UPLOAD: "false"
-
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || (github.event_name == 'push' && github.ref_type == 'branch' && github.ref) || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   line-limit:
     name: Handwritten code / 500-line limit
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -60,60 +46,9 @@ jobs:
           LABTETHER_CLOC="${cloc_path}" python3 -m unittest scripts/ci/test_line_limit.py
           python3 scripts/ci/check-private-info.py
 
-  qa-select:
-    name: Select checks by changed paths
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      go_checks: ${{ steps.select.outputs.go_checks }}
-      web_checks: ${{ steps.select.outputs.web_checks }}
-      perf_gate: ${{ steps.select.outputs.perf_gate }}
-      push_relay: ${{ steps.select.outputs.push_relay }}
-      db_client: ${{ steps.select.outputs.db_client }}
-      script_tests: ${{ steps.select.outputs.script_tests }}
-      deploy_hardening: ${{ steps.select.outputs.deploy_hardening }}
-      docs_lint: ${{ steps.select.outputs.docs_lint }}
-      connector_system: ${{ steps.select.outputs.connector_system }}
-      hub_behavior: ${{ steps.select.outputs.hub_behavior }}
-      hub_installed_system: ${{ steps.select.outputs.hub_installed_system }}
-      hub_transport: ${{ steps.select.outputs.hub_transport }}
-      restore_roundtrip: ${{ steps.select.outputs.restore_roundtrip }}
-      schedule_platform: ${{ steps.select.outputs.schedule_platform }}
-      selected_json: ${{ steps.select.outputs.selected_json }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-      - name: Test QA contract selector
-        run: python3 -m unittest scripts/ci/test_select_qa_contracts.py
-      - name: Select contracts
-        id: select
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-          FULL_MODE: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          selector=(python3 scripts/ci/select-qa-contracts.py)
-          if [[ "${FULL_MODE}" == "true" || -z "${BASE_SHA}" || "${BASE_SHA}" =~ ^0+$ ]]; then
-            selector+=(--full)
-          else
-            # select-qa-contracts.py diffs two commit trees directly; do not
-            # call merge-base on depth=1 HEAD (its parents are grafted out).
-            if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
-              [[ "${BASE_SHA}" =~ ^[0-9a-fA-F]{40}$ ]]
-              auth="$(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w0)"
-              hdr="http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}"
-              git -c "${hdr}" fetch --no-tags --depth=1 origin "${BASE_SHA}" || \
-                git -c "${hdr}" fetch --no-tags --unshallow origin
-            fi
-            selector+=(--base "${BASE_SHA}" --head "${GITHUB_SHA}")
-          fi
-          "${selector[@]}"
-
   source-hygiene:
-    runs-on: ubuntu-latest
+    name: Source hygiene
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -146,204 +81,9 @@ jobs:
       - run: actionlint
       - run: gitleaks dir . --no-banner --redact --timeout 300
 
-  go-test:
-    needs: qa-select
-    if: needs.qa-select.outputs.go_checks != 'false'
-    runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/labtether/ci-toolchain@sha256:f8951ec8d989612e7ee417402b0ea21c1c2f9e511182fb71d8ee843b1f5e4339
-    env:
-      GOPATH: /go
-      GOMODCACHE: /go/pkg/mod
-      GOCACHE: /go/cache
-      GOTOOLCHAIN: local
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-go
-        with:
-          use-container: "true"
-          build-cache-mode: ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && 'race' || 'norace' }}
-      - name: Check formatting
-        run: bash scripts/ci/check-go-format.sh
-      - name: Go test
-        env:
-          RACE_CHECK: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
-        run: |
-          if [[ "${RACE_CHECK}" == true ]]; then
-            go test -race -timeout 15m ./...
-          else
-            go test -timeout 15m ./...
-          fi
-
-  go-security:
-    needs: qa-select
-    if: needs.qa-select.outputs.go_checks != 'false'
-    runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/labtether/ci-toolchain@sha256:f8951ec8d989612e7ee417402b0ea21c1c2f9e511182fb71d8ee843b1f5e4339
-    env:
-      GOPATH: /go
-      GOMODCACHE: /go/pkg/mod
-      GOCACHE: /go/cache
-      GOTOOLCHAIN: local
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-go
-        with:
-          use-container: "true"
-          build-cache-mode: security
-          build-cache-fallback: norace
-      - name: Verify preinstalled Go security tools
-        run: go version && gosec -version && govulncheck -version
-      - name: Go vet
-        run: go vet ./...
-      - name: Scan Go dependencies for reachable vulnerabilities
-        run: govulncheck ./...
-      - name: Strict gosec gate
-        run: |
-          bash scripts/ci/test-gosec-gate.sh
-          # Call the script directly; the ci-toolchain image omits make.
-          ./scripts/check-gosec-allowlist.sh
-
-  go-checks:
-    needs: [qa-select, go-test, go-security]
-    if: ${{ !cancelled() && needs.qa-select.outputs.go_checks != 'false' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
-      - name: Require Go test and security checks
-        env:
-          QA_SELECT_RESULT: ${{ needs.qa-select.result }}
-          GO_TEST_RESULT: ${{ needs.go-test.result }}
-          GO_SECURITY_RESULT: ${{ needs.go-security.result }}
-        run: |
-          test "${QA_SELECT_RESULT}" = success
-          test "${GO_TEST_RESULT}" = success
-          test "${GO_SECURITY_RESULT}" = success
-
-  perf-gate:
-    needs: qa-select
-    # Heavy legacy perf gate runs on manual/release CI; skipped satisfies PR branch protection.
-    if: needs.qa-select.outputs.perf_gate != 'false' && github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      DATABASE_URL: postgres://labtether:labtether@localhost:5432/labtether?sslmode=disable
-      LABTETHER_OWNER_TOKEN: dev-owner-token-change-me
-      LABTETHER_API_TOKEN: dev-owner-token-change-me
-      LABTETHER_ADMIN_USERNAME: admin
-      LABTETHER_ADMIN_PASSWORD: password
-      LABTETHER_TLS_MODE: disabled
-      DEV_MODE: "true"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: printf 'LABTETHER_ENCRYPTION_KEY=%s\n' "$(openssl rand -base64 32)" >> "$GITHUB_ENV"
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version: "1.27.5"
-      - run: bash scripts/perf/ci-hotspot.sh
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: backend-hotspot-perf-artifacts
-          path: /tmp/labtether-perf-artifacts
-          if-no-files-found: warn
-          retention-days: 1
-
-  web-build:
-    needs: qa-select
-    if: needs.qa-select.outputs.web_checks != 'false'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: web/console
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-web
-      - id: next-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: web/console/.next/cache
-          key: web-next-${{ runner.os }}-26.12.1-${{ hashFiles('web/console/package-lock.json', 'web/console/next.config.ts') }}
-          restore-keys: web-next-${{ runner.os }}-26.12.1-
-      - name: Build standalone console
-        env:
-          NEXT_SKIP_TYPECHECK: "1"
-        run: |
-          npm run build
-          mkdir -p .next/standalone/.next
-          rm -rf .next/standalone/.next/static .next/standalone/public
-          cp -R .next/static .next/standalone/.next/static
-          if [ -d public ]; then cp -R public .next/standalone/public; fi
-      - run: npm run test:runtime-proxy:standalone
-      - if: steps.next-cache.outputs.cache-hit != 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch')
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: web/console/.next/cache
-          key: ${{ steps.next-cache.outputs.cache-primary-key }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: web-standalone
-          path: web/console/.next/standalone
-          include-hidden-files: true
-          retention-days: 1
-
-  web-checks:
-    needs: [qa-select, web-build]
-    if: ${{ !cancelled() && needs.qa-select.outputs.web_checks != 'false' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: web/console
-    steps:
-      - name: Require web-build
-        working-directory: .
-        env:
-          QA_SELECT_RESULT: ${{ needs.qa-select.result }}
-          WEB_BUILD_RESULT: ${{ needs.web-build.result }}
-        run: |
-          test "${QA_SELECT_RESULT}" = success
-          test "${WEB_BUILD_RESULT}" = success
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-web
-      - id: lint-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            web/console/.next/cache/.eslintcache
-            web/console/.next/cache/tsconfig.tsbuildinfo
-          key: web-lint-${{ runner.os }}-26.12.1-${{ hashFiles('web/console/package-lock.json', 'web/console/tsconfig.json', 'web/console/eslint.config.mjs') }}
-          restore-keys: web-lint-${{ runner.os }}-26.12.1-
-      - run: npm audit --audit-level=high
-      - run: npm test
-      - run: npm run lint
-      - if: steps.lint-cache.outputs.cache-hit != 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch')
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            web/console/.next/cache/.eslintcache
-            web/console/.next/cache/tsconfig.tsbuildinfo
-          key: ${{ steps.lint-cache.outputs.cache-primary-key }}
-
   push-relay-checks:
     name: Push relay Worker tests
-    needs: qa-select
-    if: needs.qa-select.outputs.push_relay == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     defaults:
       run:
@@ -358,176 +98,19 @@ jobs:
       - run: node --test
 
   docs-checks:
-    needs: qa-select
-    if: ${{ !cancelled() && (needs.qa-select.outputs.db_client == 'true' || needs.qa-select.outputs.script_tests == 'true' || needs.qa-select.outputs.deploy_hardening == 'true' || needs.qa-select.outputs.docs_lint == 'true' || needs.qa-select.result != 'success') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    name: docs-checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
-      - name: Require QA selection
-        env:
-          QA_SELECT_RESULT: ${{ needs.qa-select.result }}
-        run: test "${QA_SELECT_RESULT}" = success
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - if: needs.qa-select.outputs.script_tests == 'true' || needs.qa-select.outputs.deploy_hardening == 'true' || needs.qa-select.outputs.docs_lint == 'true'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "26.12.1"
-      - if: needs.qa-select.outputs.docs_lint == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/labtether/markdownlint-cli2-0.14.0
           key: markdownlint-cli2-${{ runner.os }}-26.12.1-0.14.0
-      - name: Check database backup and restore contracts
-        if: needs.qa-select.outputs.db_client == 'true'
-        run: |
-          bash -n scripts/db-backup.sh scripts/db-restore.sh
-          bash scripts/ci/test-db-client.sh
-      - name: Script unit tests
-        if: needs.qa-select.outputs.script_tests == 'true'
-        run: node --test scripts/lib/http-redirect.test.js
-      - name: Deploy hardening contract
-        if: needs.qa-select.outputs.deploy_hardening == 'true'
-        run: ./scripts/ci/test-deploy-hardening.sh
       - name: Docs quality checks
-        if: needs.qa-select.outputs.docs_lint == 'true'
-        run: make check-docs
-
-  web-e2e-shard:
-    name: web-e2e-shard (${{ matrix.shard }}/4)
-    needs: [qa-select, web-build]
-    if: needs.qa-select.outputs.web_checks != 'false' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    defaults:
-      run:
-        working-directory: web/console
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-web
-        with:
-          download-standalone: "true"
-          install-playwright: "true"
-      - name: Run E2E shard over self-signed HTTPS
-        env:
-          PLAYWRIGHT_WEB_SERVER_COMMAND: node scripts/start-playwright-https.mjs
-          SHARD: ${{ matrix.shard }}
-        run: |
-          set -euo pipefail
-          mapfile -t specs < <(bash ../../scripts/ci/select-e2e-shard.sh "${SHARD}")
-          npm run test:e2e:https -- --workers=100% --grep-invert "Visual Regression" "${specs[@]}"
-      - if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: web-e2e-https-playwright-shard-${{ matrix.shard }}
-          path: |
-            web/console/playwright-report
-            web/console/test-results
-          if-no-files-found: warn
-          retention-days: 1
-
-  web-e2e-https:
-    needs: [qa-select, web-build, web-e2e-shard]
-    if: ${{ !cancelled() && needs.qa-select.outputs.web_checks != 'false' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
-      - name: Require all E2E shards
-        env:
-          QA_SELECT_RESULT: ${{ needs.qa-select.result }}
-          WEB_BUILD_RESULT: ${{ needs.web-build.result }}
-          SHARD_RESULT: ${{ needs.web-e2e-shard.result }}
-        run: |
-          test "${QA_SELECT_RESULT}" = success
-          test "${WEB_BUILD_RESULT}" = success
-          test "${SHARD_RESULT}" = success
-
-  web-visual-https:
-    needs: [qa-select, web-build]
-    # Legacy visual snapshot diff runs on manual/release CI during the Rust + GPUI transition.
-    if: needs.qa-select.outputs.web_checks != 'false' && github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: web/console
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-web
-        with:
-          download-standalone: "true"
-          install-playwright: "true"
-      - name: Run visual regression over self-signed HTTPS
-        env:
-          PLAYWRIGHT_WEB_SERVER_COMMAND: node scripts/start-playwright-https.mjs
-        run: npm run test:visual:https -- --workers=100%
-      - if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: web-visual-https-playwright
-          path: |
-            web/console/playwright-report
-            web/console/test-results
-          if-no-files-found: warn
-          retention-days: 1
-
-  stack-checks:
-    needs: qa-select
-    # Run the heavy Compose stack only on manual/release CI or deploy/build changes.
-    if: github.event_name == 'workflow_dispatch' || (github.event_name != 'merge_group' && needs.qa-select.outputs.deploy_hardening == 'true' && needs.qa-select.outputs.hub_installed_system == 'true')
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      # Keep the pinned Go agent ref and its BuildKit cache scope together.
-      AGENT_REF: ea5b92457a9dd2fdd4eb67fbde2e3a87514fb0bb
-      COMPOSE_FILE: docker-compose.yml:docker-compose.ci.yml
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: labtether/labtether-agent
-          ref: ${{ env.AGENT_REF }}
-          persist-credentials: false
-          path: labtether-agent
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version: "1.27.5"
-          cache: false
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - id: compose-tag
-        run: |
-          mkdir -p ./agent-dist && touch ./agent-dist/.keep
-          project="$(docker compose config --format json | jq -r '.name')"
-          echo "image=${project}-labtether:latest" >> "${GITHUB_OUTPUT}"
-      - uses: ./.github/actions/build-smoke-images
-        with:
-          agent-ref: ${{ env.AGENT_REF }}
-          hub-image: ${{ steps.compose-tag.outputs.image }}
-          save-cache: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' }}
-      - if: needs.qa-select.outputs.go_checks == 'false'
-        run: go test ./scripts/release/verify-agent-release -count=1
-      - run: bash scripts/ci/prepare-smoke-environment.sh
-      - run: |
-          bash scripts/ci/check-smoke-compose-profile.sh
-          ./scripts/smoke-test.sh --reuse-compose-stack --keep --no-build --skip-agent-health --services "postgres labtether"
-          bash scripts/ci/stage-smoke-agent-enrollment.sh
-      - name: Verify real agent is connected over authenticated WSS
-        run: bash scripts/ci/verify-smoke-agent.sh
-      - run: |
-          INTEGRATION_MANAGE_STACK=false ./scripts/integration-queue-flow.sh \
-            --allow-remote-exec --target labtether-ci-agent --ca-file "${RUNNER_TEMP}/labtether-ca/ca.crt"
-      - if: failure()
-        run: COMPOSE_PROFILES=ci-agent docker compose logs --no-color 2>&1 | tail -100 || true
-      - if: always()
-        run: COMPOSE_PROFILES=ci-agent docker compose down -v || true
+        run: ./scripts/check-docs.sh
