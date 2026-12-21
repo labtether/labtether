@@ -266,6 +266,7 @@ jobs:
     timeout-minutes: 25
     defaults:
       run:
+        shell: bash
         working-directory: rust
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -287,6 +288,7 @@ jobs:
     timeout-minutes: 25
     defaults:
       run:
+        shell: bash
         working-directory: rust
     steps:
       - name: Configure git line endings and Defender exclusions
@@ -306,7 +308,7 @@ jobs:
       - name: Resolve bundled rust-lld.exe and check Windows crates
         run: |
           set -euo pipefail
-          sysroot="$(rustc --print sysroot)"
+          sysroot="$(rustc --print sysroot | tr -d '\r')"
           host_triple="$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')"
           rust_lld="${sysroot}/lib/rustlib/${host_triple}/bin/rust-lld.exe"
           if [[ -f "${rust_lld}" ]]; then

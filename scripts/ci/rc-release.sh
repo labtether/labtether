@@ -153,7 +153,7 @@ cmd_build_ios_xcframework() {
 
 cmd_build_windows_desktop() {
   local sysroot host_triple rust_lld out setup
-  sysroot="$(rustc --print sysroot)"
+  sysroot="$(rustc --print sysroot | tr -d '\r')"
   host_triple="$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')"
   rust_lld="${sysroot}/lib/rustlib/${host_triple}/bin/rust-lld.exe"
   if [[ -f "${rust_lld}" ]]; then
