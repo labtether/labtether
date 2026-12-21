@@ -1,6 +1,6 @@
-//! Trusted roots: the system roots plus an optional private CA file, as
-//! the Go CLI's `NewWithTLSCAFile`. TLS itself is ureq's rustls with the
-//! `ring` provider, which speaks TLS 1.2 and 1.3 only.
+//! Trusted roots: the system roots plus an optional private CA file.
+//! TLS uses ureq's rustls transport backed by `aws-lc-rs`, which speaks
+//! TLS 1.2 and 1.3 only.
 
 use std::io::Read;
 use std::sync::Arc;

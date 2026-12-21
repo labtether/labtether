@@ -1,0 +1,214 @@
+name: Promote Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Sealed release tag to promote (for example v3.0.0)"
+        required: true
+        type: string
+      rc_run_id:
+        description: "Completed rc.yml workflow run ID to promote (zero rebuilds)"
+        required: true
+        type: string
+      dry_run:
+        description: "Verify candidate seal without publishing Docker tags or GitHub release"
+        required: false
+        default: true
+        type: boolean
+      dispatch_downstream:
+        description: "Dispatch companion updates to homeassistant, website, and ios repos"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  verify-seal:
+    name: Verify RC seal and immutability
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.verify.outputs.version }}
+      git_sha: ${{ steps.verify.outputs.git_sha }}
+      docker_repo: ${{ steps.verify.outputs.docker_repo }}
+      docker_digest: ${{ steps.verify.outputs.docker_digest }}
+      is_prerelease: ${{ steps.verify.outputs.is_prerelease }}
+    steps:
+      - name: Refuse non-main promotion ref
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ "${REF_NAME}" != "main" ]]; then
+            echo "::error::promote.yml must run from main (got ${REF_NAME})" >&2
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify rc.yml run status and download sealed-candidate
+        id: rc
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RC_RUN_ID: ${{ inputs.rc_run_id }}
+        run: |
+          set -euo pipefail
+          [[ "${RC_RUN_ID}" =~ ^[0-9]+$ ]]
+          meta="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RC_RUN_ID}")"
+          wf_path="$(jq -r '.path' <<<"${meta}")"
+          conclusion="$(jq -r '.conclusion' <<<"${meta}")"
+          head_sha="$(jq -r '.head_sha' <<<"${meta}")"
+          head_branch="$(jq -r '.head_branch' <<<"${meta}")"
+          if [[ "${wf_path}" != ".github/workflows/rc.yml" ]]; then
+            echo "::error::Run ${RC_RUN_ID} is ${wf_path}, not .github/workflows/rc.yml" >&2
+            exit 1
+          fi
+          if [[ "${conclusion}" != "success" ]]; then
+            echo "::error::Run ${RC_RUN_ID} conclusion is '${conclusion}', expected 'success'" >&2
+            exit 1
+          fi
+          if [[ "${head_branch}" != "main" ]]; then
+            echo "::error::Run ${RC_RUN_ID} ran on branch '${head_branch}', expected 'main'" >&2
+            exit 1
+          fi
+          mkdir -p sealed-candidate
+          gh run download "${RC_RUN_ID}" --repo "${GITHUB_REPOSITORY}" \
+            --name sealed-candidate --dir sealed-candidate
+          echo "head_sha=${head_sha}" >> "${GITHUB_OUTPUT}"
+          echo "conclusion=${conclusion}" >> "${GITHUB_OUTPUT}"
+      - name: Verify candidate-manifest.json digests and policy invariants
+        id: verify
+        env:
+          VERSION: ${{ inputs.version }}
+          GIT_SHA: ${{ steps.rc.outputs.head_sha }}
+          RC_CONCLUSION: ${{ steps.rc.outputs.conclusion }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          (cd rust && ../scripts/ci/ensure-stable-rust.sh && cargo xtask verify-seal \
+            --candidate-dir ../sealed-candidate \
+            --version "${VERSION}" \
+            --git-sha "${GIT_SHA}" \
+            --ref "${REF_NAME}" \
+            --rc-conclusion "${RC_CONCLUSION}")
+          docker_repo="$(jq -r '.dockerImages[0].repository // ""' sealed-candidate/candidate-manifest.json)"
+          docker_digest="$(jq -r '.dockerImages[0].digest // ""' sealed-candidate/candidate-manifest.json)"
+          is_pre="false"
+          [[ "${VERSION}" == *-* ]] && is_pre="true"
+          {
+            echo "version=${VERSION}"
+            echo "git_sha=${GIT_SHA}"
+            echo "docker_repo=${docker_repo}"
+            echo "docker_digest=${docker_digest}"
+            echo "is_prerelease=${is_pre}"
+          } >> "${GITHUB_OUTPUT}"
+
+  publish-docker:
+    name: Re-tag immutable GHCR digest
+    needs: verify-seal
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Re-tag verified GHCR digest without rebuilding
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          VERSION: ${{ needs.verify-seal.outputs.version }}
+          DOCKER_REPO: ${{ needs.verify-seal.outputs.docker_repo }}
+          DOCKER_DIGEST: ${{ needs.verify-seal.outputs.docker_digest }}
+          IS_PRE: ${{ needs.verify-seal.outputs.is_prerelease }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${DOCKER_REPO}" || -z "${DOCKER_DIGEST}" ]]; then
+            echo "No Docker digest recorded in candidate-manifest.json; skipping."
+            exit 0
+          fi
+          src="${DOCKER_REPO}@${DOCKER_DIGEST}"
+          if [[ "${DRY_RUN}" == "true" ]]; then
+            echo "[dry-run] would re-tag ${src} -> ${DOCKER_REPO}:${VERSION}"
+            exit 0
+          fi
+          echo "${GH_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          tags=(-t "${DOCKER_REPO}:${VERSION}")
+          if [[ "${IS_PRE}" != "true" ]]; then
+            tags+=(-t "${DOCKER_REPO}:latest")
+          fi
+          docker buildx imagetools create "${tags[@]}" "${src}"
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [verify-seal, publish-docker]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified sealed-candidate and publish GitHub Release
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          GH_TOKEN: ${{ github.token }}
+          RC_RUN_ID: ${{ inputs.rc_run_id }}
+          VERSION: ${{ needs.verify-seal.outputs.version }}
+          GIT_SHA: ${{ needs.verify-seal.outputs.git_sha }}
+          IS_PRE: ${{ needs.verify-seal.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          if [[ "${DRY_RUN}" == "true" ]]; then
+            echo "[dry-run] would publish GitHub Release ${VERSION} from RC run ${RC_RUN_ID}"
+            exit 0
+          fi
+          mkdir -p sealed-candidate
+          gh run download "${RC_RUN_ID}" --repo "${GITHUB_REPOSITORY}" \
+            --name sealed-candidate --dir sealed-candidate
+          if gh release view "${VERSION}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${VERSION}" sealed-candidate/* --clobber --repo "${GITHUB_REPOSITORY}"
+            gh release edit "${VERSION}" --draft=false --repo "${GITHUB_REPOSITORY}"
+          else
+            extra=()
+            [[ "${IS_PRE}" == "true" ]] && extra+=(--prerelease)
+            gh release create "${VERSION}" sealed-candidate/* \
+              --repo "${GITHUB_REPOSITORY}" \
+              --target "${GIT_SHA}" "${extra[@]}" \
+              --title "LabTether ${VERSION}" \
+              --notes "Promoted from sealed rc.yml run ${RC_RUN_ID} (${GIT_SHA})."
+          fi
+
+  publish-downstream:
+    name: Dispatch companion repo updates
+    needs: [verify-seal, publish-release]
+    if: inputs.dispatch_downstream == true && inputs.dry_run != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Dispatch release-promoted events to companion repositories
+        env:
+          DISPATCH_TOKEN: ${{ secrets.DOWNSTREAM_DISPATCH_TOKEN }}
+          VERSION: ${{ needs.verify-seal.outputs.version }}
+          GIT_SHA: ${{ needs.verify-seal.outputs.git_sha }}
+          DOCKER_DIGEST: ${{ needs.verify-seal.outputs.docker_digest }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${DISPATCH_TOKEN}" ]]; then
+            echo "::error::DOWNSTREAM_DISPATCH_TOKEN secret is required for downstream dispatches" >&2
+            exit 1
+          fi
+          for target_repo in \
+            labtether/labtether-homeassistant \
+            labtether/labtether-website \
+            labtether/labtether-ios; do
+            GH_TOKEN="${DISPATCH_TOKEN}" gh api "repos/${target_repo}/dispatches" \
+              -f event_type="labtether-release-promoted" \
+              -f "client_payload[version]=${VERSION}" \
+              -f "client_payload[git_sha]=${GIT_SHA}" \
+              -f "client_payload[docker_digest]=${DOCKER_DIGEST}"
+          done

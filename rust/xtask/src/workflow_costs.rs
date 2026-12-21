@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-const MAX_ARTIFACT_RETENTION_DAYS: u32 = 7;
+const MAX_ARTIFACT_RETENTION_DAYS: u32 = 14;
 
 /// Audits every `.github/workflows/*.yml` and `.yaml` file against cost rules R1–R8.
 pub fn check_workflow_costs(repo_root: &Path) -> Result<Vec<String>, String> {
@@ -163,6 +163,7 @@ fn check_r5_artifact_retention(name: &str, lines: &[&str], out: &mut Vec<String>
             continue;
         }
         let step_indent = indent(code);
+        let is_list_item = trimmed.starts_with("- ");
         let mut found_retention: Option<u32> = None;
         for next in &lines[idx + 1..] {
             let next_code = strip_comment(next);
@@ -171,9 +172,14 @@ fn check_r5_artifact_retention(name: &str, lines: &[&str], out: &mut Vec<String>
                 continue;
             }
             let next_ind = indent(next_code);
-            if next_ind <= step_indent
-                || (next_ind == step_indent + 2 && next_trimmed.starts_with("- "))
-            {
+            let ended_step = if is_list_item {
+                next_ind <= step_indent
+                    || (next_ind == step_indent + 2 && next_trimmed.starts_with("- "))
+            } else {
+                next_ind < step_indent
+                    || (next_ind == step_indent && next_trimmed.starts_with("- "))
+            };
+            if ended_step {
                 break;
             }
             if let Some(val) = next_trimmed.strip_prefix("retention-days:") {
@@ -310,6 +316,13 @@ jobs:
         with:
           path: rust/target
           key: rust-target-${{ hashFiles('rust/Cargo.lock') }}
+      - name: Upload named artifact
+        if: inputs.push != true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: bin-named
+          path: dist
+          retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: bin

@@ -41,9 +41,18 @@ fn run() -> Result<(), String> {
         "workflow-costs" => cmd_workflow_costs(),
         "check-policy" => cmd_check_policy(),
         "smoke-docker" => smoke_docker::cmd_smoke_docker(rest),
+        "smoke-desktop" => release::smoke_desktop::cmd_smoke_desktop(rest),
         "check-latest-gpui" => gpui_version::check_latest_gpui(&rust_root()),
         "build-ios-xcframework" => xcframework::cmd_build_ios_xcframework(rest),
         "package-release" => cmd_package_release(rest),
+        "seal-candidate" => release::seal::cmd_seal_candidate(&rust_root(), rest),
+        "verify-seal" => release::promote::cmd_verify_seal(rest),
+        "sign-file" => release::minisign::cmd_sign_file(rest),
+        "verify-sig" => release::minisign::cmd_verify_sig(rest),
+        "pack-linux" => release::pack_linux::cmd_pack_linux(rest),
+        "pack-macos" => release::pack_macos::cmd_pack_macos(rest),
+        "pack-windows" => release::pack_windows::cmd_pack_windows(rest),
+        "visual-parity" => release::visual_parity::cmd_visual_parity(rest),
         "affected" => cmd_affected(rest),
         "check" => cmd_check(rest),
         "-h" | "--help" | "help" => {
@@ -65,9 +74,18 @@ fn print_usage() {
          cargo xtask workflow-costs\n  \
          cargo xtask check-policy\n  \
          cargo xtask smoke-docker --image <image_ref> [--dry-run]\n  \
+         cargo xtask smoke-desktop --binary <path> [--bundle-dir <dir>] [--platform linux|macos|windows] [--expected-version <ver>] [--exec-version] [--dry-run]\n  \
          cargo xtask check-latest-gpui\n  \
          cargo xtask build-ios-xcframework [--out-dir <path>] [--dry-run] [--bindings-only]\n  \
          cargo xtask package-release --version <semver> --target <triple> --bin-dir <dir> --out-dir <dir> [--binary <name>] [--git-sha <sha>] [--dry-run]\n  \
+         cargo xtask seal-candidate --artifacts-dir <dir> --version <semver> --git-sha <sha> [--out <path>] [--docker-image <repo@sha256:...>] [--verify-only]\n  \
+         cargo xtask verify-seal --candidate-dir <dir> --version <semver> --git-sha <sha> [--ref main] [--rc-conclusion success] [--docker-digest sha256:...]\n  \
+         cargo xtask sign-file --file <path> --version <semver> [--out <sig>] [--key-env <VAR>]\n  \
+         cargo xtask verify-sig --file <path> --sig <path> --pubkey <path> [--updater-feed]\n  \
+         cargo xtask pack-linux --version <semver> --arch <amd64|arm64> --binary <path> --out-dir <dir> [--dry-run]\n  \
+         cargo xtask pack-macos --version <semver> --binary <path> --out-dir <dir> [--dry-run]\n  \
+         cargo xtask pack-windows --version <semver> --bin-dir <dir> --out-dir <dir> [--ledger <path>] [--max-signs <n>] [--dry-run]\n  \
+         cargo xtask visual-parity --baseline <png> --candidate <png> [--diff-out <png>] [--min-parity <pct>] [--threshold <f64>]\n  \
          cargo xtask affected [--base <ref>] [--head <ref>] [--all] [--github-output <path>]\n  \
          cargo xtask check [--base <ref>] [--head <ref>] [--all] [--include-gpui]"
     );

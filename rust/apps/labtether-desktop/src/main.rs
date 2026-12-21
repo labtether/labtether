@@ -7,6 +7,14 @@ use labtether_ui_desktop::{DesktopShell, LiveHubConfig};
 use labtether_ui_state::DesktopState;
 
 const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(5);
+const VERSION: &str = match option_env!("LABTETHER_DESKTOP_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
+fn version_flag_requested(args: &[String]) -> bool {
+    args.len() == 1 && matches!(args[0].as_str(), "--version" | "-V")
+}
 
 fn non_empty_env(name: &str) -> Option<String> {
     std::env::var(name)
@@ -84,6 +92,11 @@ fn build_shell(
 }
 
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if version_flag_requested(&args) {
+        println!("labtether-desktop {VERSION}");
+        return;
+    }
     let (initial_state, live_config) = startup_from_env();
     gpui_platform::application()
         .with_quit_mode(QuitMode::LastWindowClosed)

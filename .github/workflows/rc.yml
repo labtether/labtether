@@ -1,0 +1,510 @@
+name: Release Candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag (for example v3.0.0-rc.1)"
+        required: true
+        type: string
+      dry_run:
+        description: "Build, smoke-test, and seal without creating a draft GitHub release"
+        required: false
+        default: true
+        type: boolean
+      sign:
+        description: "Run macOS notarization and Windows signing (requires release secrets)"
+        required: false
+        default: false
+        type: boolean
+      push_docker:
+        description: "Push multi-arch candidate Hub image digest to GHCR"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.version }}
+  cancel-in-progress: false
+
+env:
+  XWIN_VERSION: "0.10.0"
+
+jobs:
+  preflight:
+    name: Validate RC inputs
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      git_sha: ${{ steps.check.outputs.git_sha }}
+    steps:
+      - name: Validate version tag
+        id: check
+        env:
+          VERSION: ${{ inputs.version }}
+          GIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "${VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "git_sha=${GIT_SHA}" >> "${GITHUB_OUTPUT}"
+
+  verify-policy:
+    name: Verify workspace policy and latest gpui
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install mold and stable Rust
+        run: |
+          set -euo pipefail
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
+          ../scripts/ci/ensure-stable-rust.sh
+      - name: Restore Cargo registry cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+          key: rust-reg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: rust-reg-${{ runner.os }}-${{ runner.arch }}-
+      - name: Run workspace policy and latest gpui checks
+        run: |
+          set -euo pipefail
+          cargo xtask check-policy
+          cargo xtask check-latest-gpui
+
+  build-linux:
+    name: Build Linux (${{ matrix.arch }})
+    needs: [preflight, verify-policy]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            rustflags_var: CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            rustflags_var: CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install mold, GPUI headers, and stable Rust
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            mold pkg-config zstd libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libxcb1-dev libfontconfig1-dev libvulkan-dev
+          ../scripts/ci/ensure-stable-rust.sh
+      - name: Setup pinned sccache
+        uses: ./.github/actions/setup-sccache
+        with:
+          prefix: linux-${{ matrix.arch }}-v1
+          r2_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          r2_bucket: ${{ vars.LABTETHER_SCCACHE_R2_BUCKET }}
+          r2_access_key_id: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
+          r2_secret_access_key: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
+      - name: Restore Cargo registry cache
+        id: reg_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+          key: rust-reg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: rust-reg-${{ runner.os }}-${{ runner.arch }}-
+      - name: Build Linux binaries and stage packages
+        env:
+          RUSTFLAGS_VAR: ${{ matrix.rustflags_var }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+          LABTETHER_AGENT_VERSION: ${{ needs.preflight.outputs.version }}
+          LABTETHER_DESKTOP_VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          set -euo pipefail
+          export "${RUSTFLAGS_VAR}=-C link-arg=-fuse-ld=mold"
+          cargo build --locked --release \
+            -p labtether-hub-rs -p labtether-agent-rs -p labtether-cli-rs -p labtether-desktop
+          out="../dist/linux-${ARCH}"
+          mkdir -p "${out}"
+          cp target/release/labtether-hub-rs target/release/labtether-agent-rs \
+             target/release/labtether-cli-rs target/release/labtether-desktop "${out}/"
+          cargo xtask pack-linux --version "${VERSION}" --arch "${ARCH}" \
+            --binary "${out}/labtether-desktop" --out-dir "../dist/linux-${ARCH}-pkg"
+      - name: Save Cargo registry cache
+        if: github.event_name == 'workflow_dispatch' && steps.reg_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+          key: ${{ steps.reg_cache.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-linux-${{ matrix.arch }}
+          path: dist/linux-${{ matrix.arch }}
+          retention-days: 2
+
+  build-windows-xwin:
+    name: Build Windows agent + CLI via xwin (Linux)
+    needs: [preflight, verify-policy]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install clang, lld, cmake, and pinned xwin
+        run: ../scripts/ci/build-windows-xwin.sh setup
+      - name: Restore xwin MSVC CRT/SDK cache
+        id: xwin_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/xwin
+          key: xwin-${{ env.XWIN_VERSION }}-crt-sdk-x86_64
+      - name: Splat xwin CRT/SDK
+        if: steps.xwin_cache.outputs.cache-hit != 'true'
+        run: ../scripts/ci/build-windows-xwin.sh splat
+      - name: Save xwin CRT/SDK cache
+        if: github.event_name == 'workflow_dispatch' && steps.xwin_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/xwin
+          key: xwin-${{ env.XWIN_VERSION }}-crt-sdk-x86_64
+      - name: Setup pinned sccache
+        uses: ./.github/actions/setup-sccache
+        with:
+          prefix: win-xwin-x86_64-v1
+          r2_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          r2_bucket: ${{ vars.LABTETHER_SCCACHE_R2_BUCKET }}
+          r2_access_key_id: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
+          r2_secret_access_key: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
+      - name: Restore Cargo registry cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+          key: rust-reg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: rust-reg-${{ runner.os }}-${{ runner.arch }}-
+      - name: Cross-compile Windows agent and CLI
+        env:
+          LABTETHER_AGENT_VERSION: ${{ needs.preflight.outputs.version }}
+        run: ../scripts/ci/build-windows-xwin.sh build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-windows-xwin-amd64
+          path: dist/windows-xwin-amd64
+          retention-days: 2
+
+  build-macos:
+    name: Build macOS universal + iOS XCFramework
+    needs: [preflight, verify-policy]
+    runs-on: macos-15
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Ensure stable Rust and Apple targets
+        run: |
+          set -euo pipefail
+          ../scripts/ci/ensure-stable-rust.sh
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin \
+            aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+      - name: Setup pinned sccache
+        uses: ./.github/actions/setup-sccache
+        with:
+          prefix: macos-arm64-v1
+          r2_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          r2_bucket: ${{ vars.LABTETHER_SCCACHE_R2_BUCKET }}
+          r2_access_key_id: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
+          r2_secret_access_key: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
+      - name: Restore Cargo registry cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+          key: rust-reg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: rust-reg-${{ runner.os }}-${{ runner.arch }}-
+      - name: Build universal binaries, .app bundle, and iOS XCFramework
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+          SIGN: ${{ inputs.sign }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          LABTETHER_AGENT_VERSION: ${{ needs.preflight.outputs.version }}
+          LABTETHER_DESKTOP_VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          set -euo pipefail
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --locked --release --target "${target}" \
+              -p labtether-agent-rs -p labtether-cli-rs -p labtether-desktop
+          done
+          out="../dist/darwin-universal"
+          mkdir -p "${out}"
+          for bin in labtether-agent-rs labtether-cli-rs labtether-desktop; do
+            lipo -create "target/aarch64-apple-darwin/release/${bin}" \
+              "target/x86_64-apple-darwin/release/${bin}" -output "${out}/${bin}"
+          done
+          cargo xtask pack-macos --version "${VERSION}" \
+            --binary "${out}/labtether-desktop" --out-dir "${out}/bundle"
+          if [[ "${SIGN}" == "true" ]]; then
+            test -n "${APPLE_SIGNING_IDENTITY}"
+          fi
+          cargo xtask build-ios-xcframework --out-dir ../dist/ios-xcframework
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-darwin-universal
+          path: dist/darwin-universal
+          retention-days: 2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-ios-xcframework
+          path: dist/ios-xcframework
+          retention-days: 2
+
+  build-windows-desktop:
+    name: Build Windows desktop (amd64)
+    needs: [preflight, verify-policy]
+    runs-on: windows-2025
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - name: Configure git line endings and Defender exclusions
+        shell: pwsh
+        working-directory: ${{ github.workspace }}
+        run: |
+          git config --global core.autocrlf false
+          Add-MpPreference -ExclusionPath "${{ github.workspace }}", "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Ensure stable Rust
+        shell: bash
+        run: ../scripts/ci/ensure-stable-rust.sh
+      - name: Setup pinned sccache
+        uses: ./.github/actions/setup-sccache
+        with:
+          prefix: win-desktop-x86_64-v1
+          r2_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          r2_bucket: ${{ vars.LABTETHER_SCCACHE_R2_BUCKET }}
+          r2_access_key_id: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
+          r2_secret_access_key: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
+      - name: Restore Cargo registry cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+          key: rust-reg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: rust-reg-${{ runner.os }}-${{ runner.arch }}-
+      - name: Build Windows desktop and signing ledger
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+          SIGN: ${{ inputs.sign }}
+          LABTETHER_DESKTOP_VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          cargo build --locked --release -p labtether-desktop
+          New-Item -ItemType Directory -Force -Path ..\dist\windows-desktop | Out-Null
+          Copy-Item target\release\labtether-desktop.exe ..\dist\windows-desktop\
+          cargo xtask pack-windows --version "$env:VERSION" --bin-dir ..\dist\windows-desktop --out-dir ..\dist\windows-desktop
+          if ($env:SIGN -eq "true") { Test-Path ..\dist\windows-desktop\windows-signing-plan.json | Out-Null }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-windows-desktop
+          path: dist/windows-desktop
+          retention-days: 2
+
+  docker:
+    name: Build Hub Docker image (amd64/arm64)
+    needs: [preflight, verify-policy]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_ref: ${{ steps.build.outputs.image_ref }}
+      image_digest: ${{ steps.build.outputs.image_digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build multi-arch or local smoke Hub image
+        id: build
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+          PUSH_DOCKER: ${{ inputs.push_docker }}
+          GH_TOKEN: ${{ github.token }}
+          REPO_LOWER: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          repo="$(echo "${REPO_LOWER}" | tr '[:upper:]' '[:lower:]')"
+          image="ghcr.io/${repo}"
+          if [[ "${PUSH_DOCKER}" == "true" ]]; then
+            echo "${GH_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+            docker buildx create --name lt-builder --use
+            docker buildx build --platform linux/amd64,linux/arm64 \
+              -f rust/deploy/Dockerfile.hub -t "${image}:rc-${VERSION}" \
+              --metadata-file "${RUNNER_TEMP}/docker-meta.json" --push rust
+            digest="$(jq -r '."containerimage.digest"' "${RUNNER_TEMP}/docker-meta.json")"
+            echo "image_ref=${image}@${digest}" >> "${GITHUB_OUTPUT}"
+            echo "image_digest=${digest}" >> "${GITHUB_OUTPUT}"
+          else
+            DOCKER_BUILDKIT=1 docker build -f rust/deploy/Dockerfile.hub -t "labtether-hub-rs:rc-${VERSION}" rust
+            mkdir -p dist/docker
+            docker save "labtether-hub-rs:rc-${VERSION}" -o dist/docker/hub-amd64.tar
+            digest="sha256:$(sha256sum dist/docker/hub-amd64.tar | awk '{print $1}')"
+            echo "image_ref=labtether-hub-rs:rc-${VERSION}" >> "${GITHUB_OUTPUT}"
+            echo "image_digest=${digest}" >> "${GITHUB_OUTPUT}"
+          fi
+      - name: Upload local Hub image tarball for smoke-docker
+        if: inputs.push_docker != true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hub-docker-local
+          path: dist/docker/hub-amd64.tar
+          retention-days: 1
+
+  smoke-docker:
+    name: Smoke-test Hub Docker (PG19 + PQ TLS)
+    needs: [preflight, docker]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download local Hub image tarball
+        if: inputs.push_docker != true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hub-docker-local
+          path: dist/docker
+      - name: Run cargo xtask smoke-docker
+        env:
+          IMAGE_REF: ${{ needs.docker.outputs.image_ref }}
+          PUSH_DOCKER: ${{ inputs.push_docker }}
+        run: |
+          set -euo pipefail
+          [[ "${PUSH_DOCKER}" == "true" ]] || docker load -i ../dist/docker/hub-amd64.tar
+          ../scripts/ci/ensure-stable-rust.sh
+          cargo xtask smoke-docker --image "${IMAGE_REF}"
+
+  smoke-desktop:
+    name: Smoke-test desktop artifacts
+    needs: [preflight, build-linux, build-windows-xwin, build-macos, build-windows-desktop]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+      - name: Verify desktop binary magic, clean bundles, and version output
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          set -euo pipefail
+          ../scripts/ci/ensure-stable-rust.sh
+          chmod +x ../dist/rust-linux-amd64/labtether-desktop
+          cargo xtask smoke-desktop --binary ../dist/rust-linux-amd64/labtether-desktop \
+            --bundle-dir ../dist/rust-linux-amd64 --platform linux --expected-version "${VERSION}" --exec-version
+          cargo xtask smoke-desktop --binary ../dist/rust-darwin-universal/labtether-desktop \
+            --bundle-dir ../dist/rust-darwin-universal --platform macos
+          cargo xtask smoke-desktop --binary ../dist/rust-windows-desktop/labtether-desktop.exe \
+            --bundle-dir ../dist/rust-windows-desktop --platform windows
+
+  seal:
+    name: Seal candidate manifest and optional draft release
+    needs: [preflight, docker, smoke-docker, smoke-desktop]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+      - name: Package archives and seal candidate-manifest.json
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+          GIT_SHA: ${{ needs.preflight.outputs.git_sha }}
+          IMAGE_DIGEST: ${{ needs.docker.outputs.image_digest }}
+          REPO_LOWER: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p sealed-candidate
+          for dir in dist/rust-*; do
+            tar -C "${dir}" -czf "sealed-candidate/$(basename "${dir}")-${VERSION}.tar.gz" .
+          done
+          repo="$(echo "${REPO_LOWER}" | tr '[:upper:]' '[:lower:]')"
+          (cd rust && ../scripts/ci/ensure-stable-rust.sh && cargo xtask seal-candidate \
+            --artifacts-dir ../sealed-candidate --version "${VERSION}" \
+            --git-sha "${GIT_SHA}" --docker-image "ghcr.io/${repo}@${IMAGE_DIGEST}")
+          cat sealed-candidate/SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sealed-candidate
+          path: sealed-candidate
+          retention-days: 14
+      - name: Create draft release
+        if: inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+          GIT_SHA: ${{ needs.preflight.outputs.git_sha }}
+        run: |
+          set -euo pipefail
+          extra=()
+          [[ "${VERSION}" == *-* ]] && extra+=(--prerelease)
+          gh release create "${VERSION}" sealed-candidate/* --repo "${GITHUB_REPOSITORY}" \
+            --target "${GIT_SHA}" --draft "${extra[@]}" --title "LabTether ${VERSION}" \
+            --notes "Sealed release candidate verified by rc.yml; promote via promote.yml."
