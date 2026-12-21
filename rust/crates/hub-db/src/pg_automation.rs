@@ -218,6 +218,19 @@ impl PgAutomationRepo {
         Ok(())
     }
 
+    pub async fn list_schedules(&self) -> Result<Vec<PgScheduleRow>, StoreError> {
+        let rows = sqlx::query_as::<Postgres, PgScheduleRow>(
+            "SELECT id, name, spec_kind, spec_value, action_id, command, targets, group_id, \
+                 enabled, created_by, created_unix, updated_unix, last_run_unix, next_run_unix, \
+                 last_run_status, last_error, last_run_job_id \
+             FROM schedules \
+             ORDER BY created_unix DESC, id ASC",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
     pub async fn list_due_schedules(
         &self,
         now_unix: i64,
@@ -288,6 +301,27 @@ impl PgAutomationRepo {
                  max_attempts, created_by, created_unix, updated_unix, last_triggered_unix \
              FROM webhooks ORDER BY created_unix DESC, id ASC",
         )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    pub async fn list_pending_webhook_deliveries(
+        &self,
+        now_unix: i64,
+        limit: i64,
+    ) -> Result<Vec<PgWebhookDeliveryRow>, StoreError> {
+        let rows = sqlx::query_as::<Postgres, PgWebhookDeliveryRow>(
+            "SELECT id, webhook_id, event_type, payload, signature, status, attempt_count, \
+                 max_attempts, http_status, last_error, next_attempt_unix, created_unix, \
+                 updated_unix, delivered_unix \
+             FROM webhook_deliveries \
+             WHERE status = 'pending' AND next_attempt_unix <= $1 \
+             ORDER BY next_attempt_unix ASC, created_unix ASC \
+             LIMIT $2",
+        )
+        .bind(now_unix)
+        .bind(limit.max(1))
         .fetch_all(&self.pool)
         .await?;
         Ok(rows)

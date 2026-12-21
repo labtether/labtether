@@ -6,6 +6,7 @@ mod migrations;
 pub mod pg_alerting;
 pub mod pg_auth;
 pub mod pg_automation;
+mod pg_backup;
 pub mod pg_groups;
 pub mod pg_secrets;
 pub mod pg_telemetry_ops;
@@ -14,9 +15,14 @@ pub mod pg_test_db;
 mod postgres;
 mod store;
 
-pub use backup::{HubSnapshot, SNAPSHOT_FORMAT_VERSION};
+pub use backup::{
+    ALL_BACKUP_TABLES, HubSnapshot, SNAPSHOT_FORMAT_VERSION, SNAPSHOT_FORMAT_VERSION_V1,
+};
 pub use migrations::{MIGRATIONS, Migration, MigrationError, plan_migrations};
-pub use postgres::PostgresStore;
+pub use postgres::{
+    ACQUIRE_TIMEOUT, IDLE_IN_TX_TIMEOUT_MS, IDLE_PING_THRESHOLD, PostgresStore,
+    STATEMENT_TIMEOUT_MS, build_pool_options, parse_connect_options,
+};
 pub use store::{
     HubStore, MemoryStore, StoreError, StoreFuture, StoredAlert, StoredAsset, unix_now,
 };

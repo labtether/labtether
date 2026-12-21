@@ -3527,11 +3527,14 @@ dependencies = [
 name = "labtether-hub-rs"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "axum",
+ "data-encoding",
  "labtether-hub-core",
  "labtether-hub-db",
  "labtether-hub-server",
  "labtether-pq-crypto",
+ "serde_json",
  "tokio",
 ]
 

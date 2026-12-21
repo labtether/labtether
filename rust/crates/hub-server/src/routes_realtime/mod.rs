@@ -9,16 +9,18 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use axum::body::{Body, to_bytes};
+use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use labtether_hub_core::TokenRegistry;
 use labtether_protocol::CommandRequestData;
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+
+pub use crate::http_util::ErrorBody;
+use crate::http_util::{ApiError, no_store_json, read_json_body};
 
 use crate::ws_broker::{
     AgentBroker, AgentSessionInfo, BrokerError, CommandReply, DEFAULT_TICKET_TTL, MAX_TICKET_TTL,
@@ -104,12 +106,6 @@ impl RealtimeApiState {
     pub fn tickets(&self) -> &Arc<RemoteViewTicketStore> {
         &self.tickets
     }
-}
-
-/// JSON error payload returned by real-time API routes.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ErrorBody {
-    pub error: String,
 }
 
 /// Request body for `POST /api/v2/remote-view/tickets`.
@@ -363,70 +359,8 @@ fn instant_to_unix_secs(target: Instant) -> i64 {
     i64::try_from(now_unix.saturating_add(remaining_secs)).unwrap_or(i64::MAX)
 }
 
-fn no_store_json<T: Serialize>(status: StatusCode, payload: T) -> Response {
-    (
-        status,
-        [(http::header::CACHE_CONTROL, "no-store")],
-        Json(payload),
-    )
-        .into_response()
-}
-
 fn require_bearer(state: &RealtimeApiState, headers: &HeaderMap) -> Result<(), ApiError> {
-    let token = headers
-        .get(http::header::AUTHORIZATION)
-        .and_then(|val| val.to_str().ok())
-        .and_then(|raw| raw.strip_prefix("Bearer "))
-        .filter(|s| !s.is_empty())
-        .ok_or_else(ApiError::unauthorized)?;
-    state
-        .api_tokens
-        .verify(token)
-        .map_err(|_| ApiError::unauthorized())
-}
-
-async fn read_json_body<T: DeserializeOwned>(body: Body, limit: usize) -> Result<T, ApiError> {
-    let bytes = to_bytes(body, limit)
-        .await
-        .map_err(|_| ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "request body too large"))?;
-    let Json(parsed) =
-        Json::<T>::from_bytes(&bytes).map_err(|err| ApiError::bad_request(err.to_string()))?;
-    Ok(parsed)
-}
-
-#[derive(Debug)]
-struct ApiError {
-    status: StatusCode,
-    message: String,
-}
-
-impl ApiError {
-    fn new(status: StatusCode, message: impl Into<String>) -> Self {
-        Self {
-            status,
-            message: message.into(),
-        }
-    }
-
-    fn unauthorized() -> Self {
-        Self::new(StatusCode::UNAUTHORIZED, "valid bearer token required")
-    }
-
-    fn bad_request(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::BAD_REQUEST, message)
-    }
-}
-
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        (
-            self.status,
-            Json(ErrorBody {
-                error: self.message,
-            }),
-        )
-            .into_response()
-    }
+    crate::http_util::require_bearer(&state.api_tokens, headers)
 }
 
 fn map_broker_error(err: BrokerError) -> ApiError {

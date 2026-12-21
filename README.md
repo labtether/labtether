@@ -25,7 +25,7 @@ post-quantum key exchange (`X25519MLKEM768`) and `AES-256-GCM` encryption at res
 
 ## What is in this repo
 
-- **Hub server (`rust/apps/labtether-hub`):** PostgreSQL 18 backend, REST API,
+- **Hub server (`rust/apps/labtether-hub`):** PostgreSQL 19 backend, REST API,
   WebSocket realtime feed, built-in MCP server, connectors, alerting, schedules,
   backup and restore.
 - **Desktop app (`rust/apps/labtether-desktop`):** Native GPUI desktop client

@@ -312,6 +312,23 @@ impl EnrollmentManager {
         guard.certificates.values().cloned().collect()
     }
 
+    /// Hydrates a persisted enrollment token record (by SHA-256 hex digest).
+    pub fn import_token(&self, record: EnrollmentTokenRecord) -> Result<(), SecretsError> {
+        let (_, hash_bytes) = normalize_fingerprint_sha256(&record.token_hash)?;
+        let mut guard = self.inner.write().map_err(|_| SecretsError::LockPoisoned)?;
+        guard
+            .tokens
+            .insert(record.id.clone(), StoredToken { hash_bytes, record });
+        Ok(())
+    }
+
+    /// Hydrates a persisted agent certificate record.
+    pub fn import_certificate(&self, cert: AgentCertificateRecord) -> Result<(), SecretsError> {
+        let mut guard = self.inner.write().map_err(|_| SecretsError::LockPoisoned)?;
+        guard.certificates.insert(cert.asset_id.clone(), cert);
+        Ok(())
+    }
+
     /// Returns metadata for all enrollment tokens ordered by token ID.
     pub fn list_tokens(&self) -> Vec<EnrollmentTokenRecord> {
         let guard = self.inner.read().unwrap_or_else(|e| e.into_inner());

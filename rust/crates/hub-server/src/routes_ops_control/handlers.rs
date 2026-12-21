@@ -75,6 +75,10 @@ pub(super) async fn submit_power_action(
             .map_err(map_operations_error)?
     };
 
+    if let Some(pg) = &state.pg {
+        super::pg_sync::persist_power_request(pg, &request).await?;
+    }
+
     if request.status == PowerRequestStatus::Blocked {
         if effective_block {
             return Err(ApiError::conflict(MAINTENANCE_BLOCK_MESSAGE));
@@ -172,6 +176,9 @@ pub(super) async fn update_setting(
             .map_err(map_operations_error)?;
         SettingEntry::from(record)
     };
+    if let Some(pg) = &state.pg {
+        super::pg_sync::persist_setting(pg, &entry).await?;
+    }
     Ok(Json(entry))
 }
 

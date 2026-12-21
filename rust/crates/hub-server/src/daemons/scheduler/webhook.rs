@@ -8,27 +8,21 @@ use http::header::{CONTENT_TYPE, HeaderName, HeaderValue};
 use http::{Method, Request, Uri};
 use http_body_util::{BodyExt, Full};
 use hyper::body::{Bytes, Incoming};
-use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
-use hyper_util::client::legacy::Client;
-use hyper_util::client::legacy::connect::HttpConnector;
-use hyper_util::rt::TokioExecutor;
 use labtether_hub_core::automation::{
     WebhookPolicy, WebhookSigner, validate_resolved_ip, validate_webhook_url,
 };
-use labtether_pq_crypto::{native_root_cert_store, pq_client_config, root_cert_store_from_pem};
-use rustls::RootCertStore;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::time::timeout;
 
 use super::{SchedulerConfig, SchedulerError};
+use crate::http_util::{PqHttpClient, build_pq_https_client};
 
 /// Replay-resistant HMAC-SHA256 signature header (`t=<unix>,v1=<hex>`).
 pub const SIGNATURE_HEADER: &str = "x-labtether-signature";
 
 const MAX_RESPONSE_DRAIN_BYTES: usize = 64 * 1024;
 
-type HttpClient = Client<HttpsConnector<HttpConnector>, Full<Bytes>>;
 type PreparedRequest = (Uri, String, Request<Full<Bytes>>);
 
 /// Result of a single outbound webhook delivery attempt.
@@ -75,7 +69,7 @@ pub struct WebhookDispatcher {
     policy: WebhookPolicy,
     timeout: Duration,
     strict_pq: bool,
-    http: HttpClient,
+    http: PqHttpClient,
 }
 
 impl fmt::Debug for WebhookDispatcher {
@@ -101,31 +95,13 @@ impl WebhookDispatcher {
                 "webhook_timeout must be greater than zero".to_owned(),
             ));
         }
-        let custom_pem = ca_pem.map(str::trim).filter(|pem| !pem.is_empty());
-        let roots = match custom_pem {
-            Some(pem) => root_cert_store_from_pem(pem.as_bytes())
-                .map_err(|err| SchedulerError::Tls(err.to_string()))?,
-            None => match native_root_cert_store() {
-                Ok(store) => store,
-                Err(err) if !policy.allow_insecure_http => {
-                    return Err(SchedulerError::Tls(err.to_string()));
-                }
-                Err(_) => RootCertStore::empty(),
-            },
-        };
-        let tls_config = pq_client_config(roots, strict_pq)
-            .map_err(|err| SchedulerError::Tls(err.to_string()))?;
-        let builder = HttpsConnectorBuilder::new().with_tls_config(tls_config);
-        let connector = if policy.allow_insecure_http {
-            builder.https_or_http().enable_http1().build()
-        } else {
-            builder.https_only().enable_http1().build()
-        };
+        let http = build_pq_https_client(strict_pq, policy.allow_insecure_http, ca_pem)
+            .map_err(SchedulerError::Tls)?;
         Ok(Self {
             policy,
             timeout: webhook_timeout,
             strict_pq,
-            http: Client::builder(TokioExecutor::new()).build(connector),
+            http,
         })
     }
 

@@ -1,5 +1,5 @@
 -- Service catalog, staged update rollouts, power action audit log, and runtime settings.
--- Idempotent Postgres 18 DDL aligned with 0001_initial_schema.sql.
+-- Idempotent PostgreSQL 19 DDL aligned with 0001_initial_schema.sql.
 
 CREATE TABLE IF NOT EXISTS service_catalog (
     service_id TEXT PRIMARY KEY,

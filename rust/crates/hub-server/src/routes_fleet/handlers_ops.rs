@@ -73,24 +73,30 @@ pub(super) async fn create_action(
         }
     }
 
-    let mut guard = state
-        .data
-        .write()
-        .map_err(|_| ApiError::internal("fleet state lock failed"))?;
-    let id = guard.next_prefixed_id("act");
-    let record = SavedActionRecord {
-        id: id.clone(),
-        name,
-        description,
-        steps,
-        step_count,
-        targets,
-        created_by: "api-token".to_owned(),
-        created_unix: unix_now(),
-        last_run_id: None,
-        last_run_unix: None,
+    let record = {
+        let mut guard = state
+            .data
+            .write()
+            .map_err(|_| ApiError::internal("fleet state lock failed"))?;
+        let id = guard.next_prefixed_id("act");
+        let record = SavedActionRecord {
+            id: id.clone(),
+            name,
+            description,
+            steps,
+            step_count,
+            targets,
+            created_by: "api-token".to_owned(),
+            created_unix: unix_now(),
+            last_run_id: None,
+            last_run_unix: None,
+        };
+        guard.actions.insert(id, record.clone());
+        record
     };
-    guard.actions.insert(id, record.clone());
+    if let Some(pg) = &state.pg {
+        super::pg_sync::persist_action(pg, &record).await?;
+    }
     Ok((StatusCode::CREATED, Json(record)))
 }
 
@@ -204,21 +210,44 @@ pub(super) async fn create_schedule(
         ));
     }
 
-    let mut guard = state
-        .data
-        .write()
-        .map_err(|_| ApiError::internal("fleet state lock failed"))?;
-    let record = ScheduleRecord {
-        id: guard.next_prefixed_id("sch"),
-        name,
-        cron_expr,
-        command,
-        action_id,
-        targets,
-        enabled: req.enabled,
-        created_unix: unix_now(),
+    let record = {
+        let mut guard = state
+            .data
+            .write()
+            .map_err(|_| ApiError::internal("fleet state lock failed"))?;
+        let record = ScheduleRecord {
+            id: guard.next_prefixed_id("sch"),
+            name,
+            cron_expr,
+            command,
+            action_id,
+            targets,
+            enabled: req.enabled,
+            created_unix: unix_now(),
+        };
+        guard.schedules.push(record.clone());
+        record
     };
-    guard.schedules.push(record.clone());
+    if let Some(pg) = &state.pg {
+        super::pg_sync::persist_schedule(pg, &record).await?;
+    }
+    if let Some(live_schedules) = &state.live_schedules {
+        let mut mgr = live_schedules.write().await;
+        let _ = mgr.create(
+            labtether_hub_core::automation::CreateScheduleRequest {
+                id: record.id.clone(),
+                name: record.name.clone(),
+                spec: labtether_hub_core::automation::ScheduleSpec::Cron(record.cron_expr.clone()),
+                action_id: record.action_id.clone(),
+                command: record.command.clone(),
+                targets: record.targets.clone(),
+                group_id: None,
+                enabled: record.enabled,
+                created_by: "api-token".to_owned(),
+            },
+            record.created_unix,
+        );
+    }
     Ok((StatusCode::CREATED, Json(record)))
 }
 
@@ -251,21 +280,27 @@ pub(super) async fn create_webhook(
         )));
     }
 
-    let mut guard = state
-        .data
-        .write()
-        .map_err(|_| ApiError::internal("fleet state lock failed"))?;
-    let record = WebhookRecord {
-        id: guard.next_prefixed_id("wh"),
-        name,
-        url,
-        events,
-        has_secret: !req.secret.is_empty(),
-        enabled: req.enabled,
-        created_by: "api-token".to_owned(),
-        created_unix: unix_now(),
+    let record = {
+        let mut guard = state
+            .data
+            .write()
+            .map_err(|_| ApiError::internal("fleet state lock failed"))?;
+        let record = WebhookRecord {
+            id: guard.next_prefixed_id("wh"),
+            name,
+            url,
+            events,
+            has_secret: !req.secret.is_empty(),
+            enabled: req.enabled,
+            created_by: "api-token".to_owned(),
+            created_unix: unix_now(),
+        };
+        guard.webhooks.push(record.clone());
+        record
     };
-    guard.webhooks.push(record.clone());
+    if let Some(pg) = &state.pg {
+        super::pg_sync::persist_webhook(pg, &record, &req.secret).await?;
+    }
     Ok((StatusCode::CREATED, Json(record)))
 }
 
@@ -315,20 +350,26 @@ pub(super) async fn create_update_plan(
     let notes =
         optional_trimmed(&req.notes, "notes", MAX_DESC_LEN).map_err(ApiError::bad_request)?;
 
-    let mut guard = state
-        .data
-        .write()
-        .map_err(|_| ApiError::internal("fleet state lock failed"))?;
-    let record = UpdatePlanRecord {
-        id: guard.next_prefixed_id("upd"),
-        name,
-        targets,
-        scopes: scope_set.into_iter().collect(),
-        notes,
-        status: "planned".to_owned(),
-        created_unix: unix_now(),
+    let record = {
+        let mut guard = state
+            .data
+            .write()
+            .map_err(|_| ApiError::internal("fleet state lock failed"))?;
+        let record = UpdatePlanRecord {
+            id: guard.next_prefixed_id("upd"),
+            name,
+            targets,
+            scopes: scope_set.into_iter().collect(),
+            notes,
+            status: "planned".to_owned(),
+            created_unix: unix_now(),
+        };
+        guard.update_plans.push(record.clone());
+        record
     };
-    guard.update_plans.push(record.clone());
+    if let Some(pg) = &state.pg {
+        super::pg_sync::persist_update_plan(pg, &record).await?;
+    }
     Ok((StatusCode::CREATED, Json(record)))
 }
 

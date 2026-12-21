@@ -232,6 +232,22 @@ impl PgGroupsRepo {
         Ok(())
     }
 
+    /// Lists all maintenance windows ordered by start time and id.
+    pub async fn list_maintenance_windows(
+        &self,
+    ) -> Result<Vec<PgMaintenanceWindowRow>, StoreError> {
+        let rows = sqlx::query_as::<Postgres, PgMaintenanceWindowRow>(
+            "SELECT \
+                 id, group_id, reason, starts_unix, ends_unix, \
+                 suppress_alerts, block_power_actions, created_by, cancelled \
+             FROM maintenance_windows \
+             ORDER BY starts_unix ASC, id ASC",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
     /// Marks an uncancelled maintenance window cancelled; returns `false` if missing or already cancelled.
     pub async fn cancel_maintenance_window(&self, window_id: &str) -> Result<bool, StoreError> {
         let result = sqlx::query::<Postgres>(
@@ -278,23 +294,17 @@ impl PgGroupsRepo {
         Ok(rows)
     }
 
-    /// Replaces the failover policy for `policy.group_id` inside a transaction.
+    /// Replaces the failover policy for `policy.group_id` in a single atomic CTE.
     pub async fn upsert_failover_policy(
         &self,
         policy: PgFailoverPolicyRow,
     ) -> Result<(), StoreError> {
-        let mut tx = self.pool.begin().await?;
         sqlx::query::<Postgres>(
-            "DELETE FROM failover_policies \
-             WHERE group_id = $1 AND id <> $2",
-        )
-        .bind(&policy.group_id)
-        .bind(&policy.id)
-        .execute(&mut *tx)
-        .await?;
-
-        sqlx::query::<Postgres>(
-            "INSERT INTO failover_policies ( \
+            "WITH cleared AS ( \
+                 DELETE FROM failover_policies \
+                 WHERE group_id = $2 AND id <> $1 \
+             ) \
+             INSERT INTO failover_policies ( \
                  id, group_id, primary_asset_id, standby_asset_ids, health_quorum, auto_failover \
              ) \
              VALUES ($1, $2, $3, $4, $5, $6) \
@@ -311,10 +321,8 @@ impl PgGroupsRepo {
         .bind(Json(policy.standby_asset_ids))
         .bind(policy.health_quorum)
         .bind(policy.auto_failover)
-        .execute(&mut *tx)
+        .execute(&self.pool)
         .await?;
-
-        tx.commit().await?;
         Ok(())
     }
 

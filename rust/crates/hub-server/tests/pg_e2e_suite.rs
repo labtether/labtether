@@ -8,3 +8,6 @@ mod full_v3_e2e;
 
 #[path = "suite/pg_restart_persistence.rs"]
 mod pg_restart_persistence;
+
+#[path = "suite/pg_backup_restore.rs"]
+mod pg_backup_restore;

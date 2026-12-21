@@ -33,7 +33,7 @@ pub(crate) enum HubCommand {
     Shutdown,
 }
 
-pub(crate) enum HubUpdate {
+pub enum HubUpdate {
     Synced {
         nodes: Vec<NodeSummary>,
         alerts: Vec<AlertSummary>,

@@ -60,10 +60,11 @@ pub async fn run_db_cli_command(
             let snapshot = store.export_snapshot().await?;
             let asset_count = snapshot.assets.len();
             let alert_count = snapshot.alerts.len();
+            let table_count = snapshot.tables.len();
             let bytes = snapshot.to_json_vec()?;
             write_snapshot_file(&output_path, &bytes)?;
             Ok(format!(
-                "backup written to {} ({asset_count} assets, {alert_count} alerts)",
+                "backup written to {} ({asset_count} assets, {alert_count} alerts, {table_count} tables)",
                 output_path.display()
             ))
         }
@@ -72,9 +73,10 @@ pub async fn run_db_cli_command(
             let snapshot = HubSnapshot::from_json_slice(&bytes)?;
             let asset_count = snapshot.assets.len();
             let alert_count = snapshot.alerts.len();
+            let table_count = snapshot.tables.len();
             store.restore_snapshot(snapshot).await?;
             Ok(format!(
-                "restored snapshot from {} ({asset_count} assets, {alert_count} alerts)",
+                "restored snapshot from {} ({asset_count} assets, {alert_count} alerts, {table_count} tables)",
                 input_path.display()
             ))
         }

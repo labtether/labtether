@@ -56,6 +56,9 @@ pub(super) async fn create_rollout(
             .map_err(map_operations_error)?
             .clone()
     };
+    if let Some(pg) = &state.pg {
+        super::pg_sync::persist_rollout_plan(pg, &plan).await?;
+    }
     Ok((StatusCode::CREATED, Json(plan)))
 }
 
@@ -84,57 +87,62 @@ pub(super) async fn advance_rollout(
     let now = unix_now();
     let plan_key = plan_id.trim();
 
-    let mut updates = write_lock(&state.updates);
-    let (is_terminal, earliest_stage, target_states) = {
-        let plan = updates
-            .get_plan(plan_key)
-            .ok_or_else(|| ApiError::not_found(format!("record not found: {plan_key}")))?;
-        let terminal = matches!(
-            plan.status,
-            UpdatePlanStatus::Succeeded | UpdatePlanStatus::Halted | UpdatePlanStatus::Failed
-        );
-        let earliest = plan
-            .targets
-            .iter()
-            .filter(|t| {
-                matches!(
-                    t.state,
-                    UpdateTargetState::Pending | UpdateTargetState::Running
-                )
-            })
-            .map(|t| t.stage_index)
-            .min();
-        let states: BTreeMap<String, (usize, UpdateTargetState)> = plan
-            .targets
-            .iter()
-            .map(|t| (t.asset_id.clone(), (t.stage_index, t.state)))
-            .collect();
-        (terminal, earliest, states)
-    };
+    let updated = {
+        let mut updates = write_lock(&state.updates);
+        let (is_terminal, earliest_stage, target_states) = {
+            let plan = updates
+                .get_plan(plan_key)
+                .ok_or_else(|| ApiError::not_found(format!("record not found: {plan_key}")))?;
+            let terminal = matches!(
+                plan.status,
+                UpdatePlanStatus::Succeeded | UpdatePlanStatus::Halted | UpdatePlanStatus::Failed
+            );
+            let earliest = plan
+                .targets
+                .iter()
+                .filter(|t| {
+                    matches!(
+                        t.state,
+                        UpdateTargetState::Pending | UpdateTargetState::Running
+                    )
+                })
+                .map(|t| t.stage_index)
+                .min();
+            let states: BTreeMap<String, (usize, UpdateTargetState)> = plan
+                .targets
+                .iter()
+                .map(|t| (t.asset_id.clone(), (t.stage_index, t.state)))
+                .collect();
+            (terminal, earliest, states)
+        };
 
-    if normalized_outcomes.is_empty() {
-        let next_assets = updates
-            .next_stage_assets(plan_key)
-            .map_err(map_operations_error)?;
-        for asset_id in next_assets {
-            updates
-                .start_target(plan_key, &asset_id, now)
+        if normalized_outcomes.is_empty() {
+            let next_assets = updates
+                .next_stage_assets(plan_key)
                 .map_err(map_operations_error)?;
+            for asset_id in next_assets {
+                updates
+                    .start_target(plan_key, &asset_id, now)
+                    .map_err(map_operations_error)?;
+            }
+        } else {
+            precheck_rollout_transitions(
+                &normalized_outcomes,
+                is_terminal,
+                earliest_stage,
+                &target_states,
+            )?;
+            apply_rollout_outcomes(&mut updates, plan_key, &normalized_outcomes, now)?;
         }
-    } else {
-        precheck_rollout_transitions(
-            &normalized_outcomes,
-            is_terminal,
-            earliest_stage,
-            &target_states,
-        )?;
-        apply_rollout_outcomes(&mut updates, plan_key, &normalized_outcomes, now)?;
-    }
 
-    let updated = updates
-        .get_plan(plan_key)
-        .cloned()
-        .ok_or_else(|| ApiError::not_found(format!("record not found: {plan_key}")))?;
+        updates
+            .get_plan(plan_key)
+            .cloned()
+            .ok_or_else(|| ApiError::not_found(format!("record not found: {plan_key}")))?
+    };
+    if let Some(pg) = &state.pg {
+        super::pg_sync::persist_rollout_plan(pg, &updated).await?;
+    }
     Ok(Json(updated))
 }
 

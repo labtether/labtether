@@ -4,6 +4,8 @@
 mod handlers_infra;
 mod handlers_ops;
 mod models;
+mod pg_sync;
+mod plan_actions;
 mod validation;
 
 #[cfg(test)]
@@ -12,14 +14,18 @@ mod tests;
 use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 
-use axum::body::{Body, to_bytes};
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::Router;
+use axum::http::HeaderMap;
 use axum::routing::{get, post};
-use axum::{Json, Router};
 use labtether_hub_core::TokenRegistry;
+use labtether_hub_core::automation::ScheduleManager;
+use labtether_hub_core::groups::GroupManager;
 use labtether_hub_db::HubStore;
-use serde::de::DeserializeOwned;
+use tokio::sync::RwLock as AsyncRwLock;
+
+use crate::http_util;
+pub use crate::http_util::ErrorBody;
+use crate::pg_backing::PgHubRepos;
 
 use handlers_infra::{
     add_group_maintenance, create_group, create_service, create_topology_edge, get_topology,
@@ -32,10 +38,16 @@ use handlers_ops::{
 pub use models::{
     ActionRunRecord, ActionStep, BackupRestoreResponse, CreateGroupRequest,
     CreateSavedActionRequest, CreateScheduleRequest, CreateServiceRequest,
-    CreateTopologyEdgeRequest, CreateUpdatePlanRequest, CreateWebhookRequest, ErrorBody,
+    CreateTopologyEdgeRequest, CreateUpdatePlanRequest, CreateWebhookRequest,
     GroupMaintenanceRequest, GroupRecord, MaintenanceWindowRecord, SavedActionRecord,
     ScheduleRecord, ServiceRecord, TopologyEdge, TopologySnapshot, UpdatePlanRecord, WebhookRecord,
 };
+use plan_actions::{
+    approve_update_plan, cancel_update_plan, delete_update_plan, execute_update_plan,
+    get_update_plan,
+};
+
+pub(super) use crate::http_util::{ApiError, read_json_body};
 
 pub(super) const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 pub(super) const MAX_BACKUP_BYTES: usize = 16 * 1024 * 1024;
@@ -58,6 +70,17 @@ impl FleetData {
         self.next_id += 1;
         format!("{prefix}-{}", self.next_id)
     }
+
+    pub(super) fn advance_id_past_existing(&mut self) {
+        let count = self.groups.len()
+            + self.edges.len()
+            + self.services.len()
+            + self.actions.len()
+            + self.schedules.len()
+            + self.webhooks.len()
+            + self.update_plans.len();
+        self.next_id = self.next_id.max(count as u64);
+    }
 }
 
 /// Self-contained state backing [`fleet_router`].
@@ -65,6 +88,9 @@ impl FleetData {
 pub struct FleetApiState {
     api_tokens: Arc<TokenRegistry>,
     pub(super) store: Option<Arc<dyn HubStore>>,
+    pub(super) pg: Option<Arc<PgHubRepos>>,
+    pub(super) live_groups: Option<Arc<RwLock<GroupManager>>>,
+    pub(super) live_schedules: Option<Arc<AsyncRwLock<ScheduleManager>>>,
     pub(super) data: Arc<RwLock<FleetData>>,
 }
 
@@ -96,8 +122,26 @@ impl FleetApiState {
         Self {
             api_tokens,
             store,
+            pg: None,
+            live_groups: None,
+            live_schedules: None,
             data: Arc::new(RwLock::new(FleetData::default())),
         }
+    }
+
+    pub fn with_pg(mut self, pg: Option<Arc<PgHubRepos>>) -> Self {
+        self.pg = pg;
+        self
+    }
+
+    pub fn with_live_managers(
+        mut self,
+        groups: Arc<RwLock<GroupManager>>,
+        schedules: Arc<AsyncRwLock<ScheduleManager>>,
+    ) -> Self {
+        self.live_groups = Some(groups);
+        self.live_schedules = Some(schedules);
+        self
     }
 
     pub fn allow_token(&self, token: &str) {
@@ -112,8 +156,31 @@ impl FleetApiState {
         self.store.as_ref()
     }
 
+    pub fn pg_repos(&self) -> Option<&Arc<PgHubRepos>> {
+        self.pg.as_ref()
+    }
+
     pub fn set_store(&mut self, store: Arc<dyn HubStore>) {
         self.store = Some(store);
+    }
+
+    pub fn set_pg(&mut self, pg: Arc<PgHubRepos>) {
+        self.pg = Some(pg);
+    }
+
+    /// Hydrates in-memory fleet records from PostgreSQL when a backing pool is configured.
+    pub async fn hydrate_from_pg(&self) -> Result<(), String> {
+        let Some(pg) = &self.pg else {
+            return Ok(());
+        };
+        let mut loaded = FleetData::default();
+        pg_sync::hydrate_fleet_data(pg, &mut loaded).await?;
+        let mut guard = self
+            .data
+            .write()
+            .map_err(|_| "fleet state lock poisoned".to_owned())?;
+        *guard = loaded;
+        Ok(())
     }
 }
 
@@ -139,83 +206,27 @@ pub fn fleet_router(state: FleetApiState) -> Router {
             "/api/v2/updates/plans",
             get(list_update_plans).post(create_update_plan),
         )
+        .route(
+            "/api/v2/updates/plans/{id}",
+            get(get_update_plan).delete(delete_update_plan),
+        )
+        .route(
+            "/api/v2/updates/plans/{id}/approve",
+            post(approve_update_plan),
+        )
+        .route(
+            "/api/v2/updates/plans/{id}/execute",
+            post(execute_update_plan),
+        )
+        .route(
+            "/api/v2/updates/plans/{id}/cancel",
+            post(cancel_update_plan),
+        )
         .route("/api/v2/backup/export", get(export_backup))
         .route("/api/v2/backup/restore", post(restore_backup))
         .with_state(state)
 }
 
-#[derive(Debug)]
-pub(super) struct ApiError {
-    status: StatusCode,
-    message: String,
-}
-
-impl ApiError {
-    pub(super) fn new(status: StatusCode, message: impl Into<String>) -> Self {
-        Self {
-            status,
-            message: message.into(),
-        }
-    }
-
-    pub(super) fn unauthorized() -> Self {
-        Self::new(StatusCode::UNAUTHORIZED, "valid bearer token required")
-    }
-
-    pub(super) fn bad_request(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::BAD_REQUEST, message)
-    }
-
-    pub(super) fn not_found(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::NOT_FOUND, message)
-    }
-
-    pub(super) fn conflict(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::CONFLICT, message)
-    }
-
-    pub(super) fn internal(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::INTERNAL_SERVER_ERROR, message)
-    }
-
-    pub(super) fn unavailable(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::SERVICE_UNAVAILABLE, message)
-    }
-}
-
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        (
-            self.status,
-            Json(ErrorBody {
-                error: self.message,
-            }),
-        )
-            .into_response()
-    }
-}
-
 pub(super) fn require_bearer(state: &FleetApiState, headers: &HeaderMap) -> Result<(), ApiError> {
-    let token = headers
-        .get(http::header::AUTHORIZATION)
-        .and_then(|val| val.to_str().ok())
-        .and_then(|raw| raw.strip_prefix("Bearer "))
-        .filter(|s| !s.is_empty())
-        .ok_or_else(ApiError::unauthorized)?;
-    state
-        .api_tokens
-        .verify(token)
-        .map_err(|_| ApiError::unauthorized())
-}
-
-pub(super) async fn read_json_body<T: DeserializeOwned>(
-    body: Body,
-    limit: usize,
-) -> Result<T, ApiError> {
-    let bytes = to_bytes(body, limit)
-        .await
-        .map_err(|_| ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "request body too large"))?;
-    let Json(parsed) =
-        Json::<T>::from_bytes(&bytes).map_err(|err| ApiError::bad_request(err.to_string()))?;
-    Ok(parsed)
+    http_util::require_bearer(&state.api_tokens, headers)
 }

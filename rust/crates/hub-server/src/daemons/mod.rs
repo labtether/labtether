@@ -1,5 +1,6 @@
-//! Background daemons for scheduling, alert evaluation, and connector collection.
+//! Background daemons for scheduling, alert evaluation, connector collection, and maintenance.
 
 pub mod alert_evaluator;
 pub mod collector;
+pub mod maintenance;
 pub mod scheduler;

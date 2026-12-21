@@ -54,23 +54,43 @@ pub(super) async fn create_group(
     let slug = slugify_ascii(&name);
     let node_count = asset_ids.len() as u32;
     let created_unix = unix_now();
-    let mut guard = state
-        .data
-        .write()
-        .map_err(|_| ApiError::internal("fleet state lock failed"))?;
-    let id = guard.next_prefixed_id("grp");
-    let record = GroupRecord {
-        id: id.clone(),
-        name,
-        slug,
-        description,
-        asset_ids,
-        node_count,
-        maintenance_windows: Vec::new(),
-        created_unix,
-        updated_unix: created_unix,
+    let record = {
+        let mut guard = state
+            .data
+            .write()
+            .map_err(|_| ApiError::internal("fleet state lock failed"))?;
+        let id = guard.next_prefixed_id("grp");
+        let record = GroupRecord {
+            id: id.clone(),
+            name,
+            slug,
+            description,
+            asset_ids,
+            node_count,
+            maintenance_windows: Vec::new(),
+            created_unix,
+            updated_unix: created_unix,
+        };
+        guard.groups.insert(id, record.clone());
+        record
     };
-    guard.groups.insert(id, record.clone());
+    if let Some(pg) = &state.pg {
+        super::pg_sync::persist_group(pg, &record).await?;
+    }
+    if let Some(live_groups) = &state.live_groups
+        && let Ok(mgr) = live_groups.read()
+    {
+        let _ = mgr.create_group(
+            &record.id,
+            &record.name,
+            &record.description,
+            labtether_hub_core::groups::GroupProfile::default(),
+            record.created_unix,
+        );
+        for asset_id in &record.asset_ids {
+            let _ = mgr.add_member(&record.id, asset_id);
+        }
+    }
     Ok((StatusCode::CREATED, Json(record)))
 }
 
@@ -112,29 +132,50 @@ pub(super) async fn add_group_maintenance(
         ));
     }
 
-    let mut guard = state
-        .data
-        .write()
-        .map_err(|_| ApiError::internal("fleet state lock failed"))?;
-    if !guard.groups.contains_key(&group_id) {
-        return Err(ApiError::not_found(format!("group '{group_id}' not found")));
-    }
-    let now = unix_now();
-    let id = guard.next_prefixed_id("mw");
-    let window = MaintenanceWindowRecord {
-        id,
-        group_id: group_id.clone(),
-        name,
-        start_unix: req.start_unix,
-        end_unix: req.end_unix,
-        suppress_alerts: req.suppress_alerts,
-        block_actions: req.block_actions,
-        block_updates: req.block_updates,
-        created_unix: now,
+    let window = {
+        let mut guard = state
+            .data
+            .write()
+            .map_err(|_| ApiError::internal("fleet state lock failed"))?;
+        if !guard.groups.contains_key(&group_id) {
+            return Err(ApiError::not_found(format!("group '{group_id}' not found")));
+        }
+        let now = unix_now();
+        let id = guard.next_prefixed_id("mw");
+        let window = MaintenanceWindowRecord {
+            id,
+            group_id: group_id.clone(),
+            name,
+            start_unix: req.start_unix,
+            end_unix: req.end_unix,
+            suppress_alerts: req.suppress_alerts,
+            block_actions: req.block_actions,
+            block_updates: req.block_updates,
+            created_unix: now,
+        };
+        if let Some(group) = guard.groups.get_mut(&group_id) {
+            group.maintenance_windows.push(window.clone());
+            group.updated_unix = now;
+        }
+        window
     };
-    if let Some(group) = guard.groups.get_mut(&group_id) {
-        group.maintenance_windows.push(window.clone());
-        group.updated_unix = now;
+    if let Some(pg) = &state.pg {
+        super::pg_sync::persist_maintenance(pg, &window).await?;
+    }
+    if let Some(live_groups) = &state.live_groups
+        && let Ok(mgr) = live_groups.read()
+    {
+        let _ = mgr.create_maintenance_window(labtether_hub_core::groups::MaintenanceWindow {
+            id: window.id.clone(),
+            group_id: window.group_id.clone(),
+            reason: window.name.clone(),
+            starts_unix: window.start_unix,
+            ends_unix: window.end_unix,
+            suppress_alerts: window.suppress_alerts,
+            block_power_actions: window.block_actions || window.block_updates,
+            created_by: "api-token".to_owned(),
+            cancelled: false,
+        });
     }
     Ok(Json(window))
 }
@@ -197,27 +238,33 @@ pub(super) async fn create_topology_edge(
     let label =
         optional_trimmed(&req.label, "label", MAX_NAME_LEN).map_err(ApiError::bad_request)?;
 
-    let mut guard = state
-        .data
-        .write()
-        .map_err(|_| ApiError::internal("fleet state lock failed"))?;
-    let duplicate = guard.edges.iter().any(|edge| {
-        edge.source_asset_id == source
-            && edge.target_asset_id == target
-            && edge.relationship_type == relationship_type
-    });
-    if duplicate {
-        return Err(ApiError::conflict("topology edge already exists"));
-    }
-    let edge = TopologyEdge {
-        id: guard.next_prefixed_id("edge"),
-        source_asset_id: source,
-        target_asset_id: target,
-        relationship_type,
-        label,
-        created_unix: unix_now(),
+    let edge = {
+        let mut guard = state
+            .data
+            .write()
+            .map_err(|_| ApiError::internal("fleet state lock failed"))?;
+        let duplicate = guard.edges.iter().any(|edge| {
+            edge.source_asset_id == source
+                && edge.target_asset_id == target
+                && edge.relationship_type == relationship_type
+        });
+        if duplicate {
+            return Err(ApiError::conflict("topology edge already exists"));
+        }
+        let edge = TopologyEdge {
+            id: guard.next_prefixed_id("edge"),
+            source_asset_id: source,
+            target_asset_id: target,
+            relationship_type,
+            label,
+            created_unix: unix_now(),
+        };
+        guard.edges.push(edge.clone());
+        edge
     };
-    guard.edges.push(edge.clone());
+    if let Some(pg) = &state.pg {
+        super::pg_sync::persist_topology_edge(pg, &edge).await?;
+    }
     Ok((StatusCode::CREATED, Json(edge)))
 }
 
@@ -255,19 +302,33 @@ pub(super) async fn create_service(
         return Err(ApiError::bad_request("port must be between 1 and 65535"));
     }
 
-    let mut guard = state
-        .data
-        .write()
-        .map_err(|_| ApiError::internal("fleet state lock failed"))?;
-    let record = ServiceRecord {
-        id: guard.next_prefixed_id("svc"),
-        asset_id,
-        name,
-        state: state_name,
-        protocol,
-        port: req.port,
-        created_unix: unix_now(),
+    let record = {
+        let mut guard = state
+            .data
+            .write()
+            .map_err(|_| ApiError::internal("fleet state lock failed"))?;
+        let record = ServiceRecord {
+            id: guard.next_prefixed_id("svc"),
+            asset_id,
+            name,
+            state: state_name,
+            protocol,
+            port: req.port,
+            created_unix: unix_now(),
+        };
+        guard.services.push(record.clone());
+        record
     };
-    guard.services.push(record.clone());
+    if let Some(pg) = &state.pg {
+        let asset_exists = match &state.store {
+            Some(store) => store
+                .list_assets()
+                .await
+                .map(|list| list.iter().any(|a| a.asset_id == record.asset_id))
+                .unwrap_or(false),
+            None => false,
+        };
+        super::pg_sync::persist_service(pg, &record, asset_exists).await?;
+    }
     Ok((StatusCode::CREATED, Json(record)))
 }

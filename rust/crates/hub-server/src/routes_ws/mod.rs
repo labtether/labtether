@@ -15,8 +15,9 @@ use axum::routing::get;
 use axum::{Json, Router};
 use labtether_hub_core::TokenRegistry;
 use labtether_hub_db::HubStore;
-use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
+
+use crate::http_util::ErrorBody;
 
 use crate::ws_broker::{
     AgentBroker, BrokerError, HubEvent, MAX_TERMINAL_CHUNK_BYTES, MAX_WS_FRAME_BYTES,
@@ -101,11 +102,6 @@ impl WsApiState {
     pub fn store(&self) -> &Arc<dyn HubStore> {
         &self.store
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct ErrorBody {
-    error: String,
 }
 
 /// Returns an authenticated Axum [`Router`] for WebSocket upgrade endpoints.
@@ -314,17 +310,7 @@ async fn send_close(socket: &mut WebSocket, code: u16, reason: &'static str) -> 
 }
 
 fn require_bearer(registry: &TokenRegistry, headers: &HeaderMap) -> Result<(), Response> {
-    let token = headers
-        .get(http::header::AUTHORIZATION)
-        .and_then(|val| val.to_str().ok())
-        .and_then(|raw| raw.strip_prefix("Bearer "))
-        .filter(|s| !s.is_empty())
-        .ok_or_else(unauthorized_response)?;
-    registry.verify(token).map_err(|_| unauthorized_response())
-}
-
-fn unauthorized_response() -> Response {
-    error_response(StatusCode::UNAUTHORIZED, "valid bearer token required")
+    crate::http_util::require_bearer(registry, headers).map_err(IntoResponse::into_response)
 }
 
 fn error_response(status: StatusCode, message: impl Into<String>) -> Response {

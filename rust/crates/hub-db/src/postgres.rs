@@ -1,15 +1,27 @@
 //! PostgreSQL persistence backend backed by `sqlx::PgPool` and embedded SQLx migrations.
 
 use std::fmt;
+use std::str::FromStr;
+use std::time::Duration;
 
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::types::Json;
-use sqlx::{PgPool, Postgres};
+use sqlx::{Connection, PgPool, Postgres};
 
 use crate::backup::HubSnapshot;
+use crate::pg_backup::{export_all_tables, restore_snapshot_tx};
 use crate::store::{HubStore, StoreError, StoreFuture, StoredAlert, StoredAsset, unix_now};
 
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+
+/// Maximum time to wait when acquiring a pooled PostgreSQL connection.
+pub const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
+/// Per-statement server timeout enforced on every PostgreSQL session (15s).
+pub const STATEMENT_TIMEOUT_MS: &str = "15000";
+/// Idle-in-transaction server timeout enforced on every PostgreSQL session (30s).
+pub const IDLE_IN_TX_TIMEOUT_MS: &str = "30000";
+/// Minimum connection idle duration before `before_acquire` runs a live `PING`.
+pub const IDLE_PING_THRESHOLD: Duration = Duration::from_secs(2);
 
 #[derive(sqlx::FromRow)]
 struct AssetRow {
@@ -57,6 +69,32 @@ impl From<AlertRow> for StoredAlert {
     }
 }
 
+/// Builds PostgreSQL connection options with bounded statement and idle-in-transaction timeouts.
+pub fn parse_connect_options(database_url: &str) -> Result<PgConnectOptions, StoreError> {
+    let options = PgConnectOptions::from_str(database_url)?.options([
+        ("statement_timeout", STATEMENT_TIMEOUT_MS),
+        ("idle_in_transaction_session_timeout", IDLE_IN_TX_TIMEOUT_MS),
+    ]);
+    Ok(options)
+}
+
+/// Builds hardened pool options: 5s acquire timeout, lazy idle ping (>2s), and dead-connection renewal.
+pub fn build_pool_options() -> PgPoolOptions {
+    PgPoolOptions::new()
+        .max_connections(10)
+        .acquire_timeout(ACQUIRE_TIMEOUT)
+        .test_before_acquire(false)
+        .before_acquire(|conn, meta| {
+            Box::pin(async move {
+                if meta.idle_for >= IDLE_PING_THRESHOLD {
+                    Ok(conn.ping().await.is_ok())
+                } else {
+                    Ok(true)
+                }
+            })
+        })
+}
+
 /// PostgreSQL implementation of [`HubStore`].
 #[derive(Clone)]
 pub struct PostgresStore {
@@ -72,12 +110,10 @@ impl fmt::Debug for PostgresStore {
 }
 
 impl PostgresStore {
-    /// Connects to PostgreSQL and applies all embedded migrations before returning the store.
+    /// Connects to PostgreSQL with hardened pool timeouts and applies all embedded migrations.
     pub async fn connect_and_migrate(database_url: &str) -> Result<Self, StoreError> {
-        let pool = PgPoolOptions::new()
-            .max_connections(10)
-            .connect(database_url)
-            .await?;
+        let connect_options = parse_connect_options(database_url)?;
+        let pool = build_pool_options().connect_with(connect_options).await?;
         Self::migrate(&pool).await?;
         Ok(Self { pool })
     }
@@ -94,6 +130,21 @@ impl PostgresStore {
 
     pub fn pool(&self) -> &PgPool {
         &self.pool
+    }
+
+    /// Probes idle pool connections and forces renewal if any server-side session died.
+    pub async fn renew_dead_connections(&self) -> Result<usize, StoreError> {
+        let idle = self.pool.num_idle().max(1);
+        let mut healthy = 0usize;
+        for _ in 0..idle {
+            let mut conn = self.pool.acquire().await?;
+            if conn.ping().await.is_ok() {
+                healthy += 1;
+            } else {
+                let _ = conn.detach().close().await;
+            }
+        }
+        Ok(healthy)
     }
 }
 
@@ -203,118 +254,75 @@ impl HubStore for PostgresStore {
         let asset_id = asset_id.to_owned();
         Box::pin(async move {
             let now = unix_now();
-            let mut tx = self.pool.begin().await?;
             let row = sqlx::query_as::<Postgres, AlertRow>(
-                "UPDATE alert_incidents ai \
-                 SET acknowledged = TRUE, updated_unix = $2 \
-                 FROM assets a \
-                 WHERE ai.asset_id = $1 AND a.asset_id = ai.asset_id \
-                 RETURNING \
-                     ai.asset_id, \
-                     a.name AS asset_name, \
-                     ai.summary, \
-                     ai.active, \
-                     ai.acknowledged, \
-                     ai.updated_unix",
+                "WITH updated AS ( \
+                     UPDATE alert_incidents ai \
+                     SET acknowledged = TRUE, updated_unix = $2 \
+                     FROM assets a \
+                     WHERE ai.asset_id = $1 AND a.asset_id = ai.asset_id \
+                     RETURNING \
+                         ai.asset_id, \
+                         a.name AS asset_name, \
+                         ai.summary, \
+                         ai.active, \
+                         ai.acknowledged, \
+                         ai.updated_unix \
+                 ), audited AS ( \
+                     INSERT INTO audit_events (event_type, subject, created_unix) \
+                     SELECT 'alert.acknowledged', asset_id, $2 FROM updated \
+                 ) \
+                 SELECT asset_id, asset_name, summary, active, acknowledged, updated_unix \
+                 FROM updated",
             )
             .bind(asset_id.as_str())
             .bind(now)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&self.pool)
             .await?;
 
             let Some(row) = row else {
                 return Err(StoreError::NotFound(asset_id));
             };
-
-            sqlx::query::<Postgres>(
-                "INSERT INTO audit_events (event_type, subject, created_unix) \
-                 VALUES ($1, $2, $3)",
-            )
-            .bind("alert.acknowledged")
-            .bind(asset_id.as_str())
-            .bind(now)
-            .execute(&mut *tx)
-            .await?;
-
-            tx.commit().await?;
             Ok(StoredAlert::from(row))
         })
     }
 
     fn export_snapshot(&self) -> StoreFuture<'_, HubSnapshot> {
         Box::pin(async move {
-            let mut tx = self.pool.begin().await?;
-            let asset_rows = sqlx::query_as::<Postgres, AssetRow>(
-                "SELECT asset_id, name, status, platform, capabilities, last_seen_unix \
-                 FROM assets \
-                 ORDER BY asset_id ASC",
-            )
-            .fetch_all(&mut *tx)
-            .await?;
-            let alert_rows = sqlx::query_as::<Postgres, AlertRow>(
-                "SELECT \
-                     ai.asset_id, \
-                     a.name AS asset_name, \
-                     ai.summary, \
-                     ai.active, \
-                     ai.acknowledged, \
-                     ai.updated_unix \
-                 FROM alert_incidents ai \
-                 INNER JOIN assets a ON a.asset_id = ai.asset_id \
-                 ORDER BY ai.asset_id ASC",
-            )
-            .fetch_all(&mut *tx)
-            .await?;
-            tx.commit().await?;
-
-            let assets = asset_rows.into_iter().map(StoredAsset::from).collect();
-            let alerts = alert_rows.into_iter().map(StoredAlert::from).collect();
-            Ok(HubSnapshot::new(assets, alerts))
+            let assets = self.list_assets().await?;
+            let alerts = self.list_alerts().await?;
+            export_all_tables(&self.pool, assets, alerts).await
         })
     }
 
     fn restore_snapshot(&self, snapshot: HubSnapshot) -> StoreFuture<'_, ()> {
-        Box::pin(async move {
-            snapshot.validate()?;
-            let mut tx = self.pool.begin().await?;
-            sqlx::query::<Postgres>("DELETE FROM alert_incidents")
-                .execute(&mut *tx)
-                .await?;
-            sqlx::query::<Postgres>("DELETE FROM assets")
-                .execute(&mut *tx)
-                .await?;
+        Box::pin(async move { restore_snapshot_tx(&self.pool, snapshot).await })
+    }
+}
 
-            for asset in snapshot.assets {
-                sqlx::query::<Postgres>(
-                    "INSERT INTO assets (asset_id, name, status, platform, capabilities, last_seen_unix) \
-                     VALUES ($1, $2, $3, $4, $5, $6)",
-                )
-                .bind(asset.asset_id)
-                .bind(asset.name)
-                .bind(asset.status)
-                .bind(asset.platform)
-                .bind(Json(asset.capabilities))
-                .bind(asset.last_seen_unix)
-                .execute(&mut *tx)
-                .await?;
-            }
+#[cfg(test)]
+mod tests {
+    use super::{
+        ACQUIRE_TIMEOUT, IDLE_IN_TX_TIMEOUT_MS, IDLE_PING_THRESHOLD, STATEMENT_TIMEOUT_MS,
+        build_pool_options, parse_connect_options,
+    };
 
-            for alert in snapshot.alerts {
-                sqlx::query::<Postgres>(
-                    "INSERT INTO alert_incidents (asset_id, summary, active, acknowledged, updated_unix) \
-                     VALUES ($1, $2, $3, $4, $5)",
-                )
-                .bind(alert.asset_id)
-                .bind(alert.summary)
-                .bind(alert.active)
-                .bind(alert.acknowledged)
-                .bind(alert.updated_unix)
-                .execute(&mut *tx)
-                .await?;
-            }
+    /// Risk: missing PostgreSQL pool timeouts allow slow queries or dead idle connections to
+    /// stall Hub handlers indefinitely.
+    #[test]
+    fn configures_hardened_pool_and_session_timeouts() {
+        assert_eq!(ACQUIRE_TIMEOUT.as_secs(), 5);
+        assert_eq!(STATEMENT_TIMEOUT_MS, "15000");
+        assert_eq!(IDLE_IN_TX_TIMEOUT_MS, "30000");
+        assert_eq!(IDLE_PING_THRESHOLD.as_secs(), 2);
 
-            tx.commit().await?;
-            Ok(())
-        })
+        let opts =
+            parse_connect_options("postgres://demo:pw@192.0.2.10:5432/labtether").expect("parse");
+        let debug = format!("{opts:?}");
+        assert!(debug.contains("statement_timeout"));
+        assert!(debug.contains("idle_in_transaction_session_timeout"));
+
+        let pool_opts = build_pool_options();
+        assert_eq!(pool_opts.get_acquire_timeout(), ACQUIRE_TIMEOUT);
+        assert!(!pool_opts.get_test_before_acquire());
     }
 }

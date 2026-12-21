@@ -1,4 +1,4 @@
--- Idempotent Postgres 18 schema for alert rules, silences, incidents, and incident notes.
+-- Idempotent PostgreSQL 19 schema for alert rules, silences, incidents, and incident notes.
 
 CREATE TABLE IF NOT EXISTS alert_rules (
     id TEXT PRIMARY KEY,

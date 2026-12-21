@@ -1,4 +1,4 @@
-# LabTether v3 Rust Hub + PostgreSQL 18 Compose stack.
+# LabTether v3 Rust Hub + PostgreSQL 19 Compose stack.
 # Run from rust/deploy/ with a .env file defining:
 #   POSTGRES_PASSWORD=replace-with-url-safe-password
 #   LABTETHER_API_TOKEN=replace-with-api-token
@@ -17,7 +17,7 @@ x-default-logging: &default-logging
 
 services:
   postgres:
-    image: ${POSTGRES_IMAGE:-postgres:18-alpine}
+    image: ${POSTGRES_IMAGE:-postgres:19-alpine}
     restart: unless-stopped
     logging: *default-logging
     read_only: true
@@ -35,7 +35,7 @@ services:
       - SETGID
       - SETUID
     environment:
-      PGDATA: /var/lib/postgresql/18/docker
+      PGDATA: /var/lib/postgresql/19/docker
       POSTGRES_DB: ${POSTGRES_DB:-labtether}
       POSTGRES_USER: ${POSTGRES_USER:-labtether}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}

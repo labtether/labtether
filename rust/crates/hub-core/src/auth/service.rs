@@ -231,6 +231,37 @@ impl AuthService {
         Ok(())
     }
 
+    /// Removes expired or revoked sessions at or before `now_unix` and returns the count removed.
+    pub fn prune_expired_sessions(&self, now_unix: i64) -> Result<usize, AuthError> {
+        let mut guard = self.inner.write().map_err(|_| AuthError::LockPoisoned)?;
+        let before = guard.sessions.len();
+        guard
+            .sessions
+            .retain(|_, s| !s.revoked && s.expires_unix > now_unix);
+        Ok(before.saturating_sub(guard.sessions.len()))
+    }
+
+    /// Hydrates a persisted user record with an already-encoded password hash.
+    pub fn import_user_with_hash(
+        &self,
+        record: UserRecord,
+        encoded_password_hash: &str,
+    ) -> Result<(), AuthError> {
+        let password_hash = PasswordHash::parse(encoded_password_hash)?;
+        let mut guard = self.inner.write().map_err(|_| AuthError::LockPoisoned)?;
+        guard
+            .usernames
+            .insert(record.username.clone(), record.id.clone());
+        guard.users.insert(
+            record.id.clone(),
+            StoredUser {
+                record,
+                password_hash,
+            },
+        );
+        Ok(())
+    }
+
     /// Creates a scoped API key owned by `user_id`.
     ///
     /// Returns `(plaintext_key, api_key_record)`. Only the prefix and SHA-256 hash are stored.

@@ -5,6 +5,7 @@
 //! admin routes.
 
 mod handlers;
+mod pg_sync;
 mod validation;
 
 #[cfg(test)]
@@ -12,9 +13,8 @@ mod tests;
 
 use std::sync::{Arc, PoisonError, RwLock};
 
-use axum::body::{Body, to_bytes};
-use axum::http::{HeaderMap, StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use axum::body::Body;
+use axum::http::{HeaderMap, StatusCode};
 use axum::routing::get;
 use axum::{Json, Router};
 use labtether_client_core::endpoints::{
@@ -23,6 +23,11 @@ use labtether_client_core::endpoints::{
 use labtether_hub_core::TokenRegistry;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+
+use crate::http_util;
+pub(super) use crate::http_util::ApiError;
+pub use crate::http_util::ErrorBody;
+use crate::pg_backing::PgHubRepos;
 
 use handlers::{
     append_audit_event, get_security_posture, list_audit_events, list_containers, list_edges,
@@ -45,12 +50,6 @@ pub(super) const MAX_FIELD_LEN: usize = 64;
 pub(super) const MAX_TARGET_LEN: usize = 255;
 pub(super) const MAX_URL_LEN: usize = 4_096;
 pub(super) const MAX_PORTS: usize = 256;
-
-/// JSON error envelope returned by the compatibility sub-router.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ErrorBody {
-    pub error: String,
-}
 
 /// Security posture payload returned by `GET /api/v2/security/posture`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,6 +98,7 @@ impl CompatRecords {
 #[derive(Clone, Default)]
 pub struct V2CompatState {
     api_tokens: Arc<TokenRegistry>,
+    pg: Option<Arc<PgHubRepos>>,
     inner: Arc<RwLock<CompatRecords>>,
 }
 
@@ -139,8 +139,33 @@ impl V2CompatState {
         };
         Self {
             api_tokens,
+            pg: None,
             inner: Arc::new(RwLock::new(inner)),
         }
+    }
+
+    pub fn with_pg(mut self, pg: Option<Arc<PgHubRepos>>) -> Self {
+        self.pg = pg;
+        self
+    }
+
+    pub fn pg_repos(&self) -> Option<&Arc<PgHubRepos>> {
+        self.pg.as_ref()
+    }
+
+    /// Hydrates topology edges, web services, synthetic checks, and audit events from PostgreSQL.
+    pub async fn hydrate_from_pg(&self) -> Result<(), String> {
+        let Some(pg) = &self.pg else {
+            return Ok(());
+        };
+        let posture = self.security_posture();
+        let mut loaded = CompatRecords {
+            posture,
+            ..CompatRecords::default()
+        };
+        pg_sync::hydrate_compat_records(pg, &mut loaded).await?;
+        self.write_records(|r| *r = loaded);
+        Ok(())
     }
 
     pub fn allow_token(&self, token: &str) {
@@ -244,50 +269,12 @@ pub fn v2_compat_router(state: V2CompatState) -> Router {
         .with_state(state)
 }
 
-pub(super) struct ApiError(StatusCode, String);
-
-impl ApiError {
-    fn unauthorized() -> Self {
-        Self(
-            StatusCode::UNAUTHORIZED,
-            "valid bearer token required".into(),
-        )
-    }
-
-    pub(super) fn bad(message: impl Into<String>) -> Self {
-        Self(StatusCode::BAD_REQUEST, message.into())
-    }
-}
-
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        (self.0, Json(ErrorBody { error: self.1 })).into_response()
-    }
-}
-
 pub(super) fn require_bearer(state: &V2CompatState, headers: &HeaderMap) -> Result<(), ApiError> {
-    let token = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|val| val.to_str().ok())
-        .and_then(|raw| raw.strip_prefix("Bearer "))
-        .filter(|s| !s.is_empty())
-        .ok_or_else(ApiError::unauthorized)?;
-    state
-        .api_tokens
-        .verify(token)
-        .map_err(|_| ApiError::unauthorized())
+    http_util::require_bearer(&state.api_tokens, headers)
 }
 
 pub(super) async fn read_json_body<T: DeserializeOwned>(body: Body) -> Result<T, ApiError> {
-    let bytes = to_bytes(body, MAX_REQUEST_BYTES).await.map_err(|_| {
-        ApiError(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "request body too large".into(),
-        )
-    })?;
-    let Json(parsed) =
-        Json::<T>::from_bytes(&bytes).map_err(|err| ApiError::bad(err.to_string()))?;
-    Ok(parsed)
+    http_util::read_json_body(body, MAX_REQUEST_BYTES).await
 }
 
 pub(super) fn upsert_item<T: Clone>(
@@ -300,10 +287,7 @@ pub(super) fn upsert_item<T: Clone>(
         return Ok((StatusCode::CREATED, Json(record)));
     }
     if items.len() >= MAX_RECORDS {
-        return Err(ApiError(
-            StatusCode::INSUFFICIENT_STORAGE,
-            "record limit reached".into(),
-        ));
+        return Err(ApiError::insufficient_storage("record limit reached"));
     }
     items.push(record.clone());
     Ok((StatusCode::CREATED, Json(record)))

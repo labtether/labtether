@@ -17,10 +17,7 @@ pub(super) const MAX_ROLLOUT_TARGETS: usize = 1_000;
 pub(super) const MAX_ROLLOUT_SCOPES: usize = 32;
 
 /// JSON error payload returned by operations control plane routes.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ErrorBody {
-    pub error: String,
-}
+pub use crate::http_util::ErrorBody;
 
 /// Supported power action inputs accepted by `POST /api/v2/assets/{asset_id}/power`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

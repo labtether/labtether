@@ -5,7 +5,10 @@ mod live;
 pub mod live_actions;
 pub mod live_full;
 pub mod live_ws;
+pub mod services;
 mod views;
+
+use std::sync::Arc;
 
 use gpui::{Context, IntoElement, ParentElement, Render, Styled, Task, Window, div, px};
 use labtether_client_core::ClientError;
@@ -14,14 +17,15 @@ use labtether_ui_state::{
     AccessUiEvent, AdminUiEvent, AutomationUiEvent, DesktopState, InfraUiEvent, ModalSubmission,
     ModalUiEvent, NotificationUiEvent, Page, PaletteTarget, PaletteUiEvent,
 };
+use tokio::sync::mpsc;
 
-pub use live::LiveHubConfig;
-use live::{HubUpdate, LiveHubWorker};
+pub use live::{HubUpdate, LiveHubConfig};
+pub use services::{LivePlatformServices, PlatformServices};
 use views::{connection_status_label, render_error_banner, render_sidebar};
 
 struct LiveHubSession {
     _task: Task<()>,
-    worker: LiveHubWorker,
+    services: Arc<dyn PlatformServices>,
 }
 
 pub struct DesktopShell {
@@ -51,11 +55,21 @@ impl DesktopShell {
             .as_deref()
             .is_some_and(|token| !token.trim().is_empty());
         let hub_url = config.hub_url.clone();
-        let (worker, mut updates) = LiveHubWorker::start(config)?;
+        let (services, updates) = LivePlatformServices::start(config)?;
         state.configure_settings(hub_url, has_token);
         state.clear_error();
         state.begin_connect();
 
+        Ok(Self::with_services(state, services, updates, cx))
+    }
+
+    /// Mounts the desktop shell against any [`PlatformServices`] transport implementation.
+    pub fn with_services(
+        state: DesktopState,
+        services: Arc<dyn PlatformServices>,
+        mut updates: mpsc::UnboundedReceiver<HubUpdate>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let task = cx.spawn(async move |weak, cx| {
             while let Some(update) = updates.recv().await {
                 let updated = weak.update(cx, |shell, cx| {
@@ -67,15 +81,15 @@ impl DesktopShell {
             }
         });
 
-        Ok(Self {
+        Self {
             state,
             live: Some(LiveHubSession {
                 _task: task,
-                worker,
+                services,
             }),
             #[cfg(test)]
             render_count: 0,
-        })
+        }
     }
 
     pub fn state(&self) -> &DesktopState {
@@ -104,7 +118,7 @@ impl DesktopShell {
     pub(crate) fn acknowledge_alert(&mut self, asset_id: &str, cx: &mut Context<Self>) {
         if self.state.acknowledge_alert_local(asset_id) {
             if let Some(live) = &self.live {
-                live.worker.acknowledge_alert(asset_id.to_owned());
+                live.services.acknowledge_alert(asset_id.to_owned());
             }
             cx.notify();
         }
@@ -119,7 +133,7 @@ impl DesktopShell {
         self.state.clear_error();
         self.state.begin_connect();
         if let Some(live) = &self.live {
-            live.worker.request_refresh();
+            live.services.request_refresh();
         }
         cx.notify();
     }
@@ -241,7 +255,7 @@ impl DesktopShell {
                 };
                 self.state.set_error(banner);
                 if let Some(live) = &self.live {
-                    live.worker.request_refresh();
+                    live.services.request_refresh();
                 }
                 cx.notify();
             }

@@ -132,7 +132,7 @@ Read user-facing text once against this list before you ship it.
 
 - `Justfile` / `VERSION` — developer task runner (`check`, `rust-check`, `check-linux`, `smoke-docker`, `smoke-desktop`, `build-ios-xcframework`) and repo version
 - `rust/crates/protocol`, `rust/crates/pq-crypto` — wire types and post-quantum TLS/AEAD
-- `rust/crates/hub-db`, `rust/crates/hub-core`, `rust/crates/hub-server` — PostgreSQL 18 hub backend, HTTP/WS/MCP server
+- `rust/crates/hub-db`, `rust/crates/hub-core`, `rust/crates/hub-server` — PostgreSQL 19 hub backend, HTTP/WS/MCP server
 - `rust/crates/agent/*` — cross-platform host agent (Linux, macOS, Windows)
 - `rust/crates/cli/*`, `rust/crates/client-core`, `rust/crates/mobile-ffi` — CLI, shared PQ HTTP client, UniFFI iOS core
 - `rust/crates/connectors/*` — Proxmox, Docker, storage, and integration connectors

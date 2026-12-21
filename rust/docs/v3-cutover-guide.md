@@ -71,7 +71,16 @@ cargo run --release -p labtether-hub-rs -- restore --input /var/lib/labtether/ba
 
 In containers, call `/usr/local/bin/labtether-hub-rs` with the same flags (`-o` and `-i` are aliases for `--output` and `--input`).
 
-The JSON snapshot (`HubSnapshot` format version 1) stores `assets` and `alerts`. Take a full `pg_dump` or database volume snapshot before cutover to preserve users, API keys, secrets, groups, alerting rules, schedules, logs, and audit history.
+The JSON snapshot (`HubSnapshot` format version 2) exports and restores all 33 tables from migrations `0001` through `0008` in foreign-key dependency order with atomic `0600` writes. Older format version 1 snapshots (`assets` and `alerts`) remain supported on restore.
+
+### Upgrading from PostgreSQL 18 to PostgreSQL 19
+
+PostgreSQL major versions are not binary-compatible on disk, and `postgres:19-alpine` stores data under `/var/lib/postgresql/19/docker` rather than `/var/lib/postgresql/18/docker`. Before switching an existing deployment from PostgreSQL 18 to PostgreSQL 19:
+
+1. Back up the running PostgreSQL 18 instance with both `labtether-hub-rs backup --output /var/lib/labtether/backups/pre-pg19.json` and `pg_dump --format=custom` (or `pg_dumpall`).
+2. Stop the Hub and PostgreSQL 18 stack without deleting the backup volume.
+3. Start the PostgreSQL 19 stack with a clean `/var/lib/postgresql/19/docker` data directory.
+4. Run `labtether-hub-rs migrate`, then restore with `labtether-hub-rs restore --input /var/lib/labtether/backups/pre-pg19.json` (or `pg_restore`) and verify `/healthz` and fleet inventory before removing the old PostgreSQL 18 data directory.
 
 ## Hub Server and Docker Compose v3
 
@@ -96,7 +105,7 @@ docker build -f rust/deploy/Dockerfile.hub -t labtether-hub-rs:local rust
 docker build -f rust/deploy/Dockerfile.agent -t labtether-agent-rs:local rust
 ```
 
-Start PostgreSQL 18 and the v3 Hub stack from `rust/deploy/`:
+Start PostgreSQL 19 and the v3 Hub stack from `rust/deploy/`:
 
 ```bash
 cat > .env <<'EOF'

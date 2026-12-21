@@ -38,7 +38,7 @@ pub(super) async fn upsert_edge(
     let source_asset_id = check_text(&req.source_asset_id, "source_asset_id", MAX_ID_LEN, true)?;
     let target_asset_id = check_text(&req.target_asset_id, "target_asset_id", MAX_ID_LEN, true)?;
     if source_asset_id == target_asset_id {
-        return Err(ApiError::bad(
+        return Err(ApiError::bad_request(
             "source_asset_id and target_asset_id must differ",
         ));
     }
@@ -51,7 +51,7 @@ pub(super) async fn upsert_edge(
     let criticality = check_text(&req.criticality, "criticality", MAX_FIELD_LEN, false)?;
     let origin = check_text(&req.origin, "origin", MAX_FIELD_LEN, false)?;
 
-    state.write_records(|r| {
+    let (status, Json(record)) = state.write_records(|r| {
         let id = explicit_id.unwrap_or_else(|| r.next_id("edge"));
         let record = TopologyEdgeSummary {
             id: id.clone(),
@@ -62,7 +62,11 @@ pub(super) async fn upsert_edge(
             origin,
         };
         upsert_item(&mut r.edges, record, |item| item.id == id)
-    })
+    })?;
+    if let Some(pg) = &state.pg {
+        super::pg_sync::persist_edge(pg, &record).await?;
+    }
+    Ok((status, Json(record)))
 }
 
 pub(super) async fn list_web_services(
@@ -87,7 +91,7 @@ pub(super) async fn upsert_web_service(
     let host_asset_id = check_text(&req.host_asset_id, "host_asset_id", MAX_ID_LEN, true)?;
     let url = validate_optional_http_url(&req.url)?;
 
-    state.write_records(|r| {
+    let (status, Json(record)) = state.write_records(|r| {
         let id = explicit_id.unwrap_or_else(|| r.next_id("svc"));
         let record = ServiceSummary {
             id: id.clone(),
@@ -98,7 +102,11 @@ pub(super) async fn upsert_web_service(
             url,
         };
         upsert_item(&mut r.web_services, record, |item| item.id == id)
-    })
+    })?;
+    if let Some(pg) = &state.pg {
+        super::pg_sync::persist_web_service(pg, &record).await?;
+    }
+    Ok((status, Json(record)))
 }
 
 pub(super) async fn list_containers(
@@ -116,7 +124,7 @@ pub(super) async fn list_containers(
         None => false,
         Some("true" | "1") => true,
         Some("false" | "0") => false,
-        Some(_) => return Err(ApiError::bad("running_only must be true or false")),
+        Some(_) => return Err(ApiError::bad_request("running_only must be true or false")),
     };
     let items = state.read_records(|r| {
         r.containers
@@ -169,7 +177,7 @@ pub(super) async fn list_audit_events(
         None => DEFAULT_AUDIT_LIMIT,
         Some(raw) => raw
             .parse::<usize>()
-            .map_err(|_| ApiError::bad("limit must be a non-negative integer"))?
+            .map_err(|_| ApiError::bad_request("limit must be a non-negative integer"))?
             .clamp(1, MAX_AUDIT_LIMIT),
     };
     let items = state.read_records(|r| r.audit_events.iter().rev().take(limit).cloned().collect());
@@ -189,7 +197,7 @@ pub(super) async fn append_audit_event(
     let target = check_opt(&req.target, "target", MAX_TARGET_LEN)?;
     let decision = check_opt(&req.decision, "decision", MAX_FIELD_LEN)?;
     if req.timestamp_unix < 0 {
-        return Err(ApiError::bad("timestamp_unix must be non-negative"));
+        return Err(ApiError::bad_request("timestamp_unix must be non-negative"));
     }
     let timestamp_unix = if req.timestamp_unix == 0 {
         unix_now()
@@ -213,6 +221,9 @@ pub(super) async fn append_audit_event(
         r.audit_events.push(ev.clone());
         ev
     });
+    if let Some(pg) = &state.pg {
+        super::pg_sync::persist_audit_event(pg, &record).await?;
+    }
     Ok((StatusCode::CREATED, Json(record)))
 }
 
@@ -237,14 +248,16 @@ pub(super) async fn upsert_synthetic_check(
     let target = check_text(&req.target, "target", MAX_URL_LEN, true)?;
     reject_ws_or_ctrl(&target, "target")?;
     if req.interval_seconds == 0 {
-        return Err(ApiError::bad("interval_seconds must be greater than zero"));
+        return Err(ApiError::bad_request(
+            "interval_seconds must be greater than zero",
+        ));
     }
     if req.last_run_unix.is_some_and(|ts| ts < 0) {
-        return Err(ApiError::bad("last_run_unix must be non-negative"));
+        return Err(ApiError::bad_request("last_run_unix must be non-negative"));
     }
     let last_status = check_opt(&req.last_status, "last_status", MAX_FIELD_LEN)?;
 
-    state.write_records(|r| {
+    let (status, Json(record)) = state.write_records(|r| {
         let id = explicit_id.unwrap_or_else(|| r.next_id("chk"));
         let record = HealthCheckSummary {
             id: id.clone(),
@@ -257,7 +270,11 @@ pub(super) async fn upsert_synthetic_check(
             last_run_unix: req.last_run_unix,
         };
         upsert_item(&mut r.synthetic_checks, record, |item| item.id == id)
-    })
+    })?;
+    if let Some(pg) = &state.pg {
+        super::pg_sync::persist_synthetic_check(pg, &record).await?;
+    }
+    Ok((status, Json(record)))
 }
 
 pub(super) async fn get_security_posture(

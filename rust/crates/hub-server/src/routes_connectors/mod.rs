@@ -14,16 +14,17 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, RwLock};
 
-use axum::body::{Body, to_bytes};
-use axum::http::{HeaderMap, StatusCode};
+use axum::Router;
+use axum::http::HeaderMap;
 use axum::routing::{get, post};
-use axum::{Json, Router};
 use labtether_connector_docker::{DockerClient, PortainerClient};
 use labtether_connector_integrations::{HomeAssistantClient, ProbeConfig, WebServiceProbe};
 use labtether_connector_proxmox::ProxmoxClient;
 use labtether_connector_storage::{PbsClient, TrueNasClient};
 use labtether_hub_core::TokenRegistry;
-use serde::de::DeserializeOwned;
+
+use crate::http_util;
+use crate::pg_backing::PgHubRepos;
 
 use errors::ApiError;
 use handlers::{
@@ -32,6 +33,7 @@ use handlers::{
 };
 use models::{normalize_registration, sanitize_summary_url};
 
+pub(super) use crate::http_util::read_json_body;
 pub use models::{
     ConnectorKind, ConnectorSummary, DockerActionResponse, ErrorBody, ProbeRequest,
     ProxmoxGuestSummary,
@@ -72,6 +74,7 @@ impl Default for ConnectorRegistry {
 #[derive(Clone, Default)]
 pub struct ConnectorsApiState {
     api_tokens: Arc<TokenRegistry>,
+    pg: Option<Arc<PgHubRepos>>,
     inner: Arc<RwLock<ConnectorRegistry>>,
 }
 
@@ -99,8 +102,31 @@ impl ConnectorsApiState {
     pub fn with_tokens(api_tokens: Arc<TokenRegistry>) -> Self {
         Self {
             api_tokens,
+            pg: None,
             inner: Arc::new(RwLock::new(ConnectorRegistry::default())),
         }
+    }
+
+    pub fn with_pg(mut self, pg: Option<Arc<PgHubRepos>>) -> Self {
+        self.pg = pg;
+        self
+    }
+
+    pub fn pg_repos(&self) -> Option<&Arc<PgHubRepos>> {
+        self.pg.as_ref()
+    }
+
+    /// Hydrates connector registry metadata from PostgreSQL when configured.
+    pub async fn hydrate_from_pg(&self) -> Result<(), String> {
+        let Some(pg) = &self.pg else {
+            return Ok(());
+        };
+        let _ = pg
+            .telemetry_ops
+            .list_services()
+            .await
+            .map_err(|e| format!("hydrate connectors metadata: {e}"))?;
+        Ok(())
     }
 
     pub fn allow_token(&self, token: &str) {
@@ -293,23 +319,5 @@ fn push_summaries<T>(
 }
 
 fn require_bearer(state: &ConnectorsApiState, headers: &HeaderMap) -> Result<(), ApiError> {
-    let token = headers
-        .get(http::header::AUTHORIZATION)
-        .and_then(|val| val.to_str().ok())
-        .and_then(|raw| raw.strip_prefix("Bearer "))
-        .filter(|s| !s.is_empty())
-        .ok_or_else(ApiError::unauthorized)?;
-    state
-        .api_tokens
-        .verify(token)
-        .map_err(|_| ApiError::unauthorized())
-}
-
-async fn read_json_body<T: DeserializeOwned>(body: Body, limit: usize) -> Result<T, ApiError> {
-    let bytes = to_bytes(body, limit)
-        .await
-        .map_err(|_| ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "request body too large"))?;
-    let Json(parsed) =
-        Json::<T>::from_bytes(&bytes).map_err(|err| ApiError::bad_request(err.to_string()))?;
-    Ok(parsed)
+    http_util::require_bearer(&state.api_tokens, headers)
 }
