@@ -129,6 +129,7 @@ pub fn generate_deb_control(spec: &LinuxPackageSpec, installed_kb: u64) -> Strin
          Priority: optional\n\
          Architecture: {}\n\
          Installed-Size: {}\n\
+         Depends: libfontconfig1\n\
          Maintainer: {}\n\
          Homepage: {}\n\
          Description: {}\n \
@@ -180,13 +181,24 @@ pub fn generate_rpm_spec(spec: &LinuxPackageSpec) -> Result<String, String> {
          Summary: {}\n\
          License: Apache-2.0\n\
          URL: {}\n\
-         BuildArch: {rpm_arch}\n\n\
+         BuildArch: {rpm_arch}\n\
+         Requires: fontconfig\n\
+         Source0: {}\n\
+         Source1: labtether.desktop\n\n\
          %description\n\
          Native Rust and GPUI desktop application for LabTether.\n\n\
+         %install\n\
+         install -Dm0755 %{{SOURCE0}} %{{buildroot}}/usr/bin/{}\n\
+         install -Dm0644 %{{SOURCE1}} %{{buildroot}}/usr/share/applications/labtether.desktop\n\n\
          %files\n\
          %attr(0755, root, root) /usr/bin/{}\n\
          %attr(0644, root, root) /usr/share/applications/labtether.desktop\n",
-        spec.package_name, spec.summary, spec.homepage, spec.binary_name
+        spec.package_name,
+        spec.summary,
+        spec.homepage,
+        spec.binary_name,
+        spec.binary_name,
+        spec.binary_name
     ))
 }
 
@@ -217,17 +229,29 @@ pub fn stage_deb_tree(
     Ok(stage_dir.to_path_buf())
 }
 
-pub fn stage_appdir(
+const DEFAULT_APP_ICON_SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\" viewBox=\"0 0 64 64\"><rect width=\"64\" height=\"64\" rx=\"12\" fill=\"#0f172a\"/></svg>\n";
+
+pub fn stage_appdir_with_icon(
     spec: &LinuxPackageSpec,
     binary_path: &Path,
     appdir: &Path,
+    icon_path: Option<&Path>,
 ) -> Result<PathBuf, String> {
     verify_elf_magic(binary_path)?;
     let bin_dir = appdir.join("usr/bin");
+    let icon_dir = appdir.join("usr/share/icons/hicolor/scalable/apps");
     fs::create_dir_all(&bin_dir).map_err(|e| format!("mkdir {}: {e}", bin_dir.display()))?;
+    fs::create_dir_all(&icon_dir).map_err(|e| format!("mkdir {}: {e}", icon_dir.display()))?;
     let dst_bin = bin_dir.join(&spec.binary_name);
     fs::copy(binary_path, &dst_bin).map_err(|e| format!("copy binary: {e}"))?;
     set_exec_mode(&dst_bin)?;
+
+    let icon_bytes = match icon_path {
+        Some(p) => fs::read(p).map_err(|e| format!("read icon {}: {e}", p.display()))?,
+        None => DEFAULT_APP_ICON_SVG.as_bytes().to_vec(),
+    };
+    atomic_write_bytes(&appdir.join("labtether.svg"), &icon_bytes)?;
+    atomic_write_bytes(&icon_dir.join("labtether.svg"), &icon_bytes)?;
 
     let desktop = generate_desktop_entry(spec);
     atomic_write_bytes(&appdir.join("labtether.desktop"), desktop.as_bytes())?;
@@ -243,7 +267,7 @@ pub fn stage_appdir(
 }
 
 pub fn cmd_pack_linux(args: &[String]) -> Result<(), String> {
-    let (mut version, mut arch, mut binary, mut out_dir) = (None, None, None, None);
+    let (mut version, mut arch, mut binary, mut out_dir, mut icon) = (None, None, None, None, None);
     let mut dry_run = false;
     let mut idx = 0;
     while idx < args.len() {
@@ -258,6 +282,7 @@ pub fn cmd_pack_linux(args: &[String]) -> Result<(), String> {
             "--arch" => arch = Some(val),
             "--binary" => binary = Some(PathBuf::from(val)),
             "--out-dir" => out_dir = Some(PathBuf::from(val)),
+            "--icon" => icon = Some(PathBuf::from(val)),
             other => return Err(format!("unknown flag for pack-linux: {other}")),
         }
     }
@@ -287,7 +312,7 @@ pub fn cmd_pack_linux(args: &[String]) -> Result<(), String> {
     let deb_cmd = deb_build_command_args(&deb_stage, &out_deb);
     let appdir = out_dir.join(format!("LabTether-{}-{}.AppDir", spec.version, spec.arch));
     stage_deb_tree(&spec, &binary, &deb_stage)?;
-    stage_appdir(&spec, &binary, &appdir)?;
+    stage_appdir_with_icon(&spec, &binary, &appdir, icon.as_deref())?;
     atomic_write_bytes(
         &out_dir.join(format!("{}.spec", spec.package_name)),
         rpm_spec.as_bytes(),
@@ -341,6 +366,7 @@ mod tests {
         let control = fs::read_to_string(deb_stage.join("DEBIAN/control")).unwrap();
         assert!(control.contains("Architecture: amd64"));
         assert!(control.contains("Version: 3.0.0-rc.1"));
+        assert!(control.contains("Depends: libfontconfig1"));
 
         let args = deb_build_command_args(&deb_stage, &root.join("out.deb"));
         assert!(args.windows(2).any(|w| w == ["-Z", "zstd"]));
@@ -348,10 +374,17 @@ mod tests {
 
         let rpm = generate_rpm_spec(&spec).unwrap();
         assert!(rpm.contains("Version: 3.0.0~rc.1") && rpm.contains("BuildArch: x86_64"));
+        assert!(rpm.contains("Requires: fontconfig") && rpm.contains("%install"));
 
         let appdir = root.join("LabTether.AppDir");
-        stage_appdir(&spec, &bin, &appdir).expect("stage appdir");
+        stage_appdir_with_icon(&spec, &bin, &appdir, None).expect("stage appdir");
         assert!(appdir.join("AppRun").is_file());
+        assert!(appdir.join("labtether.svg").is_file());
+        assert!(
+            appdir
+                .join("usr/share/icons/hicolor/scalable/apps/labtether.svg")
+                .is_file()
+        );
         assert!(assert_clean_bundle(&appdir).is_ok());
 
         // Injecting a webview library must fail clean-bundle check.

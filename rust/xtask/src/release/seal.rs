@@ -47,6 +47,8 @@ pub struct CandidateManifest {
     pub tls_key_exchange: String,
     pub at_rest_cipher: String,
     #[serde(default)]
+    pub signed: bool,
+    #[serde(default)]
     pub docker_images: Vec<DockerImageDigest>,
     pub artifacts: Vec<SealedArtifact>,
 }
@@ -58,6 +60,7 @@ pub struct SealOptions {
     pub git_sha: String,
     pub gpui_version: String,
     pub out_path: PathBuf,
+    pub signed: bool,
     pub docker_images: Vec<DockerImageDigest>,
     pub write_sha256sums: bool,
 }
@@ -255,6 +258,7 @@ pub fn seal_candidate_dir(opts: &SealOptions) -> Result<CandidateManifest, Strin
         gpui_version: opts.gpui_version.clone(),
         tls_key_exchange: PQ_TLS_KEY_EXCHANGE.to_owned(),
         at_rest_cipher: AT_REST_CIPHER.to_owned(),
+        signed: opts.signed,
         docker_images: opts.docker_images.clone(),
         artifacts,
     };
@@ -355,7 +359,8 @@ pub fn verify_candidate_dir(
 
 pub fn cmd_seal_candidate(workspace_root: &Path, args: &[String]) -> Result<(), String> {
     let (mut dir, mut version, mut git_sha, mut out_path) = (None, None, None, None);
-    let (mut docker_images, mut verify_only, mut write_sums) = (Vec::new(), false, true);
+    let (mut docker_images, mut verify_only, mut write_sums, mut signed) =
+        (Vec::new(), false, true, false);
     let mut idx = 0;
     while idx < args.len() {
         match args[idx].as_str() {
@@ -374,6 +379,7 @@ pub fn cmd_seal_candidate(workspace_root: &Path, args: &[String]) -> Result<(), 
                     "--version" => version = Some(val),
                     "--git-sha" => git_sha = Some(val),
                     "--out" => out_path = Some(PathBuf::from(val)),
+                    "--signed" => signed = val == "true",
                     "--docker-image" => docker_images.push(parse_docker_image_spec(&val)?),
                     other => return Err(format!("unknown flag for seal-candidate: {other}")),
                 }
@@ -406,6 +412,7 @@ pub fn cmd_seal_candidate(workspace_root: &Path, args: &[String]) -> Result<(), 
         git_sha: git_sha.ok_or("missing required flag --git-sha")?,
         gpui_version,
         out_path: manifest_path.clone(),
+        signed,
         docker_images,
         write_sha256sums: write_sums,
     };
@@ -455,6 +462,7 @@ mod tests {
             git_sha: "0123456789abcdef0123456789abcdef01234567".to_owned(),
             gpui_version: "0.3.0".to_owned(),
             out_path: manifest_path.clone(),
+            signed: false,
             docker_images: vec![parse_docker_image_spec(&digest_spec).unwrap()],
             write_sha256sums: true,
         })

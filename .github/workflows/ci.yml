@@ -12,6 +12,9 @@ defaults:
   run:
     shell: bash
 
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -31,8 +34,9 @@ jobs:
           sha="$(sed -n 's/^CLOC_SHA256 = "\([0-9a-f]\{64\}\)".*/\1/p' scripts/ci/check-line-limit.py)"
           test -n "${sha}"
           echo "sha256=${sha}" >> "${GITHUB_OUTPUT}"
-      - name: Cache cloc 2.10
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore cloc 2.10
+        id: cloc-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/labtether/cloc-2.10.pl
           key: cloc-2.10-${{ steps.cloc.outputs.sha256 }}
@@ -45,6 +49,12 @@ jobs:
           python3 scripts/ci/check-line-limit.py "${cloc_args[@]}"
           LABTETHER_CLOC="${cloc_path}" python3 -m unittest scripts/ci/test_line_limit.py
           python3 scripts/ci/check-private-info.py
+      - name: Save cloc 2.10
+        if: github.event_name != 'pull_request' && steps.cloc-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/labtether/cloc-2.10.pl
+          key: cloc-2.10-${{ steps.cloc.outputs.sha256 }}
 
   source-hygiene:
     name: Source hygiene
@@ -54,8 +64,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Cache pinned actionlint and gitleaks archives
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore pinned actionlint and gitleaks archives
+        id: hygiene-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/labtether/hygiene-archives
           key: hygiene-${{ runner.os }}-${{ runner.arch }}-8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8-551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
@@ -80,6 +91,12 @@ jobs:
           echo "${bin_dir}" >> "${GITHUB_PATH}"
       - run: actionlint
       - run: gitleaks dir . --no-banner --redact --timeout 300
+      - name: Save pinned actionlint and gitleaks archives
+        if: github.event_name != 'pull_request' && steps.hygiene-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/labtether/hygiene-archives
+          key: hygiene-${{ runner.os }}-${{ runner.arch }}-8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8-551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
 
   push-relay-checks:
     name: Push relay Worker tests
@@ -94,7 +111,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "26.12.1"
+          node-version: "26.15.1"
       - run: node --test
 
   docs-checks:
@@ -107,10 +124,18 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "26.12.1"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          node-version: "26.15.1"
+      - name: Restore markdownlint-cli2 cache
+        id: mdlint-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/labtether/markdownlint-cli2-0.14.0
-          key: markdownlint-cli2-${{ runner.os }}-26.12.1-0.14.0
+          key: markdownlint-cli2-${{ runner.os }}-26.15.1-0.14.0
       - name: Docs quality checks
         run: ./scripts/check-docs.sh
+      - name: Save markdownlint-cli2 cache
+        if: github.event_name != 'pull_request' && steps.mdlint-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/labtether/markdownlint-cli2-0.14.0
+          key: markdownlint-cli2-${{ runner.os }}-26.15.1-0.14.0

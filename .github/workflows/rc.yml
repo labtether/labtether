@@ -31,6 +31,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   XWIN_VERSION: "0.10.0"
 
 jobs:
@@ -54,10 +55,12 @@ jobs:
           echo "git_sha=${GIT_SHA}" >> "${GITHUB_OUTPUT}"
 
   verify-policy:
-    name: Verify workspace policy and latest gpui
+    name: Verify workspace policy and build shared xtask
     needs: preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      xtask_sha256: ${{ steps.xtask.outputs.sha256 }}
     env:
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold
     defaults:
@@ -68,30 +71,37 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install mold and stable Rust
-        run: |
-          set -euo pipefail
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
-          ../scripts/ci/ensure-stable-rust.sh
-      - name: Restore Cargo registry cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Install missing mold linker
+        run: ../scripts/ci/apt-install-missing.sh mold
+      - name: Setup Rust build cache for xtask
+        uses: ./.github/actions/setup-rust-build
         with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-          key: rust-reg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
-          restore-keys: rust-reg-${{ runner.os }}-${{ runner.arch }}-
-      - name: Run workspace policy and latest gpui checks
+          cache_key: rc-xtask-linux-amd64-stable
+          save_cache: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build release xtask and verify workspace policy
+        id: xtask
         run: |
           set -euo pipefail
-          cargo xtask check-policy
-          cargo xtask check-latest-gpui
+          cargo build --locked --release -p xtask
+          target/release/xtask check-policy
+          target/release/xtask check-latest-gpui
+          echo "sha256=$(sha256sum target/release/xtask | awk '{print $1}')" >> "${GITHUB_OUTPUT}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xtask-bin-linux-amd64
+          path: rust/target/release/xtask
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
 
   build-linux:
     name: Build Linux (${{ matrix.arch }})
     needs: [preflight, verify-policy]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
+    env:
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      RUST_FONTCONFIG_DLOPEN: "1"
     strategy:
       fail-fast: false
       matrix:
@@ -110,32 +120,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install mold, GPUI headers, and stable Rust
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            mold pkg-config zstd libxkbcommon-dev libxkbcommon-x11-dev \
-            libwayland-dev libxcb1-dev libfontconfig1-dev libvulkan-dev
-          ../scripts/ci/ensure-stable-rust.sh
-      - name: Setup pinned sccache
-        uses: ./.github/actions/setup-sccache
+      - name: Install missing Linux packaging deps and appimagetool
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: ../scripts/ci/rc-release.sh install-linux-release-deps
+      - name: Setup Rust build cache and sccache
+        uses: ./.github/actions/setup-rust-build
         with:
-          prefix: linux-${{ matrix.arch }}-v1
+          cache_key: rc-linux-${{ matrix.arch }}-stable
+          save_cache: ${{ github.ref == 'refs/heads/main' }}
+          sccache_prefix: linux-${{ matrix.arch }}-v1
           r2_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           r2_bucket: ${{ vars.LABTETHER_SCCACHE_R2_BUCKET }}
           r2_access_key_id: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
           r2_secret_access_key: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
-      - name: Restore Cargo registry cache
-        id: reg_cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-          key: rust-reg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
-          restore-keys: rust-reg-${{ runner.os }}-${{ runner.arch }}-
-      - name: Build Linux binaries and stage packages
+      - name: Build Linux binaries, packages, and run native smoke check
         env:
           RUSTFLAGS_VAR: ${{ matrix.rustflags_var }}
           VERSION: ${{ needs.preflight.outputs.version }}
@@ -143,18 +142,12 @@ jobs:
           LABTETHER_AGENT_VERSION: ${{ needs.preflight.outputs.version }}
           LABTETHER_DESKTOP_VERSION: ${{ needs.preflight.outputs.version }}
         run: ../scripts/ci/rc-release.sh build-linux
-      - name: Save Cargo registry cache
-        if: github.event_name == 'workflow_dispatch' && steps.reg_cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-          key: ${{ steps.reg_cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rust-linux-${{ matrix.arch }}
           path: dist/linux-${{ matrix.arch }}
+          compression-level: 0
+          if-no-files-found: error
           retention-days: 2
 
   build-windows-xwin:
@@ -162,6 +155,11 @@ jobs:
     needs: [preflight, verify-policy]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      agent_sha256: ${{ steps.xwin_build.outputs.agent_sha256 }}
+      cli_sha256: ${{ steps.xwin_build.outputs.cli_sha256 }}
+    env:
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     defaults:
       run:
         shell: bash
@@ -187,23 +185,19 @@ jobs:
         with:
           path: ${{ runner.temp }}/xwin
           key: xwin-${{ env.XWIN_VERSION }}-crt-sdk-x86_64
-      - name: Setup pinned sccache
-        uses: ./.github/actions/setup-sccache
+      - name: Setup Rust build cache and sccache
+        uses: ./.github/actions/setup-rust-build
         with:
-          prefix: win-xwin-x86_64-v1
+          cache_key: rc-win-xwin-x64-stable
+          save_cache: ${{ github.ref == 'refs/heads/main' }}
+          targets: x86_64-pc-windows-msvc
+          sccache_prefix: win-xwin-x86_64-v1
           r2_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           r2_bucket: ${{ vars.LABTETHER_SCCACHE_R2_BUCKET }}
           r2_access_key_id: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
           r2_secret_access_key: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
-      - name: Restore Cargo registry cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-          key: rust-reg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
-          restore-keys: rust-reg-${{ runner.os }}-${{ runner.arch }}-
       - name: Cross-compile Windows agent and CLI
+        id: xwin_build
         env:
           LABTETHER_AGENT_VERSION: ${{ needs.preflight.outputs.version }}
         run: ../scripts/ci/build-windows-xwin.sh build
@@ -211,13 +205,21 @@ jobs:
         with:
           name: rust-windows-xwin-amd64
           path: dist/windows-xwin-amd64
+          compression-level: 0
+          if-no-files-found: error
           retention-days: 2
 
   build-macos:
-    name: Build macOS universal + iOS XCFramework
+    name: Build macOS universal binaries and packages
     needs: [preflight, verify-policy]
-    runs-on: macos-15
-    timeout-minutes: 40
+    runs-on: macos-26
+    timeout-minutes: 30
+    outputs:
+      agent_sha256: ${{ steps.mac_build.outputs.agent_sha256 }}
+      cli_sha256: ${{ steps.mac_build.outputs.cli_sha256 }}
+      desktop_sha256: ${{ steps.mac_build.outputs.desktop_sha256 }}
+    env:
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     defaults:
       run:
         shell: bash
@@ -226,33 +228,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Ensure stable Rust and Apple targets
-        run: |
-          set -euo pipefail
-          ../scripts/ci/ensure-stable-rust.sh
-          rustup target add aarch64-apple-darwin x86_64-apple-darwin \
-            aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
-      - name: Setup pinned sccache
-        uses: ./.github/actions/setup-sccache
+      - name: Setup Rust build cache and sccache
+        uses: ./.github/actions/setup-rust-build
         with:
-          prefix: macos-arm64-v1
+          cache_key: rc-macos-universal-stable
+          save_cache: ${{ github.ref == 'refs/heads/main' }}
+          targets: aarch64-apple-darwin x86_64-apple-darwin
+          sccache_prefix: macos-universal-v1
           r2_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           r2_bucket: ${{ vars.LABTETHER_SCCACHE_R2_BUCKET }}
           r2_access_key_id: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
           r2_secret_access_key: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
-      - name: Restore Cargo registry cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-          key: rust-reg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
-          restore-keys: rust-reg-${{ runner.os }}-${{ runner.arch }}-
-      - name: Build universal binaries, .app bundle, and iOS XCFramework
+      - name: Build universal binaries, .app, .dmg, and .app.tar.zst
+        id: mac_build
         env:
           VERSION: ${{ needs.preflight.outputs.version }}
-          SIGN: ${{ inputs.sign }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           LABTETHER_AGENT_VERSION: ${{ needs.preflight.outputs.version }}
           LABTETHER_DESKTOP_VERSION: ${{ needs.preflight.outputs.version }}
         run: ../scripts/ci/rc-release.sh build-macos
@@ -260,112 +250,139 @@ jobs:
         with:
           name: rust-darwin-universal
           path: dist/darwin-universal
+          compression-level: 0
+          if-no-files-found: error
           retention-days: 2
+
+  build-ios-xcframework:
+    name: Build iOS LabTetherCore.xcframework
+    needs: [preflight, verify-policy]
+    runs-on: macos-26
+    timeout-minutes: 25
+    env:
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Rust build cache and sccache
+        uses: ./.github/actions/setup-rust-build
+        with:
+          cache_key: rc-ios-xcframework-stable
+          save_cache: ${{ github.ref == 'refs/heads/main' }}
+          targets: aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+          sccache_prefix: ios-xcframework-v1
+          r2_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          r2_bucket: ${{ vars.LABTETHER_SCCACHE_R2_BUCKET }}
+          r2_access_key_id: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
+          r2_secret_access_key: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
+      - name: Build LabTetherCore.xcframework and Swift bindings
+        run: ../scripts/ci/rc-release.sh build-ios-xcframework
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rust-ios-xcframework
           path: dist/ios-xcframework
+          compression-level: 0
+          if-no-files-found: error
           retention-days: 2
 
   build-windows-desktop:
     name: Build Windows desktop (amd64)
     needs: [preflight, verify-policy]
     runs-on: windows-2025
-    timeout-minutes: 35
+    timeout-minutes: 30
+    outputs:
+      desktop_sha256: ${{ steps.win_build.outputs.desktop_sha256 }}
+      installer_sha256: ${{ steps.win_build.outputs.installer_sha256 }}
+    env:
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     defaults:
       run:
+        shell: bash
         working-directory: rust
     steps:
-      - name: Configure git line endings and Defender exclusions
+      - name: Configure git line endings, Defender exclusions, and probe status
         shell: pwsh
         working-directory: ${{ github.workspace }}
         run: |
           git config --global core.autocrlf false
-          Add-MpPreference -ExclusionPath "${{ github.workspace }}", "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup"
+          Add-MpPreference -ExclusionPath "${{ github.workspace }}", "${{ runner.temp }}", "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup" -ErrorAction SilentlyContinue
+          try {
+            $pref = Get-MpPreference -ErrorAction Stop
+            Write-Host "Defender realtime disabled=$($pref.DisableRealtimeMonitoring)"
+          } catch {
+            Write-Host "Defender status unavailable: $_"
+          }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Ensure stable Rust
-        shell: bash
-        run: ../scripts/ci/ensure-stable-rust.sh
-      - name: Setup pinned sccache
-        uses: ./.github/actions/setup-sccache
+      - name: Setup Rust build cache and sccache
+        uses: ./.github/actions/setup-rust-build
         with:
-          prefix: win-desktop-x86_64-v1
+          cache_key: rc-win-desktop-x64-stable
+          save_cache: ${{ github.ref == 'refs/heads/main' }}
+          sccache_prefix: win-desktop-x86_64-v1
           r2_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           r2_bucket: ${{ vars.LABTETHER_SCCACHE_R2_BUCKET }}
           r2_access_key_id: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
           r2_secret_access_key: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
-      - name: Restore Cargo registry cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-          key: rust-reg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
-          restore-keys: rust-reg-${{ runner.os }}-${{ runner.arch }}-
-      - name: Build Windows desktop and signing ledger
-        shell: pwsh
+      - name: Build Windows desktop, NSIS installer, and signing ledger
+        id: win_build
         env:
           VERSION: ${{ needs.preflight.outputs.version }}
-          SIGN: ${{ inputs.sign }}
           LABTETHER_DESKTOP_VERSION: ${{ needs.preflight.outputs.version }}
-        run: |
-          cargo build --locked --release -p labtether-desktop
-          New-Item -ItemType Directory -Force -Path ..\dist\windows-desktop | Out-Null
-          Copy-Item target\release\labtether-desktop.exe ..\dist\windows-desktop\
-          cargo xtask pack-windows --version "$env:VERSION" --bin-dir ..\dist\windows-desktop --out-dir ..\dist\windows-desktop
-          if ($env:SIGN -eq "true") { Test-Path ..\dist\windows-desktop\windows-signing-plan.json | Out-Null }
+        run: ../scripts/ci/rc-release.sh build-windows-desktop
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rust-windows-desktop
           path: dist/windows-desktop
+          compression-level: 0
+          if-no-files-found: error
           retention-days: 2
+
+  sign:
+    name: Sign and notarize release artifacts
+    needs: [preflight, build-macos, build-windows-desktop, build-windows-xwin]
+    if: inputs.sign == true
+    uses: ./.github/workflows/rc-sign.yml
+    with:
+      version: ${{ needs.preflight.outputs.version }}
+      mac_agent_sha256: ${{ needs.build-macos.outputs.agent_sha256 }}
+      mac_cli_sha256: ${{ needs.build-macos.outputs.cli_sha256 }}
+      mac_desktop_sha256: ${{ needs.build-macos.outputs.desktop_sha256 }}
+      win_desktop_sha256: ${{ needs.build-windows-desktop.outputs.desktop_sha256 }}
+      win_agent_sha256: ${{ needs.build-windows-xwin.outputs.agent_sha256 }}
+      win_cli_sha256: ${{ needs.build-windows-xwin.outputs.cli_sha256 }}
+    secrets: inherit
 
   docker-build:
     name: Build Hub Docker image (${{ matrix.arch }})
-    needs: [preflight, verify-policy]
+    needs: [preflight, build-linux]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 35
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: write
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-24.04
-          - arch: arm64
-            runner: ubuntu-24.04-arm
+        include: ${{ fromJSON(inputs.push_docker && '[{"arch":"amd64","runner":"ubuntu-24.04"},{"arch":"arm64","runner":"ubuntu-24.04-arm"}]' || '[{"arch":"amd64","runner":"ubuntu-24.04"}]') }}
     steps:
-      - if: matrix.arch == 'amd64' || inputs.push_docker == true
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build native Hub Docker image
-        if: matrix.arch == 'amd64' || inputs.push_docker == true
-        env:
-          VERSION: ${{ needs.preflight.outputs.version }}
-          ARCH: ${{ matrix.arch }}
-          PUSH_DOCKER: ${{ inputs.push_docker }}
-          GH_TOKEN: ${{ github.token }}
-          REPO_LOWER: ${{ github.repository }}
-        run: ./scripts/ci/rc-release.sh docker-build
-      - name: Upload Docker digest
-        if: matrix.arch == 'amd64' || inputs.push_docker == true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: ./.github/actions/docker-build-hub
         with:
-          name: docker-digest-${{ matrix.arch }}
-          path: dist/docker-digest-${{ matrix.arch }}/digest.txt
-          retention-days: 1
-      - name: Upload local Hub image tarball for smoke-docker
-        if: inputs.push_docker != true && matrix.arch == 'amd64'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: hub-docker-local
-          path: dist/docker/hub-amd64.tar
-          retention-days: 1
+          version: ${{ needs.preflight.outputs.version }}
+          git_sha: ${{ needs.preflight.outputs.git_sha }}
+          arch: ${{ matrix.arch }}
+          push_docker: ${{ inputs.push_docker }}
+          gh_token: ${{ github.token }}
+          repo_lower: ${{ github.repository }}
 
   docker:
     name: Assemble Hub Docker manifest (amd64/arm64)
@@ -402,27 +419,26 @@ jobs:
 
   smoke-docker:
     name: Smoke-test Hub Docker (PG19 + PQ TLS)
-    needs: [preflight, docker]
+    needs: [preflight, verify-policy, docker]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
       packages: read
-    defaults:
-      run:
-        shell: bash
-        working-directory: rust
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/download-xtask
+        with:
+          expected_sha256: ${{ needs.verify-policy.outputs.xtask_sha256 }}
       - name: Download local Hub image tarball
         if: inputs.push_docker != true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: hub-docker-local
           path: dist/docker
-      - name: Run cargo xtask smoke-docker
+      - name: Run xtask smoke-docker
         env:
           IMAGE_REF: ${{ needs.docker.outputs.image_ref }}
           PUSH_DOCKER: ${{ inputs.push_docker }}
@@ -430,34 +446,34 @@ jobs:
           GITHUB_ACTOR: ${{ github.actor }}
         run: |
           set -euo pipefail
-          ../scripts/ci/rc-release.sh smoke-docker-prep
-          ../scripts/ci/ensure-stable-rust.sh
-          cargo xtask smoke-docker --image "${IMAGE_REF}"
+          ./scripts/ci/rc-release.sh smoke-docker-prep
+          xtask smoke-docker --image "${IMAGE_REF}"
 
   smoke-desktop:
     name: Smoke-test desktop artifacts
-    needs: [preflight, build-linux, build-windows-xwin, build-macos, build-windows-desktop]
+    needs: [preflight, verify-policy, build-linux, build-windows-xwin, build-macos, build-ios-xcframework, build-windows-desktop, sign]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.verify-policy.result == 'success' && needs.build-linux.result == 'success' && needs.build-windows-xwin.result == 'success' && needs.build-macos.result == 'success' && needs.build-ios-xcframework.result == 'success' && needs.build-windows-desktop.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    defaults:
-      run:
-        shell: bash
-        working-directory: rust
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/download-xtask
+        with:
+          expected_sha256: ${{ needs.verify-policy.outputs.xtask_sha256 }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: rust-*
           path: dist
-      - name: Verify desktop binary magic, clean bundles, and version output
+      - name: Verify desktop, Windows agent/CLI, and iOS XCFramework artifacts
         env:
           VERSION: ${{ needs.preflight.outputs.version }}
-        run: ../scripts/ci/rc-release.sh smoke-desktop
+        run: ./scripts/ci/rc-release.sh smoke-desktop
 
   seal:
     name: Seal candidate manifest and optional draft release
-    needs: [preflight, docker, smoke-docker, smoke-desktop]
+    needs: [preflight, verify-policy, docker, smoke-docker, smoke-desktop]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -466,14 +482,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/download-xtask
+        with:
+          expected_sha256: ${{ needs.verify-policy.outputs.xtask_sha256 }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: rust-*
           path: dist
       - name: Package archives and seal candidate-manifest.json
         env:
           VERSION: ${{ needs.preflight.outputs.version }}
           GIT_SHA: ${{ needs.preflight.outputs.git_sha }}
           IMAGE_DIGEST: ${{ needs.docker.outputs.image_digest }}
+          SIGN: ${{ inputs.sign }}
           REPO_LOWER: ${{ github.repository }}
         run: ./scripts/ci/rc-release.sh seal-archives
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

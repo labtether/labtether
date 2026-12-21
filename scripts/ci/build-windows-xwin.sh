@@ -6,12 +6,12 @@ set -euo pipefail
 XWIN_VERSION="${XWIN_VERSION:-0.10.0}"
 XWIN_SHA256="${XWIN_SHA256:-d870eb4b2f390878af6da1ccd3cf321d22fcb72720984853b4be732ae597fc88}"
 XWIN_DIR="${RUNNER_TEMP}/xwin"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 case "${1:-}" in
   setup)
-    sudo apt-get update
-    sudo apt-get install -y --no-install-recommends clang lld llvm cmake ninja-build
-    ../scripts/ci/ensure-stable-rust.sh
+    "${SCRIPT_DIR}/apt-install-missing.sh" clang lld llvm cmake ninja-build
+    "${SCRIPT_DIR}/ensure-stable-rust.sh"
     rustup target add x86_64-pc-windows-msvc
     mkdir -p "${RUNNER_TEMP}/xwin-bin"
     curl -fsSL "https://github.com/Jake-Shadle/xwin/releases/download/${XWIN_VERSION}/xwin-${XWIN_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
@@ -53,12 +53,25 @@ case "${1:-}" in
     export CFLAGS_x86_64_pc_windows_msvc="${cl_flags}"
     export CXXFLAGS_x86_64_pc_windows_msvc="${cl_flags}"
     export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="-Lnative=${XWIN_DIR}/crt/lib/x86_64 -Lnative=${XWIN_DIR}/sdk/lib/um/x86_64 -Lnative=${XWIN_DIR}/sdk/lib/ucrt/x86_64 -C linker=lld-link"
-    cargo build --locked --release --target x86_64-pc-windows-msvc \
-      -p labtether-agent-rs -p labtether-cli-rs
+    (
+      unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STATE GITHUB_STEP_SUMMARY \
+        GITHUB_ARTIFACTS GITHUB_ARTIFACTS_LIST
+      cargo build --locked --release --target x86_64-pc-windows-msvc \
+        -p labtether-agent-rs -p labtether-cli-rs
+    )
+    if [[ -n "${RUSTC_WRAPPER:-}" ]]; then
+      "${RUSTC_WRAPPER}" --show-stats || true
+    fi
     out="../dist/windows-xwin-amd64"
     mkdir -p "${out}"
     cp target/x86_64-pc-windows-msvc/release/labtether-agent-rs.exe \
        target/x86_64-pc-windows-msvc/release/labtether-cli-rs.exe "${out}/"
+    agent_sha="$(sha256sum "${out}/labtether-agent-rs.exe" | awk '{print $1}')"
+    cli_sha="$(sha256sum "${out}/labtether-cli-rs.exe" | awk '{print $1}')"
+    printf 'agent_sha256=%s\ncli_sha256=%s\n' "${agent_sha}" "${cli_sha}" > ../dist/windows-xwin-amd64.sha256
+    if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+      cat ../dist/windows-xwin-amd64.sha256 >> "${GITHUB_OUTPUT}"
+    fi
     ;;
   *)
     echo "usage: $0 <setup|splat|build>" >&2

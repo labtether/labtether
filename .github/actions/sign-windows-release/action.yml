@@ -1,0 +1,143 @@
+name: "Sign Windows release with Certum"
+description: "Zero-cache, zero-Cargo Windows Authenticode signing via reviewed ssign.exe after verifying all binary SHA-256 digests and masking the Certum OTP seed."
+inputs:
+  version:
+    required: true
+  desktop_sha256:
+    required: true
+  agent_sha256:
+    required: true
+  cli_sha256:
+    required: true
+  ssign_sha256:
+    required: true
+  certum_email:
+    required: true
+  certum_otp:
+    required: true
+runs:
+  using: "composite"
+  steps:
+    - name: Refuse signing off main
+      shell: bash
+      run: |
+        [[ "${GITHUB_REF}" == "refs/heads/main" ]] || {
+          echo "::error::Signing runs only from refs/heads/main (got ${GITHUB_REF})" >&2
+          exit 1
+        }
+    - name: Mask every form of Certum OTP seed
+      shell: bash
+      env:
+        CERTUM_OTP: ${{ inputs.certum_otp }}
+      run: |
+        set -euo pipefail
+        [[ -n "${CERTUM_OTP}" ]] || { echo "::error::CERTUM_OTP is required" >&2; exit 1; }
+        echo "::add-mask::${CERTUM_OTP}"
+        secret="$(printf '%s' "${CERTUM_OTP}" | sed -nE 's/.*[?&]secret=([^&]+).*/\1/p')"
+        [[ -n "${secret}" ]] && echo "::add-mask::${secret}"
+    - name: Download unsigned Windows binaries and ssign
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: rust-windows-desktop
+        path: ${{ runner.temp }}/win-desktop
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: rust-windows-xwin-amd64
+        path: ${{ runner.temp }}/win-xwin
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: ssign-windows-x64
+        path: ${{ runner.temp }}/ssign-bin
+    - name: Verify SHA-256 digests before touching Certum secrets
+      shell: bash
+      env:
+        DESKTOP_SHA256: ${{ inputs.desktop_sha256 }}
+        AGENT_SHA256: ${{ inputs.agent_sha256 }}
+        CLI_SHA256: ${{ inputs.cli_sha256 }}
+        SSIGN_SHA256: ${{ inputs.ssign_sha256 }}
+      run: |
+        set -euo pipefail
+        check_sha() {
+          local file="$1" expected="$2" actual
+          [[ -f "${file}" && ! -L "${file}" ]] || { echo "::error::Missing ${file}" >&2; exit 1; }
+          actual="$(sha256sum "${file}" | awk '{print $1}')"
+          [[ "${expected}" =~ ^[0-9a-f]{64}$ && "${actual}" == "${expected}" ]] || {
+            echo "::error::SHA-256 mismatch for $(basename "${file}")" >&2
+            exit 1
+          }
+        }
+        check_sha "${RUNNER_TEMP}/win-desktop/labtether-desktop.exe" "${DESKTOP_SHA256}"
+        check_sha "${RUNNER_TEMP}/win-xwin/labtether-agent-rs.exe" "${AGENT_SHA256}"
+        check_sha "${RUNNER_TEMP}/win-xwin/labtether-cli-rs.exe" "${CLI_SHA256}"
+        check_sha "${RUNNER_TEMP}/ssign-bin/ssign.exe" "${SSIGN_SHA256}"
+    - name: Sign binaries, build NSIS installer, and verify Authenticode pins
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        CERTUM_EMAIL: ${{ inputs.certum_email }}
+        CERTUM_OTP: ${{ inputs.certum_otp }}
+      run: |
+        set -euo pipefail
+        out="${RUNNER_TEMP}/win-signed"
+        signed_tmp="${RUNNER_TEMP}/win-signed-tmp"
+        session="${RUNNER_TEMP}/ssign-session"
+        rm -rf "${out}" "${signed_tmp}" "${session}"
+        mkdir -p "${out}" "${signed_tmp}" "${session}"
+        cp "${RUNNER_TEMP}/win-desktop/labtether-desktop.exe" "${RUNNER_TEMP}/win-desktop/labtether-desktop.nsi" \
+           "${RUNNER_TEMP}/win-desktop/windows-signing-plan.json" "${out}/"
+        cp "${RUNNER_TEMP}/win-xwin/labtether-agent-rs.exe" "${RUNNER_TEMP}/win-xwin/labtether-cli-rs.exe" "${out}/"
+        ssign="${RUNNER_TEMP}/ssign-bin/ssign.exe"
+        sign_batch() {
+          local attempt rc
+          shift || true
+          for attempt in 1 2; do
+            rc=0
+            rm -rf "${signed_tmp}"
+            mkdir -p "${signed_tmp}"
+            CERTUM_EMAIL="${CERTUM_EMAIL}" CERTUM_OTP="${CERTUM_OTP}" \
+              XDG_RUNTIME_DIR="$(cygpath -w "${session}")" RUST_LOG=off \
+              "${ssign}" --timestamp-url "http://time.certum.pl/" \
+              -n "LabTether" -u "https://github.com/labtether/labtether" \
+              -o "$(cygpath -w "${signed_tmp}")" "$@" >/dev/null 2>&1 || rc=$?
+            if [[ "${rc}" -eq 0 ]]; then
+              cp -f "${signed_tmp}"/*.exe "${out}/"
+              return 0
+            fi
+            echo "::warning::Certum signing batch failed (attempt ${attempt}, exit ${rc})"
+            [[ "${attempt}" -eq 1 ]] && sleep 35
+          done
+          echo "::error::Certum signing failed" >&2
+          exit 1
+        }
+        sign_batch batch \
+          "$(cygpath -w "${out}/labtether-desktop.exe")" \
+          "$(cygpath -w "${out}/labtether-agent-rs.exe")" \
+          "$(cygpath -w "${out}/labtether-cli-rs.exe")"
+        if ! command -v makensis >/dev/null 2>&1; then
+          [[ -x '/c/Program Files (x86)/NSIS/makensis.exe' ]] || choco install -y --no-progress nsis
+          export PATH="/c/Program Files (x86)/NSIS:${PATH}"
+        fi
+        (cd "${out}" && makensis labtether-desktop.nsi)
+        setup="$(find "${out}" -maxdepth 1 -name '*-setup.exe' -print -quit)"
+        test -n "${setup}"
+        sign_batch installer "$(cygpath -w "${setup}")"
+        rm -rf "${signed_tmp}"
+        pwsh -NoProfile -NonInteractive -Command '
+          $ErrorActionPreference = "Stop"
+          $expectedThumbprint = "4C8229B05CBE6C6DD78E60AB734F088748C494DB"
+          $files = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP "win-signed") -Filter "*.exe" | ForEach-Object FullName)
+          if ($files.Count -lt 4) { throw "Expected >= 4 signed executables, got $($files.Count)" }
+          foreach ($sig in (Get-AuthenticodeSignature -LiteralPath $files)) {
+            $cert = $sig.SignerCertificate
+            $ts = $sig.TimeStamperCertificate
+            $thumb = ([string]$cert.Thumbprint).Replace(" ", "").ToUpperInvariant()
+            if ($sig.Status -ne "Valid" -or $thumb -ne $expectedThumbprint -or $null -eq $ts -or [string]$ts.Subject -notmatch "^CN=Certum Timestamp\b") {
+              throw "$($sig.Path) failed pinned Watari Labs Certum verification (status=$($sig.Status), thumb=$thumb)"
+            }
+          }
+          Write-Host "PASS  Verified $($files.Count) Certum-signed Windows executables"
+        '
+    - name: Remove Certum session token
+      if: always()
+      shell: bash
+      run: rm -rf "${RUNNER_TEMP}/ssign-session"

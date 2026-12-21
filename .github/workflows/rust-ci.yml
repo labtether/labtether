@@ -16,6 +16,9 @@ defaults:
   run:
     shell: bash
 
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || (github.event_name == 'push' && github.ref_type == 'branch' && github.ref) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
@@ -65,30 +68,12 @@ jobs:
           else
             echo "changed=false" >> "${GITHUB_OUTPUT}"
           fi
-      - name: Read Rust version for cache key
+      - name: Setup Rust build cache for xtask
         if: steps.rust-changed.outputs.changed == 'true'
-        id: rustc
-        run: echo "version=$(rustc --version | awk '{print $2 "-" $3}' | tr -dc 'A-Za-z0-9._-')" >> "${GITHUB_OUTPUT}"
-      - name: Restore Cargo registry cache
-        if: steps.rust-changed.outputs.changed == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/setup-rust-build
         with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-          key: rust-reg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
-          restore-keys: rust-reg-${{ runner.os }}-${{ runner.arch }}-
-      - name: Restore xtask target cache
-        if: steps.rust-changed.outputs.changed == 'true'
-        id: xtask-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            rust/target/debug/.fingerprint
-            rust/target/debug/build
-            rust/target/debug/deps
-          key: rust-xtask-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('rust/Cargo.lock') }}
-          restore-keys: rust-xtask-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-
+          cache_key: ci-xtask-linux-x64-stable
+          save_cache: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') }}
       - name: Check policy invariants and compute affected crates
         id: affected
         working-directory: rust
@@ -98,15 +83,6 @@ jobs:
           CACHE_REFRESH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           RUST_CHANGED: ${{ steps.rust-changed.outputs.changed }}
         run: ../scripts/ci/select-rust-affected.sh
-      - name: Save xtask target cache
-        if: steps.rust-changed.outputs.changed == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') && steps.xtask-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            rust/target/debug/.fingerprint
-            rust/target/debug/build
-            rust/target/debug/deps
-          key: ${{ steps.xtask-cache.outputs.cache-primary-key }}
 
   headless:
     name: Rust headless (fmt, clippy, deny, nextest)
@@ -124,39 +100,28 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install mold linker
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
-      - name: Ensure latest stable Rust
-        run: ../scripts/ci/ensure-stable-rust.sh --with-lint-components
-      - name: Read Rust version for cache key
-        id: rustc
-        run: echo "version=$(rustc --version | awk '{print $2 "-" $3}' | tr -dc 'A-Za-z0-9._-')" >> "${GITHUB_OUTPUT}"
-      - name: Cache cargo-nextest and cargo-deny archives
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Install missing mold linker
+        run: ../scripts/ci/apt-install-missing.sh mold
+      - name: Setup Rust build cache
+        uses: ./.github/actions/setup-rust-build
+        with:
+          cache_key: ci-headless-linux-x64-stable
+          lint_components: "true"
+          save_cache: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') }}
+      - name: Restore cargo-nextest and cargo-deny archives
+        id: tools-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/labtether/rust-tools
-          key: rust-tools-${{ runner.os }}-${{ runner.arch }}-nextest-0.9.140-deny-0.20.2
+          key: rust-tools-${{ runner.os }}-${{ runner.arch }}-nextest-0.9.140-deny-0.22.3
       - name: Install verified cargo-nextest and cargo-deny
         run: ../scripts/ci/install-rust-tools.sh nextest deny
-      - name: Restore Cargo registry cache
-        id: reg-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Save cargo-nextest and cargo-deny archives
+        if: github.event_name != 'pull_request' && steps.tools-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-          key: rust-reg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
-          restore-keys: rust-reg-${{ runner.os }}-${{ runner.arch }}-
-      - name: Restore headless target cache
-        id: target-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            rust/target/debug/.fingerprint
-            rust/target/debug/build
-            rust/target/debug/deps
-          key: rust-headless-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('rust/Cargo.lock') }}
-          restore-keys: rust-headless-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-
+          path: ~/.cache/labtether/rust-tools
+          key: rust-tools-${{ runner.os }}-${{ runner.arch }}-nextest-0.9.140-deny-0.22.3
       - name: Format, deny, lint, and test affected headless crates
         env:
           PACKAGES: ${{ needs.select.outputs.headless_packages }}
@@ -177,23 +142,6 @@ jobs:
           cargo xtask build-ios-xcframework --bindings-only --out-dir "${RUNNER_TEMP}/lt-ios-bindings"
           test -f "${RUNNER_TEMP}/lt-ios-bindings/swift/labtether_mobile_ffi.swift"
           test -f "${RUNNER_TEMP}/lt-ios-bindings/headers/module.modulemap"
-      - name: Save Cargo registry cache
-        if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') && steps.reg-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-          key: ${{ steps.reg-cache.outputs.cache-primary-key }}
-      - name: Save headless target cache
-        if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') && steps.target-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            rust/target/debug/.fingerprint
-            rust/target/debug/build
-            rust/target/debug/deps
-          key: ${{ steps.target-cache.outputs.cache-primary-key }}
 
   postgres:
     name: Postgres migrations and backup/restore round-trip
@@ -226,37 +174,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install mold linker
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
+      - name: Install missing mold linker
+        run: ../scripts/ci/apt-install-missing.sh mold
       - name: Ensure latest stable Rust
         run: ../scripts/ci/ensure-stable-rust.sh
-      - name: Read Rust version for cache key
-        id: rustc
-        run: echo "version=$(rustc --version | awk '{print $2 "-" $3}' | tr -dc 'A-Za-z0-9._-')" >> "${GITHUB_OUTPUT}"
-      - name: Cache cargo-nextest archive
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore headless Rust dependency cache (read-only)
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "rust -> target"
+          shared-key: ci-headless-linux-x64-stable
+          cache-workspace-crates: false
+          save-if: false
+      - name: Restore cargo-nextest archive
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/labtether/rust-tools
-          key: rust-tools-${{ runner.os }}-${{ runner.arch }}-nextest-0.9.140-deny-0.20.2
+          key: rust-tools-${{ runner.os }}-${{ runner.arch }}-nextest-0.9.140-deny-0.22.3
       - name: Install verified cargo-nextest
         run: ../scripts/ci/install-rust-tools.sh nextest
-      - name: Restore Cargo registry cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-          key: rust-reg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
-          restore-keys: rust-reg-${{ runner.os }}-${{ runner.arch }}-
-      - name: Restore headless target cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            rust/target/debug/.fingerprint
-            rust/target/debug/build
-            rust/target/debug/deps
-          key: rust-headless-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('rust/Cargo.lock') }}
-          restore-keys: rust-headless-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-
       - name: Run live Postgres suites in parallel via cargo-nextest
         env:
           LABTETHER_TEST_DATABASE_URL: postgres://labtether:labtether_ci_password@127.0.0.1:5432/labtether_test
@@ -274,6 +209,7 @@ jobs:
     timeout-minutes: 25
     env:
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold
+      RUST_FONTCONFIG_DLOPEN: "1"
     defaults:
       run:
         shell: bash
@@ -282,43 +218,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install Linux GPUI build headers and mold
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            mold pkg-config libxkbcommon-dev libxkbcommon-x11-dev \
-            libwayland-dev libxcb1-dev libfontconfig1-dev libvulkan-dev
-      - name: Ensure latest stable Rust
-        run: ../scripts/ci/ensure-stable-rust.sh --with-lint-components
-      - name: Read Rust version for cache key
-        id: rustc
-        run: echo "version=$(rustc --version | awk '{print $2 "-" $3}' | tr -dc 'A-Za-z0-9._-')" >> "${GITHUB_OUTPUT}"
-      - name: Cache cargo-nextest archive
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Install missing Linux GPUI build headers and mold
+        run: >-
+          ../scripts/ci/apt-install-missing.sh
+          mold pkg-config libxkbcommon-dev libxkbcommon-x11-dev
+          libwayland-dev libxcb1-dev libfontconfig1-dev libvulkan-dev
+      - name: Setup Rust build cache for GPUI
+        uses: ./.github/actions/setup-rust-build
+        with:
+          cache_key: ci-gpui-linux-x64-stable
+          lint_components: "true"
+          save_cache: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') }}
+      - name: Restore cargo-nextest archive
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/labtether/rust-tools
-          key: rust-tools-${{ runner.os }}-${{ runner.arch }}-nextest-0.9.140-deny-0.20.2
+          key: rust-tools-${{ runner.os }}-${{ runner.arch }}-nextest-0.9.140-deny-0.22.3
       - name: Install verified cargo-nextest
         run: ../scripts/ci/install-rust-tools.sh nextest
-      - name: Restore Cargo registry cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-          key: rust-reg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
-          restore-keys: rust-reg-${{ runner.os }}-${{ runner.arch }}-
-      - name: Restore GPUI target cache
-        id: gpui-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            rust/target/debug/.fingerprint
-            rust/target/debug/build
-            rust/target/debug/deps
-          key: rust-gpui-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('rust/Cargo.lock') }}
-          restore-keys: rust-gpui-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-
       - name: Verify gpui matches latest stable release
         run: cargo xtask check-latest-gpui
       - name: Clippy and nextest GPUI crates
@@ -340,21 +257,12 @@ jobs:
             test_args+=(-p labtether-ui-desktop)
           fi
           cargo nextest run --locked --profile gate --no-tests=pass "${test_args[@]}"
-      - name: Save GPUI target cache
-        if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') && steps.gpui-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            rust/target/debug/.fingerprint
-            rust/target/debug/build
-            rust/target/debug/deps
-          key: ${{ steps.gpui-cache.outputs.cache-primary-key }}
 
   macos-check:
     name: macOS platform check
     needs: select
     if: needs.select.outputs.run_macos == 'true' && github.event_name != 'merge_group'
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 25
     defaults:
       run:
@@ -363,40 +271,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Ensure latest stable Rust
-        run: ../scripts/ci/ensure-stable-rust.sh
-      - name: Read Rust version for cache key
-        id: rustc
-        run: echo "version=$(rustc --version | awk '{print $2 "-" $3}' | tr -dc 'A-Za-z0-9._-')" >> "${GITHUB_OUTPUT}"
-      - name: Restore Cargo registry cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Setup Rust build cache for macOS
+        uses: ./.github/actions/setup-rust-build
         with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-          key: rust-reg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
-          restore-keys: rust-reg-${{ runner.os }}-${{ runner.arch }}-
-      - name: Restore macOS target cache
-        id: macos-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            rust/target/debug/.fingerprint
-            rust/target/debug/build
-            rust/target/debug/deps
-          key: rust-macos-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('rust/Cargo.lock') }}
-          restore-keys: rust-macos-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-
+          cache_key: ci-macos-arm64-stable
+          save_cache: ${{ github.event_name == 'workflow_dispatch' }}
       - name: Check macOS crates
         run: cargo check --locked -p labtether-agent-macos-sys -p labtether-agent-platform -p labtether-agent-rs -p labtether-mobile-ffi -p labtether-desktop
-      - name: Save macOS target cache
-        if: github.event_name == 'workflow_dispatch' && steps.macos-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            rust/target/debug/.fingerprint
-            rust/target/debug/build
-            rust/target/debug/deps
-          key: ${{ steps.macos-cache.outputs.cache-primary-key }}
 
   windows-check:
     name: Windows platform check
@@ -413,46 +294,27 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           git config --global core.autocrlf false
-          Add-MpPreference -ExclusionPath "${{ github.workspace }}", "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup"
+          Add-MpPreference -ExclusionPath "${{ github.workspace }}", "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup" -ErrorAction SilentlyContinue
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Ensure latest stable Rust
-        run: ../scripts/ci/ensure-stable-rust.sh
-      - name: Read Rust version for cache key
-        id: rustc
-        run: echo "version=$(rustc --version | awk '{print $2 "-" $3}' | tr -dc 'A-Za-z0-9._-')" >> "${GITHUB_OUTPUT}"
-      - name: Restore Cargo registry cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Setup Rust build cache for Windows
+        uses: ./.github/actions/setup-rust-build
         with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-          key: rust-reg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
-          restore-keys: rust-reg-${{ runner.os }}-${{ runner.arch }}-
-      - name: Restore Windows target cache
-        id: win-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            rust/target/debug/.fingerprint
-            rust/target/debug/build
-            rust/target/debug/deps
-          key: rust-win-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('rust/Cargo.lock') }}
-          restore-keys: rust-win-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-
-      - name: Check Windows crates and CLI tests
+          cache_key: ci-windows-x64-stable
+          save_cache: ${{ github.event_name == 'workflow_dispatch' }}
+      - name: Resolve bundled rust-lld.exe and check Windows crates
         run: |
+          set -euo pipefail
+          sysroot="$(rustc --print sysroot)"
+          host_triple="$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')"
+          rust_lld="${sysroot}/lib/rustlib/${host_triple}/bin/rust-lld.exe"
+          if [[ -f "${rust_lld}" ]]; then
+            command -v cygpath >/dev/null 2>&1 && rust_lld="$(cygpath -w "${rust_lld}")"
+            export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="${rust_lld}"
+          fi
           cargo check --locked -p labtether-agent-platform -p labtether-agent-rs -p labtether-cli-platform -p labtether-cli-rs -p labtether-desktop
           cargo test --locked -p labtether-cli-rs --lib
-      - name: Save Windows target cache
-        if: github.event_name == 'workflow_dispatch' && steps.win-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            rust/target/debug/.fingerprint
-            rust/target/debug/build
-            rust/target/debug/deps
-          key: ${{ steps.win-cache.outputs.cache-primary-key }}
 
   rust-ci-result:
     name: Rust + GPUI CI result

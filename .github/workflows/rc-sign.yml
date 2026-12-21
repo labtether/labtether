@@ -1,0 +1,146 @@
+name: Sign Release Candidate Artifacts
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      mac_agent_sha256:
+        required: true
+        type: string
+      mac_cli_sha256:
+        required: true
+        type: string
+      mac_desktop_sha256:
+        required: true
+        type: string
+      win_desktop_sha256:
+        required: true
+        type: string
+      win_agent_sha256:
+        required: true
+        type: string
+      win_cli_sha256:
+        required: true
+        type: string
+      ssign_commit:
+        required: false
+        type: string
+        default: "367bf7d3da14d5041d5e47f855ae2397b8028e33"
+      ssign_version:
+        required: false
+        type: string
+        default: "0.1.11"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-sign-${{ inputs.version }}
+  cancel-in-progress: false
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  sign-macos:
+    name: Sign and notarize macOS release
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions/sign-macos-release
+          sparse-checkout-cone-mode: false
+      - uses: ./.github/actions/sign-macos-release
+        with:
+          version: ${{ inputs.version }}
+          agent_sha256: ${{ inputs.mac_agent_sha256 }}
+          cli_sha256: ${{ inputs.mac_cli_sha256 }}
+          desktop_sha256: ${{ inputs.mac_desktop_sha256 }}
+          apple_certificate: ${{ secrets.APPLE_CERTIFICATE }}
+          apple_certificate_password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          apple_api_private_key: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+          apple_api_key: ${{ secrets.APPLE_API_KEY }}
+          apple_api_issuer: ${{ secrets.APPLE_API_ISSUER }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-darwin-universal-signed
+          path: ${{ runner.temp }}/mac-signed
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
+
+  build-ssign:
+    name: Build Certum signer (ssign)
+    runs-on: windows-2025
+    timeout-minutes: 15
+    outputs:
+      ssign_sha256: ${{ steps.build.outputs.ssign_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci/rc-release.sh
+          sparse-checkout-cone-mode: false
+      - name: Clone ssign at reviewed commit
+        shell: bash
+        env:
+          SSIGN_COMMIT: ${{ inputs.ssign_commit }}
+        run: ./scripts/ci/rc-release.sh clone-ssign
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "${{ runner.temp }}/ssign/src -> ../target"
+          shared-key: "win-ssign-x64-${{ inputs.ssign_commit }}"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build ssign.exe
+        id: build
+        shell: bash
+        env:
+          SSIGN_VERSION: ${{ inputs.ssign_version }}
+        run: ./scripts/ci/rc-release.sh build-ssign
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ssign-windows-x64
+          path: ${{ runner.temp }}/ssign/bin
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  sign-windows:
+    name: Sign Windows release with Certum
+    needs: build-ssign
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions/sign-windows-release
+          sparse-checkout-cone-mode: false
+      - uses: ./.github/actions/sign-windows-release
+        with:
+          version: ${{ inputs.version }}
+          desktop_sha256: ${{ inputs.win_desktop_sha256 }}
+          agent_sha256: ${{ inputs.win_agent_sha256 }}
+          cli_sha256: ${{ inputs.win_cli_sha256 }}
+          ssign_sha256: ${{ needs.build-ssign.outputs.ssign_sha256 }}
+          certum_email: ${{ secrets.CERTUM_EMAIL }}
+          certum_otp: ${{ secrets.CERTUM_OTP }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-windows-signed
+          path: ${{ runner.temp }}/win-signed
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
+      - name: Upload Windows signing ledger
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-signing-ledger-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/win-signed/windows-signing-plan.json
+          if-no-files-found: ignore
+          retention-days: 3

@@ -1,0 +1,70 @@
+name: "Setup Rust build environment"
+description: "Ensures latest stable Rust, optional targets/components, optional sccache (R2/local), and Swatinem/rust-cache with cache-workspace-crates disabled."
+inputs:
+  cache_key:
+    description: "Shared key prefix for Swatinem/rust-cache"
+    required: true
+  save_cache:
+    description: "Whether to save the Cargo dependency cache ('true' or 'false')"
+    required: false
+    default: "false"
+  targets:
+    description: "Optional space-separated rustup targets to add"
+    required: false
+    default: ""
+  lint_components:
+    description: "Include clippy and rustfmt ('true' or 'false')"
+    required: false
+    default: "false"
+  sccache_prefix:
+    description: "Optional R2/local sccache prefix; omit to skip sccache"
+    required: false
+    default: ""
+  r2_account_id:
+    required: false
+    default: ""
+  r2_bucket:
+    required: false
+    default: ""
+  r2_access_key_id:
+    required: false
+    default: ""
+  r2_secret_access_key:
+    required: false
+    default: ""
+runs:
+  using: "composite"
+  steps:
+    - name: Ensure latest stable Rust and targets
+      shell: bash
+      env:
+        TARGETS: ${{ inputs.targets }}
+        LINT_COMPONENTS: ${{ inputs.lint_components }}
+      run: |
+        set -euo pipefail
+        if [[ "${LINT_COMPONENTS}" == "true" ]]; then
+          "${GITHUB_WORKSPACE}/scripts/ci/ensure-stable-rust.sh" --with-lint-components
+        else
+          "${GITHUB_WORKSPACE}/scripts/ci/ensure-stable-rust.sh"
+        fi
+        if [[ -n "${TARGETS}" ]]; then
+          read -r -a target_arr <<< "${TARGETS}"
+          rustup target add "${target_arr[@]}"
+        fi
+    - name: Setup pinned sccache
+      if: inputs.sccache_prefix != ''
+      uses: ./.github/actions/setup-sccache
+      with:
+        prefix: ${{ inputs.sccache_prefix }}
+        r2_account_id: ${{ inputs.r2_account_id }}
+        r2_bucket: ${{ inputs.r2_bucket }}
+        r2_access_key_id: ${{ inputs.r2_access_key_id }}
+        r2_secret_access_key: ${{ inputs.r2_secret_access_key }}
+    - name: Cache Rust dependency artifacts
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        workspaces: "rust -> target"
+        shared-key: ${{ inputs.cache_key }}
+        cache-workspace-crates: false
+        cache-on-failure: false
+        save-if: ${{ inputs.save_cache }}

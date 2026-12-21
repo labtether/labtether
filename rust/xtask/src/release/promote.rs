@@ -28,6 +28,7 @@ pub struct VerifySealOptions {
     pub expected_docker_digest: Option<String>,
     pub pubkey_path: Option<PathBuf>,
     pub signature_path: Option<PathBuf>,
+    pub require_signed: bool,
 }
 
 pub fn validate_release_semver(version: &str) -> Result<(), String> {
@@ -101,6 +102,9 @@ pub fn verify_seal(opts: &VerifySealOptions) -> Result<CandidateManifest, String
             "manifest at-rest cipher must be {AT_REST_CIPHER}, found '{}'",
             manifest.at_rest_cipher
         ));
+    }
+    if opts.require_signed && !manifest.signed {
+        return Err("promote refused: candidate manifest is unsigned (signed=false)".to_owned());
     }
 
     verify_docker_digests(&manifest, opts.expected_docker_digest.as_deref())?;
@@ -202,9 +206,15 @@ pub fn cmd_verify_seal(args: &[String]) -> Result<(), String> {
     let mut ref_name = "main".to_owned();
     let mut rc_conclusion = "success".to_owned();
     let (mut expected_docker_digest, mut pubkey_path, mut signature_path) = (None, None, None);
+    let mut require_signed = false;
 
     let mut idx = 0;
     while idx < args.len() {
+        if args[idx] == "--require-signed" {
+            require_signed = true;
+            idx += 1;
+            continue;
+        }
         let (flag, val) = take_flag_value(args, &mut idx)?;
         match flag {
             "--candidate-dir" => dir = Some(PathBuf::from(val)),
@@ -232,6 +242,7 @@ pub fn cmd_verify_seal(args: &[String]) -> Result<(), String> {
         expected_docker_digest,
         pubkey_path,
         signature_path,
+        require_signed,
     };
     let verified = verify_seal(&opts)?;
     println!(
@@ -276,6 +287,7 @@ mod tests {
             git_sha: sha.to_owned(),
             gpui_version: "0.3.0".to_owned(),
             out_path: manifest_path.clone(),
+            signed: false,
             docker_images: vec![
                 parse_docker_image_spec(&format!("ghcr.io/labtether/labtether@{digest}")).unwrap(),
             ],
@@ -293,8 +305,13 @@ mod tests {
             expected_docker_digest: Some(digest.clone()),
             pubkey_path: None,
             signature_path: None,
+            require_signed: false,
         };
         assert!(verify_seal(&base).is_ok());
+
+        let mut need_signed = base.clone();
+        need_signed.require_signed = true;
+        assert!(verify_seal(&need_signed).unwrap_err().contains("unsigned"));
 
         let mut bad_branch = base.clone();
         bad_branch.ref_name = "feat/demo".to_owned();
