@@ -344,7 +344,7 @@ jobs:
       - name: Check Windows crates and CLI tests
         run: |
           cargo check --locked -p labtether-agent-platform -p labtether-agent-rs -p labtether-cli-platform -p labtether-cli-rs -p labtether-desktop
-          cargo test --locked -p labtether-cli-rs --bins
+          cargo test --locked -p labtether-cli-rs --lib
 
   rust-ci-result:
     name: Rust + GPUI CI result
