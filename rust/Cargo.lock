@@ -8092,6 +8092,9 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "data-encoding",
+ "ed25519-dalek",
+ "png",
  "serde",
  "serde_json",
  "sha2",

@@ -1,5 +1,14 @@
 //! Reproducible, post-quantum-verified release packager and manifest generator.
 
+pub mod minisign;
+pub mod pack_linux;
+pub mod pack_macos;
+pub mod pack_windows;
+pub mod promote;
+pub mod seal;
+pub mod smoke_desktop;
+pub mod visual_parity;
+
 use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -19,8 +28,8 @@ const DEFAULT_RELEASE_BINARIES: &[&str] = &[
     "labtether-cli-rs",
     "labtether-desktop",
 ];
-const PQ_TLS_KEY_EXCHANGE: &str = "X25519MLKEM768"; // gitleaks:allow
-const AT_REST_CIPHER: &str = "AES-256-GCM";
+pub(crate) const PQ_TLS_KEY_EXCHANGE: &str = "X25519MLKEM768"; // gitleaks:allow
+pub(crate) const AT_REST_CIPHER: &str = "AES-256-GCM";
 const SHA256SUMS_FILENAME: &str = "SHA256SUMS.txt";
 const MANIFEST_FILENAME: &str = "release-manifest.json";
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
@@ -244,7 +253,10 @@ pub fn run_package_release(
     Ok(manifest)
 }
 
-fn take_flag_value<'a>(args: &'a [String], idx: &mut usize) -> Result<(&'a str, String), String> {
+pub(crate) fn take_flag_value<'a>(
+    args: &'a [String],
+    idx: &mut usize,
+) -> Result<(&'a str, String), String> {
     let raw = args[*idx].as_str();
     if let Some((flag, value)) = raw.split_once('=') {
         if !flag.starts_with("--") {
@@ -281,7 +293,7 @@ fn validate_options(opts: &ReleasePackageOptions) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_safe_token(value: &str, label: &str) -> Result<(), String> {
+pub(crate) fn validate_safe_token(value: &str, label: &str) -> Result<(), String> {
     let safe = value
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
@@ -319,7 +331,7 @@ fn resolve_planned_artifacts(
     Ok(planned)
 }
 
-fn extract_locked_gpui_version(lockfile_content: &str) -> Result<String, String> {
+pub(crate) fn extract_locked_gpui_version(lockfile_content: &str) -> Result<String, String> {
     let locked = parse_locked_versions(lockfile_content);
     match locked.get("gpui").map(Vec::as_slice) {
         Some([version]) => Ok(version.clone()),
@@ -415,7 +427,7 @@ fn copy_and_hash_atomic(src: &Path, dst: &Path) -> Result<(String, u64), String>
     })
 }
 
-fn atomic_write_bytes(dst: &Path, data: &[u8]) -> Result<(), String> {
+pub(crate) fn atomic_write_bytes(dst: &Path, data: &[u8]) -> Result<(), String> {
     write_temp_atomic(dst, |writer, tmp| {
         writer
             .write_all(data)

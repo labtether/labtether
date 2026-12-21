@@ -1,5 +1,5 @@
 //! The Hub API client of the Rust CLI, on ureq (blocking, rustls with
-//! `ring`): the Go CLI's URL rules, TLS trust, proxy rules, same-origin
+//! `aws-lc-rs`): the CLI's URL rules, TLS trust, proxy rules, same-origin
 //! redirects, size limit and timeout. Error texts are plain words of our
 //! own; the exit code comes from the error's type.
 #![forbid(unsafe_code)]

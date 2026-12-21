@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Cross-compile Windows x86_64 agent and CLI binaries on Linux using clang-cl,
+# lld-link, and SHA-256-verified pinned xwin.
+XWIN_VERSION="${XWIN_VERSION:-0.10.0}"
+XWIN_SHA256="${XWIN_SHA256:-d870eb4b2f390878af6da1ccd3cf321d22fcb72720984853b4be732ae597fc88}"
+XWIN_DIR="${RUNNER_TEMP}/xwin"
+
+case "${1:-}" in
+  setup)
+    sudo apt-get update
+    sudo apt-get install -y --no-install-recommends clang lld llvm cmake ninja-build
+    ../scripts/ci/ensure-stable-rust.sh
+    rustup target add x86_64-pc-windows-msvc
+    mkdir -p "${RUNNER_TEMP}/xwin-bin"
+    curl -fsSL "https://github.com/Jake-Shadle/xwin/releases/download/${XWIN_VERSION}/xwin-${XWIN_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
+      -o "${RUNNER_TEMP}/xwin.tar.gz"
+    echo "${XWIN_SHA256}  ${RUNNER_TEMP}/xwin.tar.gz" | sha256sum -c -
+    tar -xzf "${RUNNER_TEMP}/xwin.tar.gz" -C "${RUNNER_TEMP}/xwin-bin" --strip-components=1
+    rm -f "${RUNNER_TEMP}/xwin.tar.gz"
+    ;;
+  splat)
+    "${RUNNER_TEMP}/xwin-bin/xwin" --accept-license splat --output "${XWIN_DIR}"
+    ;;
+  build)
+    export CC_x86_64_pc_windows_msvc=clang-cl
+    export CXX_x86_64_pc_windows_msvc=clang-cl
+    export AR_x86_64_pc_windows_msvc=llvm-lib
+    export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=lld-link
+    cl_flags="-Wno-unused-command-line-argument -fuse-ld=lld-link"
+    cl_flags="${cl_flags} /imsvc${XWIN_DIR}/crt/include /imsvc${XWIN_DIR}/sdk/include/ucrt"
+    cl_flags="${cl_flags} /imsvc${XWIN_DIR}/sdk/include/um /imsvc${XWIN_DIR}/sdk/include/shared"
+    export CFLAGS_x86_64_pc_windows_msvc="${cl_flags}"
+    export CXXFLAGS_x86_64_pc_windows_msvc="${cl_flags}"
+    export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="-Lnative=${XWIN_DIR}/crt/lib/x86_64 -Lnative=${XWIN_DIR}/sdk/lib/um/x86_64 -Lnative=${XWIN_DIR}/sdk/lib/ucrt/x86_64"
+    cargo build --locked --release --target x86_64-pc-windows-msvc \
+      -p labtether-agent-rs -p labtether-cli-rs
+    out="../dist/windows-xwin-amd64"
+    mkdir -p "${out}"
+    cp target/x86_64-pc-windows-msvc/release/labtether-agent-rs.exe \
+       target/x86_64-pc-windows-msvc/release/labtether-cli-rs.exe "${out}/"
+    ;;
+  *)
+    echo "usage: $0 <setup|splat|build>" >&2
+    exit 2
+    ;;
+esac

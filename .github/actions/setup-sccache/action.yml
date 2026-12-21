@@ -1,0 +1,132 @@
+name: "Setup pinned sccache"
+description: "Installs SHA-256-verified sccache v0.22.0, forces CARGO_INCREMENTAL=0, and uses Cloudflare R2 when all R2 inputs are provided (falling back to local SCCACHE_DIR)."
+inputs:
+  prefix:
+    description: "Cache key prefix in R2 (e.g. linux-amd64-v1)"
+    required: true
+  r2_account_id:
+    description: "Cloudflare account ID (optional; empty falls back to local disk)"
+    required: false
+    default: ""
+  r2_bucket:
+    description: "Dedicated R2 sccache bucket name (optional; empty falls back to local disk)"
+    required: false
+    default: ""
+  r2_access_key_id:
+    description: "Scoped R2 S3 access key ID (optional)"
+    required: false
+    default: ""
+  r2_secret_access_key:
+    description: "Scoped R2 S3 secret access key (optional)"
+    required: false
+    default: ""
+outputs:
+  mode:
+    description: "r2 or local"
+    value: ${{ steps.install.outputs.mode }}
+  bin:
+    description: "Path to sccache executable"
+    value: ${{ steps.install.outputs.bin }}
+runs:
+  using: "composite"
+  steps:
+    - name: Install pinned sccache v0.22.0 and configure backend
+      id: install
+      shell: bash
+      env:
+        SCCACHE_VERSION: "v0.22.0"
+        PREFIX: ${{ inputs.prefix }}
+        R2_ACCOUNT_ID: ${{ inputs.r2_account_id }}
+        R2_BUCKET: ${{ inputs.r2_bucket }}
+        R2_ACCESS_KEY_ID: ${{ inputs.r2_access_key_id }}
+        R2_SECRET_ACCESS_KEY: ${{ inputs.r2_secret_access_key }}
+      run: |
+        set -euo pipefail
+        os="${RUNNER_OS}"
+        arch="${RUNNER_ARCH}"
+        bin_dir="${RUNNER_TEMP}/sccache-bin"
+        cache_dir="${RUNNER_TEMP}/sccache"
+        unpack="${RUNNER_TEMP}/sccache-unpack"
+        rm -rf "$unpack"
+        mkdir -p "$bin_dir" "$cache_dir" "$unpack"
+
+        case "${os}:${arch}" in
+          Linux:X64)
+            asset="sccache-${SCCACHE_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+            sha256="4b3f16ecc0fb2062961848ec79443fe1a925be80b9d1f9a6985a4fbd839e357c"
+            exe_name="sccache"
+            ;;
+          Linux:ARM64)
+            asset="sccache-${SCCACHE_VERSION}-aarch64-unknown-linux-musl.tar.gz"
+            sha256="cacd62d3ca19167f6ab9a0aeb571bef7b1da368ef008817f3f40074ffa5aceb0"
+            exe_name="sccache"
+            ;;
+          macOS:ARM64)
+            asset="sccache-${SCCACHE_VERSION}-aarch64-apple-darwin.tar.gz"
+            sha256="6dc66b4708994e0fae454f290ec010cb54eb3e1d409580c1c4bd5e99aad0d2ab"
+            exe_name="sccache"
+            ;;
+          Windows:X64)
+            asset="sccache-${SCCACHE_VERSION}-x86_64-pc-windows-msvc.zip"
+            sha256="4a66f4175d9492f1b8912113713a4656521f90b9b3cd0189e2ce0f5ccd16ce7d"
+            exe_name="sccache.exe"
+            ;;
+          *)
+            echo "::error::Unsupported runner platform for sccache: ${os}:${arch}" >&2
+            exit 1
+            ;;
+        esac
+
+        archive="${RUNNER_TEMP}/${asset}"
+        curl -fsSL "https://github.com/mozilla/sccache/releases/download/${SCCACHE_VERSION}/${asset}" -o "$archive"
+        if command -v sha256sum >/dev/null 2>&1; then
+          echo "${sha256}  ${archive}" | sha256sum -c -
+        else
+          echo "${sha256}  ${archive}" | shasum -a 256 -c -
+        fi
+
+        if [[ "$asset" == *.zip ]]; then
+          powershell -NoProfile -Command "Expand-Archive -Force -LiteralPath '$(cygpath -w "$archive")' -DestinationPath '$(cygpath -w "$unpack")'"
+        else
+          tar -xzf "$archive" -C "$unpack"
+        fi
+        src_exe="$(find "$unpack" -type f -name "$exe_name" | head -n 1)"
+        test -n "$src_exe"
+        cp "$src_exe" "${bin_dir}/${exe_name}"
+        chmod 755 "${bin_dir}/${exe_name}"
+        rm -rf "$archive" "$unpack"
+        "${bin_dir}/${exe_name}" --version
+
+        wrapper_path="${bin_dir}/${exe_name}"
+        local_dir="$cache_dir"
+        if [[ "$os" == "Windows" ]]; then
+          wrapper_path="$(cygpath -w "$wrapper_path")"
+          local_dir="$(cygpath -w "$local_dir")"
+        fi
+
+        {
+          echo "CARGO_INCREMENTAL=0"
+          echo "RUSTC_WRAPPER=${wrapper_path}"
+          echo "SCCACHE_IDLE_TIMEOUT=0"
+        } >> "$GITHUB_ENV"
+
+        if [[ -n "$R2_ACCOUNT_ID" && -n "$R2_BUCKET" && -n "$R2_ACCESS_KEY_ID" && -n "$R2_SECRET_ACCESS_KEY" ]]; then
+          {
+            echo "SCCACHE_BUCKET=${R2_BUCKET}"
+            echo "SCCACHE_ENDPOINT=https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+            echo "SCCACHE_REGION=auto"
+            echo "SCCACHE_S3_KEY_PREFIX=${PREFIX}/"
+            echo "AWS_ACCESS_KEY_ID=${R2_ACCESS_KEY_ID}"
+            echo "AWS_SECRET_ACCESS_KEY=${R2_SECRET_ACCESS_KEY}"
+          } >> "$GITHUB_ENV"
+          echo "mode=r2" >> "$GITHUB_OUTPUT"
+          echo "sccache mode: r2 (${R2_BUCKET}/${PREFIX}/)"
+        else
+          {
+            echo "SCCACHE_DIR=${local_dir}"
+            echo "SCCACHE_CACHE_SIZE=2G"
+          } >> "$GITHUB_ENV"
+          echo "mode=local" >> "$GITHUB_OUTPUT"
+          echo "sccache mode: local (${local_dir})"
+        fi
+        echo "bin=${wrapper_path}" >> "$GITHUB_OUTPUT"
