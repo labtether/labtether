@@ -11,9 +11,11 @@ publish.workspace = true
 futures-util.workspace = true
 gpui.workspace = true
 http.workspace = true
+image.workspace = true
 jiff.workspace = true
 labtether-client-core.workspace = true
 labtether-pq-crypto.workspace = true
+labtether-rfb.workspace = true
 labtether-ui-kit = { workspace = true, features = ["gpui"] }
 labtether-ui-state.workspace = true
 rustls.workspace = true
