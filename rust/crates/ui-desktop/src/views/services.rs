@@ -7,7 +7,10 @@ use gpui::{
 use labtether_ui_kit::{DARK_PALETTE, action_button, metric_cell, status_badge, to_gpui_rgb};
 use labtether_ui_state::{InfraState, InfraUiEvent, ServiceItem};
 
-use crate::views::{format_unix_timestamp, node_status_color, node_status_label};
+use crate::views::{
+    detail_pane_id, format_unix_timestamp, node_status_color, node_status_label, split_page,
+    split_panes,
+};
 
 pub(crate) fn render<V: 'static>(
     state: &InfraState,
@@ -17,11 +20,7 @@ pub(crate) fn render<V: 'static>(
     let palette = DARK_PALETTE;
     let counts = state.service_status_counts();
 
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .gap(px(16.0))
+    split_page()
         .child(
             div()
                 .text_xl()
@@ -40,15 +39,12 @@ pub(crate) fn render<V: 'static>(
                 .child(metric_cell("Degraded", counts.degraded.to_string()))
                 .child(metric_cell("Offline", counts.offline.to_string())),
         )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_1()
-                .gap(px(16.0))
-                .child(render_catalog(state, cx, on_event))
-                .child(render_detail(state.selected_service(), cx, on_event)),
-        )
+        .child(split_panes(
+            "services-list",
+            render_catalog(state, cx, on_event),
+            detail_pane_id("services", state.selected_service_id.as_deref()),
+            render_detail(state.selected_service(), cx, on_event),
+        ))
 }
 
 fn render_catalog<V: 'static>(
@@ -73,11 +69,11 @@ fn render_catalog<V: 'static>(
         .text_xs()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(to_gpui_rgb(palette.text_secondary))
-        .child(div().flex_1().min_w(px(120.0)).child("Service"))
-        .child(div().w(px(110.0)).child("Host"))
-        .child(div().w(px(140.0)).child("Endpoint"))
-        .child(div().w(px(72.0)).child("Latency"))
-        .child(div().w(px(88.0)).child("Status"));
+        .child(service_column().child("Service"))
+        .child(host_column().child("Host"))
+        .child(endpoint_column().child("Endpoint"))
+        .child(latency_column().child("Latency"))
+        .child(status_column().child("Status"));
 
     let mut column = div().flex().flex_col().flex_1().gap(px(8.0)).child(header);
     if state.services.is_empty() {
@@ -134,11 +130,9 @@ fn render_catalog<V: 'static>(
                 );
             }))
             .child(
-                div()
+                service_column()
                     .flex()
                     .flex_col()
-                    .flex_1()
-                    .min_w(px(120.0))
                     .gap(px(2.0))
                     .child(
                         div()
@@ -155,33 +149,52 @@ fn render_catalog<V: 'static>(
                     ),
             )
             .child(
-                div()
-                    .w(px(110.0))
+                host_column()
                     .text_sm()
                     .text_color(to_gpui_rgb(palette.text_primary))
                     .child(SharedString::from(service.host_name.as_str())),
             )
             .child(
-                div()
-                    .w(px(140.0))
+                endpoint_column()
                     .text_xs()
                     .text_color(to_gpui_rgb(palette.text_secondary))
                     .child(endpoint),
             )
             .child(
-                div()
-                    .w(px(72.0))
+                latency_column()
                     .text_xs()
                     .text_color(to_gpui_rgb(palette.text_secondary))
                     .child(latency),
             )
-            .child(div().w(px(88.0)).flex().flex_row().child(status_badge(
+            .child(status_column().flex().flex_row().child(status_badge(
                 node_status_label(&service.status),
                 node_status_color(&service.status),
             )))
     }));
 
     column
+}
+
+// The heading and every row use these, so the columns line up at any width. In a
+// narrow window Host and Endpoint are cut short and Status stays in view.
+fn service_column() -> Div {
+    div().flex_1().min_w(px(80.0)).truncate()
+}
+
+fn host_column() -> Div {
+    div().w(px(110.0)).min_w(px(56.0)).truncate()
+}
+
+fn endpoint_column() -> Div {
+    div().w(px(140.0)).min_w(px(0.0)).truncate()
+}
+
+fn latency_column() -> Div {
+    div().w(px(56.0)).flex_none()
+}
+
+fn status_column() -> Div {
+    div().w(px(80.0)).flex_none()
 }
 
 fn render_detail<V: 'static>(

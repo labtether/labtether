@@ -9,6 +9,9 @@ version = 2
 yanked = "deny"
 ignore = [
   { id = "RUSTSEC-2026-0192", reason = "ttf-parser 0.25.1 is a transitive dependency of gpui 0.3.0 with no upstream release upgrade yet" },
+  { id = "RUSTSEC-2026-0370", reason = "zvariant 5.15.1 merged into zbus 6; gpui 0.3.0 still uses zbus 5 for Linux windows and accessibility" },
+  { id = "RUSTSEC-2026-0371", reason = "zbus_names 4.3.5 merged into zbus 6; gpui 0.3.0 still uses zbus 5 for Linux windows and accessibility" },
+  { id = "RUSTSEC-2026-0372", reason = "zvariant_derive 5.15.1 merged into zbus 6; gpui 0.3.0 still uses zbus 5 for Linux windows and accessibility" },
 ]
 
 [licenses]

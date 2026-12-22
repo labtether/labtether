@@ -21,7 +21,7 @@ use tokio::sync::mpsc;
 
 pub use live::{HubUpdate, LiveHubConfig};
 pub use services::{LivePlatformServices, PlatformServices};
-use views::{connection_status_label, render_error_banner, render_sidebar};
+use views::{connection_status_label, render_error_banner, render_sidebar, scroll_page};
 
 struct LiveHubSession {
     _task: Task<()>,
@@ -326,9 +326,10 @@ impl Render for DesktopShell {
             .flex()
             .flex_col()
             .flex_1()
+            .min_w(px(0.0))
             .p(px(24.0))
             .gap(px(16.0))
-            .child(header);
+            .child(header.flex_none());
         if let Some(err) = &self.state.last_error {
             content = content.child(render_error_banner(err, cx));
         }
@@ -361,7 +362,7 @@ impl Render for DesktopShell {
             .bg(to_gpui_rgb(palette.canvas))
             .text_color(to_gpui_rgb(palette.text_primary))
             .child(sidebar)
-            .child(content.child(page_view))
+            .child(content.child(scroll_page(self.state.active_page, page_view)))
             .child(toast_stack)
             .child(modal_overlay)
             .child(palette_overlay)

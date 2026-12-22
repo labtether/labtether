@@ -107,7 +107,9 @@ futures-util = { version = "0.3.34", default-features = false, features = ["sink
 getrandom = "0.4"
 # Always track the latest non-yanked stable gpui release from crates.io.
 gpui = "0.3.0"
-gpui_platform = "0.3.0"
+# Without these features Linux opens no window (`x11`, `wayland`) and macOS draws no text
+# (`font-kit`). `cargo xtask check-policy` fails if one is dropped.
+gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
 http = "1.5"
 http-body-util = "0.1.5"
 hyper = { version = "1.12", default-features = false, features = ["client", "http1", "server"] }

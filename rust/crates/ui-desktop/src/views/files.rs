@@ -7,7 +7,7 @@ use gpui::{
 use labtether_ui_kit::{DARK_PALETTE, action_button, status_badge, to_gpui_rgb};
 use labtether_ui_state::{AccessState, AccessUiEvent, FileEntry, format_byte_size};
 
-use crate::views::format_unix_timestamp;
+use crate::views::{detail_pane_id, format_unix_timestamp, split_page, split_panes};
 
 pub(crate) fn render<V: 'static>(
     state: &AccessState,
@@ -46,22 +46,15 @@ pub(crate) fn render<V: 'static>(
     let entries_column = render_entries(state, cx, on_event);
     let detail_card = render_detail(state.files.selected_entry(), cx, on_event);
 
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .gap(px(16.0))
+    split_page()
         .child(header)
         .child(path_bar)
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_1()
-                .gap(px(16.0))
-                .child(entries_column)
-                .child(detail_card),
-        )
+        .child(split_panes(
+            SharedString::from(format!("files-list-{}", state.files.current_path)),
+            entries_column,
+            detail_pane_id("files", state.files.selected_path.as_deref()),
+            detail_card,
+        ))
 }
 
 fn render_path_bar<V: 'static>(

@@ -129,7 +129,7 @@ pub fn generate_deb_control(spec: &LinuxPackageSpec, installed_kb: u64) -> Strin
          Priority: optional\n\
          Architecture: {}\n\
          Installed-Size: {}\n\
-         Depends: libfontconfig1\n\
+         Depends: libfontconfig1, libxkbcommon0, libxkbcommon-x11-0\n\
          Maintainer: {}\n\
          Homepage: {}\n\
          Description: {}\n \
@@ -182,7 +182,7 @@ pub fn generate_rpm_spec(spec: &LinuxPackageSpec) -> Result<String, String> {
          License: Apache-2.0\n\
          URL: {}\n\
          BuildArch: {rpm_arch}\n\
-         Requires: fontconfig\n\
+         Requires: fontconfig, libxkbcommon, libxkbcommon-x11\n\
          Source0: {}\n\
          Source1: labtether.desktop\n\n\
          %description\n\
@@ -366,7 +366,7 @@ mod tests {
         let control = fs::read_to_string(deb_stage.join("DEBIAN/control")).unwrap();
         assert!(control.contains("Architecture: amd64"));
         assert!(control.contains("Version: 3.0.0-rc.1"));
-        assert!(control.contains("Depends: libfontconfig1"));
+        assert!(control.contains("Depends: libfontconfig1, libxkbcommon0, libxkbcommon-x11-0"));
 
         let args = deb_build_command_args(&deb_stage, &root.join("out.deb"));
         assert!(args.windows(2).any(|w| w == ["-Z", "zstd"]));
@@ -374,7 +374,8 @@ mod tests {
 
         let rpm = generate_rpm_spec(&spec).unwrap();
         assert!(rpm.contains("Version: 3.0.0~rc.1") && rpm.contains("BuildArch: x86_64"));
-        assert!(rpm.contains("Requires: fontconfig") && rpm.contains("%install"));
+        assert!(rpm.contains("Requires: fontconfig, libxkbcommon, libxkbcommon-x11"));
+        assert!(rpm.contains("%install"));
 
         let appdir = root.join("LabTether.AppDir");
         stage_appdir_with_icon(&spec, &bin, &appdir, None).expect("stage appdir");
