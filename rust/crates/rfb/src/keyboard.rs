@@ -86,10 +86,18 @@ impl Keyboard {
         let Some(keysym) = keysym else {
             return Vec::new();
         };
-        if !self.down.iter().any(|(name, _)| name == key) {
-            self.down.push((key.to_owned(), keysym));
-        }
-        vec![KeyPress { keysym, down: true }]
+        // It repeats, or was typed twice so fast that nobody told of the release in between.
+        let before = self.down.iter().position(|(name, _)| name == key);
+        let before = before.map(|index| self.down.swap_remove(index).1);
+        self.down.push((key.to_owned(), keysym));
+        let release = before.map(|keysym| KeyPress {
+            keysym,
+            down: false,
+        });
+        release
+            .into_iter()
+            .chain([KeyPress { keysym, down: true }])
+            .collect()
     }
 
     pub fn release(&mut self, key: &str) -> Vec<KeyPress> {
