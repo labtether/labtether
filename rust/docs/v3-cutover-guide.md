@@ -151,13 +151,16 @@ The agent reads `/etc/labtether/agent.env` (`C:\ProgramData\LabTether\agent.env`
 | `LABTETHER_AGENT_TOKEN_FILE` | File with the token (`LABTETHER_AGENT_TOKEN` holds the token itself) |
 | `LABTETHER_TLS_CA_FILE` | The Hub's CA certificate |
 
-`labtether-agent-rs settings wizard` asks for all three. `labtether-agent-rs status` says whether the device is connected and exits with 0 when it is.
+A device joins with an enrollment token, made for one device, or with the Hub's `LABTETHER_AGENT_TOKEN`. After an enrollment token the Hub gives the device its own credential. The agent saves it as `/var/lib/labtether/device-credential.json` (`C:\ProgramData\LabTether\device-credential.json` on Windows), connects with it and then deletes the token file. Keep that file: without it the device needs a new token. When the Hub says the device is already connected, revoke its access there first, then run the installer again.
 
-In a container:
+`labtether-agent-rs settings wizard` asks for all three settings. `labtether-agent-rs status` says whether the device is connected and exits with 0 when it is.
+
+In a container, with a volume for the device's credential:
 
 ```bash
 docker run -d --name labtether-agent --hostname nas01 \
   -v ./ca.crt:/etc/labtether/ca.crt:ro \
+  -v labtether-agent:/var/lib/labtether \
   -e LABTETHER_HUB_URL=https://192.0.2.10:8443 \
   -e LABTETHER_AGENT_TOKEN=replace-with-agent-token \
   -e LABTETHER_TLS_CA_FILE=/etc/labtether/ca.crt \
