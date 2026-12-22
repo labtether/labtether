@@ -1,7 +1,7 @@
 //! The type scale. Each style sets size, line height, weight and colour together, so text
 //! never falls back to GPUI's much taller default line height.
 
-use gpui::{FontWeight, Styled, px};
+use gpui::{App, FontWeight, SharedString, Styled, font, px};
 
 use crate::color::solid;
 use crate::tokens::theme;
@@ -12,6 +12,16 @@ const MONO_FONT: &str = "Menlo";
 const MONO_FONT: &str = "Consolas";
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const MONO_FONT: &str = "DejaVu Sans Mono";
+
+/// The family for all text but code: the one of the system. On Linux, GPUI asks for a font that
+/// few systems have and draws what it finds instead in a single weight. Naming what it found
+/// gives titles their weight. Ask once: it loads the font.
+pub fn ui_font(cx: &App) -> SharedString {
+    let system = font(".SystemUIFont");
+    let fonts = cx.text_system();
+    let found = fonts.get_font_for_id(fonts.resolve_font(&system));
+    found.map_or(system.family, |found| found.family)
+}
 
 fn style<T: Styled>(element: T, size: f32, line: f32, weight: FontWeight) -> T {
     element

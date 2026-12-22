@@ -50,6 +50,6 @@ pub use segmented::{segment, segments};
 #[cfg(feature = "gpui")]
 pub use status::{Tone, stat_cell, stat_row, status, status_dot};
 #[cfg(feature = "gpui")]
-pub use text::TextStyles;
+pub use text::{TextStyles, ui_font};
 #[cfg(feature = "gpui")]
 pub use text_input::{TextInput, TextInputEvent, bind_text_input_keys};

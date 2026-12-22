@@ -31,7 +31,6 @@ pub fn section_title(title: impl Into<SharedString>) -> Div {
         .flex_row()
         .items_center()
         .gap(px(8.0))
-        .px(px(16.0))
         .child(div().flex_1().text_section().child(title.into()))
 }
 

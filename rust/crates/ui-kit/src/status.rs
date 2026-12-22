@@ -1,6 +1,9 @@
 //! Status: a dot with a word, never a colour alone.
 
-use gpui::{Div, ParentElement, SharedString, Stateful, Styled, div, prelude::FluentBuilder, px};
+use gpui::{
+    Div, IntoElement, ParentElement, SharedString, Stateful, Styled, div, prelude::FluentBuilder,
+    px,
+};
 
 use crate::buttons::named;
 use crate::color::solid;
@@ -66,8 +69,14 @@ pub fn status(tone: Tone, word: impl Into<SharedString>) -> Div {
 }
 
 /// One sheet that holds [`stat_cell`]s side by side.
-pub fn stat_row() -> Div {
-    sheet().flex_row().gap(px(4.0))
+pub fn stat_row<E: IntoElement>(cells: impl IntoIterator<Item = E>) -> Div {
+    let divider = || div().flex_none().w(px(1.0)).bg(solid(theme().divider));
+    cells
+        .into_iter()
+        .enumerate()
+        .fold(sheet().flex_row().gap(px(4.0)), |row, (index, cell)| {
+            row.when(index > 0, |row| row.child(divider())).child(cell)
+        })
 }
 
 /// A number and what it counts. It is coloured only when the count is above zero, so a page
@@ -88,6 +97,7 @@ pub fn stat_cell(
         .rounded(px(8.0))
         .border_1()
         .border_color(gpui::transparent_black())
+        .child(div().text_meta().truncate().child(label.into()))
         .child(
             div()
                 .text_readout()
@@ -96,7 +106,6 @@ pub fn stat_cell(
                 })
                 .child(count.to_string()),
         )
-        .child(div().text_meta().truncate().child(label.into()))
 }
 
 fn value_color(tone: Tone) -> Rgb {
