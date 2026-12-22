@@ -30,6 +30,9 @@ mod docker_hosts;
 #[path = "suite/sign_in_limit.rs"]
 mod sign_in_limit;
 
+#[path = "suite/webhook_events.rs"]
+mod webhook_events;
+
 #[path = "suite/http.rs"]
 mod http_calls;
 
