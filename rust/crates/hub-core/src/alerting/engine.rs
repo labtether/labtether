@@ -343,8 +343,7 @@ impl AlertingEngine {
         silenced: bool,
         suppressed: bool,
     ) -> Option<NotificationIntent> {
-        let incident_id = format!("inc-{}", self.next_incident_seq);
-        self.next_incident_seq = self.next_incident_seq.saturating_add(1);
+        let incident_id = self.next_incident_id();
         let title = format!("{} on {asset_id}", rule.name);
         let summary = format!(
             "{} {} {} (observed {value})",
@@ -383,6 +382,12 @@ impl AlertingEngine {
             summary,
             occurred_unix: now,
         })
+    }
+
+    pub(super) fn next_incident_id(&mut self) -> String {
+        let id = format!("inc-{}", self.next_incident_seq);
+        self.next_incident_seq = self.next_incident_seq.saturating_add(1);
+        id
     }
 
     fn auto_resolve_incident(

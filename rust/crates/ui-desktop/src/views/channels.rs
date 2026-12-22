@@ -189,6 +189,7 @@ fn message_row(hub: &Notifications, message: &DeliveryRecord, clock: &Clock) -> 
         },
     };
     tall_row(format!("message-{}", message.id))
+        .w_full()
         .child(two_lines(message.message.clone(), detail.join(DOT)))
         .child(state)
         .into_any_element()

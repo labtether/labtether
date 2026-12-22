@@ -253,6 +253,7 @@ fn target(shell: &DesktopShell, index: usize, cx: &Context<DesktopShell>) -> Opt
         &form.device_ids
     };
     let row = tick_row(format!("target-{id}"), name, ids.contains(&id))
+        .w_full()
         .when(is_group, |row| row.child(row_end("Group")))
         .on_click(on_click(cx, move |shell, _, cx| {
             let toggle = |form: &mut ChannelForm| {
