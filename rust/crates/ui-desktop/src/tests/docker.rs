@@ -253,6 +253,6 @@ fn buttons_follow_the_rights_of_the_person(cx: &mut TestAppContext) {
     assert_eq!(shown_for("admin"), [true; 6]);
     let operator = [true, true, true, false, false, false];
     assert_eq!(shown_for("operator"), operator);
-    let viewer = [true, false, false, false, false, false];
-    assert_eq!(shown_for("viewer"), viewer);
+    // Logs can hold secrets.
+    assert_eq!(shown_for("viewer"), [false; 6]);
 }

@@ -145,8 +145,15 @@ impl DesktopShell {
         window.focus(&focus, cx);
         let mut subscriptions = vec![
             cx.on_focus_lost(window, |_, window, cx| {
-                // Later, because the window is still being drawn here.
-                cx.defer_in(window, Self::focus_page);
+                // Later, because the window is still being drawn here. A form that went to its
+                // next step has the keyboard by then.
+                let lost = window.focused(cx);
+                cx.defer_in(window, move |shell, window, cx| {
+                    let now = window.focused(cx);
+                    if now.is_none() || now == lost {
+                        shell.focus_page(window, cx);
+                    }
+                });
             }),
             cx.observe_window_appearance(window, |_, window, cx| {
                 follow_system_theme(window);
