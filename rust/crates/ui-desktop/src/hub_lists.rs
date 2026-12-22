@@ -17,10 +17,10 @@ use labtether_client_core::v3_mutations::SecurityPostureDto;
 use labtether_client_core::{ClientError, HubClient};
 use labtether_ui_state::{LogLevelFilter, Page};
 use serde::Deserialize;
-use tokio::time::timeout;
 
 use crate::live::REQUEST_TIMEOUT;
 use crate::services::LogQuery;
+use crate::tasks::time::timeout;
 
 const AUDIT_LINES: u32 = 500;
 /// The most that the Hub sends at once.

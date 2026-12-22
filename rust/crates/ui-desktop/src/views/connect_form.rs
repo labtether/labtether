@@ -157,7 +157,7 @@ fn certificate_step(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
 }
 
 /// A field with the problem that belongs to it right below.
-fn field(ui: &Ui, field: ConnectField, content: Div) -> Div {
+pub(super) fn field(ui: &Ui, field: ConnectField, content: Div) -> Div {
     let error = ui
         .state
         .connect_form
@@ -178,6 +178,6 @@ fn field(ui: &Ui, field: ConnectField, content: Div) -> Div {
         }))
 }
 
-fn hint(text: &'static str) -> Div {
+pub(super) fn hint(text: &'static str) -> Div {
     div().text_meta().child(text)
 }

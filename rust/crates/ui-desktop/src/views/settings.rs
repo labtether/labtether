@@ -1,6 +1,9 @@
 //! Settings: the Hub connection and the shortcuts.
 
-use gpui::{Context, Div, ParentElement, StatefulInteractiveElement, Styled, div, px};
+use gpui::{
+    Context, Div, ParentElement, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder,
+    px,
+};
 use labtether_ui_kit::{
     ButtonKind, TextStyles, key_value, note, quiet_button, secondary_button, section,
     section_title, sheet, small,
@@ -12,6 +15,7 @@ use super::parts::{connection_words, hub_button, not_set_up, on_click};
 use super::security::encryption_words;
 use super::{PageView, Ui};
 use crate::DesktopShell;
+use crate::keybindings::shortcut_list;
 
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     PageView::new(
@@ -21,7 +25,7 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
             .flex_none()
             .gap(px(28.0))
             .child(section(section_title("Hub connection"), hub(ui, cx)))
-            .child(section(section_title("Keyboard shortcuts"), shortcuts()))
+            .child(section(section_title("Keyboard shortcuts"), shortcuts(cx)))
             .child(section(
                 section_title("About"),
                 facts().child(key_value("App version", ui.version.to_owned())),
@@ -99,12 +103,15 @@ fn hub(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
             .flex_row()
             .gap(px(8.0))
             .pt(px(8.0))
-            .child(
-                small(secondary_button("edit-connection", "Edit"))
-                    .on_click(on_click(cx, |shell, window, cx| {
-                        shell.edit_connection(window, cx)
-                    })),
-            )
+            // In a browser it is the Hub that sent the page.
+            .when(!cfg!(target_family = "wasm"), |row| {
+                row.child(
+                    small(secondary_button("edit-connection", "Edit"))
+                        .on_click(on_click(cx, |shell, window, cx| {
+                            shell.edit_connection(window, cx)
+                        })),
+                )
+            })
             .child(reconnect)
             .children(sign_out),
     )
@@ -138,25 +145,7 @@ fn ca_fingerprint(fingerprint: String, cx: &Context<DesktopShell>) -> Div {
     )
 }
 
-fn shortcuts() -> Div {
-    let main = if cfg!(target_os = "macos") {
-        "\u{2318}"
-    } else {
-        "Ctrl "
-    };
-    let rows = [
-        ("Search", "K"),
-        ("Filter this page", "F"),
-        ("Refresh", "R"),
-        ("Dashboard", "1"),
-        ("Alerts", "2"),
-        ("Devices", "3"),
-        ("Settings", ","),
-    ];
-    facts()
-        .children(
-            rows.into_iter()
-                .map(|(what, key)| key_value(what, format!("{main}{key}"))),
-        )
-        .child(key_value("Close", "Esc"))
+fn shortcuts(cx: &Context<DesktopShell>) -> Div {
+    let rows = shortcut_list(cx).into_iter();
+    facts().children(rows.map(|(what, keys)| key_value(what, keys)))
 }

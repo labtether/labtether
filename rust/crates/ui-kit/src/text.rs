@@ -10,13 +10,19 @@ use crate::tokens::theme;
 const MONO_FONT: &str = "Menlo";
 #[cfg(target_os = "windows")]
 const MONO_FONT: &str = "Consolas";
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(target_family = "wasm")]
+const MONO_FONT: &str = "JetBrains Mono";
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_family = "wasm")))]
 const MONO_FONT: &str = "DejaVu Sans Mono";
 
 /// The family for all text but code: the one of the system. On Linux, GPUI asks for a font that
 /// few systems have and draws what it finds instead in a single weight. Naming what it found
-/// gives titles their weight. Ask once: it loads the font.
+/// gives titles their weight. Ask once: it loads the font. A browser does not let the app read the
+/// fonts of the system, so there the app brings its own.
 pub fn ui_font(cx: &App) -> SharedString {
+    if cfg!(target_family = "wasm") {
+        return "Inter".into();
+    }
     let system = font(".SystemUIFont");
     let fonts = cx.text_system();
     let found = fonts.get_font_for_id(fonts.resolve_font(&system));

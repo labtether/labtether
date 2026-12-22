@@ -9,6 +9,8 @@
 //! - `connect` sets up the Hub, and `store` remembers it.
 //! - `form_dialog` runs the forms, and `hub_calls` sends every change.
 
+#[cfg(any(test, target_family = "wasm"))]
+mod address;
 mod answers;
 mod clock;
 mod connect;
@@ -26,7 +28,10 @@ mod live_sync;
 pub mod services;
 mod session;
 mod store;
+mod tasks;
 mod views;
+#[cfg(target_family = "wasm")]
+mod web;
 
 use std::sync::Arc;
 
@@ -77,6 +82,8 @@ pub struct DesktopShell {
     sessions_started: u64,
     store: Option<HubStore>,
     version: String,
+    #[cfg(target_family = "wasm")]
+    web: web::WebShell,
     _subscriptions: Vec<Subscription>,
     _fresh_times: Task<()>,
 }
@@ -117,6 +124,8 @@ impl DesktopShell {
             sessions_started: 0,
             store: None,
             version: env!("CARGO_PKG_VERSION").to_owned(),
+            #[cfg(target_family = "wasm")]
+            web: web::WebShell::new(cx),
             _subscriptions: subscriptions,
             _fresh_times: Self::keep_times_fresh(cx),
         }
@@ -332,7 +341,11 @@ impl DesktopShell {
 /// GPUI says "light" on Linux even when the desktop does not say anything, so there the app
 /// stays dark.
 fn follow_system_theme(window: &Window) {
-    if cfg!(any(target_os = "macos", target_os = "windows")) {
+    if cfg!(any(
+        target_os = "macos",
+        target_os = "windows",
+        target_family = "wasm"
+    )) {
         use_light_theme(matches!(
             window.appearance(),
             WindowAppearance::Light | WindowAppearance::VibrantLight

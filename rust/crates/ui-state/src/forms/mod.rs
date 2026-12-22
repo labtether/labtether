@@ -220,7 +220,11 @@ impl Form {
                     spec(Field::Address, "Address", "tcp://192.0.2.10:2376"),
                 ];
                 if form.certificates {
-                    let path = "File path, or the text itself";
+                    let path = if cfg!(target_family = "wasm") {
+                        "The text of the file"
+                    } else {
+                        "File path, or the text itself"
+                    };
                     fields.extend([
                         spec(Field::CaCertificate, "CA certificate, ca.pem", path),
                         spec(

@@ -224,7 +224,11 @@ impl DesktopShell {
         let read = |(field, input): &(Field, Entity<TextInput>)| {
             let text = input.read(cx).text().to_owned();
             let text = if field.is_pem() && !text.trim().is_empty() {
-                let unreadable = "There is no readable PEM file at this path.";
+                let unreadable = if cfg!(target_family = "wasm") {
+                    "Paste the text of a PEM file."
+                } else {
+                    "There is no readable PEM file at this path."
+                };
                 read_pem(&text).ok_or_else(|| FormError::at(*field, unreadable))?
             } else {
                 text

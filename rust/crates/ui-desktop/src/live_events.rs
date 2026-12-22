@@ -1,27 +1,38 @@
 //! The event stream of the Hub, over post-quantum TLS like everything else. It says that
 //! something changed; the lists themselves still come from the usual requests.
 
+#[cfg(not(target_family = "wasm"))]
 use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use http::{HeaderValue, StatusCode, header::AUTHORIZATION};
-use labtether_pq_crypto::pq_client_config;
-use rustls::{ClientConfig, RootCertStore};
-use rustls_pki_types::ServerName;
 use serde::Deserialize;
-use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpStream;
 use tokio::sync::mpsc;
-use tokio_rustls::TlsConnector;
-use tokio_tungstenite::WebSocketStream;
-use tokio_tungstenite::tungstenite::{
-    Error as WsError, Message, client::IntoClientRequest, protocol::WebSocketConfig,
-};
 use url::Url;
+#[cfg(not(target_family = "wasm"))]
+use {
+    http::{HeaderValue, StatusCode, header::AUTHORIZATION},
+    labtether_pq_crypto::pq_client_config,
+    rustls::{ClientConfig, RootCertStore},
+    rustls_pki_types::ServerName,
+    tokio::io::{AsyncRead, AsyncWrite},
+    tokio::net::TcpStream,
+    tokio_rustls::TlsConnector,
+    tokio_tungstenite::WebSocketStream,
+    tokio_tungstenite::tungstenite::{
+        Error as WsError, Message, client::IntoClientRequest, protocol::WebSocketConfig,
+    },
+};
+
+use crate::tasks::time::{sleep, timeout};
+#[cfg(target_family = "wasm")]
+pub(crate) use crate::web::socket::EventStream;
+#[cfg(target_family = "wasm")]
+use crate::web::socket::{Message, Socket};
 
 const PATH: &str = "/api/v2/events/ws";
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+#[cfg(not(target_family = "wasm"))]
 const MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
 const LONGEST_PAUSE: Duration = Duration::from_secs(30);
 
@@ -40,6 +51,7 @@ struct EventName {
 }
 
 /// How to reach the event stream of one Hub.
+#[cfg(not(target_family = "wasm"))]
 #[derive(Clone)]
 pub(crate) struct EventStream {
     url: Url,
@@ -47,13 +59,17 @@ pub(crate) struct EventStream {
     tls: Arc<ClientConfig>,
 }
 
+#[cfg(not(target_family = "wasm"))]
 trait Duplex: AsyncRead + AsyncWrite + Send + Unpin {}
+#[cfg(not(target_family = "wasm"))]
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Duplex for T {}
 
+#[cfg(not(target_family = "wasm"))]
 type Socket = WebSocketStream<Box<dyn Duplex>>;
 
 impl EventStream {
     /// `None` when the address or the token cannot be used. The app then only asks more often.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn new(
         hub_url: &str,
         token: Option<&str>,
@@ -76,7 +92,7 @@ impl EventStream {
     pub(crate) async fn listen(self, events: mpsc::UnboundedSender<HubEvent>) {
         let mut pause = Duration::from_secs(1);
         loop {
-            match tokio::time::timeout(HANDSHAKE_TIMEOUT, self.open()).await {
+            match timeout(HANDSHAKE_TIMEOUT, self.open()).await {
                 Ok(Ok(socket)) => {
                     pause = Duration::from_secs(1);
                     if events.send(HubEvent::Connected).is_err()
@@ -89,11 +105,12 @@ impl EventStream {
                 Ok(Err(Refusal::ForGood)) => return,
                 Ok(Err(Refusal::ForNow)) | Err(_) => {}
             }
-            tokio::time::sleep(pause).await;
+            sleep(pause).await;
             pause = (pause * 2).min(LONGEST_PAUSE);
         }
     }
 
+    #[cfg(not(target_family = "wasm"))]
     async fn open(&self) -> Result<Socket, Refusal> {
         let host = self.url.host_str().ok_or(Refusal::ForGood)?;
         let host = host.trim_matches(['[', ']']);
@@ -133,12 +150,14 @@ impl EventStream {
     }
 }
 
-enum Refusal {
+pub(crate) enum Refusal {
     ForNow,
-    /// Asking again gives the same answer.
+    /// Asking again gives the same answer. A browser does not say when that is so.
+    #[cfg_attr(target_family = "wasm", allow(dead_code))]
     ForGood,
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl From<std::io::Error> for Refusal {
     fn from(_: std::io::Error) -> Self {
         Self::ForNow
@@ -174,7 +193,7 @@ async fn pass_on(mut socket: Socket, events: &mpsc::UnboundedSender<HubEvent>) -
 }
 
 /// "https://hub01:8443" becomes "wss://hub01:8443/api/v2/events/ws".
-fn events_url(hub_url: &str) -> Option<Url> {
+pub(crate) fn events_url(hub_url: &str) -> Option<Url> {
     let mut url = Url::parse(hub_url).ok()?;
     let scheme = match url.scheme() {
         "http" => "ws",

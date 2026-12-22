@@ -12,14 +12,14 @@ use labtether_client_core::hub_records::NodeRecord;
 use labtether_ui_state::forms::{FormAnswer, FormRequest};
 use labtether_ui_state::{HubAction, HubFailure};
 use tokio::sync::mpsc;
-use tokio::task::{AbortHandle, JoinSet};
-use tokio::time::{Instant, MissedTickBehavior, sleep_until, timeout};
 
 use crate::hub_calls;
 use crate::hub_lists::{FullSyncSnapshot, List, ListSet, ListTags, Outcome, fetch_lists};
 use crate::live::{ActionAnswer, Hub, HubCommand, HubUpdate, REQUEST_TIMEOUT};
 use crate::live_events::HubEvent;
 use crate::services::{LogQuery, Watch};
+use crate::tasks::time::{Instant, MissedTickBehavior, interval, sleep_until, timeout};
+use crate::tasks::{AbortHandle, JoinSet, spawn};
 
 /// The Hub waits up to 20 seconds for a device before it says that a run is still going on.
 const ACTION_TIMEOUT: Duration = Duration::from_secs(35);
@@ -127,7 +127,7 @@ impl HubSync {
     }
 
     pub(crate) async fn run(mut self, commands: &mut mpsc::UnboundedReceiver<HubCommand>) {
-        let mut ticker = tokio::time::interval(self.poll_interval);
+        let mut ticker = interval(self.poll_interval);
         ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
         while !self.updates.is_closed() {
             self.start_sync();
@@ -353,7 +353,7 @@ impl HubSync {
             listener.abort();
         }
         if let Some(stream) = self.hub.events.clone() {
-            let listening = tokio::spawn(stream.listen(self.events_tx.clone()));
+            let listening = spawn(stream.listen(self.events_tx.clone()));
             self.listener = Some(listening.abort_handle());
         }
     }

@@ -10,26 +10,52 @@ publish.workspace = true
 [dependencies]
 futures-util.workspace = true
 gpui.workspace = true
-http.workspace = true
 jiff.workspace = true
 labtether-client-core.workspace = true
-labtether-pq-crypto.workspace = true
 labtether-ui-kit = { workspace = true, features = ["gpui"] }
 labtether-ui-state.workspace = true
-rustls.workspace = true
-rustls-pki-types.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["macros", "sync"] }
+url.workspace = true
+
+# On a desktop the app talks to the Hub itself.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+http.workspace = true
+labtether-pq-crypto.workspace = true
+rustls.workspace = true
+rustls-pki-types.workspace = true
+tokio = { workspace = true, features = ["net", "rt", "time"] }
 tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true
-url.workspace = true
+
+# In a browser, the browser does.
+[target.'cfg(target_family = "wasm")'.dependencies]
+jiff = { workspace = true, features = ["js"] }
+js-sys.workspace = true
+percent-encoding.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys = { workspace = true, features = [
+    "BinaryType",
+    "CloseEvent",
+    "Document",
+    "Event",
+    "EventTarget",
+    "History",
+    "Location",
+    "MessageEvent",
+    "WebSocket",
+    "Window",
+] }
+web-time.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 labtether-hub-db.workspace = true
 labtether-hub-server.workspace = true
 labtether-protocol.workspace = true
+percent-encoding.workspace = true
 rcgen.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 

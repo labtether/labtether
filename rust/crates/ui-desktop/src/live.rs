@@ -1,27 +1,29 @@
-//! The background thread that talks to the Hub. Everything slow happens here: reading the
+//! The background work that talks to the Hub. Everything slow happens here: reading the
 //! certificates of the system, signing in, connecting, and working out what changed.
 
 use std::fmt;
 use std::sync::Arc;
-use std::thread;
 use std::time::Duration;
 
 use labtether_client_core::docker_hosts::DockerHostTest;
 use labtether_client_core::hub_records::{AlertRecord, NodeRecord, RunStep};
 use labtether_client_core::people::{SignIn, SignedIn};
 use labtether_client_core::{ClientError, HubClient, TransportFailure};
+#[cfg(not(target_family = "wasm"))]
 use labtether_pq_crypto::{native_root_cert_store, root_cert_store_from_pem};
 use labtether_ui_state::forms::{FormAnswer, FormRequest};
 use labtether_ui_state::{HubAction, HubFailure, validate_hub_url};
+#[cfg(not(target_family = "wasm"))]
 use rustls::RootCertStore;
-use tokio::runtime::Builder as RuntimeBuilder;
 use tokio::sync::{Notify, mpsc};
-use tokio::time::timeout;
 
 use crate::hub_lists::FullSyncSnapshot;
 use crate::live_events::EventStream;
 use crate::live_sync::HubSync;
 use crate::services::Watch;
+use crate::tasks::{self, time::timeout};
+#[cfg(target_family = "wasm")]
+use crate::web::reach;
 
 pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(5);
 const MIN_POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -124,16 +126,20 @@ pub(crate) struct LiveHubWorker {
 }
 
 impl LiveHubWorker {
-    /// Returns at once. The thread reads the certificates and connects.
+    /// Returns at once. The work beside the window reads the certificates and connects.
     pub(crate) fn start(config: LiveHubConfig) -> (Self, mpsc::UnboundedReceiver<HubUpdate>) {
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (update_tx, update_rx) = mpsc::unbounded_channel();
         let shutdown = Arc::new(Notify::new());
         let worker_shutdown = Arc::clone(&shutdown);
-        // Without a thread the channel closes, and the pages stay on "Connecting".
-        let _ = thread::Builder::new()
-            .name("labtether-hub".to_owned())
-            .spawn(move || run_worker(&config, cmd_rx, update_tx, &worker_shutdown));
+        let no_answer = update_tx.clone();
+        tasks::start(
+            "labtether-hub",
+            move || async move { run_worker(&config, cmd_rx, update_tx, &worker_shutdown).await },
+            move || {
+                let _ = no_answer.send(HubUpdate::SyncFailed(HubFailure::NoAnswer));
+            },
+        );
         (Self { cmd_tx, shutdown }, update_rx)
     }
 
@@ -159,41 +165,32 @@ impl LiveHubWorker {
 }
 
 impl Drop for LiveHubWorker {
-    /// Tells the thread to end and does not wait for it: a host name lookup that hangs must not
+    /// Tells the work to end and does not wait for it: a host name lookup that hangs must not
     /// freeze the window.
     fn drop(&mut self) {
         self.shutdown.notify_one();
     }
 }
 
-fn run_worker(
+async fn run_worker(
     config: &LiveHubConfig,
     mut commands: mpsc::UnboundedReceiver<HubCommand>,
     updates: mpsc::UnboundedSender<HubUpdate>,
     shutdown: &Notify,
 ) {
-    let runtime = match RuntimeBuilder::new_current_thread().enable_all().build() {
-        Ok(runtime) => runtime,
-        Err(_) => {
-            let _ = updates.send(HubUpdate::SyncFailed(HubFailure::NoAnswer));
-            return;
+    let worker = async {
+        if let Some((hub, watch)) = open_hub(config, &mut commands, &updates).await {
+            let interval = config.poll_interval.max(MIN_POLL_INTERVAL);
+            HubSync::new(hub, interval, updates, watch)
+                .run(&mut commands)
+                .await;
         }
     };
-    runtime.block_on(async {
-        let worker = async {
-            if let Some((hub, watch)) = open_hub(config, &mut commands, &updates).await {
-                let interval = config.poll_interval.max(MIN_POLL_INTERVAL);
-                HubSync::new(hub, interval, updates, watch)
-                    .run(&mut commands)
-                    .await;
-            }
-        };
-        tokio::select! {
-            biased;
-            () = shutdown.notified() => {}
-            () = worker => {}
-        }
-    });
+    tokio::select! {
+        biased;
+        () = shutdown.notified() => {}
+        () = worker => {}
+    }
 }
 
 /// Signs in when needed. Tries again only when a person asks, because the same password or
@@ -247,14 +244,8 @@ pub(crate) struct Hub {
 impl Hub {
     async fn open(config: &LiveHubConfig) -> Result<(Self, Option<SignedIn>), HubFailure> {
         let url = validate_hub_url(&config.hub_url).map_err(|_| HubFailure::UnknownAnswer)?;
-        let roots = match &config.ca_pem {
-            Some(pem) => root_cert_store_from_pem(pem).map_err(|_| HubFailure::BadCertificate)?,
-            None => native_root_cert_store().unwrap_or_else(|_| RootCertStore::empty()),
-        };
+        let (client, trust) = reach(config, &url)?;
         let mut token = config.api_token.clone();
-        let client =
-            HubClient::with_root_certs(&url, token.clone(), roots.clone(), config.strict_pq)
-                .map_err(|_| HubFailure::BadCertificate)?;
         let mut hub = Self {
             client,
             events: None,
@@ -272,7 +263,7 @@ impl Hub {
             token = Some(answer.token.clone());
             signed_in = Some(answer);
         }
-        hub.events = EventStream::new(&url, token.as_deref(), roots, config.strict_pq);
+        hub.events = EventStream::new(&url, token.as_deref(), trust, config.strict_pq);
         Ok((hub, signed_in))
     }
 
@@ -306,4 +297,17 @@ impl Hub {
             }
         }
     }
+}
+
+/// The client for the Hub at `url`, and the certificates that it trusts.
+#[cfg(not(target_family = "wasm"))]
+fn reach(config: &LiveHubConfig, url: &str) -> Result<(HubClient, RootCertStore), HubFailure> {
+    let roots = match &config.ca_pem {
+        Some(pem) => root_cert_store_from_pem(pem).map_err(|_| HubFailure::BadCertificate)?,
+        None => native_root_cert_store().unwrap_or_else(|_| RootCertStore::empty()),
+    };
+    let token = config.api_token.clone();
+    let client = HubClient::with_root_certs(url, token, roots.clone(), config.strict_pq)
+        .map_err(|_| HubFailure::BadCertificate)?;
+    Ok((client, roots))
 }

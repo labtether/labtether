@@ -8,6 +8,8 @@ mod add_device;
 mod alerts;
 mod audit_log;
 mod audit_words;
+#[cfg(target_family = "wasm")]
+mod browser_sign_in;
 mod connect_form;
 mod containers;
 mod dashboard;

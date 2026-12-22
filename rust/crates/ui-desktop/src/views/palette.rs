@@ -13,7 +13,7 @@ use labtether_ui_state::{DesktopState, PaletteEntry, PaletteTarget, PaletteUiEve
 use super::Ui;
 use super::sidebar::page_icon;
 use crate::DesktopShell;
-use crate::keybindings::{PALETTE_CONTEXT, SEARCH_HINT};
+use crate::keybindings::{PALETTE_CONTEXT, search_hint};
 
 /// Looks like a field and opens the palette, where the typing happens.
 pub(super) fn search_field(cx: &Context<DesktopShell>) -> Div {
@@ -52,7 +52,7 @@ pub(super) fn search_field(cx: &Context<DesktopShell>) -> Div {
                         .text_color(solid(theme.text3))
                         .child("Search"),
                 )
-                .child(div().text_micro().child(SEARCH_HINT))
+                .child(div().text_micro().child(search_hint(cx)))
                 .on_click(cx.listener(|shell, _: &ClickEvent, window, cx| {
                     shell.open_palette(window, cx);
                 })),

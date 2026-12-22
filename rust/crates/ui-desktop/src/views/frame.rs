@@ -43,6 +43,13 @@ impl DesktopShell {
 impl Render for DesktopShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.say_what_is_on_screen();
+        #[cfg(target_family = "wasm")]
+        {
+            self.show_address(window);
+            if let Some(page) = self.sign_in_page(window, cx) {
+                return page;
+            }
+        }
         self.open_next_dialog(window, cx);
         let clock = Clock::system();
         let ui = self.ui(&clock);
@@ -76,7 +83,7 @@ impl Render for DesktopShell {
                 cx,
             ))
             .children(palette::render(&ui, &self.palette_scroll, cx));
-        shortcuts(root, cx)
+        shortcuts(root, cx).into_any_element()
     }
 }
 

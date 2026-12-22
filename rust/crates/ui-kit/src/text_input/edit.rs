@@ -49,7 +49,7 @@ pub fn select_focused_text(window: &mut Window, cx: &mut App) {
 pub fn bind_text_input_keys(cx: &mut App) {
     let context = Some(CONTEXT);
     // `KeyBinding::new` does not take GPUI's `secondary-` prefix.
-    let mac = cfg!(target_os = "macos");
+    let mac = cx.platform_info().is_mac();
     let keys = |on_mac: &'static str, elsewhere: &'static str| if mac { on_mac } else { elsewhere };
     cx.bind_keys([
         KeyBinding::new("backspace", Backspace, context),
@@ -66,7 +66,6 @@ pub fn bind_text_input_keys(cx: &mut App) {
         KeyBinding::new(keys("cmd-a", "ctrl-a"), SelectAll, context),
         KeyBinding::new(keys("cmd-c", "ctrl-c"), Copy, context),
         KeyBinding::new(keys("cmd-x", "ctrl-x"), Cut, context),
-        KeyBinding::new(keys("cmd-v", "ctrl-v"), Paste, context),
         KeyBinding::new(keys("alt-left", "ctrl-left"), WordLeft, context),
         KeyBinding::new(keys("alt-right", "ctrl-right"), WordRight, context),
         KeyBinding::new(
@@ -86,6 +85,10 @@ pub fn bind_text_input_keys(cx: &mut App) {
         ),
         KeyBinding::new(keys("alt-delete", "ctrl-delete"), DeleteWord, context),
     ]);
+    // A browser hands the clipboard to the page only when it does the pasting itself.
+    if !cfg!(target_family = "wasm") {
+        cx.bind_keys([KeyBinding::new(keys("cmd-v", "ctrl-v"), Paste, context)]);
+    }
     if mac {
         cx.bind_keys([
             KeyBinding::new("cmd-left", Home, context),
