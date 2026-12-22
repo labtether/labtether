@@ -87,9 +87,11 @@ fn needed_asset(method: &Method, segments: &[&str]) -> Need {
     match segments {
         // Listing files is a POST because it sends a path.
         ["files", "list"] => scope("files", "read"),
+        // What a program wrote, not whether it runs.
+        ["services", _, "logs"] => scope("logs", "read"),
         ["power"] if *method != Method::GET => scope("assets", "run"),
         // `users` here are the accounts of the device, not of the Hub.
-        [] | ["power"] | ["users"] => read_or_write("assets", method),
+        [] | ["metrics"] | ["power"] | ["users"] => read_or_write("assets", method),
         [
             area @ ("cron" | "disks" | "files" | "network" | "packages" | "processes" | "services"),
             ..,

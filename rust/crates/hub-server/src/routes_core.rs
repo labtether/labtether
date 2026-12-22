@@ -1,18 +1,21 @@
 //! Hub identity, devices, their alerts and the HTTP heartbeat.
 
 use std::collections::HashSet;
+use std::sync::PoisonError;
 
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
-use labtether_client_core::hub_records::{AlertRecord, NodeMetrics, NodeRecord};
+use labtether_client_core::hub_records::{AlertRecord, NodeMetrics, NodeRecord, RuleBreach};
 use labtether_client_core::{AlertAckResponse, AlertSummary, HeartbeatAck, NodeSummary};
 use labtether_hub_core::HubError;
+use labtether_hub_core::alerting::Breach;
 use labtether_hub_core::device_alerts::AlertKind;
 use labtether_hub_db::unix_now;
 use labtether_protocol::HeartbeatData;
 use serde::Serialize;
 
+use crate::daemons::alert_evaluator::DEFAULT_HEARTBEAT_TIMEOUT_SECS;
 use crate::http_util::{ApiError, extract_bearer};
 use crate::sign_in_limit::Client;
 use crate::ws_broker::HubEvent;
@@ -59,6 +62,9 @@ pub(crate) async fn list_nodes(
     let assets = assets.map_err(map_hub_error)?;
     let connected = state.ws().agents().list_connected_agents();
     let connected: HashSet<String> = connected.into_iter().map(|agent| agent.asset_id).collect();
+    let now = unix_now();
+    let alerting = state.alerting().read();
+    let alerting = alerting.unwrap_or_else(PoisonError::into_inner);
     let nodes = assets.into_iter().map(|asset| {
         let details = state.engine().details().get(&asset.asset_id);
         NodeRecord {
@@ -66,10 +72,18 @@ pub(crate) async fn list_nodes(
             device_type: asset.device_type,
             source: asset.source,
             agent_version: details.agent_version,
+            breaches: details.metrics.as_ref().map_or_else(Vec::new, |metrics| {
+                let fresh = now - metrics.updated_unix <= DEFAULT_HEARTBEAT_TIMEOUT_SECS;
+                let alerting = fresh.then(|| alerting.breaches(&asset.asset_id, now));
+                alerting.into_iter().flatten().map(rule_breach).collect()
+            }),
             metrics: details.metrics.map(|metrics| NodeMetrics {
                 cpu_percent: metrics.cpu_percent,
                 memory_percent: metrics.memory_percent,
                 disk_percent: metrics.disk_percent,
+                network_rx_bytes_per_sec: metrics.network_rx_bytes_per_sec,
+                network_tx_bytes_per_sec: metrics.network_tx_bytes_per_sec,
+                temperature_celsius: metrics.temperature_celsius,
                 updated_unix: metrics.updated_unix,
             }),
             summary: NodeSummary {
@@ -83,6 +97,17 @@ pub(crate) async fn list_nodes(
         }
     });
     Ok(Json(nodes.collect()))
+}
+
+fn rule_breach(breach: Breach) -> RuleBreach {
+    RuleBreach {
+        rule: breach.rule,
+        metric: breach.metric,
+        comparator: breach.comparator.as_str().to_owned(),
+        threshold: breach.threshold,
+        severity: breach.severity.as_str().to_owned(),
+        since_unix: breach.since_unix,
+    }
 }
 
 pub(crate) async fn list_alerts(

@@ -10,6 +10,7 @@ use crate::AppState;
 use crate::accounts::NewAccount;
 use crate::daemons::scheduler::{SchedulerConfig, SchedulerDaemon};
 use crate::daemons::{health_checks, webhook_events};
+use crate::metric_history;
 
 /// Result of [`AppState::ensure_owner_account`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +53,7 @@ impl AppState {
                 shutdown.clone(),
             ),
             health_checks::spawn(self.v2_compat().clone(), shutdown.clone()),
+            metric_history::spawn(self.clone(), shutdown.clone()),
         ];
         let scheduler = SchedulerDaemon::from_config(
             SchedulerConfig::default(),

@@ -11,6 +11,7 @@ pub mod devices;
 pub mod healthcheck;
 pub mod http_util;
 pub mod mcp;
+mod metric_history;
 mod not_modified;
 pub mod pg_backing;
 mod restore_hold;
@@ -102,6 +103,10 @@ pub fn router(state: AppState) -> Router {
         .route("/", get(routes_core::identity))
         .route("/healthz", get(routes_core::healthz))
         .route("/api/v2/nodes", get(routes_core::list_nodes))
+        .route(
+            "/api/v2/assets/{id}/metrics",
+            get(metric_history::device_metrics),
+        )
         .route("/api/v2/alerts", get(routes_core::list_alerts))
         .route(
             "/api/v2/alerts/{asset_id}/ack",

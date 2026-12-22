@@ -2,7 +2,10 @@
 //! of one service.
 
 use labtether_agent_core::Features;
-use labtether_protocol::{MSG_CRON_LIST, MSG_JOURNAL_QUERY, MSG_PROCESS_KILL, MSG_PROCESS_LIST};
+use labtether_protocol::{
+    MSG_CRON_LIST, MSG_DISK_LIST, MSG_JOURNAL_QUERY, MSG_NETWORK_LIST, MSG_PROCESS_KILL,
+    MSG_PROCESS_LIST,
+};
 use serde_json::{Value, json};
 
 use super::{MAX_NAME_BYTES, Request, is_name};
@@ -12,10 +15,12 @@ const PROCESS_ROWS: u32 = 200;
 const LOG_LINES: u32 = 200;
 
 /// What this device announces besides power, services and packages.
-pub(super) const WORDS: [(&str, &str); 4] = [
+pub(super) const WORDS: [(&str, &str); 6] = [
     (MSG_PROCESS_LIST, "processes"),
     (MSG_PROCESS_KILL, "process.stop"),
     (MSG_JOURNAL_QUERY, "service.logs"),
+    (MSG_DISK_LIST, "disks"),
+    (MSG_NETWORK_LIST, "network"),
     (MSG_CRON_LIST, "cron"),
 ];
 
