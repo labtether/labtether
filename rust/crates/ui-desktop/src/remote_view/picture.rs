@@ -95,76 +95,78 @@ pub(super) struct Drawing {
 
 impl Drawing {
     pub fn paint(self, place: Place, window: &mut Window) {
-        let (area, outer) = (place.bounds_of(self.area), place.bounds_of(self.outer));
+        let area = self.area.overlap(place.part);
+        if area.is_empty() {
+            return;
+        }
+        let (area, outer) = (place.bounds_of(area), place.bounds_of(self.outer));
         // It fails only when the graphics card has no room left. The next picture tries again.
         let _ = window.paint_image(area, outer, Corners::default(), self.image, 0, false);
     }
 }
 
-/// How the screen of the device lies in the window.
+/// How the screen of the device, or one of its monitors, lies in the window.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Place {
+    /// What there is to see.
+    part: Rect,
+    /// Where the upper left corner of `part` is.
     origin: Point<Pixels>,
     /// Width of one pixel of the device.
     scale: f32,
 }
 
 impl Place {
-    /// The whole screen, as large as it fits into `view`.
-    pub fn scaled(view: Bounds<Pixels>, (width, height): (u32, u32)) -> Self {
-        let across = f32::from(view.size.width) / width.max(1) as f32;
-        let down = f32::from(view.size.height) / height.max(1) as f32;
-        Self::with(view, (width, height), across.min(down), Point::default())
+    /// All of `part`, as large as it fits into `view`.
+    pub fn scaled(view: Bounds<Pixels>, part: Rect) -> Self {
+        let across = f32::from(view.size.width) / part.width.max(1) as f32;
+        let down = f32::from(view.size.height) / part.height.max(1) as f32;
+        Self::with(view, part, across.min(down), Point::default())
     }
 
     /// Pixel for pixel. `pan` says which part of a large screen is in view, from 0 to 1.
-    pub fn real_size(
-        view: Bounds<Pixels>,
-        size: (u32, u32),
-        pan: Point<f32>,
-        window_scale: f32,
-    ) -> Self {
-        let mut place = Self::with(view, size, 1.0 / window_scale, pan);
+    pub fn real_size(view: Bounds<Pixels>, part: Rect, pan: Point<f32>, window_scale: f32) -> Self {
+        let mut place = Self::with(view, part, 1.0 / window_scale, pan);
         // On whole pixels of the window, or the text blurs.
         let whole = |at: Pixels| px((f32::from(at) * window_scale).round() / window_scale);
         place.origin = place.origin.map(whole);
         place
     }
 
-    fn with(
-        view: Bounds<Pixels>,
-        (width, height): (u32, u32),
-        scale: f32,
-        pan: Point<f32>,
-    ) -> Self {
+    fn with(view: Bounds<Pixels>, part: Rect, scale: f32, pan: Point<f32>) -> Self {
         let start = |start: Pixels, room: Pixels, length: u32, pan: f32| {
             let left = room - px(length as f32 * scale);
             start + left * if left < px(0.0) { pan } else { 0.5 }
         };
         Self {
+            part,
             origin: point(
-                start(view.origin.x, view.size.width, width, pan.x),
-                start(view.origin.y, view.size.height, height, pan.y),
+                start(view.origin.x, view.size.width, part.width, pan.x),
+                start(view.origin.y, view.size.height, part.height, pan.y),
             ),
             scale,
         }
     }
 
     fn bounds_of(self, rect: Rect) -> Bounds<Pixels> {
-        let at = |x: u32, y: u32| point(px(x as f32 * self.scale), px(y as f32 * self.scale));
+        let along = |at: u32, start: u32| px((at as f32 - start as f32) * self.scale);
+        let at = |x: u32, y: u32| point(along(x, self.part.x), along(y, self.part.y));
         let start = self.origin + at(rect.x, rect.y);
         let end = self.origin + at(rect.x + rect.width, rect.y + rect.height);
         Bounds::new(start, size(end.x - start.x, end.y - start.y))
     }
 
     /// The pixel of the device under the pointer. Beside the picture it is the nearest one.
-    pub fn pixel_at(self, pointer: Point<Pixels>, (width, height): (u32, u32)) -> (u32, u32) {
-        let on_device = |at: Pixels, length: u32| {
+    pub fn pixel_at(self, pointer: Point<Pixels>) -> (u32, u32) {
+        let on_device = |at: Pixels, start: u32, length: u32| {
             let pixel = (f32::from(at) / self.scale).floor().max(0.0);
-            (pixel as u32).min(length.saturating_sub(1))
+            start + (pixel as u32).min(length.saturating_sub(1))
         };
-        let inside = pointer - self.origin;
-        (on_device(inside.x, width), on_device(inside.y, height))
+        let (inside, part) = (pointer - self.origin, self.part);
+        (
+            on_device(inside.x, part.x, part.width),
+            on_device(inside.y, part.y, part.height),
+        )
     }
 }
 
@@ -190,10 +192,19 @@ mod tests {
         Bounds::new(point(px(200.0), px(100.0)), size(px(width), px(height)))
     }
 
+    fn screen(x: u32, width: u32, height: u32) -> Rect {
+        Rect {
+            x,
+            y: 0,
+            width,
+            height,
+        }
+    }
+
     /// Risk: a click lands beside what the person pointed at.
     #[test]
     fn a_click_goes_to_the_pixel_under_the_pointer() {
-        let device = (1600, 1200);
+        let device = screen(0, 1600, 1200);
         let scaled = Place::scaled(view(800.0, 900.0), device);
         // 800 x 600, with 150 above and below.
         for (pointer, pixel) in [
@@ -204,14 +215,25 @@ mod tests {
             ((600.0, 110.0), (800, 0)),
         ] {
             let pointer = point(px(pointer.0), px(pointer.1));
-            assert_eq!(scaled.pixel_at(pointer, device), pixel);
+            assert_eq!(scaled.pixel_at(pointer), pixel);
         }
+    }
+
+    /// Risk: a click on the second monitor lands on the first one.
+    #[test]
+    fn a_click_goes_to_the_monitor_in_view() {
+        let second = screen(1920, 1600, 1200);
+        let scaled = Place::scaled(view(800.0, 600.0), second);
+        let middle = point(px(600.0), px(400.0));
+        assert_eq!(scaled.pixel_at(middle), (1920 + 800, 600));
+        let corner = Place::scaled(view(800.0, 600.0), second).bounds_of(second);
+        assert_eq!(corner, view(800.0, 600.0));
     }
 
     /// Risk: at real size a part of a large screen is out of reach.
     #[test]
     fn every_corner_of_a_large_screen_is_in_reach_at_real_size() {
-        let device = (3840, 2160);
+        let device = screen(0, 3840, 2160);
         for window_scale in [1.0, 2.0] {
             let view = view(900.0, 700.0);
             let corners = [
@@ -221,7 +243,7 @@ mod tests {
             for (pointer, pixel) in corners {
                 let pan = pan_to(pointer, view);
                 let place = Place::real_size(view, device, pan, window_scale);
-                assert_eq!(place.pixel_at(pointer, device), pixel);
+                assert_eq!(place.pixel_at(pointer), pixel);
             }
         }
     }

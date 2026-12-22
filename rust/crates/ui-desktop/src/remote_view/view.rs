@@ -3,11 +3,12 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Context, Div, InteractiveElement, IntoElement, KeyUpEvent, KeystrokeEvent,
-    ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Pixels, Render, ScrollEvent, Stateful, StatefulInteractiveElement, Styled,
-    Window, black, canvas, div, prelude::FluentBuilder, px,
+    App, Bounds, Context, CursorStyle, Div, InteractiveElement, IntoElement, KeyUpEvent,
+    KeystrokeEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement, Pixels, Render, ScrollEvent, Stateful, StatefulInteractiveElement,
+    Styled, Window, black, canvas, div, prelude::FluentBuilder, px,
 };
+use labtether_rfb::{PointerKind, Rect};
 use labtether_ui_kit::{
     TextStyles, quiet_button, secondary_button, segment, segments, small, solid, theme,
 };
@@ -92,6 +93,7 @@ impl RemoteScreen {
                     ),
                 )
             })
+            .children(self.monitors(cx))
             .child(
                 segments()
                     .child(size("screen-scaled", "Scaled", true))
@@ -155,6 +157,31 @@ impl RemoteScreen {
             .child(buttons)
     }
 
+    /// Which monitor to look at, when there are several.
+    fn monitors(&self, cx: &Context<Self>) -> Option<Div> {
+        let live = self.live.as_ref().filter(|live| live.monitors.len() > 1)?;
+        let choice = |label: String, monitor: Option<Rect>| {
+            segment(
+                format!("screen-monitor-{label}"),
+                label,
+                live.monitor == monitor,
+            )
+            .on_click(cx.listener(move |screen, _, window, cx| {
+                if let Some(live) = &mut screen.live {
+                    live.look_at(monitor);
+                }
+                screen.take_keyboard(window, cx);
+            }))
+        };
+        let numbered = live.monitors.iter().zip(1..);
+        let each = numbered.map(|(monitor, number)| choice(number.to_string(), Some(*monitor)));
+        Some(
+            segments()
+                .child(choice("All screens".to_owned(), None))
+                .children(each),
+        )
+    }
+
     /// After a button, so that the person can type on.
     fn take_keyboard(&self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
@@ -179,6 +206,7 @@ impl RemoteScreen {
             .border_1()
             .border_color(line)
             .bg(black())
+            .when_some(self.cursor(), |screen, cursor| screen.cursor(cursor))
             .on_any_mouse_down(cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(Self::mouse_moved))
             .on_scroll(cx.listener(Self::wheel_turned))
@@ -195,16 +223,34 @@ impl RemoteScreen {
             .child(self.drawn(window, cx))
     }
 
+    /// The pointer looks here as it does on the device.
+    fn cursor(&self) -> Option<CursorStyle> {
+        let live = self.live.as_ref().filter(|_| self.is_controlled())?;
+        Some(match live.pointer_kind {
+            PointerKind::Arrow => CursorStyle::Arrow,
+            PointerKind::Text => CursorStyle::IBeam,
+            PointerKind::Hand => CursorStyle::PointingHand,
+            PointerKind::Cross => CursorStyle::Crosshair,
+            PointerKind::Grab => CursorStyle::OpenHand,
+            PointerKind::Grabbing => CursorStyle::ClosedHand,
+            PointerKind::ResizeAcross => CursorStyle::ResizeLeftRight,
+            PointerKind::ResizeDown => CursorStyle::ResizeUpDown,
+            PointerKind::ResizeFalling => CursorStyle::ResizeUpLeftDownRight,
+            PointerKind::ResizeRising => CursorStyle::ResizeUpRightDownLeft,
+            PointerKind::NotAllowed => CursorStyle::OperationNotAllowed,
+        })
+    }
+
     fn drawn(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
         let area = Rc::clone(&self.area);
-        let (pieces, size) = (self.picture.pieces(), self.picture.size());
+        let (pieces, part) = (self.picture.pieces(), self.part());
         let (is_scaled, pan, window_scale) = (self.is_scaled, self.pan, window.scale_factor());
         let screen = cx.weak_entity();
         let paint = move |view: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
             let place = if is_scaled {
-                Place::scaled(view, size)
+                Place::scaled(view, part)
             } else {
-                Place::real_size(view, size, pan, window_scale)
+                Place::real_size(view, part, pan, window_scale)
             };
             for piece in pieces {
                 piece.paint(place, window);
@@ -279,7 +325,7 @@ impl RemoteScreen {
     }
 
     fn pixel_at(&self, pointer: gpui::Point<Pixels>, window: &Window) -> (u32, u32) {
-        self.place(window).pixel_at(pointer, self.picture.size())
+        self.place(window).pixel_at(pointer)
     }
 
     /// `true` when the key went to the device, and so is not for the app.
