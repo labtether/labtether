@@ -47,7 +47,7 @@ Usage: install-agent.sh --hub-url <url> [options]
   -h, --help               Show this help
 
 Without --ca-fingerprint or --ca-cert the Hub's certificate must be trusted by
-this device already. To update, run the script again with --hub-url.
+this device already. To update by hand, run the script again with --hub-url.
 EOF
 }
 
@@ -133,6 +133,9 @@ StateDirectoryMode=0700
 ConfigurationDirectory=labtether
 ConfigurationDirectoryMode=0700
 EnvironmentFile=-${ENV_FILE}
+Environment=LABTETHER_SERVICE=systemd
+# While an update is open, the earlier program decides which one starts.
+ExecStartPre=-/bin/sh -c '[ ! -x ${UPDATE_DIR}/previous ] || exec ${UPDATE_DIR}/previous start-guard'
 ExecStart=${BIN_DEST}
 Restart=always
 RestartSec=5s
@@ -154,7 +157,12 @@ write_launchd_plist() {
 <plist version="1.0">
 <dict>
   <key>Label</key><string>${LAUNCHD_LABEL}</string>
-  <key>ProgramArguments</key><array><string>${BIN_DEST}</string></array>
+  <key>EnvironmentVariables</key><dict><key>LABTETHER_SERVICE</key><string>launchd</string></dict>
+  <!-- While an update is open, the earlier program decides which one starts. -->
+  <key>ProgramArguments</key><array>
+    <string>/bin/sh</string><string>-c</string>
+    <string>if [ -x ${UPDATE_DIR}/previous ]; then ${UPDATE_DIR}/previous start-guard; fi; exec ${BIN_DEST}</string>
+  </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>StandardOutPath</key><string>${LOG_DIR}/agent.out.log</string>
@@ -280,6 +288,8 @@ else
   fi
 fi
 BIN_DEST="${INSTALL_DIR%/}/labtether-agent-rs"
+# The files of an update that the agent did itself.
+UPDATE_DIR="${INSTALL_DIR%/}/.labtether-update"
 
 if [ "${UNINSTALL}" -eq 1 ]; then
   if [ "${DRY_RUN}" -eq 1 ]; then
@@ -289,7 +299,8 @@ if [ "${UNINSTALL}" -eq 1 ]; then
   [ "$(id -u)" -eq 0 ] || die "Run this script with sudo."
   stop_service
   rm -f "${SYSTEMD_UNIT}" "${LAUNCHD_PLIST}" "${BIN_DEST}" "${STATUS_FILE}"
-  if [ -n "${OLD_BIN}" ]; then rm -f "${OLD_BIN}"; fi
+  rm -rf "${UPDATE_DIR}"
+  if [ -n "${OLD_BIN}" ]; then rm -rf "${OLD_BIN}" "${OLD_BIN%/*}/.labtether-update"; fi
   if [ "${OS}" = "linux" ] && command -v systemctl >/dev/null 2>&1; then systemctl daemon-reload || true; fi
   printf 'The agent is removed. Its settings are still in %s and %s.\n' "${CONFIG_DIR}" "${STATE_DIR}"
   exit 0
@@ -377,6 +388,8 @@ if [ -f "${CA_NEW}" ]; then install -m 0644 "${CA_NEW}" "${CA_DEST}"; fi
 install -m 0600 "${TMP_DIR}/agent.env" "${ENV_FILE}"
 
 rm -f "${STATUS_FILE}"
+# An update that was still open is over: its earlier program must not come back.
+rm -rf "${UPDATE_DIR}"
 mv -f "${BIN_DEST}.new" "${BIN_DEST}"
 if [ "${OS}" = "linux" ]; then
   write_systemd_unit "${TMP_DIR}/${UNIT_NAME}"
@@ -386,7 +399,7 @@ else
   write_launchd_plist "${TMP_DIR}/agent.plist"
   install -m 0644 "${TMP_DIR}/agent.plist" "${LAUNCHD_PLIST}"
 fi
-if [ -n "${OLD_BIN}" ]; then rm -f "${OLD_BIN}"; fi
+if [ -n "${OLD_BIN}" ]; then rm -rf "${OLD_BIN}" "${OLD_BIN%/*}/.labtether-update"; fi
 STOPPED=0
 start_service || die "The agent is installed but its service did not start. Log: ${LOG_COMMAND}"
 
