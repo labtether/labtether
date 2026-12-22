@@ -1,10 +1,10 @@
 //! Webhooks. A webhook address often holds a secret, so the list shows only its host.
 
-use gpui::{ClipboardItem, Context, IntoElement, ParentElement, SharedString};
-use labtether_ui_kit::{RowMenu, empty_state, tall_row, two_lines};
-use labtether_ui_state::{HubAction, Target, ToastLevel, WebhookItem, hub_address};
+use gpui::{Context, IntoElement, ParentElement, SharedString};
+use labtether_ui_kit::{Tone, empty_state, tall_row, two_lines};
+use labtether_ui_state::{HubAction, Target, WebhookItem, hub_address};
 
-use super::parts::{DOT, hub_menu, list_sheet, row_end};
+use super::parts::{ActionMenu, DOT, list_sheet, row_end, state_word};
 use super::words::event_words;
 use super::{PageView, Ui};
 use crate::DesktopShell;
@@ -15,7 +15,7 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
         .automation
         .webhooks
         .iter()
-        .map(|webhook| row(webhook, cx).into_any_element())
+        .map(|webhook| row(ui, webhook, cx).into_any_element())
         .collect();
     PageView::new(list_sheet(
         ui,
@@ -25,7 +25,7 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     ))
 }
 
-fn row(webhook: &WebhookItem, cx: &Context<DesktopShell>) -> impl IntoElement {
+fn row(ui: &Ui, webhook: &WebhookItem, cx: &Context<DesktopShell>) -> impl IntoElement {
     let mut detail = vec![hub_address(&webhook.url).to_owned()];
     if !webhook.events.is_empty() {
         let events: Vec<_> = webhook
@@ -35,31 +35,37 @@ fn row(webhook: &WebhookItem, cx: &Context<DesktopShell>) -> impl IntoElement {
             .collect();
         detail.push(events.join(", "));
     }
+    let delivery = webhook.last_delivery.as_ref();
+    if let Some(error) = delivery.and_then(|delivery| delivery.error.clone()) {
+        detail.push(error);
+    }
+    let sent = delivery.map(|delivery| {
+        let time = ui.clock.short(delivery.sent_unix);
+        if delivery.ok {
+            row_end(format!("Sent {time}"))
+        } else {
+            state_word(Tone::Bad, format!("Failed {time}"))
+        }
+    });
     let id = &webhook.id;
     let target = Target::new(&**id, &*webhook.name);
-    let menu_id = format!("webhook-menu-{id}");
-    let menu = hub_menu(
-        menu_id.clone(),
-        &webhook.name,
-        [
-            HubAction::TestWebhook(target.clone()),
-            HubAction::SetWebhookEnabled(target, !webhook.enabled),
-        ],
-        cx,
-    )
-    .unwrap_or_else(|| RowMenu::new(menu_id, format!("Actions for {}", webhook.name)));
-    let (url, shell) = (webhook.url.clone(), cx.weak_entity());
-    let menu = menu.item(format!("webhook-copy-{id}"), "Copy URL", move |_, cx| {
-        cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
-        let _ = shell.update(cx, |shell, cx| {
-            shell.notify_person(ToastLevel::Info, "Copied the URL.", cx);
-        });
-    });
+    let url = webhook.url.clone();
+    let menu = ActionMenu::new(ui, format!("webhook-menu-{id}"), &webhook.name, cx)
+        .item("Copy URL", move |shell, _, cx| {
+            shell.copy(url.clone(), "the URL", cx);
+        })
+        .hub(HubAction::TestWebhook(target.clone()))
+        .hub(HubAction::SetWebhookEnabled(
+            target.clone(),
+            !webhook.enabled,
+        ))
+        .hub(HubAction::DeleteWebhook(target));
     tall_row(format!("webhook-row-{id}"))
         .child(two_lines(
             SharedString::from(webhook.name.clone()),
             detail.join(DOT),
         ))
+        .children(sent)
         .children((!webhook.enabled).then(|| row_end("Off")))
-        .child(menu)
+        .children(menu.build())
 }

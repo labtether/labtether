@@ -17,7 +17,15 @@ use crate::keybindings::CONNECT_CONTEXT;
 
 pub(super) fn render(ui: &Ui, in_dialog: bool, cx: &Context<DesktopShell>) -> Div {
     let form = &ui.state.connect_form;
-    let keeps_token = in_dialog && ui.state.settings.has_token;
+    let settings = &ui.state.settings;
+    let is_person = settings.username.is_some();
+    let keeps = in_dialog && settings.has_token && is_person == form.with_password;
+    let choice = |id: &'static str, label: &'static str, with_password: bool| {
+        segment(id, label, form.with_password == with_password)
+            .on_click(on_click(cx, move |shell, _, cx| {
+                shell.set_with_password(with_password, cx)
+            }))
+    };
     div()
         .key_context(CONNECT_CONTEXT)
         .flex()
@@ -29,15 +37,43 @@ pub(super) fn render(ui: &Ui, in_dialog: bool, cx: &Context<DesktopShell>) -> Di
             field_label("Hub address", ui.inputs.hub_address.clone()),
         ))
         .child(
-            field(
-                ui,
-                ConnectField::Token,
-                field_label("API token", ui.inputs.api_token.clone()),
-            )
-            .when(keeps_token, |field| {
-                field.child(hint("Leave empty to keep the saved token."))
-            }),
+            div().flex().child(
+                segments()
+                    .child(choice("sign-in-password", "Name and password", true))
+                    .child(choice("sign-in-token", "API token", false)),
+            ),
         )
+        .map(|fields| {
+            if form.with_password {
+                fields
+                    .child(field(
+                        ui,
+                        ConnectField::Username,
+                        field_label("Name", ui.inputs.username.clone()),
+                    ))
+                    .child(
+                        field(
+                            ui,
+                            ConnectField::Password,
+                            field_label("Password", ui.inputs.password.clone()),
+                        )
+                        .when(keeps, |field| {
+                            field.child(hint("Leave empty to stay signed in."))
+                        }),
+                    )
+            } else {
+                fields.child(
+                    field(
+                        ui,
+                        ConnectField::Token,
+                        field_label("API token", ui.inputs.api_token.clone()),
+                    )
+                    .when(keeps, |field| {
+                        field.child(hint("Leave empty to keep the saved token."))
+                    }),
+                )
+            }
+        })
         .map(|fields| {
             if form.show_certificate {
                 fields.child(certificate_step(ui, cx))

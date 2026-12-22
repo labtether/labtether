@@ -56,6 +56,7 @@ fn seeded_state() -> DesktopState {
 
 fn seed_infra(state: &mut DesktopState) {
     state.set_topology(Topology::new(vec![TopologyEdge {
+        id: "edge-1".to_owned(),
         source_id: "node-nas01".to_owned(),
         target_id: "node-pve01".to_owned(),
         relation: Relation::HostedOn,
@@ -78,13 +79,14 @@ fn seed_infra(state: &mut DesktopState) {
         status: ContainerStatus::Running,
         detail: "Up 10 days".to_owned(),
         ports: vec!["443/tcp".to_owned()],
+        controlled_by: Some("docker-01".to_owned()),
     }]);
     state.infra.set_groups(vec![GroupItem {
         id: "grp-core".to_owned(),
         name: "Core".to_owned(),
         description: "Hosts in the rack".to_owned(),
         member_ids: vec!["node-pve01".to_owned(), "node-nas01".to_owned()],
-        maintenance_until_unix: Some(NOW + 3_600),
+        ..GroupItem::default()
     }]);
     let line = |id: &str, level: &str| LogRow {
         id: id.to_owned(),
@@ -110,6 +112,7 @@ fn seed_automation(state: &mut DesktopState) {
         targets: targets(),
         last_run_unix: Some(NOW),
         last_run_status: Some(RunStatus::Failed),
+        last_error: Some("The agent did not answer.".to_owned()),
     }]);
     state.automation.set_webhooks(vec![WebhookItem {
         id: "wh-1".to_owned(),
@@ -117,6 +120,7 @@ fn seed_automation(state: &mut DesktopState) {
         url: "https://hooks.example.test/secret".to_owned(),
         events: vec!["alert.created".to_owned()],
         enabled: true,
+        last_delivery: None,
     }]);
     state.automation.set_schedules(vec![ScheduleItem {
         id: "sch-1".to_owned(),
@@ -126,8 +130,7 @@ fn seed_automation(state: &mut DesktopState) {
         targets: targets(),
         enabled: true,
         next_run_unix: Some(NOW + 3_600),
-        last_run_unix: None,
-        last_run_status: None,
+        ..ScheduleItem::default()
     }]);
     state.automation.set_health_checks(vec![HealthCheckItem {
         id: "hc-1".to_owned(),
@@ -135,6 +138,8 @@ fn seed_automation(state: &mut DesktopState) {
         target: "https://hub01:8443/healthz".to_owned(),
         status: HealthStatus::Up,
         last_checked_unix: Some(NOW),
+        latency_ms: Some(12),
+        last_error: None,
     }]);
 }
 
@@ -145,14 +150,15 @@ fn seed_admin(state: &mut DesktopState) {
         role: "admin".to_owned(),
         sign_in: "local".to_owned(),
         created_unix: Some(NOW),
+        ..UserItem::default()
     }]);
     state.admin.set_api_keys(vec![ApiKeyItem {
         id: "k-1".to_owned(),
         name: "cli".to_owned(),
         role: "operator".to_owned(),
         created_unix: Some(NOW),
-        expires_unix: None,
-        revoked: false,
+        scopes: vec!["*".to_owned()],
+        ..ApiKeyItem::default()
     }]);
     state.admin.set_enrollment_tokens(vec![EnrollmentTokenItem {
         id: "et-1".to_owned(),

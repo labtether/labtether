@@ -5,15 +5,20 @@ use std::time::Duration;
 
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use labtether_client_core::{AlertSummary, NodeSummary};
-use labtether_ui_state::{ConnectionState, DesktopState, Dialog, HubAction, HubFailure, Page};
+use labtether_ui_state::forms::{FormAnswer, FormRequest};
+use labtether_ui_state::{
+    ConnectionState, DesktopState, Dialog, GroupItem, HubAction, HubFailure, Page,
+};
 use tokio::sync::mpsc;
 
 use crate::keybindings::register_keybindings;
-use crate::{Clock, DesktopShell, HubUpdate, PlatformServices, Startup};
+use crate::{Clock, DesktopShell, HubUpdate, PlatformServices, Startup, Watch};
 
 #[derive(Default)]
 struct FakeHub {
     sent: Mutex<Vec<HubAction>>,
+    forms: Mutex<Vec<(u64, FormRequest)>>,
+    watched: Mutex<Vec<Watch>>,
 }
 
 impl PlatformServices for FakeHub {
@@ -21,6 +26,14 @@ impl PlatformServices for FakeHub {
 
     fn run(&self, action: HubAction) {
         self.sent.lock().unwrap().push(action);
+    }
+
+    fn submit(&self, id: u64, request: FormRequest) {
+        self.forms.lock().unwrap().push((id, request));
+    }
+
+    fn watch(&self, watch: Watch) {
+        self.watched.lock().unwrap().push(watch);
     }
 }
 
@@ -150,8 +163,8 @@ fn only_a_visible_change_draws(cx: &mut TestAppContext) {
     let answer = |status: &str, last_seen_unix| {
         let mut nas = node("node-nas01", "nas01", status);
         nas.last_seen_unix = last_seen_unix;
-        let nodes = vec![nas];
-        let alerts = Vec::new();
+        let nodes = Some(vec![nas.into()]);
+        let alerts = Some(Vec::new());
         assert!(answers.send(HubUpdate::Fleet { nodes, alerts }).is_ok());
         cx.run_until_parked();
         *draws.lock().unwrap()
@@ -287,6 +300,57 @@ fn the_connection_form_stays_open_until_the_hub_answers(cx: &mut TestAppContext)
         assert_eq!(shell.state().settings.hub_url, "https://hub01:8443");
         assert_eq!(shell.state().connection, ConnectionState::Connected);
     });
+}
+
+/// Risk: two people edit one group, and what one of them typed is lost, or replaces the work of
+/// the other without a word.
+#[gpui::test]
+fn a_group_that_someone_else_changed_keeps_what_was_typed(cx: &mut TestAppContext) {
+    let group = |name: &str, version: &str| GroupItem {
+        id: "g1".to_owned(),
+        name: name.to_owned(),
+        version: version.to_owned(),
+        ..GroupItem::default()
+    };
+    let mut state = connected_state();
+    state.infra.set_groups(vec![group("Storage", "v1")]);
+    state.infra.selected_group_id = Some("g1".to_owned());
+    let (view, hub, answers, cx) = mount(state, cx);
+    click(cx, "nav-groups");
+    click(cx, "group-edit");
+    cx.simulate_keystrokes(&main_key("a"));
+    cx.simulate_input("Rack B");
+    cx.simulate_keystrokes("enter");
+    let sent = |at: usize| match hub.forms.lock().unwrap()[at].clone() {
+        (id, FormRequest::ChangeGroup { edit, .. }) => (id, edit),
+        (_, other) => panic!("sent {other:?}"),
+    };
+    let (id, edit) = sent(0);
+    assert_eq!(edit.name.as_deref(), Some("Rack B"));
+    assert_eq!(edit.version, "v1");
+
+    // The new state of the group comes before the answer.
+    view.update(cx, |shell, _| {
+        shell.state.infra.set_groups(vec![group("Rack A", "v2")]);
+    });
+    let result = Err(HubFailure::GroupChanged);
+    assert!(answers.send(HubUpdate::FormDone { id, result }).is_ok());
+    cx.run_until_parked();
+    view.update(cx, |shell, _| {
+        let error = shell.state.form_mut().and_then(|form| form.error.clone());
+        assert_eq!(
+            error.map(|error| error.message).as_deref(),
+            Some("Someone else changed this group. Check it and save again.")
+        );
+    });
+    cx.simulate_keystrokes("enter");
+    let (id, edit) = sent(1);
+    assert_eq!(edit.name.as_deref(), Some("Rack B"));
+    assert_eq!(edit.version, "v2");
+    let result = Ok(FormAnswer::Done);
+    assert!(answers.send(HubUpdate::FormDone { id, result }).is_ok());
+    cx.run_until_parked();
+    view.read_with(cx, |shell, _| assert_eq!(shell.state().dialog, None));
 }
 
 /// Risk: a new install opens on a page without a way to set up the Hub, or shows a problem it

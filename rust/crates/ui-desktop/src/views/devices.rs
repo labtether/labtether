@@ -5,19 +5,19 @@ use gpui::{
     Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use labtether_ui_kit::{
-    ButtonKind, chip, clickable, detail_panel, empty_state, key_value, link, secondary_button,
-    segment, segments, small, solid, tall_row, two_lines,
+    ButtonKind, TextStyles, chip, clickable, detail_panel, empty_state, key_value, link,
+    primary_button, secondary_button, segment, segments, small, solid, tall_row, two_lines,
 };
 use labtether_ui_state::{
-    DeviceStatus, HubAction, ListFilter, NodeSummary, Page, PowerAction, Target, platform_label,
-    title_case,
+    DeviceStatus, HubAction, ListFilter, NodeRecord, NodeSummary, Page, PowerAction, Target,
+    platform_label, title_case,
 };
 
 use super::alerts::alert_text;
 use super::long_list::{Row, equal_rows};
 use super::parts::{
-    close_panel, device_link, device_state, device_tone, health_tone, hub_button, link_list,
-    moment, no_rows, on_click, row_dot, row_end, state_word,
+    ActionMenu, close_panel, device_link, device_state, device_tone, health_tone, hub_button,
+    link_list, moment, no_rows, on_click, row_dot, row_end, silence_item, silenced, state_word,
 };
 use super::{PageView, Ui};
 use crate::DesktopShell;
@@ -27,10 +27,7 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     let chosen = state.selected_asset_id.as_deref();
     let empty = || {
         if state.nodes.is_empty() {
-            empty_state(
-                "No devices yet",
-                "Install the agent on a device to see it here.",
-            )
+            empty_state("No devices yet", "")
         } else if state.nodes.filter().query.trim().is_empty() {
             empty_state("No device needs attention", "")
         } else {
@@ -45,6 +42,16 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     let page = match state.nodes.shown_count() {
         0 => PageView::new(no_rows(ui, empty, cx)),
         count => equal_rows("devices", count, None, row, cx),
+    };
+    let page = if state.has_synced() && state.can("credentials:write") {
+        page.action(
+            primary_button("add-device", "Add device")
+                .on_click(on_click(cx, |shell, window, cx| {
+                    shell.add_device(window, cx)
+                })),
+        )
+    } else {
+        page
     };
     page.toolbar(toolbar(ui, cx)).panel(
         chosen.unwrap_or_default().to_owned(),
@@ -133,29 +140,13 @@ fn problem_words(ui: &Ui, node: &NodeSummary) -> String {
     }
 }
 
-fn details(ui: &Ui, node: &NodeSummary, cx: &Context<DesktopShell>) -> Div {
+fn details(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Div {
     let state = ui.state;
     let id = node.asset_id.as_str();
     let name = state.device_name(id).to_owned();
     let tone = device_tone(DeviceStatus::parse(&node.status));
-    let logs_of = name.clone();
-    let power = [
-        PowerAction::Restart,
-        PowerAction::ShutDown,
-        PowerAction::Wake,
-    ]
-    .into_iter()
-    .filter_map(|power| {
-        let target = Target::new(id, name.clone());
-        let button_id = format!("device-power-{}", power_id(power));
-        hub_button(
-            ui,
-            button_id,
-            HubAction::Power(target, power),
-            ButtonKind::Secondary,
-            cx,
-        )
-    });
+    let target = Target::new(id, name.clone());
+    let logs_of = target.clone();
     let capabilities: Vec<_> = node
         .capabilities
         .iter()
@@ -166,19 +157,23 @@ fn details(ui: &Ui, node: &NodeSummary, cx: &Context<DesktopShell>) -> Div {
     detail_panel(name.clone(), close_panel(cx))
         .debug_selector(|| "device-detail".to_owned())
         .child(state_word(tone, problem_words(ui, node)).whitespace_normal())
+        .children(silenced(ui, id).map(|words| div().text_meta().child(words)))
         .child(
             div()
                 .flex()
                 .flex_row()
                 .flex_wrap()
+                .items_center()
                 .gap(px(8.0))
                 .child(
                     small(secondary_button("device-logs", "Logs"))
                         .on_click(on_click(cx, move |shell, _, cx| {
-                            shell.open_logs_of(&logs_of, cx)
+                            shell.open_logs_of(logs_of.clone(), cx)
                         })),
                 )
-                .children(power),
+                .children(power_button(ui, node, target.clone(), cx))
+                .child(div().flex_1())
+                .children(device_menu(ui, node, target, cx)),
         )
         .child(
             div()
@@ -196,7 +191,7 @@ fn details(ui: &Ui, node: &NodeSummary, cx: &Context<DesktopShell>) -> Div {
                 })
                 .children(groups_of(ui, id, cx).map(|groups| key_value("Groups", groups)))
                 .children(services_on(ui, id, cx).map(|services| key_value("Services", services)))
-                .children(relations_of(ui, "device", id, cx))
+                .children(relations_of(ui, id, cx))
                 .when(!capabilities.is_empty(), |rows| {
                     rows.child(key_value(
                         "Features",
@@ -211,12 +206,45 @@ fn details(ui: &Ui, node: &NodeSummary, cx: &Context<DesktopShell>) -> Div {
         )
 }
 
-const fn power_id(power: PowerAction) -> &'static str {
-    match power {
-        PowerAction::Restart => "restart",
-        PowerAction::ShutDown => "shut-down",
-        PowerAction::Wake => "wake",
-    }
+/// Only an agent that is connected and offers it can restart or shut down its device.
+fn has_power(node: &NodeRecord) -> bool {
+    node.connected && node.capabilities.iter().any(|name| name == "power")
+}
+
+/// Restart for a device that is there, Wake for one that is not.
+fn power_button(
+    ui: &Ui,
+    node: &NodeRecord,
+    target: Target,
+    cx: &Context<DesktopShell>,
+) -> Option<Stateful<Div>> {
+    let (id, power) = if has_power(node) {
+        ("device-restart", PowerAction::Restart)
+    } else if DeviceStatus::parse(&node.status) == DeviceStatus::Offline {
+        ("device-wake", PowerAction::Wake)
+    } else {
+        return None;
+    };
+    let action = HubAction::Power(target, power);
+    hub_button(ui, id, action, ButtonKind::Secondary, cx)
+}
+
+fn device_menu(
+    ui: &Ui,
+    node: &NodeRecord,
+    target: Target,
+    cx: &Context<DesktopShell>,
+) -> Option<impl IntoElement> {
+    let has_access = ui.state.admin.devices_with_access.contains(&target.id);
+    let menu = ActionMenu::new(ui, "device-menu", &target.name, cx);
+    silence_item(menu, target.clone())
+        .when(has_power(node), |menu| {
+            menu.hub(HubAction::Power(target.clone(), PowerAction::ShutDown))
+        })
+        .when(has_access, |menu| {
+            menu.hub(HubAction::RevokeDeviceAccess(target.clone()))
+        })
+        .build()
 }
 
 fn groups_of(ui: &Ui, id: &str, cx: &Context<DesktopShell>) -> Option<Div> {
@@ -269,17 +297,12 @@ fn services_on(ui: &Ui, id: &str, cx: &Context<DesktopShell>) -> Option<Div> {
 }
 
 /// "Runs on pve01", "Hosts docker01, media01": one line for each kind of link.
-pub(super) fn relations_of(
-    ui: &Ui,
-    prefix: &str,
-    id: &str,
-    cx: &Context<DesktopShell>,
-) -> Vec<Div> {
+fn relations_of(ui: &Ui, id: &str, cx: &Context<DesktopShell>) -> Vec<Div> {
     let mut lines: Vec<(&'static str, Vec<AnyElement>)> = Vec::new();
     for link in ui.state.infra.topology.links_of(id) {
         let element = device_link(
             ui,
-            format!("{prefix}-link-{}", link.other_id),
+            format!("device-link-{}", link.other_id),
             link.other_id,
             "",
             cx,

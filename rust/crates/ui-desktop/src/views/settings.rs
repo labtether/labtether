@@ -1,9 +1,14 @@
 //! Settings: the Hub connection and the shortcuts.
 
 use gpui::{Context, Div, ParentElement, StatefulInteractiveElement, Styled, div, px};
-use labtether_ui_kit::{key_value, note, secondary_button, section, section_title, sheet, small};
+use labtether_ui_kit::{
+    ButtonKind, TextStyles, key_value, note, quiet_button, secondary_button, section,
+    section_title, sheet, small,
+};
 
-use super::parts::{connection_words, not_set_up, on_click};
+use labtether_ui_state::{HubAction, Target, hub_name};
+
+use super::parts::{connection_words, hub_button, not_set_up, on_click};
 use super::security::encryption_words;
 use super::{PageView, Ui};
 use crate::DesktopShell;
@@ -34,11 +39,21 @@ fn hub(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
         return sheet().child(not_set_up(cx));
     }
     let (_, status) = connection_words(state, ui.clock);
-    let token = if state.settings.has_token {
-        "Set"
-    } else {
-        "Not set"
+    let token = match (&state.settings.username, state.settings.has_token) {
+        (Some(_), _) => None,
+        (None, true) => Some("Set"),
+        (None, false) => Some("Not set"),
     };
+    let sign_out = state.settings.username.as_ref().and_then(|_| {
+        let hub = Target::new("", hub_name(&state.settings.hub_url));
+        hub_button(
+            ui,
+            "sign-out",
+            HubAction::SignOut(hub),
+            ButtonKind::Secondary,
+            cx,
+        )
+    });
     let reconnect = small(secondary_button("reconnect-button", "Reconnect"))
         .on_click(on_click(cx, |shell, _, cx| shell.refresh(cx)));
     let sheet = facts()
@@ -50,18 +65,33 @@ fn hub(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
                 .clone()
                 .map(|who| key_value("Signed in as", who)),
         )
-        .child(key_value("API token", token))
+        .children(token.map(|token| key_value("API token", token)))
         .children(
             state
                 .admin
                 .security_posture
                 .as_ref()
                 .map(|posture| key_value("Encryption", encryption_words(posture))),
+        )
+        .children(
+            state
+                .admin
+                .ca_fingerprint
+                .clone()
+                .map(|fingerprint| ca_fingerprint(fingerprint, cx)),
         );
     if state.settings.from_environment {
         return sheet
             .child(note("Set by LABTETHER_HUB_URL on this computer.").px(px(0.0)))
-            .child(div().flex().pt(px(6.0)).child(reconnect));
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(8.0))
+                    .pt(px(6.0))
+                    .child(reconnect)
+                    .children(sign_out),
+            );
     }
     sheet.child(
         div()
@@ -75,7 +105,36 @@ fn hub(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
                         shell.edit_connection(window, cx)
                     })),
             )
-            .child(reconnect),
+            .child(reconnect)
+            .children(sign_out),
+    )
+}
+
+/// The agent and the mobile app ask for this, to be sure that they talk to this Hub.
+fn ca_fingerprint(fingerprint: String, cx: &Context<DesktopShell>) -> Div {
+    let copied = fingerprint.clone();
+    key_value(
+        "CA fingerprint",
+        div()
+            .flex()
+            .flex_row()
+            .items_start()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .pt(px(1.0))
+                    .text_mono()
+                    .child(fingerprint),
+            )
+            .child(
+                small(quiet_button("copy-ca-fingerprint", "Copy"))
+                    .mt(px(-4.0))
+                    .on_click(on_click(cx, move |shell, _, cx| {
+                        shell.copy(copied.clone(), "the CA fingerprint", cx);
+                    })),
+            ),
     )
 }
 

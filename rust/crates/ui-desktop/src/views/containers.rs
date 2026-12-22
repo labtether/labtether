@@ -4,25 +4,34 @@ use gpui::{
     Context, Div, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled,
     div, px,
 };
-use labtether_ui_kit::{TextStyles, empty_state, segment, segments, tall_row, two_lines};
+use labtether_ui_kit::{
+    TextStyles, Tone, detail_panel, empty_state, note, secondary_button, segment, segments, small,
+    status_dot, tall_row, two_lines,
+};
+use labtether_ui_state::forms::{DockerHostForm, Form};
 use labtether_ui_state::{
-    ContainerAction, ContainerItem, ContainerStatus, HubAction, ListFilter, Target,
+    ContainerAction, ContainerHostItem, ContainerItem, ContainerStatus, HubAction, ListFilter,
+    Target,
 };
 
 use super::long_list::{Row, equal_rows};
 use super::parts::{
-    DOT, container_tone, device_link, hub_menu, no_rows, on_click, row_dot, state_word,
+    ActionMenu, DOT, close_panel, container_tone, device_link, form_button, no_rows, on_click,
+    row_dot, state_word,
 };
 use super::{PageView, Ui};
 use crate::DesktopShell;
 
 const PORTS_WIDTH: f32 = 140.0;
 const STATE_WIDTH: f32 = 200.0;
+const MENU_WIDTH: f32 = 28.0;
 
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     let infra = &ui.state.infra;
     let empty = || {
-        if infra.containers.is_empty() {
+        if infra.containers.is_empty() && infra.container_hosts.is_empty() {
+            empty_state("No Docker host yet", "")
+        } else if infra.containers.is_empty() {
             empty_state("No containers", "")
         } else {
             empty_state("No container is running", "")
@@ -45,17 +54,116 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
         0 => PageView::new(no_rows(ui, empty, cx)),
         count => equal_rows("containers", count, Some(headings()), container_row, cx),
     };
-    page.toolbar(
-        div().flex().child(
-            segments()
-                .child(choice("containers-filter-all", "All", ListFilter::All))
-                .child(choice(
-                    "containers-filter-running",
-                    "Running",
-                    ListFilter::Narrow,
-                )),
-        ),
+    let filters = div().flex().child(
+        segments()
+            .child(choice("containers-filter-all", "All", ListFilter::All))
+            .child(choice(
+                "containers-filter-running",
+                "Running",
+                ListFilter::Narrow,
+            )),
+    );
+    let page = page.toolbar(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(filters)
+            .children(
+                infra
+                    .container_hosts
+                    .iter()
+                    .filter(|host| !host.reachable)
+                    .map(silent_host),
+            ),
+    );
+    if !ui.state.has_loaded(ui.state.active_page)
+        || !(ui.state.is_full_admin() || !infra.container_hosts.is_empty())
+    {
+        return page;
+    }
+    page.action(
+        secondary_button("docker-hosts", "Docker hosts").on_click(on_click(cx, |shell, _, cx| {
+            let shown = &mut shell.state.infra.show_container_hosts;
+            *shown = !*shown;
+            cx.notify();
+        })),
     )
+    .panel(
+        "docker-hosts",
+        infra.show_container_hosts.then(|| hosts(ui, cx)),
+    )
+}
+
+/// The containers of a host that does not answer are missing from the list, so the page says so.
+fn silent_host(host: &ContainerHostItem) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(12.0))
+        .text_body()
+        .child(status_dot(Tone::Bad))
+        .child(host_problem(host))
+}
+
+fn host_problem(host: &ContainerHostItem) -> String {
+    let error = host.error.clone();
+    error.unwrap_or_else(|| format!("No answer from {}.", host.name))
+}
+
+fn hosts(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
+    let infra = &ui.state.infra;
+    let rows = infra.container_hosts.iter().map(|host| {
+        let address = infra.docker_addresses.get(&host.id);
+        let count = match host.container_count {
+            Some(1) => "1 container".to_owned(),
+            Some(count) => format!("{count} containers"),
+            None => String::new(),
+        };
+        let state = if host.reachable {
+            div().text_meta().child(count)
+        } else {
+            state_word(Tone::Bad, host_problem(host)).whitespace_normal()
+        };
+        let target = Target::new(&*host.id, &*host.name);
+        let menu = ActionMenu::new(ui, format!("host-menu-{}", host.id), &host.name, cx).when(
+            address.is_some(),
+            |menu| {
+                menu.hub(HubAction::TestDockerHost(target.clone()))
+                    .hub(HubAction::RemoveDockerHost(target))
+            },
+        );
+        div()
+            .flex()
+            .flex_row()
+            .items_start()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .child(div().text_name().truncate().child(host.name.clone()))
+                    .children(
+                        address.map(|address| div().text_meta().truncate().child(address.clone())),
+                    )
+                    .child(state),
+            )
+            .children(menu.build())
+    });
+    let is_empty = infra.container_hosts.is_empty();
+    detail_panel("Docker hosts", close_panel(cx))
+        .children(rows)
+        .children(is_empty.then(|| note("No Docker hosts yet").px(px(0.0))))
+        .children(ui.state.is_full_admin().then(|| {
+            div().flex().child(form_button(
+                small(secondary_button("add-docker-host", "Add Docker host")),
+                || Form::DockerHost(DockerHostForm::default()),
+                cx,
+            ))
+        }))
 }
 
 fn headings() -> Div {
@@ -71,6 +179,7 @@ fn headings() -> Div {
         .child(heading("Name").flex_1())
         .child(heading("Ports").w(px(PORTS_WIDTH)))
         .child(heading("State").w(px(STATE_WIDTH)))
+        .child(div().flex_none().w(px(MENU_WIDTH)))
 }
 
 fn row(ui: &Ui, container: &ContainerItem, cx: &Context<DesktopShell>) -> impl IntoElement {
@@ -100,12 +209,22 @@ fn row(ui: &Ui, container: &ContainerItem, cx: &Context<DesktopShell>) -> impl I
                 .truncate()
                 .child(format!("{DOT}{}", container.image)),
         );
-    let target = || Target::new(id.clone(), container.name.clone());
     let actions = if container.status == ContainerStatus::Running {
         vec![ContainerAction::Restart, ContainerAction::Stop]
     } else {
         vec![ContainerAction::Start]
     };
+    let menu = container.controlled_by.as_ref().and_then(|connector_id| {
+        let mut menu = ActionMenu::new(ui, format!("container-menu-{id}"), &container.name, cx);
+        for action in actions {
+            menu = menu.hub(HubAction::Container {
+                target: Target::new(&**id, &*container.name),
+                connector_id: connector_id.clone(),
+                action,
+            });
+        }
+        menu.build()
+    });
     tall_row(format!("container-row-{id}"))
         .child(row_dot(tone))
         .child(two_lines(SharedString::from(container.name.clone()), place))
@@ -118,12 +237,6 @@ fn row(ui: &Ui, container: &ContainerItem, cx: &Context<DesktopShell>) -> impl I
                 .child(container.ports.join(", ")),
         )
         .child(state_word(tone, state).w(px(STATE_WIDTH)).truncate())
-        .children(hub_menu(
-            format!("container-menu-{id}"),
-            &container.name,
-            actions
-                .into_iter()
-                .map(|action| HubAction::Container(target(), action)),
-            cx,
-        ))
+        // The same place in every row, so that the columns line up.
+        .child(div().flex_none().w(px(MENU_WIDTH)).children(menu))
 }

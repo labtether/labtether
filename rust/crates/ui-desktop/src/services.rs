@@ -2,10 +2,28 @@
 
 use std::sync::Arc;
 
-use labtether_ui_state::HubAction;
+use labtether_ui_state::forms::FormRequest;
+use labtether_ui_state::{HubAction, LogLevelFilter, Page};
 use tokio::sync::mpsc;
 
 use crate::live::{HubUpdate, LiveHubConfig, LiveHubWorker};
+
+/// What is on screen. The Hub is asked often for that, and seldom for the rest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Watch {
+    pub page: Page,
+    /// `None` while the log lines are paused.
+    pub logs: Option<LogQuery>,
+    /// The app shows a command for a new device and waits for it.
+    pub adding_device: bool,
+}
+
+/// Which log lines the Hub sends.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LogQuery {
+    pub asset_id: Option<String>,
+    pub level: LogLevelFilter,
+}
 
 pub trait PlatformServices: Send + Sync {
     /// Asks the Hub for everything again, now.
@@ -13,6 +31,13 @@ pub trait PlatformServices: Send + Sync {
 
     /// Sends a change to the Hub. The answer arrives as [`HubUpdate::ActionDone`].
     fn run(&self, action: HubAction);
+
+    /// Sends what a person filled in. The answer arrives as [`HubUpdate::FormDone`] with the
+    /// same `id`.
+    fn submit(&self, id: u64, request: FormRequest);
+
+    /// Says what is on screen now.
+    fn watch(&self, watch: Watch);
 }
 
 /// Talks to a Hub over post-quantum HTTPS.
@@ -39,5 +64,13 @@ impl PlatformServices for LivePlatformServices {
 
     fn run(&self, action: HubAction) {
         self.worker.run(action);
+    }
+
+    fn submit(&self, id: u64, request: FormRequest) {
+        self.worker.submit(id, request);
+    }
+
+    fn watch(&self, watch: Watch) {
+        self.worker.watch(watch);
     }
 }

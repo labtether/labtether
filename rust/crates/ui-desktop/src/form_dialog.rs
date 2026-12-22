@@ -1,0 +1,205 @@
+//! The forms in dialogs: their text fields, and sending them.
+
+use std::collections::HashMap;
+
+use gpui::{AppContext, Context, Entity, Subscription, Window};
+use labtether_ui_kit::{TextInput, TextInputEvent};
+use labtether_ui_state::forms::{
+    AddDevice, Field, FieldSpec, Form, FormError, FormRequest, GroupForm, OpenForm, device_address,
+};
+use labtether_ui_state::{Dialog, GroupItem, Target, pem_from_text};
+
+use crate::DesktopShell;
+use crate::clock::Clock;
+
+/// The text fields of the open form. They go when the dialog closes, and what was typed, such
+/// as a password, goes with them.
+#[derive(Default)]
+pub(crate) struct FormInputs {
+    fields: Vec<(Field, Entity<TextInput>)>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl FormInputs {
+    pub(crate) fn get(&self, field: Field) -> Option<&Entity<TextInput>> {
+        let found = self.fields.iter().find(|(known, _)| *known == field)?;
+        Some(&found.1)
+    }
+
+    /// Adds a field unless it is there.
+    fn add(&mut self, spec: FieldSpec, cx: &mut Context<DesktopShell>) {
+        let field = spec.field;
+        if self.get(field).is_some() {
+            return;
+        }
+        let input = cx.new(|cx| {
+            let input =
+                TextInput::new(field_id(field), spec.label, cx).placeholder(spec.placeholder);
+            if field.is_secret() {
+                input.masked()
+            } else {
+                input
+            }
+        });
+        self._subscriptions
+            .push(cx.subscribe(&input, move |shell, _, event, cx| {
+                let TextInputEvent::Changed = event;
+                if let Some(form) = shell.state.form_mut() {
+                    form.clear_error_at(field);
+                }
+                cx.notify();
+            }));
+        self.fields.push((field, input));
+    }
+}
+
+const fn field_id(field: Field) -> &'static str {
+    match field {
+        Field::Name => "form-name",
+        Field::Description => "form-description",
+        Field::Username => "form-username",
+        Field::Password => "form-password",
+        Field::PasswordAgain => "form-password-again",
+        Field::Address => "form-address",
+        Field::CaCertificate => "form-ca-certificate",
+        Field::ClientCertificate => "form-client-certificate",
+        Field::ClientKey => "form-client-key",
+    }
+}
+
+impl DesktopShell {
+    pub(crate) fn open_form(&mut self, form: Form, window: &mut Window, cx: &mut Context<Self>) {
+        let fields = form.fields();
+        self.forms_opened += 1;
+        let open = OpenForm::new(self.forms_opened, form);
+        self.open_dialog(Dialog::Form(Box::new(open)), window, cx);
+        let mut inputs = FormInputs::default();
+        for &spec in &fields {
+            inputs.add(spec, cx);
+        }
+        let first = fields.first().and_then(|spec| inputs.get(spec.field));
+        if let Some(first) = first.cloned() {
+            first.update(cx, |input, cx| input.focus(window, cx));
+        }
+        self.form_inputs = Some(inputs);
+    }
+
+    /// Fills in a field without a person.
+    fn prefill(&self, field: Field, text: &str, cx: &mut Context<Self>) {
+        let inputs = self.form_inputs.as_ref();
+        if let Some(input) = inputs.and_then(|inputs| inputs.get(field)) {
+            input.update(cx, |input, cx| input.set_text(text, cx));
+        }
+    }
+
+    pub(crate) fn add_device(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_form(Form::AddDevice(AddDevice::default()), window, cx);
+        // The address that this app uses may only work on this computer.
+        let hub_url = self.state.settings.hub_url.clone();
+        if device_address(&hub_url).is_ok() {
+            self.prefill(Field::Address, &hub_url, cx);
+        }
+    }
+
+    pub(crate) fn edit_group(
+        &mut self,
+        group: &GroupItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let form = GroupForm {
+            group: Some(Target::new(&*group.id, &*group.name)),
+            version: group.version.clone(),
+            members: group.member_ids.clone(),
+        };
+        self.open_form(Form::Group(form), window, cx);
+        self.prefill(Field::Name, &group.name, cx);
+        self.prefill(Field::Description, &group.description, cx);
+    }
+
+    /// A choice in the open form.
+    pub(crate) fn change_form(&mut self, change: impl FnOnce(&mut Form), cx: &mut Context<Self>) {
+        let Some(open) = self.state.form_mut().filter(|open| !open.sending) else {
+            return;
+        };
+        change(&mut open.form);
+        open.error = None;
+        let fields = open.form.fields();
+        let inputs = self.form_inputs.get_or_insert_default();
+        for spec in fields {
+            inputs.add(spec, cx);
+        }
+        cx.notify();
+    }
+
+    /// The main button of the form, or Enter in one of its fields.
+    pub(crate) fn submit_form(&mut self, cx: &mut Context<Self>) {
+        self.send_form(|request| request, cx);
+    }
+
+    /// Asks a Docker host whether it answers, without adding it.
+    pub(crate) fn test_docker_host(&mut self, cx: &mut Context<Self>) {
+        let test = |request| match request {
+            FormRequest::AddDockerHost(host) => FormRequest::TestDockerHost(host),
+            other => other,
+        };
+        self.send_form(test, cx);
+    }
+
+    fn send_form(&mut self, make: impl FnOnce(FormRequest) -> FormRequest, cx: &mut Context<Self>) {
+        let typed = self.typed_texts(cx);
+        let Some(open) = self.state.form_mut().filter(|open| !open.sending) else {
+            return;
+        };
+        if open.form.submit_label().is_none() {
+            return;
+        }
+        open.error = None;
+        if let Form::DockerHost(form) = &mut open.form {
+            form.test = None;
+        }
+        let request = typed.and_then(|typed| {
+            let text = |field| typed.get(&field).cloned().unwrap_or_default();
+            if let Form::AddDevice(form) = &mut open.form {
+                form.hub_url = device_address(&text(Field::Address))?;
+            }
+            open.form.request(text, Clock::system().now_unix())
+        });
+        match (request.map(make), &self.session) {
+            (Err(error), _) => open.fail(error),
+            (Ok(_), None) => open.fail(FormError::of_form("Not connected to a Hub.")),
+            (Ok(request), Some(session)) => {
+                open.sending = true;
+                self.sent_form = Some((open.id, request.done_message()));
+                session.services.submit(open.id, request);
+            }
+        }
+        cx.notify();
+    }
+
+    /// What was typed. For a certificate or a key, the content of the file at the typed path.
+    fn typed_texts(&self, cx: &Context<Self>) -> Result<HashMap<Field, String>, FormError> {
+        let Some(inputs) = &self.form_inputs else {
+            return Ok(HashMap::new());
+        };
+        let read = |(field, input): &(Field, Entity<TextInput>)| {
+            let text = input.read(cx).text().to_owned();
+            let text = if field.is_pem() && !text.trim().is_empty() {
+                let unreadable = "There is no readable PEM file at this path.";
+                read_pem(&text).ok_or_else(|| FormError::at(*field, unreadable))?
+            } else {
+                text
+            };
+            Ok((*field, text))
+        };
+        inputs.fields.iter().map(read).collect()
+    }
+}
+
+/// Takes PEM text, or the path of a file that holds it.
+pub(crate) fn read_pem(typed: &str) -> Option<String> {
+    pem_from_text(typed).or_else(|| {
+        let content = std::fs::read_to_string(typed.trim()).ok()?;
+        pem_from_text(&content)
+    })
+}

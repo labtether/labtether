@@ -9,7 +9,7 @@ use labtether_ui_kit::{
 };
 use labtether_ui_state::{Page, ToastLevel};
 
-use super::parts::{problem, retry_button};
+use super::parts::{problem, problem_button};
 use super::{PageView, Ui, dialogs, palette, render_page, sidebar};
 use crate::DesktopShell;
 use crate::clock::Clock;
@@ -31,6 +31,7 @@ impl DesktopShell {
         Ui {
             state: &self.state,
             inputs: &self.inputs,
+            form_inputs: self.form_inputs.as_ref(),
             logs_list: &self.logs_list,
             audit_list: &self.audit_list,
             clock,
@@ -41,6 +42,8 @@ impl DesktopShell {
 
 impl Render for DesktopShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.say_what_is_on_screen();
+        self.open_next_dialog(window, cx);
         let clock = Clock::system();
         let ui = self.ui(&clock);
         let gutter = gutter(window);
@@ -165,7 +168,7 @@ fn banner(message: String, ui: &Ui, cx: &Context<DesktopShell>) -> Div {
         .pr(px(8.0))
         .child(status_dot(Tone::Bad))
         .child(div().flex_1().min_w(px(0.0)).child(message))
-        .when(can_retry, |row| row.child(retry_button(cx)))
+        .when(can_retry, |row| row.child(problem_button(ui, cx)))
 }
 
 fn toasts(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
@@ -219,5 +222,6 @@ fn shortcuts(root: Div, cx: &Context<DesktopShell>) -> Div {
         PaletteDown => |shell, window, cx| shell.move_in_palette(1, window, cx),
         PaletteConfirm => DesktopShell::confirm_palette,
         SubmitConnection => |shell, _, cx| shell.submit_connection(cx),
+        SubmitForm => |shell, _, cx| shell.submit_form(cx),
     )
 }

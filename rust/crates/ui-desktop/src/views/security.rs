@@ -2,18 +2,21 @@
 
 use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, SharedString, Styled, div, px};
 use labtether_ui_kit::{
-    ButtonKind, empty_state, key_value, note, section, section_title, sheet, tall_row, two_lines,
+    ButtonKind, empty_state, key_value, note, secondary_button, section, section_title, sheet,
+    small, tall_row, two_lines,
 };
+use labtether_ui_state::forms::{Form, KeyForm};
 use labtether_ui_state::{
     ApiKeyItem, EnrollmentTokenItem, HubAction, SecurityPosture, Target, title_case,
 };
 
-use super::parts::{DOT, hub_button, no_rows, row_end};
+use super::parts::{DOT, form_button, hub_button, no_rows, row_end};
 use super::{PageView, Ui};
 use crate::DesktopShell;
 
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
-    if !ui.state.has_loaded(ui.state.active_page) {
+    let page = ui.state.active_page;
+    if !ui.state.has_loaded(page) || ui.state.closed_pages.contains(&page) {
         return PageView::new(no_rows(ui, || empty_state("", ""), cx));
     }
     let admin = &ui.state.admin;
@@ -31,14 +34,23 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
             .flex_col()
             .flex_none()
             .gap(px(28.0))
-            .child(section(
-                section_title("API keys"),
-                rows_or(keys.collect(), "No API keys yet"),
-            ))
-            .child(section(
-                section_title("Enrollment tokens"),
-                rows_or(tokens.collect(), "No enrollment tokens yet"),
-            ))
+            .children(ui.state.is_full_admin().then(|| {
+                let new_key = form_button(
+                    small(secondary_button("new-api-key", "New API key")),
+                    || Form::ApiKey(KeyForm::default()),
+                    cx,
+                );
+                section(
+                    section_title("API keys").child(new_key),
+                    rows_or(keys.collect(), "No API keys yet"),
+                )
+            }))
+            .children(ui.state.can("credentials:read").then(|| {
+                section(
+                    section_title("Enrollment tokens"),
+                    rows_or(tokens.collect(), "No enrollment tokens yet"),
+                )
+            }))
             .child(section(
                 section_title("Encryption"),
                 encryption(admin.security_posture.as_ref()),
@@ -56,10 +68,17 @@ fn rows_or(rows: Vec<AnyElement>, empty: &'static str) -> Div {
 
 fn api_key(ui: &Ui, key: &ApiKeyItem, cx: &Context<DesktopShell>) -> impl IntoElement {
     let mut detail = vec![title_case(&key.role)];
+    if !key.scopes.iter().any(|scope| scope == "*") {
+        detail.push(key.scopes.join(", "));
+    }
     detail.extend(
         key.created_unix
             .map(|unix| format!("Created {}", ui.clock.short(unix))),
     );
+    detail.push(match key.last_used_unix {
+        Some(unix) => format!("Last used {}", ui.clock.short(unix)),
+        None => "Never used".to_owned(),
+    });
     detail.retain(|words| !words.is_empty());
     let id = &key.id;
     let expired = key

@@ -18,6 +18,9 @@ const KEYCHAIN_USER: &str = "api-token";
 pub struct SavedHub {
     pub hub_url: String,
     pub require_pq: bool,
+    /// Who the saved token belongs to. `None` for an API token.
+    #[serde(default)]
+    pub username: Option<String>,
     #[serde(default)]
     pub ca_pem: Option<String>,
 }
@@ -89,6 +92,8 @@ impl HubStore {
         }
         let Some(token) = token else {
             let _ = fs::remove_file(self.token_file());
+            let removed = cx.update(|cx| cx.delete_credentials(&keychain_name(&hub.hub_url)));
+            let _ = removed.await;
             return Ok(true);
         };
         let write = cx.update(|cx| {
@@ -174,6 +179,7 @@ mod tests {
         let hub = SavedHub {
             hub_url: "https://hub01:8443".to_owned(),
             require_pq: true,
+            username: None,
             ca_pem: None,
         };
         write_private(&store.hub_file(), &serde_json::to_vec(&hub).unwrap()).unwrap();

@@ -3,19 +3,20 @@
 
 use gpui::{
     AnyElement, ClickEvent, Context, Div, IntoElement, ParentElement, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    StatefulInteractiveElement, Styled, WeakEntity, Window, div, px,
 };
 use labtether_ui_kit::{
     ButtonKind, Icon, RowMenu, TextStyles, Tone, button, empty_state, icon_button, link, note,
     primary_button, secondary_button, sheet, small, solid, status_dot,
 };
+use labtether_ui_state::forms::{Form, SILENCE_HOURS, SilenceSubject};
 use labtether_ui_state::{
     ConnectionState, ContainerStatus, DesktopState, DeviceStatus, HealthStatus, HubAction,
-    NodeSummary,
+    HubFailure, NodeSummary, Target,
 };
 
 use super::{PageView, Ui};
-use crate::{Clock, DesktopShell, hub_calls};
+use crate::{Clock, DesktopShell};
 
 pub(super) const DOT: &str = " \u{b7} ";
 
@@ -123,7 +124,7 @@ pub(super) fn link_list(links: Vec<AnyElement>) -> Div {
         .children(links)
 }
 
-/// The button for a Hub action, or nothing while the app cannot carry it out. It says what is
+/// The button for a Hub action, or nothing when this person may not do it. It says what is
 /// going on until the Hub has answered.
 pub(super) fn hub_button(
     ui: &Ui,
@@ -132,7 +133,7 @@ pub(super) fn hub_button(
     kind: ButtonKind,
     cx: &Context<DesktopShell>,
 ) -> Option<Stateful<Div>> {
-    if !hub_calls::is_available(&action) {
+    if !ui.state.allows(&action) {
         return None;
     }
     if ui.state.is_pending(&action) {
@@ -149,33 +150,121 @@ pub(super) fn hub_button(
     )
 }
 
-/// The menu at the end of a row with the Hub actions that the app can carry out. Without any,
-/// there is no menu.
-pub(super) fn hub_menu(
-    id: impl Into<SharedString>,
-    name: &str,
-    actions: impl IntoIterator<Item = HubAction>,
-    cx: &Context<DesktopShell>,
-) -> Option<RowMenu> {
-    let id: SharedString = id.into();
-    let shell = cx.weak_entity();
-    let mut menu = None;
-    for action in actions.into_iter().filter(hub_calls::is_available) {
-        let (shell, label, danger) = (shell.clone(), action.label(), action.is_danger());
-        let item = format!("{id}-{}", label.to_lowercase().replace(' ', "-"));
-        let run = move |window: &mut Window, cx: &mut gpui::App| {
-            let _ = shell.update(cx, |shell, cx| shell.ask(action.clone(), window, cx));
-        };
-        let open = menu
-            .take()
-            .unwrap_or_else(|| RowMenu::new(id.clone(), format!("Actions for {name}")));
-        menu = Some(if danger {
-            open.danger_item(item, label, run)
-        } else {
-            open.item(item, label, run)
-        });
+/// The menu at the end of a row. Actions that this person may not do are left out, and without
+/// any item there is no menu.
+pub(super) struct ActionMenu<'a> {
+    ui: &'a Ui<'a>,
+    shell: WeakEntity<DesktopShell>,
+    id: SharedString,
+    menu: RowMenu,
+    is_empty: bool,
+}
+
+impl<'a> ActionMenu<'a> {
+    pub fn new(
+        ui: &'a Ui<'a>,
+        id: impl Into<SharedString>,
+        name: &str,
+        cx: &Context<DesktopShell>,
+    ) -> Self {
+        let id: SharedString = id.into();
+        Self {
+            ui,
+            shell: cx.weak_entity(),
+            menu: RowMenu::new(id.clone(), format!("Actions for {name}")),
+            id,
+            is_empty: true,
+        }
     }
-    menu
+
+    pub fn hub(self, action: HubAction) -> Self {
+        if !self.ui.state.allows(&action) {
+            return self;
+        }
+        let (label, danger) = (action.label(), action.is_danger());
+        self.push(label, danger, move |shell, window, cx| {
+            shell.ask(action.clone(), window, cx);
+        })
+    }
+
+    /// Something else than a Hub action, such as a form.
+    pub fn item(
+        self,
+        label: &'static str,
+        run: impl Fn(&mut DesktopShell, &mut Window, &mut Context<DesktopShell>) + 'static,
+    ) -> Self {
+        self.push(label, false, run)
+    }
+
+    pub fn when(self, condition: bool, add: impl FnOnce(Self) -> Self) -> Self {
+        if condition { add(self) } else { self }
+    }
+
+    fn push(
+        mut self,
+        label: &'static str,
+        danger: bool,
+        run: impl Fn(&mut DesktopShell, &mut Window, &mut Context<DesktopShell>) + 'static,
+    ) -> Self {
+        let shell = self.shell.clone();
+        let item = format!("{}-{}", self.id, label.to_lowercase().replace(' ', "-"));
+        let run = move |window: &mut Window, cx: &mut gpui::App| {
+            let _ = shell.update(cx, |shell, cx| run(shell, window, cx));
+        };
+        self.menu = if danger {
+            self.menu.danger_item(item, label, run)
+        } else {
+            self.menu.item(item, label, run)
+        };
+        self.is_empty = false;
+        self
+    }
+
+    pub fn build(self) -> Option<RowMenu> {
+        (!self.is_empty).then_some(self.menu)
+    }
+}
+
+/// A button that opens a form.
+pub(super) fn form_button(
+    button: Stateful<Div>,
+    form: impl Fn() -> Form + 'static,
+    cx: &Context<DesktopShell>,
+) -> Stateful<Div> {
+    button.on_click(cx.listener(move |shell, _: &ClickEvent, window, cx| {
+        cx.stop_propagation();
+        shell.open_form(form(), window, cx);
+    }))
+}
+
+/// "Silence alerts" for a device, or "End silence" while they are silenced.
+pub(super) fn silence_item<'a>(menu: ActionMenu<'a>, device: Target) -> ActionMenu<'a> {
+    let (state, now) = (menu.ui.state, menu.ui.clock.now_unix());
+    match state.infra.silence_of(&device.id, now) {
+        Some(silence) => {
+            let silence_id = silence.id.clone();
+            menu.hub(HubAction::EndSilence { device, silence_id })
+        }
+        None => {
+            let may = state.can("alerts:write");
+            menu.when(may, |menu| {
+                menu.item("Silence alerts", move |shell, window, cx| {
+                    let form = Form::Silence {
+                        subject: SilenceSubject::Device(device.clone()),
+                        hours: SILENCE_HOURS[0],
+                    };
+                    shell.open_form(form, window, cx);
+                })
+            })
+        }
+    }
+}
+
+/// "Alerts silenced until 21:00", while a silence of the device lasts.
+pub(super) fn silenced(ui: &Ui, asset_id: &str) -> Option<String> {
+    let silence = ui.state.infra.silence_of(asset_id, ui.clock.now_unix())?;
+    let until = ui.clock.short(silence.ends_unix);
+    Some(format!("Alerts silenced until {until}"))
 }
 
 /// The close button of a detail panel.
@@ -202,8 +291,11 @@ pub(super) fn list_sheet(
 /// Why a page has no rows: still loading, no Hub, or `empty` when there is nothing to list.
 pub(super) fn no_rows(ui: &Ui, empty: impl FnOnce() -> Div, cx: &Context<DesktopShell>) -> Div {
     let state = ui.state;
+    if state.closed_pages.contains(&state.active_page) {
+        return sheet().child(empty_state("You do not have access to this page", ""));
+    }
     if !state.has_loaded(state.active_page) {
-        return sheet().child(match state.connection {
+        return sheet().child(match &state.connection {
             ConnectionState::Connecting | ConnectionState::Connected => note("Loading"),
             _ if state.has_hub() => empty_state("Not connected", ""),
             _ => not_set_up(cx),
@@ -232,14 +324,25 @@ pub(super) fn not_in_this_app(words: &'static str) -> PageView {
     PageView::new(sheet().child(empty_state(words, "")))
 }
 
-pub(super) fn retry_button(cx: &Context<DesktopShell>) -> Stateful<Div> {
+/// What helps when the Hub cannot be used: another try, or signing in again.
+pub(super) fn problem_button(ui: &Ui, cx: &Context<DesktopShell>) -> Stateful<Div> {
+    if ui.state.connection == ConnectionState::Offline(HubFailure::TokenRefused) {
+        return small(secondary_button("sign-in-button", "Sign in"))
+            .on_click(on_click(cx, |shell, window, cx| {
+                shell.sign_in_again(window, cx)
+            }));
+    }
+    retry_button(cx)
+}
+
+fn retry_button(cx: &Context<DesktopShell>) -> Stateful<Div> {
     small(secondary_button("retry-button", "Retry"))
         .on_click(on_click(cx, |shell, _, cx| shell.refresh(cx)))
 }
 
 /// The connection in a word and a time, the same on every page.
 pub(crate) fn connection_words(state: &DesktopState, clock: &Clock) -> (Tone, String) {
-    match state.connection {
+    match &state.connection {
         ConnectionState::NotConnected => (Tone::Neutral, "Not connected".to_owned()),
         ConnectionState::Connecting => (Tone::Neutral, "Connecting".to_owned()),
         ConnectionState::Connected => (Tone::Ok, "Connected".to_owned()),
@@ -255,7 +358,7 @@ pub(super) fn problem(state: &DesktopState, clock: &Clock) -> Option<String> {
     if let Some(error) = &state.setup_error {
         return Some(error.clone());
     }
-    match (state.connection, state.last_sync_unix) {
+    match (&state.connection, state.last_sync_unix) {
         (ConnectionState::Offline(failure), last_sync) => {
             let reason = failure.message(&state.settings.hub_url);
             Some(match last_sync {

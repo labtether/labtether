@@ -5,12 +5,11 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use labtether_ui_kit::{
-    Icon, TextStyles, clickable, detail_panel, empty_state, icon, list_row, secondary_button,
-    small, solid, theme,
+    Icon, TextStyles, clickable, detail_panel, empty_state, icon, icon_button, key_value, list_row,
+    secondary_button, small, solid, theme,
 };
-use labtether_ui_state::{DeviceStatus, NodeSummary};
+use labtether_ui_state::{DeviceStatus, HubAction, NodeSummary, Target};
 
-use super::devices::relations_of;
 use super::long_list::{Row, equal_rows};
 use super::parts::{
     close_panel, device_link, device_state, device_tone, link_list, no_rows, on_click, row_dot,
@@ -71,7 +70,7 @@ fn details(ui: &Ui, node: &NodeSummary, cx: &Context<DesktopShell>) -> Div {
     let id = node.asset_id.as_str();
     let name = ui.state.device_name(id).to_owned();
     let tone = device_tone(DeviceStatus::parse(&node.status));
-    let relations = relations_of(ui, "topology", id, cx);
+    let relations = relations(ui, id, cx);
     let affected: Vec<AnyElement> = ui
         .state
         .infra
@@ -111,4 +110,40 @@ fn details(ui: &Ui, node: &NodeSummary, cx: &Context<DesktopShell>) -> Div {
                     .child(link_list(affected)),
             )
         })
+}
+
+/// "Runs on pve01": one line for each link, with a button that deletes the link.
+fn relations(ui: &Ui, id: &str, cx: &Context<DesktopShell>) -> Vec<Div> {
+    let links = ui.state.infra.topology.links_of(id);
+    let line = |link: labtether_ui_state::Link| {
+        let name = ui.state.device_name(link.other_id);
+        let delete =
+            HubAction::DeleteLink(Target::new(link.edge_id, format!("the link to {name}")));
+        let label = format!("Delete the link to {name}");
+        let may_delete = ui.state.allows(&delete) && !ui.state.is_pending(&delete);
+        let button = may_delete.then(|| {
+            icon_button(format!("delete-link-{}", link.edge_id), Icon::Close, label)
+                .mt(px(-4.0))
+                .on_click(on_click(cx, move |shell, window, cx| {
+                    shell.ask(delete.clone(), window, cx);
+                }))
+        });
+        let device = device_link(
+            ui,
+            format!("topology-link-{}", link.edge_id),
+            link.other_id,
+            "",
+            cx,
+        );
+        key_value(
+            link.word,
+            div()
+                .flex()
+                .flex_row()
+                .items_start()
+                .child(div().flex().flex_1().min_w(px(0.0)).child(device))
+                .children(button),
+        )
+    };
+    links.into_iter().map(line).collect()
 }

@@ -1,4 +1,4 @@
-//! The dialogs: confirm an action, and set up the Hub.
+//! The dialogs: confirm an action, set up the Hub, and the forms.
 
 use gpui::{
     Context, Div, FocusHandle, InteractiveElement, ParentElement, StatefulInteractiveElement,
@@ -11,8 +11,10 @@ use labtether_ui_kit::{
 use labtether_ui_state::{Dialog, HubAction};
 
 use super::parts::on_click;
-use super::{Ui, connect_form};
+use super::{Ui, connect_form, forms};
 use crate::DesktopShell;
+
+pub(super) const WIDTH: f32 = 440.0;
 
 pub(super) fn render(
     ui: &Ui,
@@ -25,6 +27,11 @@ pub(super) fn render(
         Dialog::Connection => dialog("Hub connection")
             .debug_selector(|| "connection-dialog".to_owned())
             .child(connect_form::render(ui, true, cx)),
+        Dialog::Form(open) => forms::render(ui, open, cx),
+    };
+    let width = match &ui.state.dialog {
+        Some(Dialog::Form(open)) => forms::width(&open.form),
+        _ => WIDTH,
     };
     // Tab stays inside this block.
     Some(
@@ -32,7 +39,7 @@ pub(super) fn render(
             div()
                 .track_focus(focus)
                 .tab_group()
-                .w(px(440.0))
+                .w(px(width))
                 .max_w_full()
                 .child(panel),
         ),

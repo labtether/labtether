@@ -1,225 +1,130 @@
-//! Every list besides devices and alerts, fetched in one go and put into `DesktopState`.
+//! Puts the lists that the Hub sent into `DesktopState`.
 
-use std::time::Duration;
-
-use labtether_client_core::admin::{ApiKeySummary, EnrollmentTokenSummary, UserSummary};
-use labtether_client_core::endpoints::{
-    AuditEventSummary, ContainerSummary, HealthCheckSummary, LogEntrySummary, ServiceSummary,
-    TopologyEdgeSummary, WebhookSummary, WhoAmIResponse,
-};
-use labtether_client_core::fleet_records::{ActionRecord, GroupRecord, ScheduleRecord};
-use labtether_client_core::v3_mutations::SecurityPostureDto;
-use labtether_client_core::{ClientError, HubClient};
 use labtether_ui_state::{DesktopState, Page};
 
+use crate::hub_lists::{FullSyncSnapshot, ListAnswer, Outcome};
 use crate::hub_map::{self, Names};
 
-const DEFAULT_FETCH_LIMIT: u32 = 200;
-
-/// What the Hub answered. A list is `None` when that one request failed, so that its page can
-/// say so instead of looking empty.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct FullSyncSnapshot {
-    pub groups: Option<Vec<GroupRecord>>,
-    pub edges: Option<Vec<TopologyEdgeSummary>>,
-    pub services: Option<Vec<ServiceSummary>>,
-    pub containers: Option<Vec<ContainerSummary>>,
-    pub actions: Option<Vec<ActionRecord>>,
-    pub schedules: Option<Vec<ScheduleRecord>>,
-    pub webhooks: Option<Vec<WebhookSummary>>,
-    pub logs: Option<Vec<LogEntrySummary>>,
-    pub audit: Option<Vec<AuditEventSummary>>,
-    pub health_checks: Option<Vec<HealthCheckSummary>>,
-    pub users: Option<Vec<UserSummary>>,
-    pub api_keys: Option<Vec<ApiKeySummary>>,
-    pub enrollment_tokens: Option<Vec<EnrollmentTokenSummary>>,
-    pub posture: Option<SecurityPostureDto>,
-    pub whoami: Option<WhoAmIResponse>,
-}
-
-/// Asks for every list at once. A request that fails or takes longer than `limit` does not hold
-/// up the others.
-pub async fn fetch_full_snapshot(client: &HubClient, limit: Duration) -> FullSyncSnapshot {
-    let (
-        groups,
-        edges,
-        services,
-        containers,
-        actions,
-        schedules,
-        webhooks,
-        logs,
-        audit,
-        health_checks,
-        users,
-        api_keys,
-        enrollment_tokens,
-        posture,
-        whoami,
-    ) = tokio::join!(
-        answer(limit, client.list_group_records()),
-        answer(limit, client.list_topology_edges()),
-        answer(limit, client.list_services()),
-        answer(limit, client.list_containers()),
-        answer(limit, client.list_action_records()),
-        answer(limit, client.list_schedule_records()),
-        answer(limit, client.list_webhooks()),
-        answer(
-            limit,
-            client.list_logs(None, None, Some(DEFAULT_FETCH_LIMIT))
-        ),
-        answer(limit, client.list_audit_events(Some(DEFAULT_FETCH_LIMIT))),
-        answer(limit, client.list_health_checks()),
-        answer(limit, client.list_users()),
-        answer(limit, client.list_api_keys()),
-        answer(limit, client.list_enrollment_tokens()),
-        answer(limit, client.get_security_posture()),
-        answer(limit, client.whoami()),
-    );
-    FullSyncSnapshot {
-        groups,
-        edges,
-        services,
-        containers,
-        actions,
-        schedules,
-        webhooks,
-        logs,
-        audit,
-        health_checks,
-        users,
-        api_keys,
-        enrollment_tokens,
-        posture,
-        whoami,
-    }
-}
-
-async fn answer<T>(
-    limit: Duration,
-    request: impl Future<Output = Result<T, ClientError>>,
-) -> Option<T> {
-    tokio::time::timeout(limit, request).await.ok()?.ok()
-}
-
 /// Puts a snapshot into `state`. Selections, filters and paused logs stay. A list that did not
-/// arrive keeps its last rows and its page goes into `failed_pages`.
-pub fn apply_full_sync_snapshot(state: &mut DesktopState, snapshot: FullSyncSnapshot, now: i64) {
-    let mut failed = Vec::new();
-    let mut note = |page: Page, arrived: bool| {
-        if !arrived {
-            failed.push(page);
-        }
-    };
-    note(Page::Groups, snapshot.groups.is_some());
-    note(Page::Topology, snapshot.edges.is_some());
-    note(Page::Services, snapshot.services.is_some());
-    note(Page::Containers, snapshot.containers.is_some());
-    note(Page::Actions, snapshot.actions.is_some());
-    note(Page::Schedules, snapshot.schedules.is_some());
-    note(Page::Webhooks, snapshot.webhooks.is_some());
-    note(Page::Logs, snapshot.logs.is_some());
-    note(Page::AuditLog, snapshot.audit.is_some());
-    note(Page::Health, snapshot.health_checks.is_some());
-    note(Page::Users, snapshot.users.is_some());
-    note(
-        Page::Security,
-        snapshot.api_keys.is_some()
-            && snapshot.enrollment_tokens.is_some()
-            && snapshot.posture.is_some(),
-    );
-    state.failed_pages = failed;
-    state.lists_loaded = true;
+/// arrive keeps its last rows, and its page goes into `failed_pages`. Returns whether a page
+/// could look different now.
+pub fn apply_full_sync_snapshot(state: &mut DesktopState, snapshot: FullSyncSnapshot) -> bool {
+    let mut changed = !std::mem::replace(&mut state.lists_loaded, true);
+    for (page, outcome) in snapshot.pages() {
+        changed |= outcome == Outcome::New;
+        changed |= set_listed(&mut state.failed_pages, page, outcome == Outcome::Failed);
+        changed |= set_listed(
+            &mut state.closed_pages,
+            page,
+            outcome == Outcome::NotAllowed,
+        );
+    }
+    changed |= snapshot.has_new();
 
-    let names = Names::new(
-        &state.nodes,
-        snapshot.users.as_deref().unwrap_or_default(),
-        snapshot.actions.as_deref().unwrap_or_default(),
-    );
-    if let Some(edges) = snapshot.edges {
+    let names = Names::new(state, &snapshot);
+    if let Some(edges) = snapshot.edges.into_new() {
         state.set_topology(hub_map::topology(edges));
     }
-    if let Some(services) = snapshot.services {
-        state
-            .infra
-            .set_services(mapped(services, |dto| hub_map::service(dto, &names)));
+    let infra = &mut state.infra;
+    if let Some(services) = rows(snapshot.services, |dto| hub_map::service(dto, &names)) {
+        infra.set_services(services);
     }
-    if let Some(containers) = snapshot.containers {
-        state
-            .infra
-            .set_containers(mapped(containers, |dto| hub_map::container(dto, &names)));
+    if let Some(containers) = rows(snapshot.containers, |dto| hub_map::container(dto, &names)) {
+        infra.set_containers(containers);
     }
-    if let Some(groups) = snapshot.groups {
-        state
-            .infra
-            .set_groups(mapped(groups, |dto| hub_map::group(dto, now)));
+    if let Some(hosts) = rows(snapshot.container_hosts, hub_map::container_host) {
+        infra.set_container_hosts(hosts);
     }
-    if let Some(logs) = snapshot.logs {
-        state
-            .access
-            .logs
-            .set_rows(mapped(logs, |dto| hub_map::log_row(dto, &names)));
+    if let Some(hosts) = rows(snapshot.docker_hosts, |dto| (dto.id, dto.address)) {
+        infra.docker_addresses = hosts.into_iter().collect();
     }
-    if let Some(actions) = snapshot.actions {
-        state
-            .automation
-            .set_actions(mapped(actions, |dto| hub_map::action(dto, &names)));
+    if let Some(groups) = rows(snapshot.groups, hub_map::group) {
+        infra.set_groups(groups);
     }
-    if let Some(schedules) = snapshot.schedules {
-        state
-            .automation
-            .set_schedules(mapped(schedules, |dto| hub_map::schedule(dto, &names)));
+    if let Some(silences) = rows(snapshot.silences, hub_map::silence) {
+        infra.silences = silences.into_iter().flatten().collect();
     }
-    if let Some(webhooks) = snapshot.webhooks {
-        state
-            .automation
-            .set_webhooks(mapped(webhooks, hub_map::webhook));
+    if let Some(logs) = rows(snapshot.logs, |dto| hub_map::log_row(dto, &names)) {
+        state.access.logs.set_rows(logs);
     }
-    if let Some(checks) = snapshot.health_checks {
-        state
-            .automation
-            .set_health_checks(mapped(checks, hub_map::health_check));
+    let automation = &mut state.automation;
+    if let Some(actions) = rows(snapshot.actions, |dto| hub_map::action(dto, &names)) {
+        automation.set_actions(actions);
     }
-    if let Some(audit) = snapshot.audit {
-        state
-            .admin
-            .set_audit_logs(mapped(audit, |dto| hub_map::audit_entry(dto, &names)));
+    if let Some(schedules) = rows(snapshot.schedules, |dto| hub_map::schedule(dto, &names)) {
+        automation.set_schedules(schedules);
     }
-    if let Some(keys) = snapshot.api_keys {
-        state.admin.set_api_keys(mapped(keys, hub_map::api_key));
+    if let Some(webhooks) = rows(snapshot.webhooks, hub_map::webhook) {
+        automation.set_webhooks(webhooks);
     }
-    if let Some(tokens) = snapshot.enrollment_tokens {
-        state
-            .admin
-            .set_enrollment_tokens(mapped(tokens, |dto| hub_map::enrollment_token(dto, &names)));
+    if let Some(checks) = rows(snapshot.health_checks, hub_map::health_check) {
+        automation.set_health_checks(checks);
     }
-    if let Some(posture) = snapshot.posture {
-        state.admin.security_posture = Some(hub_map::posture(posture));
+    let admin = &mut state.admin;
+    if let Some(audit) = rows(snapshot.audit, |dto| hub_map::audit_entry(dto, &names)) {
+        admin.set_audit_logs(audit);
     }
-    if let Some(whoami) = snapshot.whoami {
-        state.signed_in_as = hub_map::signed_in_as(&whoami, &names);
+    if let Some(keys) = rows(snapshot.api_keys, hub_map::api_key) {
+        admin.set_api_keys(keys);
     }
-    if let Some(users) = snapshot.users {
-        state.admin.set_users(mapped(users, hub_map::user));
+    if let Some(tokens) = rows(snapshot.enrollment_tokens, |dto| {
+        hub_map::enrollment_token(dto, &names)
+    }) {
+        admin.set_enrollment_tokens(tokens);
     }
+    if let Some(devices) = snapshot.device_access.into_new() {
+        let working = devices.into_iter().filter(|device| !device.revoked);
+        admin.devices_with_access = working.map(|device| device.asset_id).collect();
+    }
+    if let Some(posture) = snapshot.posture.into_new() {
+        admin.security_posture = Some(hub_map::posture(posture));
+    }
+    if let Some(status) = snapshot.account_status.into_new() {
+        admin.account_exists = Some(status.account_exists);
+    }
+    if let Some(fingerprint) = snapshot.ca_fingerprint.into_new() {
+        admin.ca_fingerprint = fingerprint;
+    }
+    if let Some(users) = rows(snapshot.users, hub_map::user) {
+        admin.set_users(users);
+    }
+    if let Some(whoami) = snapshot.whoami.into_new() {
+        let rights = hub_map::rights(&whoami);
+        let username = state.settings.username.as_deref();
+        state.signed_in_as = Some(hub_map::signed_in_as(&rights, &names, username));
+        state.rights = Some(rights);
+    }
+    changed
 }
 
-fn mapped<T, U>(items: Vec<T>, map: impl Fn(T) -> U) -> Vec<U> {
-    items.into_iter().map(map).collect()
+fn rows<T, U>(answer: ListAnswer<Vec<T>>, map: impl Fn(T) -> U) -> Option<Vec<U>> {
+    let records = answer.into_new()?;
+    Some(records.into_iter().map(map).collect())
 }
 
+/// Returns whether that changed anything.
+fn set_listed(pages: &mut Vec<Page>, page: Page, listed: bool) -> bool {
+    let was_listed = pages.contains(&page);
+    if listed && !was_listed {
+        pages.push(page);
+    } else if was_listed && !listed {
+        pages.retain(|other| *other != page);
+    }
+    listed != was_listed
+}
 #[cfg(test)]
 mod tests {
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
     use std::thread;
 
+    use labtether_client_core::HubClient;
+    use labtether_client_core::endpoints::LogEntrySummary;
+    use labtether_client_core::fleet_records::GroupRecord;
     use labtether_ui_state::{ListFilter, LogLevelFilter, NodeSummary};
 
     use super::*;
-
-    /// How many requests one sync makes.
-    const REQUESTS: usize = 15;
+    use crate::hub_lists::{List, ListSet, ListTags, fetch_lists};
 
     fn log(id: &str, unix: i64) -> LogEntrySummary {
         LogEntrySummary {
@@ -245,7 +150,7 @@ mod tests {
         state
     }
 
-    /// Risk: a sync every five seconds clears what a person has selected or filtered, or keeps
+    /// Risk: a sync every few seconds clears what a person has selected or filtered, or keeps
     /// moving logs that they paused to read.
     #[test]
     fn a_sync_keeps_selections_filters_and_paused_logs() {
@@ -259,13 +164,14 @@ mod tests {
             description: String::new(),
             asset_ids: vec!["n1".into()],
             maintenance_windows: Vec::new(),
+            version: String::new(),
         };
         let snapshot = FullSyncSnapshot {
-            groups: Some(vec![group]),
-            logs: Some(vec![log("l1", 10), log("l2", 20)]),
+            groups: ListAnswer::New(vec![group]),
+            logs: ListAnswer::New(vec![log("l1", 10), log("l2", 20)]),
             ..FullSyncSnapshot::default()
         };
-        apply_full_sync_snapshot(&mut state, snapshot, 100);
+        assert!(apply_full_sync_snapshot(&mut state, snapshot));
         assert_eq!(state.infra.containers.filter(), &ListFilter::Narrow);
         assert!(state.infra.selected_group().is_some());
         let shown = state.access.logs.rows();
@@ -275,61 +181,66 @@ mod tests {
 
         state.access.logs.paused_unix = Some(1);
         let snapshot = FullSyncSnapshot {
-            logs: Some(vec![log("l3", 30)]),
+            logs: ListAnswer::New(vec![log("l3", 30)]),
             ..FullSyncSnapshot::default()
         };
-        apply_full_sync_snapshot(&mut state, snapshot, 100);
+        apply_full_sync_snapshot(&mut state, snapshot);
         assert_eq!(state.access.logs.rows().len(), 2);
     }
 
     /// Risk: a list the Hub failed to send looks like an empty list, so a person thinks their
-    /// groups are gone. An older Hub without one of the routes breaks the whole sync.
+    /// groups are gone, or the app draws again and again although nothing changed.
     #[tokio::test(flavor = "current_thread")]
     async fn a_failed_list_keeps_its_rows_and_marks_its_page() {
+        const ASKED: [List; 4] = [List::Groups, List::Webhooks, List::Users, List::WhoAmI];
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let addr = listener.local_addr().expect("addr");
-        let server = thread::spawn(move || {
-            let answers: Vec<_> = listener
-                .incoming()
-                .flatten()
-                .take(REQUESTS)
-                .map(|stream| thread::spawn(move || answer(stream)))
-                .collect();
-            answers.into_iter().for_each(|handle| drop(handle.join()));
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                thread::spawn(move || answer(stream));
+            }
         });
         let client = HubClient::new(&format!("http://{addr}"), Some("tok".into())).expect("client");
-        let snapshot = fetch_full_snapshot(&client, Duration::from_secs(10)).await;
-        let _ = server.join();
-
+        let mut tags = ListTags::default();
+        let wanted = ListSet::of(&ASKED);
         let mut state = state_with_nas();
-        state.access.logs.set_rows(vec![labtether_ui_state::LogRow {
-            id: "old".into(),
-            ..Default::default()
-        }]);
-        apply_full_sync_snapshot(&mut state, snapshot, 100);
+        state
+            .automation
+            .set_webhooks(vec![labtether_ui_state::WebhookItem::default()]);
+        state.settings.username = Some("demo".into());
+
+        let first = fetch_lists(&client, &mut tags, wanted, None).await;
+        assert!(apply_full_sync_snapshot(&mut state, first));
         assert_eq!(state.infra.groups.len(), 1);
-        assert_eq!(state.signed_in_as.as_deref(), Some("demo (Admin)"));
-        assert_eq!(state.access.logs.rows().len(), 1);
-        assert!(state.failed_pages.contains(&Page::Logs));
-        assert!(!state.failed_pages.contains(&Page::Groups));
+        assert_eq!(state.signed_in_as.as_deref(), Some("demo (Operator)"));
+        assert_eq!(state.automation.webhooks.len(), 1);
+        assert_eq!(state.failed_pages, [Page::Webhooks]);
+        assert_eq!(state.closed_pages, [Page::Users]);
+
+        let second = fetch_lists(&client, &mut tags, wanted, None).await;
+        assert_eq!(second.groups, ListAnswer::Unchanged);
+        assert!(!apply_full_sync_snapshot(&mut state, second));
+        assert_eq!(state.infra.groups.len(), 1);
     }
 
     fn answer(mut stream: TcpStream) {
         let mut buf = [0_u8; 4096];
         let read = stream.read(&mut buf).unwrap_or(0);
-        let head = String::from_utf8_lossy(&buf[..read]);
+        let head = String::from_utf8_lossy(&buf[..read]).to_ascii_lowercase();
         let path = head.split_whitespace().nth(1).unwrap_or_default();
         let (status, body) = match path {
+            _ if head.contains("if-none-match: \"v1\"") => ("304 Not Modified", ""),
             "/api/v2/groups" => ("200 OK", r#"[{"id":"g1","name":"Core"}]"#),
+            "/api/v2/users" => ("403 Forbidden", "{}"),
             "/api/v2/whoami" => (
                 "200 OK",
-                r#"{"user_id":"demo","role":"admin","auth_type":"api_key"}"#,
+                r#"{"user_id":"usr_1","role":"operator","auth_type":"session"}"#,
             ),
-            _ => ("404 Not Found", "{}"),
+            _ => ("500 Internal Server Error", "{}"),
         };
         let length = body.len();
         let reply = format!(
-            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n\
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nETag: \"v1\"\r\n\
              Content-Length: {length}\r\nConnection: close\r\n\r\n{body}"
         );
         let _ = stream.write_all(reply.as_bytes());

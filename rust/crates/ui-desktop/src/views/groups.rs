@@ -5,14 +5,15 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use labtether_ui_kit::{
-    ButtonKind, TextStyles, clickable, detail_panel, empty_state, list_row, note, solid, tall_row,
-    theme, two_lines,
+    ButtonKind, TextStyles, clickable, detail_panel, empty_state, list_row, note, primary_button,
+    secondary_button, small, solid, tall_row, theme, two_lines,
 };
-use labtether_ui_state::{DeviceStatus, GroupItem, HubAction, Target};
+use labtether_ui_state::forms::{Form, GroupForm, SILENCE_HOURS, SilenceSubject};
+use labtether_ui_state::{DeviceStatus, GroupItem, GroupWindowKind, HubAction, Target};
 
 use super::parts::{
-    DOT, close_panel, device_state, device_tone, hub_button, list_sheet, on_click, row_dot,
-    row_end, state_word,
+    ActionMenu, DOT, close_panel, device_state, device_tone, form_button, hub_button, list_sheet,
+    on_click, row_dot, row_end, state_word,
 };
 use super::{PageView, Ui};
 use crate::DesktopShell;
@@ -24,24 +25,58 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
         .iter()
         .map(|group| row(ui, group, cx).into_any_element())
         .collect();
-    PageView::new(list_sheet(
+    let page = PageView::new(list_sheet(
         ui,
         rows,
         || empty_state("No groups yet", ""),
         cx,
-    ))
-    .panel(
+    ));
+    let page = if may_change(ui) && ui.state.has_loaded(ui.state.active_page) {
+        page.action(form_button(
+            primary_button("new-group", "New group"),
+            || Form::Group(GroupForm::default()),
+            cx,
+        ))
+    } else {
+        page
+    };
+    page.panel(
         infra.selected_group_id.clone().unwrap_or_default(),
         infra.selected_group().map(|group| details(ui, group, cx)),
     )
 }
 
-/// "Maintenance until 14:00", while a window is open.
-fn maintenance(ui: &Ui, group: &GroupItem) -> Option<String> {
-    let until = group
-        .maintenance_until_unix
-        .filter(|&until| until > ui.clock.now_unix())?;
-    Some(format!("Maintenance until {}", ui.clock.short(until)))
+fn may_change(ui: &Ui) -> bool {
+    ui.state.can("groups:write")
+}
+
+/// "Alerts silenced until 21:00" and "Maintenance until 21:00", while a window is open.
+/// Maintenance silences alerts, too.
+fn window_words(ui: &Ui, group: &GroupItem) -> Option<String> {
+    let until = |kind| {
+        let window = group.open_window(kind, ui.clock.now_unix())?;
+        Some(ui.clock.short(window.end_unix))
+    };
+    if let Some(until) = until(GroupWindowKind::Maintenance) {
+        return Some(format!("Maintenance until {until}"));
+    }
+    until(GroupWindowKind::Silence).map(|until| format!("Alerts silenced until {until}"))
+}
+
+/// Ends the open window of this kind, or opens one for some hours.
+fn window_change(ui: &Ui, group: &GroupItem, kind: GroupWindowKind) -> Result<HubAction, Form> {
+    let target = Target::new(&*group.id, &*group.name);
+    match group.open_window(kind, ui.clock.now_unix()) {
+        Some(window) => Ok(HubAction::EndGroupWindow {
+            group: target,
+            window_id: window.id.clone(),
+            kind,
+        }),
+        None => Err(Form::Silence {
+            subject: SilenceSubject::Group(target, kind),
+            hours: SILENCE_HOURS[0],
+        }),
+    }
 }
 
 fn row(ui: &Ui, group: &GroupItem, cx: &Context<DesktopShell>) -> impl IntoElement {
@@ -59,7 +94,7 @@ fn row(ui: &Ui, group: &GroupItem, cx: &Context<DesktopShell>) -> impl IntoEleme
     };
     clickable(tall_row(format!("group-row-{id}")), selected)
         .child(two_lines(SharedString::from(group.name.clone()), detail))
-        .children(maintenance(ui, group).map(row_end))
+        .children(window_words(ui, group).map(row_end))
         .on_click(on_click(cx, move |shell, _, cx| {
             shell.state.infra.selected_group_id = Some(id.clone());
             cx.notify();
@@ -67,14 +102,7 @@ fn row(ui: &Ui, group: &GroupItem, cx: &Context<DesktopShell>) -> impl IntoEleme
 }
 
 fn details(ui: &Ui, group: &GroupItem, cx: &Context<DesktopShell>) -> Div {
-    let open = maintenance(ui, group);
-    let toggle = hub_button(
-        ui,
-        "group-maintenance",
-        HubAction::SetMaintenance(Target::new(&*group.id, &*group.name), open.is_none()),
-        ButtonKind::Secondary,
-        cx,
-    );
+    let open = window_words(ui, group);
     let members: Vec<AnyElement> = group
         .member_ids
         .iter()
@@ -91,7 +119,7 @@ fn details(ui: &Ui, group: &GroupItem, cx: &Context<DesktopShell>) -> Div {
             )
         })
         .children(open.map(|words| div().text_meta().child(words)))
-        .children(toggle.map(|button| div().flex().child(button)))
+        .children(may_change(ui).then(|| controls(ui, group, cx)))
         .child(
             div()
                 .flex()
@@ -103,6 +131,43 @@ fn details(ui: &Ui, group: &GroupItem, cx: &Context<DesktopShell>) -> Div {
                 })
                 .children(members),
         )
+}
+
+fn controls(ui: &Ui, group: &GroupItem, cx: &Context<DesktopShell>) -> Div {
+    let silence = match window_change(ui, group, GroupWindowKind::Silence) {
+        Ok(action) => hub_button(ui, "group-silence", action, ButtonKind::Secondary, cx),
+        Err(form) => Some(form_button(
+            small(secondary_button("group-silence", "Silence alerts")),
+            move || form.clone(),
+            cx,
+        )),
+    };
+    let menu = ActionMenu::new(ui, "group-menu", &group.name, cx);
+    let menu = match window_change(ui, group, GroupWindowKind::Maintenance) {
+        Ok(action) => menu.hub(action),
+        Err(form) => menu.item("Start maintenance", move |shell, window, cx| {
+            shell.open_form(form.clone(), window, cx);
+        }),
+    };
+    let menu = menu.hub(HubAction::DeleteGroup(Target::new(
+        &*group.id,
+        &*group.name,
+    )));
+    let edited = group.clone();
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .children(silence)
+        .child(
+            small(secondary_button("group-edit", "Edit"))
+                .on_click(on_click(cx, move |shell, window, cx| {
+                    shell.edit_group(&edited, window, cx)
+                })),
+        )
+        .child(div().flex_1())
+        .children(menu.build())
 }
 
 fn member(ui: &Ui, id: &str, cx: &Context<DesktopShell>) -> AnyElement {

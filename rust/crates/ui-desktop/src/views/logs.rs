@@ -1,11 +1,12 @@
 //! Logs of all devices, newest first.
 
 use gpui::{
-    Context, Div, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled,
-    div, px,
+    Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, px,
 };
 use labtether_ui_kit::{
-    TextStyles, Tone, empty_state, list_row, secondary_button, segment, segments, solid,
+    Icon, TextStyles, Tone, empty_state, icon_button, list_row, secondary_button, segment,
+    segments, solid, theme,
 };
 use labtether_ui_state::{LogLevelFilter, LogRow};
 
@@ -17,13 +18,20 @@ use crate::DesktopShell;
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     let logs = &ui.state.access.logs;
     let empty = || {
-        if logs.rows().filter().is_active() && !logs.rows().is_empty() {
+        if logs.rows().filter().is_active() {
             empty_state("No matches", "").child(
                 secondary_button("logs-show-all", "Show all").on_click(on_click(
                     cx,
                     |shell, _, cx| {
-                        shell.state.access.logs.set_level(LogLevelFilter::All);
-                        shell.filter_logs("", cx);
+                        let logs = &mut shell.state.access.logs;
+                        logs.set_level(LogLevelFilter::All);
+                        logs.set_device(None);
+                        logs.set_query("");
+                        shell
+                            .inputs
+                            .logs_filter
+                            .update(cx, |input, cx| input.set_text("", cx));
+                        cx.notify();
                     },
                 )),
             )
@@ -66,6 +74,28 @@ fn toolbar(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
         .items_center()
         .gap(px(12.0))
         .child(div().w(px(300.0)).child(ui.inputs.logs_filter.clone()))
+        .children(logs.rows().filter().device.as_ref().map(|device| {
+            let clear = icon_button("logs-all-devices", Icon::Close, "Show all devices").on_click(
+                on_click(cx, |shell, _, cx| {
+                    shell.state.access.logs.set_device(None);
+                    cx.notify();
+                }),
+            );
+            div()
+                .debug_selector(|| "logs-device".to_owned())
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .h(px(32.0))
+                .pl(px(11.0))
+                .pr(px(2.0))
+                .rounded(px(8.0))
+                .bg(solid(theme().selected))
+                .text_body()
+                .child(device.name.clone())
+                .child(clear)
+        }))
         .child(div().flex_1())
         .child(
             segments()
@@ -109,7 +139,7 @@ fn row(ui: &Ui, entry: &LogRow, cx: &Context<DesktopShell>) -> impl IntoElement 
                 .flex_none()
                 .w(px(108.0))
                 .text_mono()
-                .text_color(solid(labtether_ui_kit::theme().text3))
+                .text_color(solid(theme().text3))
                 .child(ui.clock.log(entry.recorded_unix)),
         )
         .child(
@@ -117,7 +147,7 @@ fn row(ui: &Ui, entry: &LogRow, cx: &Context<DesktopShell>) -> impl IntoElement 
                 .flex_none()
                 .w(px(96.0))
                 .text_meta()
-                .text_color(solid(labtether_ui_kit::theme().text))
+                .text_color(solid(theme().text))
                 .child(device_link(
                     ui,
                     format!("log-device-{id}"),

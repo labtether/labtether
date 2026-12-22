@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
+use labtether_client_core::hub_calls::FirstAccount;
 use labtether_client_core::{AlertSummary, HubClient};
 use labtether_hub_db::MemoryStore;
 use labtether_hub_server::TestHub;
@@ -77,6 +78,16 @@ impl RunningPqHub {
                 .post_heartbeat(AGENT_TOKEN, &nas)
                 .await
                 .expect("seed degraded node heartbeat");
+            // Without an owner the app opens the dialog that creates one.
+            let owner = FirstAccount {
+                username: "demo".to_owned(),
+                password: "correct horse 1".to_owned(),
+                display_name: "demo".to_owned(),
+            };
+            admin_client
+                .create_first_account(&owner)
+                .await
+                .expect("create the owner");
             (hub, base_url, admin_client)
         });
 
@@ -240,8 +251,8 @@ fn live_config(
         hub_url: hub_url.to_owned(),
         api_token: Some(token.to_owned()),
         ca_pem: Some(ca_pem.to_vec()),
-        strict_pq: true,
         poll_interval,
+        ..LiveHubConfig::default()
     }
 }
 
@@ -274,7 +285,7 @@ fn wait_until(
 fn wait_for_failure(view: &Entity<DesktopShell>, cx: &mut VisualTestContext, expected: HubFailure) {
     let offline = wait_until(cx, SYNC_TIMEOUT, |cx| {
         view.read_with(cx, |shell, _| {
-            shell.state().connection == ConnectionState::Offline(expected)
+            shell.state().connection == ConnectionState::Offline(expected.clone())
         })
     });
     view.read_with(cx, |shell, _| {

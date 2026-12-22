@@ -6,7 +6,6 @@
 use gpui::{AppContext, Context, Window};
 use labtether_ui_state::{ConnectionState, DesktopState};
 
-use crate::live::DEFAULT_POLL_INTERVAL;
 use crate::{DesktopShell, HubStore, LiveHubConfig, SavedHub};
 
 /// The Hub set up outside the app, in `LABTETHER_*` variables. It wins over a saved one.
@@ -90,7 +89,7 @@ fn look_up(environment: &Environment, store: Option<&HubStore>) -> Found {
         api_token: environment.api_token.clone(),
         ca_pem,
         strict_pq: environment.strict_pq,
-        poll_interval: DEFAULT_POLL_INTERVAL,
+        ..LiveHubConfig::default()
     })
 }
 

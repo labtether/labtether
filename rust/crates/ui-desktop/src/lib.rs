@@ -1,22 +1,28 @@
 //! GPUI desktop shell for LabTether, on top of `labtether-ui-state` and `labtether-ui-kit`.
 //!
 //! - `views` draws the pages. They read the state and never talk to the Hub.
-//! - `session` keeps the state in step with the Hub and sends what a person asks for.
+//! - `session` keeps the state in step with the Hub and sends what a person asks for, and
+//!   `answers` says how it went.
+//! - `live`, `live_sync` and `live_events` talk to the Hub on a thread of their own.
+//! - `hub_lists` names the lists of the Hub, and `hub_map` turns them into rows.
 //! - `launch` opens the window first and then finds the Hub.
 //! - `connect` sets up the Hub, and `store` remembers it.
-//! - `hub_calls` lists the changes the app can really make. The rest stay hidden.
+//! - `form_dialog` runs the forms, and `hub_calls` sends every change.
 
+mod answers;
 mod clock;
 mod connect;
+mod form_dialog;
 mod hub_calls;
+mod hub_lists;
 mod hub_map;
 pub mod hub_sync;
 mod inputs;
 pub mod keybindings;
 mod launch;
 mod live;
-pub mod live_actions;
-pub mod live_ws;
+mod live_events;
+mod live_sync;
 pub mod services;
 mod session;
 mod store;
@@ -25,25 +31,35 @@ mod views;
 use std::sync::Arc;
 
 use gpui::{
-    Context, FocusHandle, ScrollHandle, SharedString, Subscription, Window, WindowAppearance,
+    ClipboardItem, Context, FocusHandle, ScrollHandle, SharedString, Subscription, Task, Window,
+    WindowAppearance,
 };
 use labtether_ui_kit::{ui_font, use_light_theme};
-use labtether_ui_state::{DesktopState, Dialog, Page, PaletteTarget, PaletteUiEvent};
+use labtether_ui_state::{
+    DesktopState, Dialog, Page, PaletteTarget, PaletteUiEvent, Target, ToastLevel,
+};
 use tokio::sync::mpsc;
 
 pub use clock::Clock;
-pub use hub_calls::is_available;
+use form_dialog::FormInputs;
+pub use hub_lists::{FullSyncSnapshot, ListAnswer};
 use inputs::Inputs;
 pub use launch::{Environment, Startup};
-pub use live::{DEFAULT_POLL_INTERVAL, HubUpdate, LiveHubConfig};
-pub use services::{LivePlatformServices, PlatformServices};
-use session::{Candidate, HubSession};
+pub use live::{ActionAnswer, DEFAULT_POLL_INTERVAL, HubUpdate, LiveHubConfig};
+pub use services::{LivePlatformServices, LogQuery, PlatformServices, Watch};
+use session::{Candidate, HubSession, NextDialog};
 pub use store::{HubStore, SavedHub};
 use views::long_list::LongList;
 
 pub struct DesktopShell {
     state: DesktopState,
     inputs: Inputs,
+    /// While a form is open.
+    form_inputs: Option<FormInputs>,
+    forms_opened: u64,
+    /// The form the Hub has not answered yet, and what to say when it worked.
+    sent_form: Option<(u64, String)>,
+    next_dialog: Option<NextDialog>,
     font: SharedString,
     /// Holds the keyboard when nothing else does, so that the shortcuts always work.
     focus: FocusHandle,
@@ -62,6 +78,7 @@ pub struct DesktopShell {
     store: Option<HubStore>,
     version: String,
     _subscriptions: Vec<Subscription>,
+    _fresh_times: Task<()>,
 }
 
 impl DesktopShell {
@@ -83,6 +100,10 @@ impl DesktopShell {
         Self {
             state,
             inputs,
+            form_inputs: None,
+            forms_opened: 0,
+            sent_form: None,
+            next_dialog: None,
             font: ui_font(cx),
             focus,
             dialog_focus: cx.focus_handle(),
@@ -97,6 +118,7 @@ impl DesktopShell {
             store: None,
             version: env!("CARGO_PKG_VERSION").to_owned(),
             _subscriptions: subscriptions,
+            _fresh_times: Self::keep_times_fresh(cx),
         }
     }
 
@@ -154,17 +176,15 @@ impl DesktopShell {
     }
 
     /// Opens the logs with only the lines of one device.
-    pub(crate) fn open_logs_of(&mut self, device: &str, cx: &mut Context<Self>) {
-        self.filter_logs(device, cx);
+    pub(crate) fn open_logs_of(&mut self, device: Target, cx: &mut Context<Self>) {
+        self.state.access.logs.set_device(Some(device));
         self.select_page(Page::Logs, cx);
     }
 
-    pub(crate) fn filter_logs(&mut self, text: &str, cx: &mut Context<Self>) {
-        self.state.access.logs.set_query(text);
-        self.inputs
-            .logs_filter
-            .update(cx, |input, cx| input.set_text(text, cx));
-        cx.notify();
+    /// Copies `text` and says so in a word, such as "Copied the command."
+    pub(crate) fn copy(&mut self, text: String, what: &str, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.notify_person(ToastLevel::Info, format!("Copied {what}."), cx);
     }
 
     pub(crate) fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -233,17 +253,23 @@ impl DesktopShell {
         let first = match dialog {
             // Enter must not carry out something a person has not read yet.
             Dialog::Confirm(_) => &self.cancel_focus,
-            Dialog::Connection => &self.dialog_focus,
+            Dialog::Connection | Dialog::Form(_) => &self.dialog_focus,
         };
         window.focus(first, cx);
         self.state.dialog = Some(dialog);
         cx.notify();
     }
 
+    /// A form that was sent stays until the Hub has answered: the answer may hold a key that is
+    /// shown only once.
     pub(crate) fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.form_mut().is_some_and(|form| form.sending) {
+            return;
+        }
         if self.state.dialog.take() == Some(Dialog::Connection) {
             self.cancel_connect(cx);
         }
+        self.form_inputs = None;
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -268,6 +294,9 @@ impl DesktopShell {
             Page::Topology => infra.selected_topology_node_id = None,
             Page::Services => infra.selected_service_id = None,
             Page::Groups => infra.selected_group_id = None,
+            Page::Containers => infra.show_container_hosts = false,
+            Page::Actions => self.state.automation.selected_action_id = None,
+            Page::Schedules => self.state.automation.selected_schedule_id = None,
             _ => {}
         }
         cx.notify();

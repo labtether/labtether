@@ -4,6 +4,7 @@
 //! toolbar, the scrolling body and the detail panel, so that every page looks the same.
 
 mod actions;
+mod add_device;
 mod alerts;
 mod audit_log;
 mod connect_form;
@@ -12,6 +13,7 @@ mod dashboard;
 mod devices;
 mod dialogs;
 mod files;
+mod forms;
 mod frame;
 mod groups;
 mod health;
@@ -20,6 +22,7 @@ pub(crate) mod long_list;
 pub(crate) mod palette;
 mod parts;
 mod remote_view;
+mod runs;
 mod schedules;
 mod security;
 mod services;
@@ -37,12 +40,14 @@ use long_list::LongList;
 
 use crate::DesktopShell;
 use crate::clock::Clock;
+use crate::form_dialog::FormInputs;
 use crate::inputs::Inputs;
 
 /// What a page may read while it draws.
 pub(crate) struct Ui<'a> {
     pub state: &'a DesktopState,
     pub inputs: &'a Inputs,
+    pub form_inputs: Option<&'a FormInputs>,
     pub logs_list: &'a LongList,
     pub audit_list: &'a LongList,
     pub clock: &'a Clock,

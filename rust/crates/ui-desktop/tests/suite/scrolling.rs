@@ -35,7 +35,7 @@ fn state_with(devices: usize) -> DesktopState {
                 image: "app:1".to_owned(),
                 status: ContainerStatus::Running,
                 detail: "Up 10 days".to_owned(),
-                ports: Vec::new(),
+                ..ContainerItem::default()
             })
             .collect(),
     );

@@ -4,20 +4,27 @@
 
 use std::collections::HashMap;
 
-use labtether_client_core::NodeSummary;
 use labtether_client_core::admin::{ApiKeySummary, EnrollmentTokenSummary, UserSummary};
 use labtether_client_core::endpoints::{
-    AuditEventSummary, ContainerSummary, HealthCheckSummary, LogEntrySummary, ServiceSummary,
-    TopologyEdgeSummary, WebhookSummary, WhoAmIResponse,
+    AlertSilenceSummary, AuditEventSummary, LogEntrySummary, ServiceSummary, WhoAmIResponse,
 };
-use labtether_client_core::fleet_records::{ActionRecord, GroupRecord, ScheduleRecord};
+use labtether_client_core::fleet_records::{
+    ActionRecord, GroupRecord, MaintenanceWindow, ScheduleRecord,
+};
+use labtether_client_core::hub_records::{
+    ContainerHostRecord, ContainerRecord, EdgeRecord, HealthCheckRecord, RunStep as RunStepRecord,
+    WebhookRecord,
+};
 use labtether_client_core::v3_mutations::SecurityPostureDto;
 use labtether_ui_state::{
-    ActionItem, ApiKeyItem, AuditLogItem, AuditOutcome, ContainerItem, ContainerStatus,
-    EnrollmentTokenItem, GroupItem, HealthCheckItem, HealthStatus, LogRow, Relation, RunStatus,
-    ScheduleItem, SecurityPosture, ServiceItem, Topology, TopologyEdge, UserItem, WebhookItem,
-    title_case,
+    ActionItem, ApiKeyItem, AuditLogItem, AuditOutcome, ContainerHostItem, ContainerItem,
+    ContainerStatus, DeliveryItem, DesktopState, EnrollmentTokenItem, GroupItem, GroupWindow,
+    GroupWindowKind, HealthCheckItem, HealthStatus, LogRow, Relation, Rights, RunReport, RunStatus,
+    RunStep, ScheduleItem, SecurityPosture, ServiceItem, SignInKind, SilenceItem, Topology,
+    TopologyEdge, UserItem, WebhookItem, title_case,
 };
+
+use crate::hub_lists::FullSyncSnapshot;
 
 /// Names for the IDs in the Hub's records.
 pub(crate) struct Names {
@@ -27,22 +34,27 @@ pub(crate) struct Names {
 }
 
 impl Names {
-    pub(crate) fn new(
-        nodes: &[NodeSummary],
-        users: &[UserSummary],
-        actions: &[ActionRecord],
-    ) -> Self {
-        let table = |pairs: Vec<(&String, &String)>| {
+    /// Takes what just arrived first, and what the pages already have for the rest.
+    pub(crate) fn new(state: &DesktopState, news: &FullSyncSnapshot) -> Self {
+        fn table<'a>(
+            pairs: impl Iterator<Item = (&'a String, &'a String)>,
+        ) -> HashMap<String, String> {
             pairs
-                .into_iter()
                 .filter(|(_, name)| !name.trim().is_empty())
                 .map(|(id, name)| (id.clone(), name.trim().to_owned()))
                 .collect()
-        };
+        }
+        let nodes = state.nodes.iter();
         Self {
-            devices: table(nodes.iter().map(|n| (&n.asset_id, &n.name)).collect()),
-            users: table(users.iter().map(|u| (&u.id, &u.username)).collect()),
-            actions: table(actions.iter().map(|a| (&a.id, &a.name)).collect()),
+            devices: table(nodes.map(|node| (&node.asset_id, &node.name))),
+            users: match news.users.as_new() {
+                Some(users) => table(users.iter().map(|user| (&user.id, &user.username))),
+                None => table(state.admin.users.iter().map(|u| (&u.id, &u.username))),
+            },
+            actions: match news.actions.as_new() {
+                Some(actions) => table(actions.iter().map(|a| (&a.id, &a.name))),
+                None => table(state.automation.actions.iter().map(|a| (&a.id, &a.name))),
+            },
         }
     }
 
@@ -70,16 +82,22 @@ fn filled(raw: Option<&str>) -> Option<&str> {
     raw.map(str::trim).filter(|value| !value.is_empty())
 }
 
+fn words(raw: Option<String>) -> Option<String> {
+    filled(raw.as_deref()).map(str::to_owned)
+}
+
 /// `None` for zero, which some records use for "never".
 fn moment(unix: Option<i64>) -> Option<i64> {
     unix.filter(|&unix| unix > 0)
 }
 
-pub(crate) fn topology(edges: Vec<TopologyEdgeSummary>) -> Topology {
+pub(crate) fn topology(edges: Vec<EdgeRecord>) -> Topology {
     Topology::new(
         edges
             .into_iter()
+            .map(|dto| dto.summary)
             .map(|dto| TopologyEdge {
+                id: dto.id,
                 source_id: dto.source_asset_id,
                 target_id: dto.target_asset_id,
                 relation: Relation::parse(&dto.relationship_type),
@@ -100,7 +118,8 @@ pub(crate) fn service(dto: ServiceSummary, names: &Names) -> ServiceItem {
     }
 }
 
-pub(crate) fn container(dto: ContainerSummary, names: &Names) -> ContainerItem {
+pub(crate) fn container(record: ContainerRecord, names: &Names) -> ContainerItem {
+    let dto = record.summary;
     ContainerItem {
         host_name: names.device(&dto.host_asset_id),
         host_id: dto.host_asset_id,
@@ -110,22 +129,59 @@ pub(crate) fn container(dto: ContainerSummary, names: &Names) -> ContainerItem {
         status: ContainerStatus::parse(&dto.state),
         detail: dto.status.trim().to_owned(),
         ports: dto.ports,
+        controlled_by: record.connector_id.filter(|_| record.can_control),
     }
 }
 
-pub(crate) fn group(dto: GroupRecord, now: i64) -> GroupItem {
+pub(crate) fn container_host(dto: ContainerHostRecord) -> ContainerHostItem {
+    ContainerHostItem {
+        container_count: dto.reachable.then_some(dto.container_count),
+        id: dto.connector_id,
+        name: dto.name,
+        reachable: dto.reachable,
+        error: words(dto.error),
+    }
+}
+
+pub(crate) fn group(dto: GroupRecord) -> GroupItem {
     GroupItem {
-        maintenance_until_unix: dto
+        windows: dto
             .maintenance_windows
-            .iter()
-            .filter(|window| window.start_unix <= now && now < window.end_unix)
-            .map(|window| window.end_unix)
-            .max(),
+            .into_iter()
+            .filter_map(group_window)
+            .collect(),
         id: dto.id,
         name: dto.name,
         description: dto.description.trim().to_owned(),
         member_ids: dto.asset_ids,
+        version: dto.version,
     }
+}
+
+/// `None` for a window that does nothing.
+fn group_window(window: MaintenanceWindow) -> Option<GroupWindow> {
+    let kind = if window.block_actions || window.block_updates {
+        GroupWindowKind::Maintenance
+    } else if window.suppress_alerts {
+        GroupWindowKind::Silence
+    } else {
+        return None;
+    };
+    Some(GroupWindow {
+        id: window.id,
+        kind,
+        start_unix: window.start_unix,
+        end_unix: window.end_unix,
+    })
+}
+
+/// `None` for a silence that is not about one device.
+pub(crate) fn silence(mut dto: AlertSilenceSummary) -> Option<SilenceItem> {
+    Some(SilenceItem {
+        asset_id: dto.matchers.remove("asset_id")?,
+        id: dto.id,
+        ends_unix: dto.ends_unix,
+    })
 }
 
 pub(crate) fn action(dto: ActionRecord, names: &Names) -> ActionItem {
@@ -136,6 +192,7 @@ pub(crate) fn action(dto: ActionRecord, names: &Names) -> ActionItem {
         step_count: dto.step_count,
         last_run_unix: moment(dto.last_run_unix),
         last_run_status: dto.last_run_status.as_deref().and_then(RunStatus::parse),
+        last_error: words(dto.last_run_error),
     }
 }
 
@@ -153,23 +210,56 @@ pub(crate) fn schedule(dto: ScheduleRecord, names: &Names) -> ScheduleItem {
         next_run_unix: moment(dto.next_run_unix).filter(|_| dto.enabled),
         last_run_unix: moment(dto.last_run_unix),
         last_run_status: dto.last_run_status.as_deref().and_then(RunStatus::parse),
+        last_error: words(dto.last_error),
     }
 }
 
-pub(crate) fn webhook(dto: WebhookSummary) -> WebhookItem {
+/// How a run went that a person started here. `None` for a status this app does not know.
+pub(crate) fn run_report(
+    status: &str,
+    steps: Vec<RunStepRecord>,
+    state: &DesktopState,
+    now: i64,
+) -> Option<RunReport> {
+    let step = |record: RunStepRecord| {
+        let dto = record.result;
+        RunStep {
+            target: state.device_name(&dto.target).to_owned(),
+            name: dto.name,
+            status: dto.status.as_deref().and_then(RunStatus::parse),
+            output: record.output.trim_end().to_owned(),
+            error: words(dto.error),
+        }
+    };
+    Some(RunReport {
+        status: RunStatus::parse(status)?,
+        at_unix: now,
+        steps: steps.into_iter().map(step).collect(),
+    })
+}
+
+pub(crate) fn webhook(record: WebhookRecord) -> WebhookItem {
+    let dto = record.summary;
     WebhookItem {
         id: dto.id,
         name: dto.name,
         url: dto.url,
         events: dto.events,
         enabled: dto.enabled,
+        last_delivery: record.last_delivery.map(|delivery| DeliveryItem {
+            ok: delivery.ok,
+            error: words(delivery.error),
+            sent_unix: delivery.sent_unix,
+        }),
     }
 }
 
-pub(crate) fn health_check(dto: HealthCheckSummary) -> HealthCheckItem {
+pub(crate) fn health_check(record: HealthCheckRecord) -> HealthCheckItem {
+    let dto = record.summary;
+    let status = filled(Some(&record.state)).or(filled(dto.last_status.as_deref()));
     HealthCheckItem {
         status: if dto.enabled {
-            HealthStatus::parse(dto.last_status.as_deref().unwrap_or_default())
+            HealthStatus::parse(status.unwrap_or_default())
         } else {
             HealthStatus::Off
         },
@@ -177,6 +267,8 @@ pub(crate) fn health_check(dto: HealthCheckSummary) -> HealthCheckItem {
         name: dto.name,
         target: dto.target,
         last_checked_unix: moment(dto.last_run_unix),
+        latency_ms: record.last_latency_ms,
+        last_error: words(record.last_error),
     }
 }
 
@@ -210,6 +302,8 @@ pub(crate) fn user(dto: UserSummary) -> UserItem {
         role: dto.role,
         sign_in: dto.auth_provider,
         created_unix: moment(Some(dto.created_unix)),
+        disabled: dto.disabled,
+        no_password: !dto.can_sign_in,
     }
 }
 
@@ -221,6 +315,8 @@ pub(crate) fn api_key(dto: ApiKeySummary) -> ApiKeyItem {
         created_unix: moment(Some(dto.created_unix)),
         expires_unix: moment(dto.expires_unix),
         revoked: dto.revoked,
+        last_used_unix: moment(dto.last_used_unix),
+        scopes: dto.scopes,
     }
 }
 
@@ -244,18 +340,44 @@ pub(crate) fn posture(dto: SecurityPostureDto) -> SecurityPosture {
     }
 }
 
-/// "demo (Admin)".
-pub(crate) fn signed_in_as(dto: &WhoAmIResponse, names: &Names) -> Option<String> {
-    let name = names.user(filled(Some(&dto.user_id))?);
-    Some(match title_case(&dto.role) {
-        role if role.is_empty() => name,
-        role => format!("{name} ({role})"),
-    })
+pub(crate) fn rights(dto: &WhoAmIResponse) -> Rights {
+    Rights {
+        user_id: dto.user_id.clone(),
+        role: dto.role.clone(),
+        kind: match dto.auth_type.as_str() {
+            "bearer_token" => SignInKind::HubToken,
+            "session" => SignInKind::Person,
+            _ => SignInKind::ApiKey,
+        },
+        scopes: dto.scopes.clone(),
+    }
+}
+
+/// "alice (Admin)", "API key (Viewer)" or "Hub API token". `username` is the name that the
+/// person signed in with, because only an admin gets the list of users.
+pub(crate) fn signed_in_as(rights: &Rights, names: &Names, username: Option<&str>) -> String {
+    let role = title_case(&rights.role);
+    let who = match rights.kind {
+        SignInKind::HubToken => return "Hub API token".to_owned(),
+        SignInKind::ApiKey => "API key",
+        SignInKind::Person => {
+            let listed = names.users.get(rights.user_id.trim()).map(String::as_str);
+            match listed.or(username) {
+                Some(name) => name,
+                None => return role,
+            }
+        }
+    };
+    if role.is_empty() {
+        who.to_owned()
+    } else {
+        format!("{who} ({role})")
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use labtether_client_core::fleet_records::MaintenanceWindow;
+    use labtether_client_core::endpoints::HealthCheckSummary;
 
     use super::*;
 
@@ -271,22 +393,28 @@ mod tests {
     /// off shown as an outage, or an unread decision shown as an approval.
     #[test]
     fn missing_values_stay_missing() {
-        let check = |enabled, last_status: Option<&str>| {
-            health_check(HealthCheckSummary {
-                id: "h".into(),
-                name: "Router".into(),
-                check_type: "http".into(),
-                target: "192.0.2.1".into(),
-                interval_seconds: 60,
-                enabled,
-                last_status: last_status.map(Into::into),
-                last_run_unix: Some(0),
+        let check = |enabled, state: &str| {
+            health_check(HealthCheckRecord {
+                summary: HealthCheckSummary {
+                    id: "h".into(),
+                    name: "Router".into(),
+                    check_type: "http".into(),
+                    target: "192.0.2.1".into(),
+                    interval_seconds: 60,
+                    enabled,
+                    last_status: None,
+                    last_run_unix: Some(0),
+                },
+                state: state.into(),
+                last_latency_ms: None,
+                last_error: Some("  ".into()),
             })
         };
-        assert_eq!(check(true, None).status, HealthStatus::Unknown);
-        assert_eq!(check(false, Some("down")).status, HealthStatus::Off);
-        assert_eq!(check(true, Some("down")).status, HealthStatus::Down);
-        assert_eq!(check(true, Some("up")).last_checked_unix, None);
+        assert_eq!(check(true, "").status, HealthStatus::Unknown);
+        assert_eq!(check(false, "down").status, HealthStatus::Off);
+        assert_eq!(check(true, "down").status, HealthStatus::Down);
+        let up = check(true, "up");
+        assert_eq!((up.last_checked_unix, up.last_error), (None, None));
 
         let entry = audit_entry(
             AuditEventSummary {
@@ -306,10 +434,10 @@ mod tests {
         assert_eq!(entry.outcome, None);
     }
 
-    /// Risk: a schedule shows an internal ID instead of what it runs, or a group claims to be
-    /// in maintenance after the window has ended.
+    /// Risk: a schedule shows an internal ID instead of what it runs, or a group whose alerts
+    /// are silenced claims that nothing runs on it.
     #[test]
-    fn records_show_names_and_only_the_open_window() {
+    fn records_show_names_and_what_a_window_does() {
         let item = schedule(
             ScheduleRecord {
                 id: "s".into(),
@@ -322,6 +450,7 @@ mod tests {
                 next_run_unix: Some(50),
                 last_run_unix: None,
                 last_run_status: None,
+                last_error: None,
             },
             &names(),
         );
@@ -329,24 +458,19 @@ mod tests {
         assert_eq!(item.targets, ["nas01", "gone"]);
         assert_eq!(item.next_run_unix, None);
 
-        let record = GroupRecord {
-            id: "g".into(),
-            name: "Storage".into(),
-            description: String::new(),
-            asset_ids: Vec::new(),
-            maintenance_windows: vec![
-                MaintenanceWindow {
-                    start_unix: 10,
-                    end_unix: 20,
-                },
-                MaintenanceWindow {
-                    start_unix: 30,
-                    end_unix: 40,
-                },
-            ],
+        let kind = |suppress_alerts, block_actions| {
+            let window = group_window(MaintenanceWindow {
+                id: "w".into(),
+                start_unix: 10,
+                end_unix: 20,
+                suppress_alerts,
+                block_actions,
+                block_updates: false,
+            });
+            window.map(|window| window.kind)
         };
-        assert_eq!(group(record.clone(), 15).maintenance_until_unix, Some(20));
-        assert_eq!(group(record.clone(), 20).maintenance_until_unix, None);
-        assert_eq!(group(record, 50).maintenance_until_unix, None);
+        assert_eq!(kind(true, false), Some(GroupWindowKind::Silence));
+        assert_eq!(kind(true, true), Some(GroupWindowKind::Maintenance));
+        assert_eq!(kind(false, false), None);
     }
 }

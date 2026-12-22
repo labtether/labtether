@@ -8,6 +8,8 @@ pub const KEY_CONTEXT: &str = "LabTetherShell";
 pub(crate) const PALETTE_CONTEXT: &str = "LtPalette";
 /// Key context of the connection form. Enter in one of its fields sends it.
 pub(crate) const CONNECT_CONTEXT: &str = "LtConnectForm";
+/// Key context of every other form. Enter in one of its fields sends it.
+pub(crate) const FORM_CONTEXT: &str = "LtForm";
 
 /// The search shortcut as the search field shows it.
 pub(crate) const SEARCH_HINT: &str = if cfg!(target_os = "macos") {
@@ -37,6 +39,7 @@ actions!(
         PaletteDown,
         PaletteConfirm,
         SubmitConnection,
+        SubmitForm,
     ]
 );
 
@@ -70,6 +73,7 @@ pub fn default_keybindings() -> Vec<KeyBinding> {
             SubmitConnection,
             Some("LtConnectForm > LtTextInput"),
         ),
+        KeyBinding::new("enter", SubmitForm, Some("LtForm > LtTextInput")),
     ]
 }
 

@@ -1,0 +1,376 @@
+//! The forms that add something: a device, a user, an API key, a Docker host, a group, or a
+//! time without alerts.
+
+use std::ops::Range;
+
+use gpui::{
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, uniform_list,
+};
+use labtether_ui_kit::{
+    Icon, TextStyles, clickable, dialog, dialog_footer, field_label, icon, list_row, note,
+    primary_button, quiet_button, secondary_button, segment, segments, solid, theme,
+};
+use labtether_ui_state::forms::{
+    Field, FieldSpec, Form, GroupForm, KeyAccess, KeyForm, KeyLife, OpenForm, Role, SILENCE_HOURS,
+};
+
+use super::parts::on_click;
+use super::{Ui, add_device, dialogs};
+use crate::DesktopShell;
+use crate::answers::host_test_words;
+use crate::keybindings::FORM_CONTEXT;
+
+const WIDE: f32 = 580.0;
+const MEMBERS_HEIGHT: f32 = 216.0;
+
+/// Commands and keys are long.
+pub(super) const fn width(form: &Form) -> f32 {
+    match form {
+        Form::AddDevice(_) | Form::ApiKey(_) => WIDE,
+        _ => dialogs::WIDTH,
+    }
+}
+
+pub(super) fn render(ui: &Ui, open: &OpenForm, cx: &Context<DesktopShell>) -> Div {
+    let form = &open.form;
+    let content = match form {
+        Form::Owner => {
+            let why = "The Hub has no account yet. This person can manage everything.";
+            fields(ui, open).child(meaning(why))
+        }
+        Form::User(role) => fields(ui, open).child(roles(*role, cx)),
+        Form::AddDevice(form) => add_device::render(ui, open, form, cx),
+        Form::ApiKey(form) => api_key(ui, open, form, cx),
+        Form::DockerHost(form) => {
+            let words = form.test.as_ref().map(|test| {
+                if test.ok {
+                    meaning(host_test_words("The host", test))
+                } else {
+                    let reason = test.error.clone();
+                    problem(reason.unwrap_or_else(|| "The host did not answer.".to_owned()))
+                }
+            });
+            fields_before(ui, open, Field::CaCertificate)
+                .child(docker_security(form.certificates, cx))
+                .children(fields_from(ui, open, Field::CaCertificate))
+                .children(words)
+        }
+        Form::Group(form) => fields(ui, open).child(members(ui, form, cx)),
+        Form::Silence { hours, .. } => column().child(durations(*hours, cx)),
+    };
+    let whole_form = open.error.as_ref().filter(|error| {
+        let shown = |spec: FieldSpec| error.field == Some(spec.field);
+        !form.fields().into_iter().any(shown)
+    });
+    dialog(form.title())
+        .debug_selector(|| "form-dialog".to_owned())
+        .key_context(FORM_CONTEXT)
+        .w(px(width(form)))
+        .child(content)
+        .children(whole_form.map(|error| problem(error.message.clone())))
+        .child(footer(open, cx))
+}
+
+fn footer(open: &OpenForm, cx: &Context<DesktopShell>) -> Div {
+    let label = open.form.submit_label();
+    let close = quiet_button(
+        "dialog-cancel",
+        if label.is_some() { "Cancel" } else { "Done" },
+    )
+    .on_click(on_click(cx, |shell, window, cx| {
+        shell.close_dialog(window, cx);
+    }));
+    let is_host = matches!(open.form, Form::DockerHost(_));
+    dialog_footer()
+        .child(close)
+        .when(is_host, |footer| {
+            let test = secondary_button("form-test", "Test");
+            footer.child(if open.sending {
+                test.opacity(0.6)
+            } else {
+                test.on_click(on_click(cx, |shell, _, cx| shell.test_docker_host(cx)))
+            })
+        })
+        .children(label.map(|label| {
+            if open.sending {
+                return primary_button("form-submit", "Sending").opacity(0.6);
+            }
+            primary_button("form-submit", label)
+                .on_click(on_click(cx, |shell, _, cx| shell.submit_form(cx)))
+        }))
+}
+
+pub(super) fn column() -> Div {
+    div().flex().flex_col().gap(px(16.0))
+}
+
+/// All text fields of the form, each with its problem right below.
+pub(super) fn fields(ui: &Ui, open: &OpenForm) -> Div {
+    let specs = open.form.fields();
+    column().children(specs.into_iter().map(|spec| field(ui, open, spec)))
+}
+
+fn fields_before(ui: &Ui, open: &OpenForm, first_left_out: Field) -> Div {
+    let specs = open.form.fields().into_iter();
+    let shown = specs.take_while(|spec| spec.field != first_left_out);
+    column().children(shown.map(|spec| field(ui, open, spec)))
+}
+
+fn fields_from(ui: &Ui, open: &OpenForm, first: Field) -> Vec<Div> {
+    let specs = open.form.fields().into_iter();
+    specs
+        .skip_while(|spec| spec.field != first)
+        .map(|spec| field(ui, open, spec))
+        .collect()
+}
+
+fn field(ui: &Ui, open: &OpenForm, spec: FieldSpec) -> Div {
+    let input = ui.form_inputs.and_then(|inputs| inputs.get(spec.field));
+    let error = open
+        .error
+        .as_ref()
+        .filter(|error| error.field == Some(spec.field));
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .children(input.map(|input| field_label(spec.label, input.clone())))
+        .children(error.map(|error| problem(error.message.clone())))
+}
+
+pub(super) fn problem(text: impl Into<SharedString>) -> Div {
+    div()
+        .debug_selector(|| "form-error".to_owned())
+        .text_meta()
+        .text_color(solid(theme().bad_text))
+        .child(text.into())
+}
+
+pub(super) fn meaning(text: impl Into<SharedString>) -> Div {
+    div().text_meta().child(text.into())
+}
+
+/// A row of choices below its name.
+pub(super) fn choices(
+    name: &'static str,
+    options: impl IntoIterator<Item = (String, &'static str, bool, fn(&mut Form, usize))>,
+    cx: &Context<DesktopShell>,
+) -> Div {
+    let options = options
+        .into_iter()
+        .enumerate()
+        .map(|(index, (id, label, chosen, choose))| {
+            segment(id, label, chosen).on_click(on_click(cx, move |shell, _, cx| {
+                shell.change_form(|form| choose(form, index), cx);
+            }))
+        });
+    field_label(name, div().flex().child(segments().children(options)))
+}
+
+fn roles(chosen: Role, cx: &Context<DesktopShell>) -> Div {
+    let options = Role::ALL.map(|role| {
+        let id = format!("role-{}", role.slug());
+        let choose: fn(&mut Form, usize) = |form, index| {
+            if let Form::User(role) = form {
+                *role = Role::ALL[index];
+            }
+        };
+        (id, role.label(), role == chosen, choose)
+    });
+    choices("Role", options, cx)
+        .gap(px(8.0))
+        .child(meaning(chosen.meaning()))
+}
+
+fn durations(chosen: i64, cx: &Context<DesktopShell>) -> Div {
+    let options = SILENCE_HOURS.map(|hours| {
+        let label = match hours {
+            1 => "1 hour",
+            4 => "4 hours",
+            8 => "8 hours",
+            _ => "24 hours",
+        };
+        let choose: fn(&mut Form, usize) = |form, index| {
+            if let Form::Silence { hours, .. } = form {
+                *hours = SILENCE_HOURS[index];
+            }
+        };
+        (format!("hours-{hours}"), label, hours == chosen, choose)
+    });
+    choices("For how long", options, cx)
+}
+
+fn docker_security(certificates: bool, cx: &Context<DesktopShell>) -> Div {
+    let option = |id: &str, label, on: bool| {
+        let choose: fn(&mut Form, usize) = |form, index| {
+            if let Form::DockerHost(form) = form {
+                form.certificates = index == 1;
+            }
+        };
+        (id.to_owned(), label, certificates == on, choose)
+    };
+    let options = [
+        option("host-no-certificates", "No certificates", false),
+        option("host-certificates", "Certificates", true),
+    ];
+    let warning = "An open port 2375 gives full control of the machine to everybody who \
+                   can reach it. Use certificates outside a trusted network.";
+    choices("Protection", options, cx)
+        .gap(px(8.0))
+        .when(!certificates, |block| block.child(meaning(warning)))
+}
+
+fn api_key(ui: &Ui, open: &OpenForm, form: &KeyForm, cx: &Context<DesktopShell>) -> Div {
+    if let Some(key) = &form.created {
+        return column()
+            .child(meaning("Copy this key now. It is not shown again."))
+            .child(copy_block("copy-api-key", &key.secret, "the key", cx));
+    }
+    let access = KeyAccess::ALL.map(|access| {
+        let id = format!("key-{}", access.label().to_lowercase().replace(' ', "-"));
+        let choose: fn(&mut Form, usize) = |form, index| {
+            if let Form::ApiKey(form) = form {
+                form.access = KeyAccess::ALL[index];
+            }
+        };
+        (id, access.label(), form.access == access, choose)
+    });
+    let life = KeyLife::ALL.map(|life| {
+        let id = format!("key-{}", life.label().to_lowercase().replace(' ', "-"));
+        let choose: fn(&mut Form, usize) = |form, index| {
+            if let Form::ApiKey(form) = form {
+                form.life = KeyLife::ALL[index];
+            }
+        };
+        (id, life.label(), form.life == life, choose)
+    });
+    fields(ui, open)
+        .child(
+            choices("What it may do", access, cx)
+                .gap(px(8.0))
+                .child(meaning(form.access.meaning())),
+        )
+        .child(choices("Expires", life, cx))
+}
+
+/// Text to copy, such as a command or a key.
+pub(super) fn copy_block(
+    id: &'static str,
+    text: &str,
+    what: &'static str,
+    cx: &Context<DesktopShell>,
+) -> Div {
+    let copied = text.to_owned();
+    div()
+        .flex()
+        .flex_row()
+        .items_start()
+        .gap(px(8.0))
+        .p(px(10.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(solid(theme().field_line))
+        .bg(solid(theme().sunk))
+        .child(
+            div()
+                .debug_selector(move || format!("{id}-text"))
+                .flex_1()
+                .min_w(px(0.0))
+                .py(px(5.0))
+                .text_mono()
+                .child(text.to_owned()),
+        )
+        .child(
+            labtether_ui_kit::small(secondary_button(id, "Copy"))
+                .on_click(on_click(cx, move |shell, _, cx| {
+                    shell.copy(copied.clone(), what, cx)
+                })),
+        )
+}
+
+/// Every device with a tick for the ones in the group. Only the rows in view are built.
+fn members(ui: &Ui, form: &GroupForm, cx: &Context<DesktopShell>) -> Div {
+    let count = ui.state.nodes.len();
+    let label = match form.members.len() {
+        0 => "Devices".to_owned(),
+        1 => "Devices, 1 chosen".to_owned(),
+        chosen => format!("Devices, {chosen} chosen"),
+    };
+    if count == 0 {
+        return field_label(label, note("No devices yet").px(px(0.0)));
+    }
+    let build = |shell: &mut DesktopShell,
+                 range: Range<usize>,
+                 _: &mut Window,
+                 cx: &mut Context<DesktopShell>| {
+        range
+            .filter_map(|index| member(shell, index, cx))
+            .collect::<Vec<_>>()
+    };
+    let rows = uniform_list("group-members", count, cx.processor(build))
+        .h(px(MEMBERS_HEIGHT.min(36.0 * count as f32)))
+        .w_full();
+    field_label(
+        label,
+        div()
+            .p(px(4.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(solid(theme().field_line))
+            .child(rows),
+    )
+}
+
+fn member(shell: &DesktopShell, index: usize, cx: &Context<DesktopShell>) -> Option<AnyElement> {
+    let state = shell.state();
+    let node = state.nodes.get(index)?;
+    let id = node.asset_id.clone();
+    let name = state.device_name(&node.asset_id).to_owned();
+    let Some(labtether_ui_state::Dialog::Form(open)) = &state.dialog else {
+        return None;
+    };
+    let Form::Group(form) = &open.form else {
+        return None;
+    };
+    let chosen = form.members.contains(&id);
+    let mark = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(16.0))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(solid(theme().field_line))
+        .when(chosen, |mark| {
+            mark.border_color(solid(theme().accent))
+                .bg(solid(theme().accent))
+                .child(icon(Icon::Check, 12.0, solid(theme().on_accent)))
+        });
+    Some(
+        clickable(list_row(format!("member-{id}")), false)
+            .role(gpui::Role::CheckBox)
+            .aria_selected(chosen)
+            .child(mark)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .text_body()
+                    .truncate()
+                    .child(name),
+            )
+            .on_click(on_click(cx, move |shell, _, cx| {
+                shell.change_form(
+                    |form| {
+                        if let Form::Group(form) = form {
+                            form.toggle(&id);
+                        }
+                    },
+                    cx,
+                );
+            }))
+            .into_any_element(),
+    )
+}

@@ -8,7 +8,10 @@ use labtether_ui_kit::{ButtonKind, Tone, empty_state, segment, segments, tall_ro
 use labtether_ui_state::{AlertFilter, AlertSummary, DeviceStatus, HubAction, Target, title_case};
 
 use super::long_list::equal_rows;
-use super::parts::{device_link, device_tone, hub_button, no_rows, on_click, row_dot, row_end};
+use super::parts::{
+    ActionMenu, device_link, device_tone, hub_button, no_rows, on_click, row_dot, row_end,
+    silence_item, silenced,
+};
 use super::{PageView, Ui};
 use crate::DesktopShell;
 
@@ -56,18 +59,25 @@ fn listed_alert(ui: &Ui, index: usize, cx: &Context<DesktopShell>) -> Option<Any
     let alert = ui.state.alerts.shown_at(index)?;
     let id = alert.asset_id.as_str();
     let name = device_link(ui, format!("alert-device-{id}"), id, &alert.asset_name, cx);
-    let row = alert_row(ui, &format!("alert-row-{id}"), alert, Some(name));
-    if alert.acknowledged {
-        return Some(row.into_any_element());
-    }
-    let acknowledge = hub_button(
-        ui,
-        format!("ack-alert-{id}"),
-        HubAction::AcknowledgeAlert(Target::new(id, device_of(ui, alert))),
-        ButtonKind::Secondary,
-        cx,
-    );
-    Some(row.children(acknowledge).into_any_element())
+    let target = Target::new(id, device_of(ui, alert));
+    let menu = ActionMenu::new(ui, format!("alert-menu-{id}"), &target.name, cx);
+    let menu = silence_item(menu, target.clone()).build();
+    let acknowledge = (!alert.acknowledged)
+        .then(|| {
+            hub_button(
+                ui,
+                format!("ack-alert-{id}"),
+                HubAction::AcknowledgeAlert(target),
+                ButtonKind::Secondary,
+                cx,
+            )
+        })
+        .flatten();
+    let row = alert_row(ui, &format!("alert-row-{id}"), alert, Some(name))
+        .children(silenced(ui, id).map(row_end))
+        .children(acknowledge)
+        .children(menu);
+    Some(row.into_any_element())
 }
 
 /// The device, what is wrong with it, and when. `name` replaces the plain device name.

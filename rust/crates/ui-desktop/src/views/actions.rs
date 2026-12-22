@@ -1,27 +1,41 @@
-//! Saved actions.
+//! Saved actions, and how the last run went.
 
-use gpui::{Context, IntoElement, ParentElement, SharedString};
-use labtether_ui_kit::{ButtonKind, Tone, empty_state, tall_row, two_lines};
-use labtether_ui_state::{ActionItem, HubAction, RunStatus, Target};
+use gpui::{
+    Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder,
+};
+use labtether_ui_kit::{
+    ButtonKind, clickable, detail_panel, empty_state, key_value, tall_row, two_lines,
+};
+use labtether_ui_state::{ActionItem, HubAction, Target};
 
-use super::parts::{DOT, hub_button, list_sheet, row_end, state_word};
+use super::parts::{ActionMenu, DOT, close_panel, hub_button, list_sheet, on_click};
+use super::runs::{last_run, report};
 use super::{PageView, Ui};
 use crate::DesktopShell;
 
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
-    let rows = ui
-        .state
-        .automation
+    let automation = &ui.state.automation;
+    let rows = automation
         .actions
         .iter()
         .map(|action| row(ui, action, cx).into_any_element())
         .collect();
+    let chosen = automation.selected_action_id.as_deref();
+    let action = automation
+        .actions
+        .iter()
+        .find(|action| Some(&*action.id) == chosen);
     PageView::new(list_sheet(
         ui,
         rows,
         || empty_state("No saved actions yet", ""),
         cx,
     ))
+    .panel(
+        chosen.unwrap_or_default().to_owned(),
+        action.map(|action| details(ui, action, cx)),
+    )
 }
 
 fn row(ui: &Ui, action: &ActionItem, cx: &Context<DesktopShell>) -> impl IntoElement {
@@ -32,8 +46,12 @@ fn row(ui: &Ui, action: &ActionItem, cx: &Context<DesktopShell>) -> impl IntoEle
     };
     let targets = (!action.targets.is_empty()).then(|| action.targets.join(", "));
     let detail: Vec<String> = steps.into_iter().chain(targets).collect();
-    let id = &action.id;
-    tall_row(format!("action-row-{id}"))
+    let id = action.id.clone();
+    let selected = ui.state.automation.selected_action_id.as_deref() == Some(&*id);
+    let target = Target::new(&*id, &*action.name);
+    let menu = ActionMenu::new(ui, format!("action-menu-{id}"), &action.name, cx)
+        .hub(HubAction::DeleteAction(target.clone()));
+    clickable(tall_row(format!("action-row-{id}")), selected)
         .child(two_lines(
             SharedString::from(action.name.clone()),
             detail.join(DOT),
@@ -47,30 +65,39 @@ fn row(ui: &Ui, action: &ActionItem, cx: &Context<DesktopShell>) -> impl IntoEle
         .children(hub_button(
             ui,
             format!("run-action-{id}"),
-            HubAction::RunAction(Target::new(&**id, &*action.name)),
+            HubAction::RunAction(target),
             ButtonKind::Secondary,
             cx,
         ))
+        .children(menu.build())
+        .on_click(on_click(cx, move |shell, _, cx| {
+            shell.state.automation.selected_action_id = Some(id.clone());
+            cx.notify();
+        }))
 }
 
-/// "Ran 08:10", "Failed Mon 08:10" or "Running". `never` is said when there was no run.
-pub(super) fn last_run(
-    ui: &Ui,
-    status: Option<RunStatus>,
-    unix: Option<i64>,
-    never: Option<&'static str>,
-) -> gpui::Div {
-    let time = unix.map(|unix| ui.clock.short(unix));
-    match (status, time) {
-        (Some(status @ (RunStatus::Queued | RunStatus::Running)), _) => row_end(status.label()),
-        (Some(RunStatus::Failed), time) => state_word(
-            Tone::Bad,
-            format!("Failed {}", time.unwrap_or_default())
-                .trim_end()
-                .to_owned(),
-        ),
-        (_, Some(time)) => row_end(format!("Ran {time}")),
-        (Some(RunStatus::Succeeded), None) => row_end("Ran"),
-        (None, None) => row_end(never.unwrap_or_default()),
-    }
+fn details(ui: &Ui, action: &ActionItem, cx: &Context<DesktopShell>) -> Div {
+    let run = HubAction::RunAction(Target::new(&*action.id, &*action.name));
+    let running = ui.state.is_pending(&run);
+    detail_panel(action.name.clone(), close_panel(cx))
+        .debug_selector(|| "action-detail".to_owned())
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .when(!action.targets.is_empty(), |rows| {
+                    rows.child(key_value("Runs on", action.targets.join(", ")))
+                })
+                .children(
+                    action
+                        .last_run_unix
+                        .map(|unix| key_value("Last run", ui.clock.short(unix))),
+                ),
+        )
+        .child(report(
+            ui,
+            &action.id,
+            running,
+            action.last_error.as_deref(),
+        ))
 }
