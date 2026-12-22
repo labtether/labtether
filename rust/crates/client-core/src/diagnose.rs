@@ -1,11 +1,12 @@
 //! Finds out why a Hub cannot be reached, so that an app can say what to do about it.
 
+#[cfg(not(target_family = "wasm"))]
 use std::error::Error;
+#[cfg(not(target_family = "wasm"))]
 use std::io;
 
+#[cfg(not(target_family = "wasm"))]
 use http::{Method, Request};
-use http_body_util::Full;
-use hyper::body::Bytes;
 
 use crate::HubClient;
 
@@ -22,6 +23,15 @@ pub enum TransportFailure {
     NotTls,
 }
 
+#[cfg(target_family = "wasm")]
+impl HubClient {
+    /// A browser does not tell a page why there was no answer.
+    pub async fn diagnose(&self) -> Option<TransportFailure> {
+        Some(TransportFailure::NoAnswer)
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
 impl HubClient {
     /// Connects once more and reports what goes wrong. `None` means that it worked this time.
     pub async fn diagnose(&self) -> Option<TransportFailure> {
@@ -29,13 +39,14 @@ impl HubClient {
         let request = Request::builder()
             .method(Method::GET)
             .uri(target.as_str())
-            .body(Full::new(Bytes::new()))
+            .body(Vec::new())
             .ok()?;
-        let error = self.http.request(request).await.err()?;
+        let error = self.http.start(request).await.err()?;
         Some(tls_error(&error).map_or(TransportFailure::NoAnswer, classify))
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn classify(error: &rustls::Error) -> TransportFailure {
     match error {
         rustls::Error::InvalidCertificate(_) | rustls::Error::NoCertificatesPresented => {
@@ -49,6 +60,7 @@ fn classify(error: &rustls::Error) -> TransportFailure {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn tls_error<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a rustls::Error> {
     let mut current = Some(error);
     while let Some(error) = current {

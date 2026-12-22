@@ -29,6 +29,7 @@ members = [
   "apps/labtether-cli",
   "apps/labtether-hub",
   "apps/labtether-desktop",
+  "apps/labtether-web",
   "xtask",
 ]
 # Headless crates compile and test without desktop display libraries (X11/Wayland/Metal).
@@ -100,6 +101,7 @@ labtether-ui-desktop = { path = "crates/ui-desktop" }
 # Shared runtime, post-quantum crypto, HTTP, and serialization dependencies.
 aws-lc-rs = { version = "1.20.0", features = ["prebuilt-nasm"] }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
+brotli = "9.1.2"
 data-encoding = "2.11"
 ed25519-dalek = "3.0"
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
@@ -109,15 +111,19 @@ getrandom = "0.4"
 gpui = "0.3.0"
 # Without these features Linux opens no window (`x11`, `wayland`) and macOS draws no text
 # (`font-kit`). `cargo xtask check-policy` fails if one is dropped.
-gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
+# Its only default feature is threads in the browser, which needs nightly Rust. LabTether's web
+# app draws on one thread and builds on stable.
+gpui_platform = { version = "0.3.0", default-features = false, features = ["font-kit", "wayland", "x11"] }
 http = "1.5"
 http-body-util = "0.1.5"
 hyper = { version = "1.12", default-features = false, features = ["client", "http1", "server"] }
 hyper-rustls = { version = "0.27.11", default-features = false, features = ["aws-lc-rs", "http1", "tls12"] }
 hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
 jiff = "0.2.45"
+js-sys = "0.3.107"
 libc = "0.2.191"
 log = "0.4.35"
+percent-encoding = "2.3"
 png = "0.18.1"
 portable-pty = "0.9.0"
 rpassword = "7.5.5"
@@ -137,6 +143,11 @@ unicode-segmentation = "1.14.0"
 uniffi = "0.33.0"
 ureq = { version = "3.5.2", default-features = false, features = ["rustls-no-provider"] }
 url = "2.5.8"
+wasm-bindgen = "0.2.130"
+wasm-bindgen-cli-support = "0.2.130"
+wasm-bindgen-futures = "0.4.80"
+web-sys = "0.3.107"
+web-time = "1.1.0"
 windows-sys = "0.61.2"
 x509-parser = { version = "0.18.1", default-features = false }
 
@@ -268,3 +279,13 @@ opt-level = 1
 
 [profile.release.build-override]
 opt-level = 0
+
+# The web app is downloaded, so its size counts for more than its build time.
+[profile.web]
+inherits = "release"
+# wasm-bindgen reads the custom sections and drops the names itself.
+strip = "none"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"

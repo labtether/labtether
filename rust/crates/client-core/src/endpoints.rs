@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use http::Method;
+#[cfg(not(target_family = "wasm"))]
 use labtether_pq_crypto::root_cert_store_from_pem;
 use serde::{Deserialize, Serialize};
 use url::form_urlencoded::Serializer;
@@ -268,6 +269,7 @@ pub fn audit_events_path(limit: Option<u32>) -> String {
 
 impl HubClient {
     /// Creates a Hub client trusting the given PEM-encoded CA certificate bundle.
+    #[cfg(not(target_family = "wasm"))]
     pub fn with_ca_pem(
         base_url: &str,
         token: Option<String>,

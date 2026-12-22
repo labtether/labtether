@@ -2,8 +2,6 @@
 
 use http::header::{AUTHORIZATION, HeaderName, HeaderValue};
 use http::{Method, Request, Uri};
-use http_body_util::{BodyExt, Full};
-use hyper::body::{Bytes, Incoming};
 use url::Url;
 
 use crate::{ClientError, HubClient};
@@ -95,27 +93,6 @@ fn resolve_target_url(base_url: &Url, path: &str) -> Result<Uri, ClientError> {
         .map_err(|e| ClientError::InvalidUrl(e.to_string()))
 }
 
-async fn read_body_bounded(
-    mut body: Incoming,
-    max_response_bytes: usize,
-) -> Result<Vec<u8>, ClientError> {
-    let mut buf = Vec::new();
-    while let Some(frame_result) = body.frame().await {
-        let frame = frame_result.map_err(|e| ClientError::Transport(e.to_string()))?;
-        if let Ok(data) = frame.into_data() {
-            let next_len = buf
-                .len()
-                .checked_add(data.len())
-                .ok_or(ClientError::ResponseTooLarge)?;
-            if next_len > max_response_bytes {
-                return Err(ClientError::ResponseTooLarge);
-            }
-            buf.extend_from_slice(&data);
-        }
-    }
-    Ok(buf)
-}
-
 impl HubClient {
     /// Sends a bounded raw HTTP request to the configured Hub over the client's
     /// post-quantum TLS 1.3 transport.
@@ -163,18 +140,14 @@ impl HubClient {
         }
 
         let payload = match body {
-            Some(bytes) => Bytes::copy_from_slice(bytes),
-            None => Bytes::new(),
+            Some(bytes) => bytes.to_vec(),
+            None => Vec::new(),
         };
         let req = builder
-            .body(Full::new(payload))
+            .body(payload)
             .map_err(|e| ClientError::Transport(e.to_string()))?;
 
-        let resp = self
-            .http
-            .request(req)
-            .await
-            .map_err(|e| ClientError::Transport(e.to_string()))?;
+        let resp = self.http.send(req, max_response_bytes).await?;
         let status = resp.status().as_u16();
         let response_headers = resp
             .headers()
@@ -184,12 +157,11 @@ impl HubClient {
                 value: String::from_utf8_lossy(value.as_bytes()).into_owned(),
             })
             .collect();
-        let response_body = read_body_bounded(resp.into_body(), max_response_bytes).await?;
 
         Ok(RawHttpResponse {
             status,
             headers: response_headers,
-            body: response_body,
+            body: resp.into_body(),
         })
     }
 }
