@@ -86,6 +86,7 @@ pub(crate) async fn send(
                 .map(ActionAnswer::HostTest);
         }
         HubAction::RemoveDockerHost(_) => client.remove_docker_host(id).await?,
+        HubAction::DeleteRecording(_) => client.delete_recording(id).await?,
         HubAction::SignOut(_) => client.sign_out().await?,
     }
     Ok(ActionAnswer::Done)
@@ -131,6 +132,9 @@ pub(crate) async fn submit(
         }
         FormRequest::OpenGroupWindow { group, window } => {
             client.open_group_window(&group.id, &window).await?;
+        }
+        FormRequest::ChangeRecording { now, wanted } => {
+            client.change_recording_settings(now, wanted).await?;
         }
     }
     Ok(FormAnswer::Done)

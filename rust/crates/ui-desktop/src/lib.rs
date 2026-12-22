@@ -8,7 +8,7 @@
 //! - `launch` opens the window first and then finds the Hub.
 //! - `connect` sets up the Hub, and `store` remembers it.
 //! - `incidents` is what a person does with incidents, and `live_incidents` asks the Hub.
-//! - `remote_view` shows the screen of a device.
+//! - `remote_view` shows the screen of a device, and `recording_player` a recording of it.
 //! - `form_dialog` runs the forms, and `hub_calls` sends every change.
 
 mod answers;
@@ -27,6 +27,7 @@ mod live;
 mod live_events;
 mod live_incidents;
 mod live_sync;
+mod recording_player;
 mod remote_view;
 pub mod services;
 mod session;
@@ -52,6 +53,7 @@ use inputs::Inputs;
 pub use launch::{Environment, Startup};
 pub use live::{ActionAnswer, DEFAULT_POLL_INTERVAL, HubUpdate, LiveHubConfig};
 pub use live_incidents::{IncidentCommand, IncidentLook, IncidentUpdate};
+use recording_player::RecordingPlayer;
 use remote_view::RemoteScreen;
 pub use services::{LivePlatformServices, LogQuery, PlatformServices, Watch};
 use session::{Candidate, HubSession, NextDialog};
@@ -76,6 +78,8 @@ pub struct DesktopShell {
     logs_list: LongList,
     audit_list: LongList,
     remote: Entity<RemoteScreen>,
+    /// While somebody watches a recording.
+    player: Option<Entity<RecordingPlayer>>,
     /// The Hub on screen.
     session: Option<HubSession>,
     /// How `session` was set up, so that editing the connection can keep the token.
@@ -121,6 +125,7 @@ impl DesktopShell {
             logs_list: LongList::new(),
             audit_list: LongList::new(),
             remote,
+            player: None,
             session: None,
             session_config: None,
             candidate: None,
@@ -292,6 +297,7 @@ impl DesktopShell {
             self.close_dialog(window, cx);
         } else {
             self.close_panel(cx);
+            self.close_player(window, cx);
             window.focus(&self.focus, cx);
         }
     }

@@ -88,6 +88,8 @@ pub enum HubAction {
     RevokeDeviceAccess(Target),
     TestDockerHost(Target),
     RemoveDockerHost(Target),
+    /// The target is called "the recording of nas01".
+    DeleteRecording(Target),
     /// Ends the session of the person who uses the app.
     SignOut(Target),
 }
@@ -126,6 +128,7 @@ impl HubAction {
             | Self::DeleteLink(_)
             | Self::DeleteAction(_)
             | Self::DeleteWebhook(_)
+            | Self::DeleteRecording(_)
             | Self::DeleteSchedule(_) => "Delete",
             Self::SetUserEnabled(_, true) => "Enable",
             Self::SetUserEnabled(_, false) => "Disable",
@@ -156,6 +159,7 @@ impl HubAction {
             | Self::DeleteLink(_)
             | Self::DeleteAction(_)
             | Self::DeleteWebhook(_)
+            | Self::DeleteRecording(_)
             | Self::DeleteSchedule(_) => "Deleting",
             Self::SignOut(_) => "Signing out",
             _ => "Sending",
@@ -180,6 +184,7 @@ impl HubAction {
                 | Self::DeleteLink(_)
                 | Self::DeleteAction(_)
                 | Self::DeleteWebhook(_)
+                | Self::DeleteRecording(_)
                 | Self::DeleteSchedule(_)
         )
     }
@@ -250,6 +255,7 @@ impl HubAction {
             | Self::DeleteLink(_)
             | Self::DeleteAction(_)
             | Self::DeleteWebhook(_)
+            | Self::DeleteRecording(_)
             | Self::DeleteSchedule(_) => {
                 format!("Deleted {target}.")
             }
@@ -301,6 +307,7 @@ impl HubAction {
             | Self::DeleteLink(target)
             | Self::DeleteAction(target)
             | Self::DeleteWebhook(target)
+            | Self::DeleteRecording(target)
             | Self::DeleteSchedule(target)
             | Self::SignOut(target) => target,
         }

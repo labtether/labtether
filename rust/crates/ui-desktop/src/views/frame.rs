@@ -35,6 +35,7 @@ impl DesktopShell {
             logs_list: &self.logs_list,
             audit_list: &self.audit_list,
             remote: &self.remote,
+            player: self.player(),
             clock,
             version: &self.version,
         }
@@ -44,6 +45,7 @@ impl DesktopShell {
 impl Render for DesktopShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.say_what_is_on_screen();
+        self.close_unseen_player(window, cx);
         self.open_next_dialog(window, cx);
         let clock = Clock::system();
         let ui = self.ui(&clock);

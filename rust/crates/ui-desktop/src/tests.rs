@@ -1,6 +1,7 @@
 //! The shell with a stand-in for the Hub: what a person clicks and types.
 
 mod incidents;
+mod recordings;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

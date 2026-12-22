@@ -25,6 +25,8 @@ mod logs;
 pub(crate) mod long_list;
 pub(crate) mod palette;
 mod parts;
+pub(crate) mod recording_words;
+mod recordings;
 mod remote_view;
 mod runs;
 mod schedules;
@@ -46,6 +48,7 @@ use crate::DesktopShell;
 use crate::clock::Clock;
 use crate::form_dialog::FormInputs;
 use crate::inputs::Inputs;
+use crate::recording_player::RecordingPlayer;
 use crate::remote_view::RemoteScreen;
 
 /// What a page may read while it draws.
@@ -56,6 +59,7 @@ pub(crate) struct Ui<'a> {
     pub logs_list: &'a LongList,
     pub audit_list: &'a LongList,
     pub remote: &'a Entity<RemoteScreen>,
+    pub player: Option<&'a Entity<RecordingPlayer>>,
     pub clock: &'a Clock,
     pub version: &'a str,
 }

@@ -47,3 +47,6 @@ mod pg_old_targets;
 
 #[path = "suite/pg_incidents.rs"]
 mod pg_incidents;
+
+#[path = "suite/pg_recordings.rs"]
+mod pg_recordings;

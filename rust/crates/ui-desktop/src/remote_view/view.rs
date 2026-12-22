@@ -9,7 +9,8 @@ use gpui::{
     Window, black, canvas, div, prelude::FluentBuilder, px,
 };
 use labtether_ui_kit::{
-    TextStyles, quiet_button, secondary_button, segment, segments, small, solid, theme,
+    TextStyles, Tone, quiet_button, secondary_button, segment, segments, small, solid, status,
+    theme,
 };
 
 use super::connection::Command;
@@ -146,9 +147,22 @@ impl RemoteScreen {
                     .min_w(px(230.0))
                     .child(
                         div()
-                            .text_name()
-                            .truncate()
-                            .child(self.device_name().to_owned()),
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(10.0))
+                            .child(
+                                div()
+                                    .text_name()
+                                    .truncate()
+                                    .child(self.device_name().to_owned()),
+                            )
+                            .when(self.is_recorded(), |name| {
+                                name.child(
+                                    status(Tone::Bad, "Recorded")
+                                        .debug_selector(|| "screen-recorded".to_owned()),
+                                )
+                            }),
                     )
                     .child(div().text_meta().truncate().child(hint)),
             )

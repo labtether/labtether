@@ -2,8 +2,8 @@
 
 use labtether_ui_state::{AuditLogItem, AuditOutcome, DesktopState};
 
-use super::incident_words;
 use super::words::event_words;
+use super::{incident_words, recording_words};
 
 /// The actor that the Hub writes for its own API token.
 const HUB_TOKEN: &str = "api-token";
@@ -69,6 +69,9 @@ pub(super) const fn say(did: &'static str, tried: &'static str, thing: &'static 
 }
 
 fn words(entry: &AuditLogItem) -> Option<Words> {
+    if let Some(words) = recording_words::of_audit(entry) {
+        return Some(words);
+    }
     let is_silence = entry.summary == "Alerts silenced";
     Some(match entry.event.as_str() {
         "alert.ack" | "alert.acknowledged" => say(
@@ -230,6 +233,9 @@ pub(super) fn actor(state: &DesktopState, id: &str) -> String {
 fn target(state: &DesktopState, entry: &AuditLogItem) -> String {
     let id = entry.target.as_str();
     let device = || state.device_name(id).to_owned();
+    if let Some(target) = recording_words::audit_target(state, entry) {
+        return target;
+    }
     // On a failure the summary is the reason instead of what was asked.
     let worked = entry.outcome == Some(AuditOutcome::Allowed);
     let summary = |prefix: &str| {

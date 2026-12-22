@@ -13,6 +13,7 @@ pub mod pg_docker_hosts;
 pub mod pg_groups;
 mod pg_hold;
 pub mod pg_incidents;
+pub mod pg_recordings;
 pub mod pg_secrets;
 pub mod pg_telemetry_ops;
 #[doc(hidden)]

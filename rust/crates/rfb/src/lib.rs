@@ -4,6 +4,7 @@
 //! - [`Keyboard`] turns key presses into the key codes that a screen server knows.
 //! - [`Gate`] stands between a viewer and a screen server. The Hub uses it to pass on only
 //!   what it knows, and no input from a person who may only watch.
+//! - [`PictureOnly`] picks out what goes into a recording of the screen.
 //!
 //! None of them opens a connection: bytes go in and bytes come out.
 
@@ -11,6 +12,7 @@ mod client;
 mod gate;
 mod keyboard;
 mod password;
+mod picture_only;
 mod reader;
 mod screen;
 mod zrle;
@@ -23,6 +25,7 @@ use thiserror::Error;
 pub use client::{Client, Event, Mode, latin1};
 pub use gate::{Gate, GateError};
 pub use keyboard::{KeyPress, Keyboard, Modifiers, keysym};
+pub use picture_only::PictureOnly;
 pub use screen::{Rect, Screen, TILE, Tile};
 
 /// Longest text that passes through the clipboard, in bytes.

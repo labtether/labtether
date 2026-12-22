@@ -11,6 +11,7 @@ use tokio::sync::oneshot;
 use tokio::time::{Instant, interval, timeout};
 
 use super::limits::Place;
+use super::recorder::ScreenRecorder;
 use super::{CONTROL_SCOPE, RemoteViewState};
 use crate::access::Standing;
 use crate::ws_broker::{BrokerError, WRITE_TIMEOUT};
@@ -68,6 +69,7 @@ pub(super) struct Session {
     pub actor: String,
     pub device: String,
     pub mode: Mode,
+    pub is_recorded: bool,
     /// `None` when the routes run without the check in front of them, as in a test.
     pub standing: Option<Standing>,
     pub place: Option<Place>,
@@ -77,12 +79,13 @@ impl Session {
     pub async fn run(mut self, viewer: WebSocket) {
         let (mut to_viewer, mut from_viewer) = viewer.split();
         let mut opened = None;
+        let recorder = ScreenRecorder::default();
         let end = match self.reach_agent().await {
             Ok(agent) => {
                 let (mut to_agent, mut from_agent) = agent.split();
                 let end = tokio::select! {
-                    end = self.input(&mut from_viewer, &mut to_agent, &mut opened) => end,
-                    end = self.picture(&mut from_agent, &mut to_viewer) => end,
+                    end = self.input(&mut from_viewer, &mut to_agent, &mut opened, &recorder) => end,
+                    end = self.picture(&mut from_agent, &mut to_viewer, &recorder) => end,
                     end = self.watch() => end,
                 };
                 close(&mut to_agent, &End::PersonLeft).await;
@@ -90,6 +93,7 @@ impl Session {
             }
             Err(end) => end,
         };
+        drop(recorder);
         close(&mut to_viewer, &end).await;
         // Before the audit log, which may have to wait for the database.
         self.place.take();
@@ -133,6 +137,7 @@ impl Session {
         from_viewer: &mut Receiver,
         to_agent: &mut Sender,
         opened: &mut Option<Instant>,
+        recorder: &ScreenRecorder,
     ) -> End {
         let mut gate = Gate::new(self.mode);
         let mut ping = interval(PING);
@@ -167,6 +172,8 @@ impl Session {
                 *opened = Some(Instant::now());
                 self.record("remote_view.open", "succeeded", self.kind())
                     .await;
+                // The description of the screen follows what is sent next.
+                recorder.start(self).await;
             }
             if !allowed.is_empty() && !send(to_agent, Message::Binary(allowed.into())).await {
                 return End::ScreenServerLeft;
@@ -176,7 +183,12 @@ impl Session {
 
     /// Passes on what the screen server sends. A person with a slow connection gets fewer
     /// pictures, not older ones: their app asks for the next one when it has the last.
-    async fn picture(&self, from_agent: &mut Receiver, to_viewer: &mut Sender) -> End {
+    async fn picture(
+        &self,
+        from_agent: &mut Receiver,
+        to_viewer: &mut Sender,
+        recorder: &ScreenRecorder,
+    ) -> End {
         let mut ping = interval(PING);
         let mut heard = Instant::now();
         loop {
@@ -194,11 +206,12 @@ impl Session {
             };
             heard = Instant::now();
             match message {
-                Some(Ok(message @ Message::Binary(_))) => {
+                Some(Ok(Message::Binary(bytes))) => {
                     if !self.has_access() {
                         return End::AccessEnded;
                     }
-                    if !send(to_viewer, message).await {
+                    recorder.picture(&bytes);
+                    if !send(to_viewer, Message::Binary(bytes)).await {
                         return End::PersonLeft;
                     }
                 }

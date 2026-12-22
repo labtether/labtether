@@ -7,6 +7,7 @@
 
 mod limits;
 mod one_time;
+mod recorder;
 mod session;
 
 use std::sync::Arc;
@@ -29,6 +30,7 @@ use tokio::sync::oneshot;
 use crate::access::{self, Standing};
 use crate::audit_log::AuditLog;
 use crate::http_util::{ApiError, extract_bearer, no_store_json, read_json_body, require_bearer};
+use crate::recordings::Recordings;
 use crate::ws_broker::AgentBroker;
 use limits::{Limits, Person};
 use one_time::OneTime;
@@ -51,6 +53,8 @@ struct Ticket {
     person: Person,
     device: String,
     mode: Mode,
+    /// What the person was told, so that nobody is recorded without knowing.
+    is_recorded: bool,
 }
 
 /// Shared state backing [`remote_view_router`].
@@ -59,6 +63,8 @@ pub struct RemoteViewState {
     api_tokens: Arc<TokenRegistry>,
     agents: Arc<AgentBroker>,
     audit: AuditLog,
+    /// `None` when the routes run on their own, as in a test.
+    recordings: Option<Recordings>,
     tickets: Arc<OneTime<Ticket>>,
     /// Sessions that wait for the WebSocket of an agent.
     expected: Arc<OneTime<oneshot::Sender<WebSocket>>>,
@@ -71,10 +77,16 @@ impl RemoteViewState {
             api_tokens,
             agents,
             audit,
+            recordings: None,
             tickets: Arc::default(),
             expected: Arc::default(),
             limits: Limits::default(),
         }
+    }
+
+    pub fn with_recordings(mut self, recordings: Recordings) -> Self {
+        self.recordings = Some(recordings);
+        self
     }
 
     fn is_connected(&self, device: &str) -> bool {
@@ -120,6 +132,8 @@ struct TicketAnswer {
     protocol: &'static str,
     target_port: u16,
     expires_unix: i64,
+    /// Whether the Hub keeps what the person sees. The app must say so.
+    recorded: bool,
 }
 
 async fn issue_ticket(
@@ -154,10 +168,12 @@ async fn issue_ticket(
     if !state.is_connected(&device) {
         return Err(ApiError::not_found("This device is offline."));
     }
+    let is_recorded = state.recordings.as_ref().is_some_and(Recordings::are_on);
     let ticket = Ticket {
         person,
         device: device.clone(),
         mode,
+        is_recorded,
     };
     let token = state
         .tickets
@@ -169,6 +185,7 @@ async fn issue_ticket(
         protocol: VNC,
         target_port: request.target_port.unwrap_or(VNC_PORT),
         expires_unix: unix_now() + seconds as i64,
+        recorded: is_recorded,
     };
     Ok(no_store_json(StatusCode::CREATED, answer))
 }
@@ -212,6 +229,7 @@ async fn viewer_ws(
         actor,
         device: ticket.device,
         mode: ticket.mode,
+        is_recorded: ticket.is_recorded,
         standing: parts.extensions.remove::<Standing>(),
         place: Some(place),
     };

@@ -5,6 +5,7 @@ use labtether_client_core::enrollment::{CreatedEnrollmentToken, NewEnrollmentTok
 use labtether_client_core::fleet_calls::{GroupDraft, NewGroupWindow};
 use labtether_client_core::hub_calls::{CreatedApiKey, FirstAccount, GroupEdit, NewApiKey};
 use labtether_client_core::people::{NewUser, SignedIn};
+use labtether_client_core::recordings::RecordingSettings;
 use labtether_client_core::v3_mutations::CreateAlertSilencePayload;
 
 use super::add_device::check_device_address;
@@ -39,6 +40,10 @@ pub enum FormRequest {
     OpenGroupWindow {
         group: Target,
         window: NewGroupWindow,
+    },
+    ChangeRecording {
+        now: RecordingSettings,
+        wanted: RecordingSettings,
     },
 }
 
@@ -131,6 +136,10 @@ impl Form {
                 }
             }
             Self::Silence { subject, hours } => silence(subject, hours * HOUR, now_unix),
+            Self::Recording(form) => FormRequest::ChangeRecording {
+                now: form.saved,
+                wanted: form.wanted,
+            },
         })
     }
 }
@@ -229,6 +238,12 @@ impl FormRequest {
             | Self::OpenGroupWindow { group: target, .. } => {
                 format!("Alerts silenced for {target}.")
             }
+            Self::ChangeRecording { now, wanted } => match wanted.enabled {
+                on if on == now.enabled => "Saved the recording settings.",
+                true => "Session recording is on.",
+                false => "Session recording is off.",
+            }
+            .to_owned(),
         }
     }
 }

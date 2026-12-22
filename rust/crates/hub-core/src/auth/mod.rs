@@ -37,6 +37,8 @@ const ADMIN_ONLY_CATEGORIES: &[&str] = &[
     "security",
     "api-keys",
     "audit",
+    // Everything that anybody had on the screen, passwords too.
+    "recordings",
 ];
 
 /// A screen can show passwords and private work, so even watching it needs more than a viewer.
@@ -84,6 +86,7 @@ const KNOWN_SCOPE_CATEGORIES: &[&str] = &[
     "updates",
     "incidents",
     "notifications",
+    "recordings",
 ];
 
 /// Errors returned by authentication, password hashing, and RBAC checks.

@@ -53,6 +53,7 @@ impl AppState {
             ),
             health_checks::spawn(self.v2_compat().clone(), shutdown.clone()),
             self.incidents().clone().spawn(shutdown.clone()),
+            self.recordings().clone().spawn(shutdown.clone()),
         ];
         let scheduler = SchedulerDaemon::from_config(
             SchedulerConfig::default(),

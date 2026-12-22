@@ -57,7 +57,10 @@ impl Incidents {
         if with_audit && !incident.devices.is_empty() {
             let names = self.device_names().await?;
             let entries = self.audit_of(incident, &names).await?;
-            timeline.extend(entries.into_iter().map(|entry| audit_event(entry, &names)));
+            // Who watched a recording later is no part of what happened.
+            let entries = entries.into_iter();
+            let entries = entries.filter(|entry| !entry.action.starts_with("recording."));
+            timeline.extend(entries.map(|entry| audit_event(entry, &names)));
         }
         timeline.sort_by_key(|event| event.unix);
         let cut = timeline.len().saturating_sub(MAX_EVENTS);

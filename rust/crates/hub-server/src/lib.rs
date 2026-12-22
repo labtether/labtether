@@ -14,6 +14,7 @@ pub mod incidents;
 pub mod mcp;
 mod not_modified;
 pub mod pg_backing;
+pub mod recordings;
 pub mod remote_view;
 mod restore_hold;
 pub mod routes_admin;
@@ -97,6 +98,7 @@ pub fn router(state: AppState) -> Router {
     let mcp = state.mcp().clone();
     let parity = state.parity().clone();
     let incidents = state.incidents().clone();
+    let recordings = state.recordings().clone();
     let gate = AccessGate::new(
         state.api_tokens().clone(),
         state.auth().auth().clone(),
@@ -129,6 +131,7 @@ pub fn router(state: AppState) -> Router {
         .merge(mcp_router(mcp))
         .merge(parity_router(parity))
         .merge(incidents::router(incidents))
+        .merge(recordings::router(recordings))
         .layer(axum::middleware::from_fn(not_modified::answer));
     gate.protect(routes)
 }

@@ -13,6 +13,7 @@ use labtether_client_core::hub_calls::SetupStatus;
 use labtether_client_core::hub_records::{
     ContainerHostRecord, ContainerRecord, EdgeRecord, HealthCheckRecord, WebhookRecord,
 };
+use labtether_client_core::recordings::{RECORDINGS_PATH, RecordingList};
 use labtether_client_core::v3_mutations::SecurityPostureDto;
 use labtether_client_core::{ClientError, HubClient};
 use labtether_ui_state::{LogLevelFilter, Page};
@@ -129,7 +130,7 @@ impl ListSet {
             Page::Health => &[List::HealthChecks],
             Page::Users => &[List::Users, List::AccountStatus],
             Page::Security => &[List::ApiKeys, List::EnrollmentTokens, List::Posture],
-            Page::AuditLog => &[List::Audit],
+            Page::AuditLog => &[List::Audit, List::Recordings],
             Page::Settings => &[List::WhoAmI, List::Posture],
             Page::Dashboard | Page::Terminal | Page::Files | Page::RemoteView => &[],
         })
@@ -225,6 +226,7 @@ lists! {
     posture, Posture: SecurityPostureDto = "api/v2/security/posture", Some(Page::Security);
     whoami, WhoAmI: WhoAmIResponse = "api/v2/whoami", None;
     account_status, AccountStatus: SetupStatus = "api/v2/auth/setup", None;
+    recordings, Recordings: RecordingList = RECORDINGS_PATH, None;
 }
 
 impl ListTags {

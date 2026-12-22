@@ -5,7 +5,7 @@
 //! - `view` draws it all and takes the clicks and keys.
 
 mod connection;
-mod picture;
+pub(crate) mod picture;
 mod pointer;
 mod view;
 
@@ -62,6 +62,8 @@ struct Live {
     mode: Mode,
     /// Signed in, so there is something to show.
     is_ready: bool,
+    /// The Hub records what is on the screen.
+    is_recorded: bool,
     keyboard: Keyboard,
     pointer: Pointer,
     /// The last pixel that the pointer was on.
@@ -213,6 +215,7 @@ impl RemoteScreen {
             connection,
             mode,
             is_ready: false,
+            is_recorded: false,
             keyboard: Keyboard::default(),
             pointer: Pointer::default(),
             pixel: (0, 0),
@@ -239,8 +242,9 @@ impl RemoteScreen {
             return;
         };
         match update {
-            Update::Ready => {
+            Update::Ready { is_recorded } => {
                 live.is_ready = true;
+                live.is_recorded = is_recorded;
                 self.password.update(cx, |input, cx| input.set_text("", cx));
                 cx.emit(ScreenEvent::Opened);
             }
@@ -289,6 +293,10 @@ impl RemoteScreen {
     fn is_controlled(&self) -> bool {
         let live = self.live.as_ref();
         live.is_some_and(|live| live.mode == Mode::Control)
+    }
+
+    fn is_recorded(&self) -> bool {
+        self.live.as_ref().is_some_and(|live| live.is_recorded)
     }
 
     fn place(&self, window: &Window) -> Place {

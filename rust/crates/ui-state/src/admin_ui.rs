@@ -2,6 +2,8 @@
 
 use std::collections::BTreeSet;
 
+use labtether_client_core::recordings::RecordingList;
+
 use crate::rows::{RowFilter, Rows};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -144,6 +146,10 @@ pub struct AdminUiState {
     pub account_exists: Option<bool>,
     /// IDs of the devices with access of their own, which can be revoked.
     pub devices_with_access: BTreeSet<String>,
+    /// `None` until the Hub has answered.
+    pub recordings: Option<RecordingList>,
+    /// Whether the Audit Log page shows them.
+    pub recordings_on_screen: bool,
 }
 
 impl AdminUiState {

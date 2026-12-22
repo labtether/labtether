@@ -10,10 +10,10 @@ use crate::{
 };
 
 /// The longest text a screen server says about itself.
-const MAX_TEXT_BYTES: usize = 4 * 1024;
+pub(crate) const MAX_TEXT_BYTES: usize = 4 * 1024;
 const MAX_REASON_CHARS: usize = 200;
 
-mod encoding {
+pub(crate) mod encoding {
     pub const RAW: i32 = 0;
     pub const COPY_RECT: i32 = 1;
     pub const ZRLE: i32 = 16;
@@ -84,6 +84,14 @@ impl Client {
             speaks_3_8: true,
             zrle: Zrle::new(),
             screen: Screen::default(),
+        }
+    }
+
+    /// Shows a recording that [`crate::PictureOnly`] made. Nobody reads the answers.
+    pub fn replay() -> Self {
+        Self {
+            step: Step::Description,
+            ..Self::new(Mode::ViewOnly, None)
         }
     }
 

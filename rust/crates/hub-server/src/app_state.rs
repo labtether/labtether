@@ -22,6 +22,7 @@ use crate::daemons::collector::CollectorSupervisor;
 use crate::data_key::{KeySlot, is_sealed_text};
 use crate::devices::Devices;
 use crate::incidents::{FleetView, Incidents};
+use crate::recordings::Recordings;
 use crate::restore_hold::RestoreHold;
 use crate::sign_in_limit::SignInLimit;
 use crate::topology_edges::TopologyEdges;
@@ -64,6 +65,7 @@ pub struct AppState {
     devices: Devices,
     edges: TopologyEdges,
     incidents: Incidents,
+    recordings: Recordings,
     key: KeySlot,
     restore_hold: RestoreHold,
     applied_migrations: Arc<BTreeMap<u32, String>>,
@@ -202,18 +204,29 @@ impl AppState {
             Arc::clone(&terminals),
         )
         .with_audit(audit.clone());
+        let settings = Arc::new(RwLock::new(RuntimeSettingsStore::default()));
+        let recordings = Recordings::new(
+            pg.as_ref(),
+            key.clone(),
+            Arc::clone(&settings),
+            devices.clone(),
+            audit.clone(),
+            Arc::clone(&api_tokens),
+        );
         let remote_view =
-            RemoteViewState::new(Arc::clone(&api_tokens), Arc::clone(&agents), audit.clone());
+            RemoteViewState::new(Arc::clone(&api_tokens), Arc::clone(&agents), audit.clone())
+                .with_recordings(recordings.clone());
         let ops_control = OpsControlState::new(
             Arc::clone(&api_tokens),
             Arc::new(RwLock::new(PowerController::default())),
-            Arc::new(RwLock::new(RuntimeSettingsStore::default())),
+            settings,
             Arc::new(RwLock::new(UpdatePlanner::default())),
             Arc::clone(&groups),
             Arc::clone(&agents),
         )
         .with_pg(pg.clone())
         .with_devices_and_audit(devices.clone(), audit.clone())
+        .with_key(key.clone())
         .with_fleet(fleet.clone());
         let v2_compat = V2CompatState::with_tokens_and_tls_posture(
             Arc::clone(&api_tokens),
@@ -285,6 +298,7 @@ impl AppState {
             devices,
             edges,
             incidents,
+            recordings,
             key,
             restore_hold,
             applied_migrations: Arc::new(applied_migrations),
@@ -299,6 +313,7 @@ impl AppState {
         self.audit.hydrate_from_pg().await?;
         self.edges.hydrate_from_pg().await?;
         self.incidents.hydrate_from_pg().await?;
+        self.recordings.hydrate_from_pg().await?;
         self.fleet.hydrate_from_pg().await?;
         self.admin.hydrate_from_pg().await?;
         self.auth.hydrate_from_pg().await?;
@@ -425,7 +440,12 @@ impl AppState {
         &self.incidents
     }
 
-    /// The key that encrypts saved credentials. Set it before the Hub loads its database.
+    /// Recordings of terminals and remote screens.
+    pub fn recordings(&self) -> &Recordings {
+        &self.recordings
+    }
+
+    /// The key that encrypts saved credentials and recordings. Set it before the Hub loads its database.
     pub fn key(&self) -> &KeySlot {
         &self.key
     }
@@ -437,6 +457,9 @@ impl AppState {
         };
         let secrets = pg.secrets.list_secret_metadata().await;
         if !secrets.map_err(|err| err.to_string())?.is_empty() {
+            return Ok(true);
+        }
+        if self.recordings.exist().await? {
             return Ok(true);
         }
         let webhooks = pg.automation.list_webhooks().await;

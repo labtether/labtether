@@ -394,3 +394,39 @@ fn no_key_stays_down() {
         assert_eq!(ends_up(keysym), Some(&key(keysym, false)));
     }
 }
+
+/// Risk: a recording holds a password that somebody copied on the device, or shows another
+/// picture than the person saw.
+#[test]
+fn a_recording_has_the_picture_and_not_the_clipboard() {
+    let mut zlib = Compress::new(Compression::fast(), true);
+    let (red, blue) = ([0, 0, 255_u8], [255, 0, 0_u8]);
+    let mut raw = part(0, 0, 2, 1, 0);
+    raw.extend([0, 255, 0, 0, 0, 255, 0, 0]);
+    let first = zrle(&mut zlib, part(0, 0, 8, 8, 16), &[&[1][..], &red].concat());
+    let second = zrle(&mut zlib, part(4, 0, 4, 8, 16), &[&[1][..], &blue].concat());
+    let clipboard = [&[3, 0, 0, 0, 0, 0, 0, 7][..], b"hunter2"].concat();
+    let sent = [
+        description(8, 8),
+        update(&[first, raw]),
+        clipboard,
+        vec![2],
+        update(&[second]),
+    ]
+    .concat();
+    // The network cuts messages anywhere.
+    let mut picture = PictureOnly::default();
+    let kept: Vec<u8> = sent
+        .chunks(5)
+        .flat_map(|bytes| picture.pass(bytes).expect("picture"))
+        .collect();
+    assert_eq!(kept.len(), sent.len() - 16);
+    assert!(!kept.windows(7).any(|bytes| bytes == b"hunter2"));
+
+    let mut shown = Client::replay();
+    shown.receive(&kept).expect("replay");
+    for (x, colour) in [(0, [0, 255, 0]), (3, red), (4, blue)] {
+        let [b, g, r] = colour;
+        assert_eq!(pixel(&mut shown, x, 0), [b, g, r, 255]);
+    }
+}

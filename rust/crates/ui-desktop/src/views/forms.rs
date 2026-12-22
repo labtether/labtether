@@ -17,7 +17,7 @@ use labtether_ui_state::forms::{
 };
 
 use super::parts::on_click;
-use super::{Ui, add_device, dialogs};
+use super::{Ui, add_device, dialogs, recordings};
 use crate::DesktopShell;
 use crate::answers::host_test_words;
 use crate::keybindings::FORM_CONTEXT;
@@ -59,6 +59,7 @@ pub(super) fn render(ui: &Ui, open: &OpenForm, cx: &Context<DesktopShell>) -> Di
         }
         Form::Group(form) => fields(ui, open).child(members(ui, form, cx)),
         Form::Silence { hours, .. } => column().child(durations(*hours, cx)),
+        Form::Recording(form) => recordings::settings(form, cx),
     };
     let whole_form = open.error.as_ref().filter(|error| {
         let shown = |spec: FieldSpec| error.field == Some(spec.field);
