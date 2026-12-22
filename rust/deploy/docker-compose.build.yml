@@ -1,0 +1,9 @@
+# Builds the Hub image from this checkout instead of downloading the release:
+#   docker compose -f docker-compose.v3.yml -f docker-compose.build.yml up -d --build
+
+services:
+  labtether-hub-rs:
+    image: labtether-hub-rs:local
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.hub
