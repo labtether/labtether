@@ -202,14 +202,17 @@ impl ChannelForm {
             value => Ok(value),
         };
         let name = filled(Field::Name, "Enter a name.")?;
-        let mut settings = ChannelSettings::default();
-        settings.server = match self.kind {
+        let server = match self.kind {
             ChannelKind::Email | ChannelKind::Gotify => {
                 filled(Field::Address, "Enter the address of the server.")?
             }
             // Without an address, the Hub uses ntfy.sh.
             ChannelKind::Ntfy => text(Field::Address),
             ChannelKind::Slack | ChannelKind::Phone => String::new(),
+        };
+        let mut settings = ChannelSettings {
+            server,
+            ..ChannelSettings::default()
         };
         match self.kind {
             ChannelKind::Email => {
@@ -245,7 +248,7 @@ impl ChannelForm {
         };
         Ok(FormRequest::SaveChannel {
             id: self.saved.as_ref().map(|channel| channel.id.clone()),
-            draft: ChannelDraft {
+            draft: Box::new(ChannelDraft {
                 name,
                 kind: self.kind,
                 secret: self.secret(typed, &settings)?,
@@ -253,7 +256,7 @@ impl ChannelForm {
                 level: self.level,
                 device_ids: chosen(&self.device_ids),
                 group_ids: chosen(&self.group_ids),
-            },
+            }),
         })
     }
 
@@ -346,7 +349,7 @@ mod tests {
             found.map_or_else(String::new, |(_, text)| (*text).to_owned())
         };
         match form.request(&typed)? {
-            FormRequest::SaveChannel { draft, .. } => Ok(draft),
+            FormRequest::SaveChannel { draft, .. } => Ok(*draft),
             other => panic!("{other:?}"),
         }
     }

@@ -36,12 +36,12 @@ pub enum FormRequest {
     /// Sends a test message without saving anything.
     TestChannel {
         id: Option<String>,
-        draft: ChannelDraft,
+        draft: Box<ChannelDraft>,
     },
     /// Adds a channel, or changes the one with `id`.
     SaveChannel {
         id: Option<String>,
-        draft: ChannelDraft,
+        draft: Box<ChannelDraft>,
     },
     SilenceDevice {
         device: Target,

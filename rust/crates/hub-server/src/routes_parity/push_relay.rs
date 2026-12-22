@@ -145,7 +145,8 @@ impl PushRelayForwarder {
             let status = response.status();
             let said = Limited::new(response.into_body(), LONGEST_ANSWER);
             let said = said.collect().await.ok()?.to_bytes();
-            Some((status, serde_json::from_slice(&said).unwrap_or_default()))
+            let said: Value = serde_json::from_slice(&said).unwrap_or_default();
+            Some((status, said))
         });
         match answer.await {
             Ok(Some((status, said))) => understand(status, &said, host),

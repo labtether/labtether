@@ -72,11 +72,10 @@ pub(super) async fn send(to: &Destination, post: &Post) -> Result<(), SendError>
 /// What a server said about an error, without line breaks and not longer than a line.
 fn quoted(said: &str) -> String {
     let spaces = |c: char| if c.is_control() { ' ' } else { c };
-    let said: String = said.trim().chars().map(spaces).take(160).collect();
-    said
+    said.trim().chars().map(spaces).take(160).collect()
 }
 
 /// The longest start of `text` that fits into `bytes`.
-fn shortened(text: &str, bytes: usize) -> &str {
+pub(super) fn shortened(text: &str, bytes: usize) -> &str {
     &text[..text.floor_char_boundary(bytes)]
 }

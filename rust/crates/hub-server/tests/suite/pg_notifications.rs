@@ -130,12 +130,7 @@ async fn channels_and_phones_survive_a_restart_and_keep_their_secrets() {
     assert!(error.contains("encryption key"), "{error}");
     let (_, seen) = call(&hub, HUB_TOKEN, Method::GET, OVERVIEW, None).await;
     assert_eq!(seen["channels"][0]["name"], "Ops team");
-    let history: Vec<&Value> = seen["deliveries"]
-        .as_array()
-        .expect("list")
-        .iter()
-        .collect();
-    assert_eq!(history.len(), 2);
+    assert_eq!(seen["deliveries"].as_array().map(Vec::len), Some(2));
     drop(hub);
     db.cleanup().await;
 }

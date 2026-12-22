@@ -248,7 +248,7 @@ async fn exchange(
                 break;
             }
         }
-        Ok((status, body))
+        Ok::<_, hyper::Error>((status, body))
     };
     // The connection moves only while somebody asks it to.
     tokio::pin!(talk);

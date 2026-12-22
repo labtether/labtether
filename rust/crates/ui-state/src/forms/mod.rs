@@ -9,7 +9,6 @@ mod channel;
 mod request;
 
 use labtether_client_core::docker_hosts::DockerHostTest;
-use labtether_client_core::notifications::ChannelTest;
 
 pub use add_device::{AddDevice, DeviceSystem, IssuedToken, install_command};
 pub use api_key::{KeyAccess, KeyForm, KeyLife};
