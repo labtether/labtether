@@ -63,6 +63,12 @@ impl OldHub {
         if self.value(known).await? != Value::Bool(true) {
             return Err(NOT_A_HUB.to_owned());
         }
+        // A backup is restored in the order tables, rows, keys. Without the key the rows were cut off.
+        let whole = "SELECT to_regclass('users') IS NULL OR EXISTS (SELECT 1 FROM pg_index \
+             WHERE indrelid = to_regclass('users') AND indisprimary) AS value";
+        if self.value(whole).await? != Value::Bool(true) {
+            return Err("The old database is not complete, as after a restore that failed. Restore the backup again into an empty database. Nothing was changed.".to_owned());
+        }
         let steps = "SELECT jsonb_object_agg(version::text, name) AS value FROM schema_migrations";
         let steps = self.value(steps).await?;
         let name = |step: i64| steps.get(step.to_string()).and_then(Value::as_str);

@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::Plan;
 use super::connections::Link;
 use super::old_hub::{OldHub, unix};
-use super::report::{Section, shown};
+use super::report::{INSTALL_AGENT, Section, shown};
 
 /// Shown as the origin of the access that a moved device has.
 const MOVED: &str = "moved-from-2.0";
@@ -88,6 +88,7 @@ pub(super) async fn add(old: &mut OldHub, plan: &mut Plan, links: &[Link]) -> Re
             "source": device.source,
         }));
         if is_agent {
+            section.to_do(INSTALL_AGENT, name);
             agents.push(name.to_owned());
             access.push(closed_access(&new_id, plan.now)?);
         }

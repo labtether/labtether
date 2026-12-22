@@ -6,6 +6,7 @@ mod containers;
 mod discover;
 mod guests;
 mod inventory;
+mod moved;
 mod routes;
 mod store;
 mod trust;
@@ -13,6 +14,7 @@ mod trust;
 pub(crate) use access::Access;
 pub(crate) use discover::{Discovery, asset_prefix, discover, is_asked_itself};
 pub(crate) use inventory::Inventory;
+pub(crate) use moved::check_moved;
 pub use routes::connections_router;
 pub use store::Connections;
 

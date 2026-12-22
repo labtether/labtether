@@ -14,6 +14,8 @@ use crate::data_key::DataKey;
 
 /// Where the secrets of webhooks belong, as [`DataKey::seal`] understands it.
 const WEBHOOK_SCOPE: &str = "webhook";
+pub(super) const ADD_WEBHOOK: &str = "Add the webhook on the Webhooks page";
+const ADD_SCHEDULE: &str = "Add the schedule on the Schedules page, with the time in UTC";
 /// What a v3 Hub tells webhooks about.
 const EVENTS: [&str; 4] = [
     "alert.opened",
@@ -102,7 +104,11 @@ pub(super) async fn add(old: &mut OldHub, plan: &mut Plan) -> Result<(), String>
                 [] => "It has no steps.".to_owned(),
                 lost => format!("It runs on {}, which does not move.", lost.join(", ")),
             };
-            section.stays(&action.name, why);
+            section.again(
+                &action.name,
+                why,
+                "Make the action again on the Actions page",
+            );
             continue;
         }
         section.moves(&action.name);
@@ -135,7 +141,7 @@ async fn add_schedules(old: &mut OldHub, plan: &mut Plan) -> Result<(), String> 
         let cron = match utc_cron(&schedule.cron, plan.now) {
             Ok(cron) => cron,
             Err(why) => {
-                section.stays(&schedule.name, why);
+                section.again(&schedule.name, why, ADD_SCHEDULE);
                 continue;
             }
         };
@@ -154,7 +160,7 @@ async fn add_schedules(old: &mut OldHub, plan: &mut Plan) -> Result<(), String> 
             }
         }
         if targets.is_empty() {
-            section.stays(&schedule.name, "None of its devices move.");
+            section.again(&schedule.name, "None of its devices move.", ADD_SCHEDULE);
             continue;
         }
         if !lost.is_empty() {
@@ -198,7 +204,7 @@ fn utc_cron(given: &str, now: i64) -> Result<String, String> {
             let (zone, cron) = rest.split_once(' ').unwrap_or((rest, ""));
             if !matches!(zone, "UTC" | "Etc/UTC" | "GMT" | "Etc/GMT") {
                 return Err(format!(
-                    "It runs in the time zone {zone}, and v3 runs schedules in UTC. Add it again with the time in UTC."
+                    "It runs in the time zone {zone}, and v3 runs schedules in UTC."
                 ));
             }
             cron.trim()
@@ -215,7 +221,7 @@ fn utc_cron(given: &str, now: i64) -> Result<String, String> {
     let cron = cron.split_whitespace().collect::<Vec<_>>().join(" ");
     match ScheduleSpec::Cron(cron.clone()).next_run_unix(now) {
         Ok(_) => Ok(cron),
-        Err(_) => Err(format!("v3 cannot read its time, {cron}. Add it again.")),
+        Err(_) => Err(format!("v3 cannot read its time, {cron}.")),
     }
 }
 
@@ -235,9 +241,10 @@ pub(super) async fn add_webhooks(
     let (mut rows, mut signed) = (Vec::new(), false);
     for webhook in old.rows::<OldWebhook>(&sql).await? {
         if !is_web_address(&webhook.url) {
-            section.stays(
+            section.again(
                 &webhook.name,
                 "Its address is not a web address that v3 can open.",
+                ADD_WEBHOOK,
             );
             continue;
         }
@@ -247,9 +254,10 @@ pub(super) async fn add_webhooks(
             old.decrypt(&webhook.id, &webhook.sealed)
         };
         let Some(secret) = secret else {
-            section.stays(
+            section.again(
                 &webhook.name,
-                "Its secret cannot be decrypted. Add it again.",
+                "Its secret cannot be decrypted.",
+                ADD_WEBHOOK,
             );
             continue;
         };
@@ -298,6 +306,10 @@ pub(super) async fn add_webhooks(
             "updated_unix": webhook.created,
             "last_triggered_unix": webhook.last_sent,
         }));
+    }
+    for row in &rows {
+        let name = row["name"].as_str().unwrap_or_default();
+        section.to_do("Check the program that gets the webhook", name);
     }
     if signed {
         section.note("v3 signs in the header X-LabTether-Signature, as t=time,v1=signature. Programs that check the signature of 2.0 need this change.");

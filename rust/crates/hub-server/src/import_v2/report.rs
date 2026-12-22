@@ -4,6 +4,7 @@ use std::fmt::{self, Write as _};
 
 /// Longer names are cut in the list, not in the database.
 const LONGEST_NAME: usize = 80;
+pub(super) const INSTALL_AGENT: &str = "Install the v3 agent, each with its own token";
 
 /// Everything the import has to say about the old Hub. It never holds a secret.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -21,6 +22,8 @@ pub(super) struct Section {
     /// Names by reason, in the order in which the reasons came up.
     left: Vec<(String, usize, Vec<String>)>,
     notes: Vec<String>,
+    /// What a person has to do in v3, and for which records.
+    to_do: Vec<(String, Vec<String>)>,
 }
 
 impl Report {
@@ -72,6 +75,23 @@ impl Section {
         }
     }
 
+    /// Like [`Self::stays`], for something that a person can set up again.
+    pub(super) fn again(&mut self, name: &str, why: impl Into<String>, task: &str) {
+        self.stays(name, why);
+        self.to_do(task, name);
+    }
+
+    pub(super) fn to_do(&mut self, task: &str, name: &str) {
+        let at = self.to_do.iter().position(|(known, _)| known == task);
+        let at = at.unwrap_or_else(|| {
+            self.to_do.push((task.to_owned(), Vec::new()));
+            self.to_do.len() - 1
+        });
+        if !name.is_empty() {
+            self.to_do[at].1.push(shown(name));
+        }
+    }
+
     pub(super) fn note(&mut self, text: impl Into<String>) {
         let text = text.into();
         if !self.notes.contains(&text) {
@@ -99,6 +119,21 @@ fn listed(count: usize, names: &[String]) -> String {
     }
 }
 
+impl Report {
+    /// The tasks of all sections, each task once.
+    fn to_do(&self) -> Vec<(&str, Vec<&str>)> {
+        let mut tasks: Vec<(&str, Vec<&str>)> = Vec::new();
+        for (task, names) in self.sections.iter().flat_map(|section| &section.to_do) {
+            let names = names.iter().map(String::as_str);
+            match tasks.iter_mut().find(|(known, _)| known == task) {
+                Some((_, known)) => known.extend(names),
+                None => tasks.push((task, names.collect())),
+            }
+        }
+        tasks
+    }
+}
+
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (moves, stays) = if self.check {
@@ -123,6 +158,18 @@ impl fmt::Display for Report {
                 writeln!(text, "  None in the old Hub")?;
             }
             writeln!(f, "{text}")?;
+        }
+        let to_do = self.to_do();
+        if !to_do.is_empty() {
+            writeln!(f, "To do in v3 after the move")?;
+            for (task, names) in to_do {
+                if names.is_empty() {
+                    writeln!(f, "  {task}")?;
+                } else {
+                    writeln!(f, "  {task}: {}", names.join(", "))?;
+                }
+            }
+            writeln!(f)?;
         }
         f.write_str(if self.check {
             "This was a check. Nothing was written."

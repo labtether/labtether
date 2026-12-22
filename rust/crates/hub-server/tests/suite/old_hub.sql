@@ -32,7 +32,10 @@ CREATE TABLE credential_profiles (id TEXT PRIMARY KEY, name TEXT, kind TEXT, use
 INSERT INTO credential_profiles VALUES ('cred-1', 'lab token', 'proxmox_api_token', 'root@pam!lt', NULL, ''), ('cred-2', 'ssh login', 'ssh_password', 'demo', NULL, 'v2:x');
 
 CREATE TABLE hub_collectors (id TEXT PRIMARY KEY, asset_id TEXT, collector_type TEXT, config JSONB, enabled BOOLEAN, created_at TIMESTAMPTZ DEFAULT now());
-INSERT INTO hub_collectors VALUES ('col-1', 'proxmox-cluster-lab', 'proxmox', '{"base_url": "https://192.0.2.10:8006", "credential_id": "cred-1", "token_id": "root@pam!lt"}', TRUE);
+INSERT INTO hub_collectors VALUES ('col-1', 'proxmox-cluster-lab', 'proxmox', '{"base_url": "https://192.0.2.10:8006", "credential_id": "cred-1", "token_id": "root@pam!lt"}', TRUE),
+    ('col-2', '', 'proxmox', '{"display_name": "same again", "base_url": "https://192.0.2.10:8006/api2/json", "credential_id": "cred-1"}', TRUE),
+    ('col-3', '', 'proxmox', '{"display_name": "no token", "base_url": "https://192.0.2.11:8006", "credential_id": "cred-1", "token_id": "root@pam"}', TRUE),
+    ('col-4', '', 'portainer', '{"display_name": "LAB", "base_url": "https://192.0.2.12:9443", "credential_id": "cred-1", "skip_verify": true}', TRUE);
 
 CREATE TABLE asset_edges (id TEXT PRIMARY KEY, source_asset_id TEXT, target_asset_id TEXT, relationship_type TEXT, origin TEXT, created_at TIMESTAMPTZ DEFAULT now(), updated_at TIMESTAMPTZ DEFAULT now());
 INSERT INTO asset_edges VALUES ('e-1', 'web01', 'nas01', 'depends_on', 'manual'), ('e-2', 'nas01', 'web01', 'depends_on', 'manual');
@@ -81,7 +84,7 @@ CREATE TABLE log_events (id TEXT PRIMARY KEY, asset_id TEXT, source TEXT, level 
 INSERT INTO log_events VALUES ('l-1', 'nas01', 'journal', 'warning', 'Disk is warm', now());
 
 -- What this version leaves in the old Hub has to be named.
-CREATE TABLE notification_channels (id TEXT PRIMARY KEY, name TEXT);
-INSERT INTO notification_channels VALUES ('nc-1', 'Family mail');
+CREATE TABLE notification_channels (id TEXT PRIMARY KEY, name TEXT, type TEXT);
+INSERT INTO notification_channels VALUES ('nc-1', 'Family mail', 'email'), ('nc-2', 'Chat hook', 'webhook');
 CREATE TABLE something_new (id INT);
 INSERT INTO something_new VALUES (1), (2);

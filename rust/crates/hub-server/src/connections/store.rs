@@ -46,7 +46,7 @@ impl Editable for PgConnectionRow {
 }
 
 #[derive(Debug, Clone)]
-struct Saved {
+pub(super) struct Saved {
     row: PgConnectionRow,
     kind: ConnectionKind,
     /// Or why the Hub cannot use what it saved.
@@ -267,7 +267,7 @@ impl Connections {
                 created_by: actor.to_owned(),
                 created_unix: unix_now(),
                 token_id: access.token_id.clone(),
-                ca_cert_pem: ca_of(&access.trust),
+                ca_cert_pem: access.trust.ca(),
                 fingerprint: pin_of(&access.trust),
             },
             kind: access.kind,
@@ -312,7 +312,7 @@ impl Connections {
             let access = read_access(Some(&before), &draft)?;
             after.row.address = address_text(&access.address);
             after.row.token_id.clone_from(&access.token_id);
-            after.row.ca_cert_pem = ca_of(&access.trust);
+            after.row.ca_cert_pem = access.trust.ca();
             after.row.fingerprint = pin_of(&access.trust);
             self.check_free(id, &after.row.name, &access)?;
             if draft.secret.is_some() {
@@ -412,13 +412,6 @@ fn refusal(problem: Problem) -> ApiError {
     ApiError::bad_gateway(problem.why).at(problem.field)
 }
 
-fn ca_of(trust: &Trust) -> Option<String> {
-    match trust {
-        Trust::Ca(pem) => Some(pem.clone()),
-        _ => None,
-    }
-}
-
 fn pin_of(trust: &Trust) -> Option<String> {
     match trust {
         Trust::Pinned(pinned) => Some(pinned.to_string()),
@@ -450,7 +443,10 @@ fn read_name(name: &str) -> Result<String, ApiError> {
 }
 
 /// Puts what the draft says over what is saved.
-fn read_access(before: Option<&Saved>, draft: &ConnectionDraft) -> Result<Access, ApiError> {
+pub(super) fn read_access(
+    before: Option<&Saved>,
+    draft: &ConnectionDraft,
+) -> Result<Access, ApiError> {
     let wrong = |field, why: &str| ApiError::bad_request(why).at(field);
     let kind = match (before, draft.kind) {
         (Some(saved), None) => saved.kind,
