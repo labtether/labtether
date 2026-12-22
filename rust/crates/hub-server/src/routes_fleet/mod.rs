@@ -10,6 +10,7 @@ mod pg_webhooks;
 mod plan_actions;
 mod runs;
 mod schedules;
+mod target_changes;
 mod targets;
 mod validation;
 mod webhooks;
@@ -240,6 +241,7 @@ impl FleetApiState {
         };
         let mut loaded = FleetData::default();
         pg_sync::hydrate_fleet_data(pg, &self.key.get(), &mut loaded).await?;
+        self.fix_old_targets(&mut loaded).await?;
         if let Some(live) = &self.live_groups {
             pg_sync::fill_live_groups(live, &loaded);
         }

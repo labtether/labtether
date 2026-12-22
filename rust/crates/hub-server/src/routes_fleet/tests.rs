@@ -16,6 +16,9 @@ use super::{
     ScheduleRecord, ServiceRecord, TopologyEdge, TopologySnapshot, UpdatePlanRecord, WebhookRecord,
     fleet_router,
 };
+use crate::audit_log::AuditLog;
+use crate::devices::Devices;
+use crate::topology_edges::TopologyEdges;
 
 struct FleetTestServer {
     addr: SocketAddr,
@@ -179,19 +182,27 @@ async fn all_fleet_endpoints_require_valid_bearer_token() {
 #[tokio::test]
 async fn fleet_crud_round_trips_and_validation() {
     let store = Arc::new(MemoryStore::new());
-    store
-        .upsert_asset(StoredAsset {
-            asset_id: "nas01".to_owned(),
-            name: "nas01".to_owned(),
-            status: "online".to_owned(),
-            platform: "linux".to_owned(),
-            capabilities: vec!["files".to_owned()],
-            last_seen_unix: 1_700_000_000,
-            ..StoredAsset::default()
-        })
-        .await
-        .expect("seed asset");
-    let server = FleetTestServer::start(FleetApiState::with_store(store, "api-token")).await;
+    for id in ["nas01", "app01"] {
+        store
+            .upsert_asset(StoredAsset {
+                asset_id: id.to_owned(),
+                name: id.to_owned(),
+                status: "online".to_owned(),
+                platform: "linux".to_owned(),
+                capabilities: vec!["files".to_owned()],
+                last_seen_unix: 1_700_000_000,
+                ..StoredAsset::default()
+            })
+            .await
+            .expect("seed asset");
+    }
+    let devices = Devices::new(Arc::default(), Arc::clone(&store) as Arc<dyn HubStore>);
+    let state = FleetApiState::with_store(store, "api-token").with_devices(
+        devices,
+        AuditLog::default(),
+        TopologyEdges::default(),
+    );
+    let server = FleetTestServer::start(state).await;
     let tok = Some("api-token");
 
     // Groups + maintenance window.

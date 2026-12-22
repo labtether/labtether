@@ -20,14 +20,11 @@ use crate::access;
 use crate::http_util::listed;
 
 use super::handlers_infra::slugify_ascii;
-use super::models::{
-    ActionStep, GroupRecord, MAX_DESC_LEN, MAX_GROUP_ASSETS, MAX_ID_LEN, MAX_NAME_LEN,
-};
+use super::models::{GroupRecord, MAX_DESC_LEN, MAX_GROUP_ASSETS, MAX_ID_LEN, MAX_NAME_LEN};
 use super::pg_sync::group_row;
+use super::target_changes::{TargetChanges, can_still_run};
 use super::validation::{normalize_unique_list, optional_trimmed, require_trimmed};
-use super::{
-    ApiError, FleetApiState, FleetData, MAX_REQUEST_BYTES, read_json_body, require_bearer,
-};
+use super::{ApiError, FleetApiState, MAX_REQUEST_BYTES, read_json_body, require_bearer};
 
 const NOT_FOUND: &str = "This group no longer exists.";
 
@@ -105,79 +102,6 @@ fn means(target: &str, group: &GroupRecord) -> bool {
     target == group.id || target.eq_ignore_ascii_case(&group.name)
 }
 
-fn can_still_run(plan_status: &str) -> bool {
-    !matches!(plan_status, "succeeded" | "failed" | "cancelled")
-}
-
-/// Saved targets with the new name of a group, by the id of what they belong to.
-#[derive(Default)]
-struct Renamed {
-    schedules: Vec<(String, Vec<String>)>,
-    actions: Vec<(String, Vec<ActionStep>)>,
-    plans: Vec<(String, Vec<String>)>,
-}
-
-impl Renamed {
-    fn find(data: &FleetData, group: &GroupRecord, name: &str) -> Self {
-        // A target that uses the id stays as it is.
-        let new = |target: &String| {
-            let by_name = target != &group.id && means(target, group);
-            if by_name {
-                name.to_owned()
-            } else {
-                target.clone()
-            }
-        };
-        let targets = |id: &String, old: &[String]| {
-            let changed: Vec<String> = old.iter().map(new).collect();
-            (changed != old).then(|| (id.clone(), changed))
-        };
-        let schedules = data.schedules.iter();
-        let plans = data.update_plans.iter();
-        let actions = data.actions.values().filter_map(|action| {
-            let mut steps = action.steps.clone();
-            for step in &mut steps {
-                step.target = new(&step.target);
-            }
-            (steps != action.steps).then(|| (action.id.clone(), steps))
-        });
-        Self {
-            schedules: schedules
-                .filter_map(|item| targets(&item.id, &item.targets))
-                .collect(),
-            actions: actions.collect(),
-            plans: plans
-                .filter(|plan| can_still_run(&plan.status))
-                .filter_map(|plan| targets(&plan.id, &plan.targets))
-                .collect(),
-        }
-    }
-
-    fn apply(self, data: &mut FleetData) {
-        for (id, targets) in self.schedules {
-            if let Some(item) = data.schedules.iter_mut().find(|item| item.id == id) {
-                item.targets = targets;
-            }
-        }
-        for (id, targets) in self.plans {
-            if let Some(plan) = data.update_plans.iter_mut().find(|plan| plan.id == id) {
-                plan.targets = targets;
-            }
-        }
-        for (id, steps) in self.actions {
-            if let Some(action) = data.actions.get_mut(&id) {
-                action.targets.clear();
-                for step in &steps {
-                    if !action.targets.contains(&step.target) {
-                        action.targets.push(step.target.clone());
-                    }
-                }
-                action.steps = steps;
-            }
-        }
-    }
-}
-
 /// What changed, for the audit log.
 fn describe(before: &GroupRecord, after: &GroupRecord) -> String {
     let mut changes = Vec::new();
@@ -251,17 +175,18 @@ impl FleetApiState {
         after.updated_unix = unix_now();
 
         let renamed = if after.name == before.name {
-            Renamed::default()
+            TargetChanges::default()
         } else {
-            self.read(|data| Renamed::find(data, &before, &after.name))
+            // A target that uses the id stays as it is.
+            let by_name = |target: &str| target != before.id && means(target, &before);
+            let new = |target: &str| by_name(target).then(|| after.name.clone());
+            self.read(|data| TargetChanges::find(data, new))
         };
         if let Some(pg) = &self.pg {
             let edit = PgGroupEdit {
                 group: group_row(&after),
                 members: new_members.then(|| after.asset_ids.clone()),
-                schedule_targets: rows(&renamed.schedules),
-                action_steps: rows(&renamed.actions),
-                plan_targets: rows(&renamed.plans),
+                targets: renamed.rows(),
             };
             pg.groups.edit_group(&edit).await.map_err(not_saved)?;
         }
@@ -370,11 +295,4 @@ impl FleetApiState {
         }
         users
     }
-}
-
-fn rows<T: Serialize>(items: &[(String, T)]) -> Vec<(String, serde_json::Value)> {
-    items
-        .iter()
-        .map(|(id, value)| (id.clone(), json!(value)))
-        .collect()
 }

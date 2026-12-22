@@ -3556,6 +3556,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "url",
+ "x509-parser",
 ]
 
 [[package]]

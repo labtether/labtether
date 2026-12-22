@@ -11,6 +11,7 @@ mod pg_backup;
 pub mod pg_device_credentials;
 pub mod pg_docker_hosts;
 pub mod pg_groups;
+mod pg_hold;
 pub mod pg_secrets;
 pub mod pg_telemetry_ops;
 #[doc(hidden)]
@@ -22,6 +23,7 @@ pub use backup::{
     ALL_BACKUP_TABLES, HubSnapshot, SNAPSHOT_FORMAT_VERSION, SNAPSHOT_FORMAT_VERSION_V1,
 };
 pub use migrations::{MIGRATIONS, Migration, MigrationError, plan_migrations};
+pub use pg_hold::PgHold;
 pub use postgres::{
     ACQUIRE_TIMEOUT, IDLE_IN_TX_TIMEOUT_MS, IDLE_PING_THRESHOLD, PostgresStore,
     STATEMENT_TIMEOUT_MS, build_pool_options, parse_connect_options,

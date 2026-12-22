@@ -146,6 +146,8 @@ The Hub serves its CA at `/api/v1/ca.crt` and prints the SHA-256 fingerprint in 
 - The compose file now uses the published image instead of building it. `LABTETHER_HUB_IMAGE` selects another one.
 - Your own certificates in `hub-certs` keep working with the same `.env`.
 - Without `LABTETHER_TLS_CERT` the Hub used plain HTTP and now makes its own certificates. Behind a proxy that handles HTTPS, set `LABTETHER_TLS_MODE=disabled`.
+- With `LABTETHER_TLS_MODE=auto` the Hub makes its server certificate once more, because Python 3.13 and newer, and so Home Assistant, refuse the old one. The CA, its fingerprint and the server's key stay the same.
+- Schedules, actions and update plans that name a device now hold its ID. A name that matches no device, or several, gets the ending `(unknown device)` and receives no commands. Make those again with the device you want.
 - `LABTETHER_ADMIN_PASSWORD` creates an account only when the Hub has none. It never changes an existing password.
 
 ### Without Docker
