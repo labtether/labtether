@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use labtether_agent_config::files::{
     MAX_CA_FILE_BYTES, MAX_SECRET_FILE_BYTES, read_bounded, read_trimmed,
@@ -25,6 +25,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::v3_actions::HubActions;
 use crate::v3_exec::HostCommandExecutor;
+use crate::v3_metrics::Measurements;
 use crate::v3_status::{self, StatusFile};
 use crate::v3_url::{V3_AGENT_WS_PATH, resolve_ws_url};
 
@@ -208,6 +209,7 @@ pub struct HostHeartbeatProvider {
     platform: String,
     version: String,
     capabilities: Vec<String>,
+    measurements: Measurements,
 }
 
 impl HostHeartbeatProvider {
@@ -218,6 +220,7 @@ impl HostHeartbeatProvider {
             platform: transport.platform.clone(),
             version,
             capabilities: transport.capabilities.clone(),
+            measurements: Measurements::default(),
         }
     }
 }
@@ -236,6 +239,7 @@ impl V3HeartbeatProvider for HostHeartbeatProvider {
         metadata.insert("agent_version".to_owned(), self.version.clone());
         metadata.insert("arch".to_owned(), std::env::consts::ARCH.to_owned());
         metadata.insert("protocol".to_owned(), "v3".to_owned());
+        self.measurements.add_to(&mut metadata, Instant::now());
 
         HeartbeatData {
             asset_id: self.asset_id.clone(),

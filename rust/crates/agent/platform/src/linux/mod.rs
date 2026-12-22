@@ -12,6 +12,7 @@ pub mod netid;
 pub mod netlink;
 pub mod proc_net;
 pub mod process;
+pub mod process_handle;
 pub mod processes;
 pub mod procfs;
 pub mod procps;

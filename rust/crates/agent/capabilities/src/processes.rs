@@ -29,18 +29,27 @@ use labtether_protocol::{
 /// Go's defaults for an empty `sort_by` and a `limit` of 0 or less.
 const DEFAULT_LIMIT: i64 = 25;
 
-pub fn register(features: &mut Features, settings: &Settings) {
-    let mode = if settings.utf8_locale {
+pub(crate) fn text_mode(settings: &Settings) -> TextMode {
+    if settings.utf8_locale {
         TextMode::Utf8
     } else {
         TextMode::Plain
-    };
+    }
+}
+
+/// Only the list.
+pub fn register_list(features: &mut Features, settings: &Settings) {
+    let mode = text_mode(settings);
     features.on_request(
         MSG_PROCESS_LIST,
         MSG_PROCESS_LISTED,
         request_id,
         move |request| answer(request, processes::process_list(mode)),
     );
+}
+
+pub fn register(features: &mut Features, settings: &Settings) {
+    register_list(features, settings);
     features.on_message(MSG_PROCESS_KILL, |message| {
         handle_kill(message, sys_process::kill_process)
     });

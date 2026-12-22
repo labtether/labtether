@@ -50,6 +50,8 @@ mod packages;
 #[cfg(target_os = "linux")]
 mod power;
 #[cfg(target_os = "linux")]
+mod process_stop;
+#[cfg(target_os = "linux")]
 mod processes;
 #[cfg(target_os = "linux")]
 mod remote_command;
@@ -157,7 +159,9 @@ pub fn hub_commands(settings: &Settings, commands: &Commands) -> Features {
     windows_pages::register(&mut features, settings);
     #[cfg(target_os = "linux")]
     {
-        processes::register(&mut features, settings);
+        processes::register_list(&mut features, settings);
+        process_stop::register(&mut features, settings, commands);
+        logs::register_query(&mut features, commands);
         cron::register(&mut features, settings, commands);
         packages::register(&mut features, settings, commands);
         power::register(&mut features, settings, commands);

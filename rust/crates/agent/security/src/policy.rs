@@ -28,6 +28,8 @@ pub struct CommandPolicy {
     exec_accept_risk: bool,
     exec_allowed: HashSet<String>,
     exec_blocked: HashSet<String>,
+    /// The device's owner wrote the list of allowed programs.
+    exec_list_is_own: bool,
     shell_allowlist_mode: bool,
     shell_accept_risk: bool,
     shell_prefixes: Vec<String>,
@@ -65,6 +67,7 @@ impl CommandPolicy {
             exec_accept_risk: settings.exec_allowlist_accept_risk,
             exec_allowed: name_set(allowed.iter().map(String::as_str)),
             exec_blocked: name_set(settings.exec_blocked_binaries.iter().map(String::as_str)),
+            exec_list_is_own: settings.exec_allowed_binaries.is_some(),
             shell_allowlist_mode: settings.shell_allowlist_mode,
             shell_accept_risk: settings.shell_allowlist_accept_risk,
             shell_prefixes: owned(
@@ -97,6 +100,17 @@ impl CommandPolicy {
     /// on, the path rule of [`CommandPolicy::resolve_exec_program`].
     pub fn validate_exec_binary(&self, name: &str) -> Result<(), Refusal> {
         self.resolve_exec_program(name).map(|_| ())
+    }
+
+    /// Whether the agent may stop a process for the Hub. It starts no program for that, so the
+    /// default list does not name `kill`. A blocked `kill`, or an own list without it, forbids
+    /// it.
+    pub fn may_stop_processes(&self) -> bool {
+        match self.validate_exec_name("kill") {
+            Ok(_) => true,
+            Err(Refusal::ExecNotAllowlisted(_)) => !self.exec_list_is_own,
+            Err(_) => false,
+        }
     }
 
     /// Go's `resolveExecProgram`: the exec rules, and for a program given

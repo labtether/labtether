@@ -187,6 +187,15 @@ pub fn process_list_with(paths: &ProcPaths, mode: TextMode) -> io::Result<Vec<Pr
         .collect())
 }
 
+/// The name the list shows for `pid`, or `None` when there is no such process.
+pub fn process_name(pid: i64, mode: TextMode) -> Option<String> {
+    let dir = ProcPaths::default().proc.join(pid.to_string());
+    let stat = parse_stat(&std::fs::read(dir.join("stat")).ok()?)?;
+    let cmdline = std::fs::read(dir.join("cmdline")).unwrap_or_default();
+    let command = command_text(&cmdline, &stat.comm, stat.state, mode);
+    go_row(pid, String::new(), 0.0, 0.0, 0, &command).map(|row| row.name)
+}
+
 /// Every process on this host.
 pub fn process_list(mode: TextMode) -> io::Result<Vec<ProcessRow>> {
     process_list_with(&ProcPaths::default(), mode)
