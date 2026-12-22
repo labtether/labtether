@@ -141,8 +141,8 @@ impl OldHub {
     }
 
     pub(super) async fn count(&mut self, sql: &str) -> Result<usize, String> {
-        let count = self.value(&format!("SELECT count(*) AS value FROM {sql}"));
-        let count = count.await?.as_u64().unwrap_or(0);
+        let sql = format!("SELECT count(*) AS value FROM {sql}");
+        let count = self.value(&sql).await?.as_u64().unwrap_or(0);
         Ok(usize::try_from(count).unwrap_or(usize::MAX))
     }
 

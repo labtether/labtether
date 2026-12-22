@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use labtether_hub_core::automation::ScheduleSpec;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::Plan;
 use super::old_hub::{OldHub, or_empty, unix};

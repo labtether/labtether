@@ -200,7 +200,7 @@ async fn a_2_0_hub_moves_with_its_people_devices_and_history() {
     let open = open["token"].as_str().expect("token");
     assert!(access.admit(open, "nas01").await.is_err());
     let here = HealthcheckConfig {
-        url: hub.base_url().to_owned(),
+        url: hub.base_url(),
         ca_cert_path: None,
         strict_pq: false,
         timeout: Duration::from_secs(5),
