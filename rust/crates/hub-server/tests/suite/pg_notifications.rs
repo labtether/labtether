@@ -129,7 +129,10 @@ async fn channels_and_phones_survive_a_restart_and_keep_their_secrets() {
     let error = sent["error"].as_str().unwrap_or_default();
     assert!(error.contains("encryption key"), "{error}");
     let (_, seen) = call(&hub, HUB_TOKEN, Method::GET, OVERVIEW, None).await;
-    assert_eq!(seen["channels"][0]["name"], "Ops team");
+    // Both can be of the same second, so their order says nothing.
+    let mut channels = seen["channels"].as_array().expect("channels").iter();
+    let renamed = channels.find(|channel| channel["id"] == added["id"]);
+    assert_eq!(renamed.expect("the channel")["name"], "Ops team");
     assert_eq!(seen["deliveries"].as_array().map(Vec::len), Some(2));
     drop(hub);
     db.cleanup().await;
