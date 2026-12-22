@@ -129,6 +129,12 @@ pub(crate) fn require(scope: &str) -> Result<(), ApiError> {
     }
 }
 
+/// Whether this caller may read what a program on a device wrote, as [`Need::Inside`] asks. For
+/// a list that everybody may read and that quotes such a program.
+pub(crate) fn may_look_inside() -> bool {
+    current().is_none_or(|caller| caller.role.can_operate())
+}
+
 /// Returns the caller's name for lists and the audit log.
 pub fn actor() -> String {
     current().map_or_else(|| HUB_TOKEN_NAME.to_owned(), |caller| caller.name)

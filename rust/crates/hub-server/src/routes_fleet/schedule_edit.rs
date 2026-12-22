@@ -66,7 +66,11 @@ pub(super) async fn list_schedules(
     headers: HeaderMap,
 ) -> Result<Json<Vec<Versioned<ScheduleRecord>>>, ApiError> {
     require_bearer(&state, &headers)?;
-    let schedules = state.read(|data| data.schedules.clone());
+    let mut schedules = state.read(|data| data.schedules.clone());
+    if !access::may_look_inside() {
+        // It ends with the last line that the command printed.
+        schedules.iter_mut().for_each(|it| it.last_error = None);
+    }
     Ok(Json(schedules.into_iter().map(with_next_run).collect()))
 }
 

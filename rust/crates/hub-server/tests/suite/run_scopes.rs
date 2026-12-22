@@ -6,7 +6,9 @@ use futures_util::SinkExt;
 use http::{Method, StatusCode};
 use labtether_hub_db::unix_now;
 use labtether_hub_server::TestHub;
+use labtether_hub_server::ws_broker::{BrokerFrame, CommandReply};
 use serde_json::{Value, json};
+use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::device_enrollment::come_back;
@@ -79,6 +81,55 @@ async fn saving_a_command_needs_the_scope_to_run_it() {
     let disable = format!("{SCHEDULES}/{id}/disable");
     let (status, off) = post(&hub, &writes, &disable, json!({})).await;
     assert_eq!((status, &off["enabled"]), (StatusCode::OK, &json!(false)));
+}
+
+/// Risk: a viewer reads in a list what a failed command printed, which can be a password.
+#[tokio::test]
+async fn a_viewer_does_not_read_what_a_command_printed() {
+    let hub = TestHub::start(HUB_TOKEN, SHARED).await;
+    assert_eq!(heartbeat(&hub, "nas01", "nas01").await.0, StatusCode::OK);
+    let (outbound, mut commands) = mpsc::channel(8);
+    let agents = std::sync::Arc::clone(hub.state.ws().agents());
+    let joined = agents.register_session("nas01", "linux", Vec::new(), outbound);
+    joined.expect("join");
+    let device = tokio::spawn(async move {
+        while let Some(frame) = commands.recv().await {
+            let BrokerFrame::Command { request_id, .. } = frame else {
+                continue;
+            };
+            let reply = CommandReply {
+                status: "error".to_owned(),
+                output: "login failed with hunter2".to_owned(),
+                exit_code: Some(1),
+            };
+            assert!(agents.resolve_reply(&request_id, reply));
+        }
+    });
+    let action = json!({"name": "Backup",
+        "steps": [{"name": "copy", "target": "nas01", "command": "backup"}]});
+    let schedule = json!({"name": "Nightly", "cron_expr": "0 3 * * *", "command": "backup",
+        "targets": ["nas01"], "enabled": false});
+    let viewer = json!({"name": "wall", "role": "viewer",
+        "scopes": ["actions:read", "schedules:read"]});
+    let (_, viewer) = post(&hub, HUB_TOKEN, "/api/v2/api-keys", viewer).await;
+    let viewer = viewer["secret"].as_str().expect("secret");
+    let operator = key(&hub, &["actions:read", "schedules:read"]).await;
+    for (path, body) in [(ACTIONS, action), (SCHEDULES, schedule)] {
+        let (_, saved) = post(&hub, HUB_TOKEN, path, body).await;
+        let run = format!("{path}/{}/run", saved["id"].as_str().expect("id"));
+        post(&hub, HUB_TOKEN, &run, json!({})).await;
+        for (reader, reads) in [(operator.as_str(), true), (viewer, false)] {
+            let (status, list) = call(&hub, reader, Method::GET, path, None).await;
+            assert_eq!(status, StatusCode::OK, "{path}: {list}");
+            assert_eq!(list[0]["last_run_status"], "failed", "{path}: {list}");
+            assert_eq!(
+                list.to_string().contains("hunter2"),
+                reads,
+                "{path}: {list}"
+            );
+        }
+    }
+    device.abort();
 }
 
 /// Risk: a key with only `hub:write` reads devices and alerts, or acknowledges an alert
