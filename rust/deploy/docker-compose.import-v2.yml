@@ -1,0 +1,36 @@
+# Lets the new Hub read a LabTether 2.0 Hub on the same machine, for the one command that
+# moves it. Guide: rust/docs/move-from-2.0.md
+#
+#   docker compose -f compose.yml -f import-v2.yml run --rm labtether-hub-rs import-v2 --check
+#
+# LABTETHER_V2_PROJECT is the name of the old Hub in the list of `docker compose ls`.
+
+services:
+  labtether-hub-rs:
+    environment:
+      # Both databases are called "postgres" in their own network, so these are the names
+      # of their containers.
+      DATABASE_URL: postgres://${POSTGRES_USER:-labtether}:${POSTGRES_PASSWORD}@${COMPOSE_PROJECT_NAME}-postgres-1:5432/${POSTGRES_DB:-labtether}
+      LABTETHER_V2_DATABASE_URL: postgres://${LABTETHER_V2_POSTGRES_USER:-labtether}@${LABTETHER_V2_PROJECT:?set LABTETHER_V2_PROJECT to the name of the old Hub}-postgres-1:5432/${LABTETHER_V2_POSTGRES_DB:-labtether}
+      LABTETHER_V2_DATABASE_PASSWORD_FILE: /old/bootstrap/postgres/password
+      LABTETHER_V2_SECRETS_FILE: /old/data/secrets.json
+      # Only when the old Hub got its key from its settings.
+      LABTETHER_V2_ENCRYPTION_KEY: ${LABTETHER_V2_ENCRYPTION_KEY:-}
+    volumes:
+      - old-data:/old/data:ro
+      - old-bootstrap:/old/bootstrap:ro
+    networks:
+      - old-database
+
+volumes:
+  old-data:
+    name: ${LABTETHER_V2_PROJECT}_labtether-data
+    external: true
+  old-bootstrap:
+    name: ${LABTETHER_V2_PROJECT}_labtether-bootstrap
+    external: true
+
+networks:
+  old-database:
+    name: ${LABTETHER_V2_PROJECT}_data-plane
+    external: true

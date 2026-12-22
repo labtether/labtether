@@ -2,6 +2,8 @@
 
 Six steps, from an empty folder to the first connected device.
 
+You have a LabTether 2.0 Hub? Follow [Move from LabTether 2.0](move-from-2.0.md).
+
 You need:
 
 - A Linux machine that stays on, with Docker and the Compose plugin.
