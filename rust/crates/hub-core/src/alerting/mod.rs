@@ -1,6 +1,7 @@
 //! Alert rules, silences, stateful evaluation, incidents, and notification intents.
 
 mod engine;
+mod firing;
 #[cfg(test)]
 mod tests;
 mod validation;
@@ -11,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use engine::AlertingEngine;
+pub use firing::{MEASUREMENTS, Standing, is_rule_summary, measurement_word};
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum AlertingError {

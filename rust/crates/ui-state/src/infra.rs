@@ -7,7 +7,7 @@ use crate::rows::{RowFilter, Rows};
 use crate::status::{ContainerStatus, HealthStatus};
 use crate::topology::{Topology, TreeRow};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ServiceItem {
     pub id: String,
     pub name: String,
@@ -17,6 +17,10 @@ pub struct ServiceItem {
     pub status: HealthStatus,
     /// Address to open in a browser.
     pub url: Option<String>,
+    /// When a health check of this address had its newest result.
+    pub checked_unix: Option<i64>,
+    /// Goes back to the Hub with a change.
+    pub version: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -230,11 +234,8 @@ mod tests {
         ServiceItem {
             id: id.to_owned(),
             name: name.to_owned(),
-            category: String::new(),
-            host_id: String::new(),
-            host_name: String::new(),
             status,
-            url: None,
+            ..ServiceItem::default()
         }
     }
 

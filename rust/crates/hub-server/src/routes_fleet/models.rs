@@ -239,6 +239,9 @@ pub struct CreateWebhookRequest {
     pub events: Vec<String>,
     #[serde(default)]
     pub secret: String,
+    /// Asks the Hub to make the secret. The answer holds it this once.
+    #[serde(default)]
+    pub make_secret: bool,
     #[serde(default = "default_true")]
     pub enabled: bool,
 }

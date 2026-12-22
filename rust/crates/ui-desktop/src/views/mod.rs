@@ -5,8 +5,10 @@
 
 mod actions;
 mod add_device;
+mod alert_rules;
 mod alerts;
 mod audit_log;
+mod audit_records;
 mod audit_words;
 mod connect_form;
 mod containers;
@@ -14,6 +16,7 @@ mod dashboard;
 mod devices;
 mod dialogs;
 mod files;
+mod form_lists;
 mod forms;
 mod frame;
 mod groups;
@@ -22,6 +25,8 @@ mod logs;
 pub(crate) mod long_list;
 pub(crate) mod palette;
 mod parts;
+mod record_buttons;
+mod record_forms;
 mod remote_view;
 mod runs;
 mod schedules;

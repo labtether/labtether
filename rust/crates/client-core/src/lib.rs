@@ -12,6 +12,7 @@ pub mod hub_records;
 mod optional_time;
 pub mod people;
 pub mod raw_http;
+pub mod record_edits;
 pub mod v3_mutations;
 
 pub use diagnose::TransportFailure;
@@ -29,6 +30,7 @@ use labtether_pq_crypto::{
     native_root_cert_store, pq_client_config, pq_client_config_with_spki_pin,
 };
 use labtether_protocol::HeartbeatData;
+pub use labtether_protocol::cron;
 use rustls::RootCertStore;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -64,6 +66,11 @@ impl ClientError {
     /// The Hub's name for the reason, such as `group_changed`. Only some refusals have one.
     pub fn hub_code(&self) -> Option<String> {
         self.hub_text("code")
+    }
+
+    /// The field of the request that the Hub refused, such as `cron_expr`.
+    pub fn hub_field(&self) -> Option<String> {
+        self.hub_text("field")
     }
 
     fn hub_text(&self, key: &str) -> Option<String> {

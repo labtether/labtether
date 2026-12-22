@@ -69,6 +69,7 @@ fn seed_infra(state: &mut DesktopState) {
         host_name: "pve01".to_owned(),
         status: HealthStatus::Up,
         url: Some("https://dns.example.test".to_owned()),
+        ..ServiceItem::default()
     }]);
     state.infra.set_containers(vec![ContainerItem {
         id: "ctr-proxy".to_owned(),
@@ -113,6 +114,7 @@ fn seed_automation(state: &mut DesktopState) {
         last_run_unix: Some(NOW),
         last_run_status: Some(RunStatus::Failed),
         last_error: Some("The agent did not answer.".to_owned()),
+        ..ActionItem::default()
     }]);
     state.automation.set_webhooks(vec![WebhookItem {
         id: "wh-1".to_owned(),
@@ -120,7 +122,7 @@ fn seed_automation(state: &mut DesktopState) {
         url: "https://hooks.example.test/secret".to_owned(),
         events: vec!["alert.created".to_owned()],
         enabled: true,
-        last_delivery: None,
+        ..WebhookItem::default()
     }]);
     state.automation.set_schedules(vec![ScheduleItem {
         id: "sch-1".to_owned(),
@@ -139,7 +141,7 @@ fn seed_automation(state: &mut DesktopState) {
         status: HealthStatus::Up,
         last_checked_unix: Some(NOW),
         latency_ms: Some(12),
-        last_error: None,
+        ..HealthCheckItem::default()
     }]);
 }
 

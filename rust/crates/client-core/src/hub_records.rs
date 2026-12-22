@@ -9,7 +9,8 @@ use std::ops::Deref;
 use serde::{Deserialize, Serialize};
 
 use crate::endpoints::{
-    ActionStepResult, ContainerSummary, HealthCheckSummary, TopologyEdgeSummary, WebhookSummary,
+    ActionStepResult, ContainerSummary, HealthCheckSummary, ServiceSummary, TopologyEdgeSummary,
+    WebhookSummary,
 };
 use crate::{AlertSummary, NodeSummary};
 
@@ -152,6 +153,9 @@ pub struct WebhookRecord {
     pub summary: WebhookSummary,
     #[serde(default)]
     pub last_delivery: Option<WebhookDelivery>,
+    /// Stands for what a person can change. A change must name it.
+    #[serde(default)]
+    pub version: String,
 }
 
 /// A health check from `GET /api/v2/synthetic-checks`.
@@ -166,6 +170,25 @@ pub struct HealthCheckRecord {
     pub last_latency_ms: Option<i64>,
     #[serde(default)]
     pub last_error: Option<String>,
+    /// Stands for what a person can change. A change must name it.
+    #[serde(default)]
+    pub version: String,
+}
+
+/// A service from `GET /api/v2/web-services`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebServiceRecord {
+    #[serde(flatten)]
+    pub summary: ServiceSummary,
+    /// `up` or `down` from the newest result of a health check of the same address, or
+    /// `not_checked`.
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub checked_unix: Option<i64>,
+    /// Stands for what a person can change. A change must name it.
+    #[serde(default)]
+    pub version: String,
 }
 
 /// A connection from `GET /api/v2/edges`, read as "source relation target".

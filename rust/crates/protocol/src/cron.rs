@@ -1,10 +1,26 @@
-//! Deterministic 5-field UTC cron expression parser and calendar math.
+//! Cron expressions in UTC. The Hub runs schedules by them, and an app shows the next run.
 
-use super::AutomationError;
+use std::fmt;
 
 pub const MAX_CRON_EXPRESSION_LENGTH: usize = 256;
 const MAX_SEARCH_YEARS: i64 = 400;
 const MAX_SEARCH_STEPS: usize = 50_000;
+
+/// Why a cron expression cannot be used, as a sentence for a person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CronError(String);
+
+impl fmt::Display for CronError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for CronError {}
+
+fn refuse<T>(why: impl Into<String>) -> Result<T, CronError> {
+    Err(CronError(why.into()))
+}
 
 /// Parsed 5-field UTC cron expression (`minute hour day_of_month month day_of_week`).
 ///
@@ -22,36 +38,22 @@ pub struct CronExpr {
 }
 
 impl CronExpr {
-    pub fn parse(raw: &str) -> Result<Self, AutomationError> {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            return Err(AutomationError::InvalidSchedule(
-                "cron expression is required".to_owned(),
+    pub fn parse(raw: &str) -> Result<Self, CronError> {
+        let fields: Vec<&str> = raw.split_whitespace().collect();
+        if raw.len() > MAX_CRON_EXPRESSION_LENGTH {
+            return refuse(format!(
+                "Use at most {MAX_CRON_EXPRESSION_LENGTH} characters."
             ));
         }
-        if trimmed.len() > MAX_CRON_EXPRESSION_LENGTH {
-            return Err(AutomationError::InvalidSchedule(format!(
-                "cron expression exceeds {MAX_CRON_EXPRESSION_LENGTH} bytes"
-            )));
-        }
-        if trimmed.starts_with('@') {
-            return Err(AutomationError::InvalidSchedule(
-                "use five-field cron syntax or IntervalSecs".to_owned(),
-            ));
-        }
-
-        let fields: Vec<&str> = trimmed.split_whitespace().collect();
         if fields.len() != 5 {
-            return Err(AutomationError::InvalidSchedule(
-                "cron expression must have exactly 5 fields".to_owned(),
-            ));
+            return refuse("Enter five fields: minute, hour, day, month and weekday.");
         }
 
-        let minutes = parse_field(fields[0], 0, 59, false)?;
-        let hours = parse_field(fields[1], 0, 23, false)?;
-        let days_of_month = parse_field(fields[2], 1, 31, false)?;
-        let months = parse_field(fields[3], 1, 12, false)?;
-        let days_of_week = parse_field(fields[4], 0, 7, true)?;
+        let minutes = parse_field("minute", fields[0], 0, 59)?;
+        let hours = parse_field("hour", fields[1], 0, 23)?;
+        let days_of_month = parse_field("day", fields[2], 1, 31)?;
+        let months = parse_field("month", fields[3], 1, 12)?;
+        let days_of_week = parse_field("weekday", fields[4], 0, 7)?;
 
         Ok(Self {
             minutes,
@@ -65,18 +67,14 @@ impl CronExpr {
     }
 
     /// Returns the next matching UTC Unix timestamp strictly after `after_unix`.
-    pub fn next_run_unix(&self, after_unix: i64) -> Result<i64, AutomationError> {
+    pub fn next_run_unix(&self, after_unix: i64) -> Result<i64, CronError> {
         if after_unix < 0 {
-            return Err(AutomationError::InvalidSchedule(
-                "reference timestamp must be non-negative".to_owned(),
-            ));
+            return refuse("The time is not valid.");
         }
         let next_minute_unix = (after_unix / 60)
             .checked_add(1)
             .and_then(|m| m.checked_mul(60))
-            .ok_or_else(|| {
-                AutomationError::InvalidSchedule("reference timestamp overflowed".to_owned())
-            })?;
+            .ok_or_else(|| CronError("The time is not valid.".to_owned()))?;
 
         let days_since_epoch = next_minute_unix.div_euclid(86_400);
         let secs_in_day = next_minute_unix.rem_euclid(86_400);
@@ -144,15 +142,11 @@ impl CronExpr {
             let result = day_epoch
                 .checked_mul(86_400)
                 .and_then(|d| d.checked_add(i64::from(hour) * 3_600 + i64::from(minute) * 60))
-                .ok_or_else(|| {
-                    AutomationError::InvalidSchedule("next run timestamp overflowed".to_owned())
-                })?;
+                .ok_or_else(|| CronError("The time is not valid.".to_owned()))?;
             return Ok(result);
         }
 
-        Err(AutomationError::InvalidSchedule(
-            "cron expression has no future occurrence".to_owned(),
-        ))
+        refuse("No date matches this, so it never runs.")
     }
 
     fn matches_day(&self, day: u32, dow: u32) -> bool {
@@ -170,81 +164,60 @@ fn bit_set(mask: u64, value: u32) -> bool {
     (mask & (1_u64 << value)) != 0
 }
 
-fn parse_field(field: &str, min: u32, max: u32, is_dow: bool) -> Result<u64, AutomationError> {
+/// Reads one field into a set of bits. `name` says which one it is.
+fn parse_field(name: &str, field: &str, min: u32, max: u32) -> Result<u64, CronError> {
+    let number = |raw: &str| -> Result<u32, CronError> {
+        let digits = !raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit());
+        let value = digits.then(|| raw.parse::<u32>().ok()).flatten();
+        value.ok_or_else(|| CronError(format!("{field} is not a valid {name}.")))
+    };
+    let in_range = |value: u32| {
+        if (min..=max).contains(&value) {
+            return Ok(value);
+        }
+        refuse(format!("The {name} goes from {min} to {max}, not {value}."))
+    };
     let mut mask = 0_u64;
     for part in field.split(',') {
-        if part.is_empty() {
-            return Err(AutomationError::InvalidSchedule(format!(
-                "empty item in cron field {field:?}"
-            )));
+        let (range, step) = match part.split_once('/') {
+            Some((range, step)) => (range, Some(number(step)?)),
+            None => (part, None),
+        };
+        if step.is_some_and(|step| step == 0 || step > max) {
+            return refuse(format!("{field} is not a valid {name}."));
         }
-        let (range_part, step) = match part.split_once('/') {
-            Some((lhs, rhs)) => {
-                if rhs.is_empty() || rhs.contains('/') {
-                    return Err(AutomationError::InvalidSchedule(format!(
-                        "invalid step in cron field {field:?}"
-                    )));
-                }
-                let step = parse_u32(rhs, field)?;
-                if step == 0 || step > max {
-                    return Err(AutomationError::InvalidSchedule(format!(
-                        "step {step} out of range in cron field {field:?}"
-                    )));
-                }
-                (lhs, step)
-            }
-            None => (part, 1),
-        };
-
-        let (start, end) = if range_part == "*" {
+        let (start, end) = if range == "*" {
             (min, max)
-        } else if let Some((lo_s, hi_s)) = range_part.split_once('-') {
-            if hi_s.contains('-') {
-                return Err(AutomationError::InvalidSchedule(format!(
-                    "invalid range in cron field {field:?}"
-                )));
+        } else if let Some((from, to)) = range.split_once('-') {
+            let (from, to) = (in_range(number(from)?)?, in_range(number(to)?)?);
+            if from > to {
+                return refuse(format!("The {name} range {range} is backwards."));
             }
-            let lo = parse_u32(lo_s, field)?;
-            let hi = parse_u32(hi_s, field)?;
-            if lo < min || hi > max || lo > hi {
-                return Err(AutomationError::InvalidSchedule(format!(
-                    "range {lo}-{hi} out of bounds in cron field {field:?}"
-                )));
-            }
-            (lo, hi)
+            (from, to)
         } else {
-            let val = parse_u32(range_part, field)?;
-            if val < min || val > max {
-                return Err(AutomationError::InvalidSchedule(format!(
-                    "value {val} out of bounds in cron field {field:?}"
-                )));
-            }
-            if step == 1 { (val, val) } else { (val, max) }
+            let value = in_range(number(range)?)?;
+            (
+                value,
+                if step.is_some_and(|step| step > 1) {
+                    max
+                } else {
+                    value
+                },
+            )
         };
-
         let mut cur = start;
         while cur <= end {
-            let bit = if is_dow && cur == 7 { 0 } else { cur };
+            // Sunday is 0 and 7.
+            let bit = if name == "weekday" && cur == 7 {
+                0
+            } else {
+                cur
+            };
             mask |= 1_u64 << bit;
-            cur = cur.saturating_add(step);
+            cur = cur.saturating_add(step.unwrap_or(1));
         }
     }
-    if mask == 0 {
-        return Err(AutomationError::InvalidSchedule(format!(
-            "empty cron field {field:?}"
-        )));
-    }
     Ok(mask)
-}
-
-fn parse_u32(raw: &str, field: &str) -> Result<u32, AutomationError> {
-    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(AutomationError::InvalidSchedule(format!(
-            "invalid number {raw:?} in cron field {field:?}"
-        )));
-    }
-    raw.parse::<u32>()
-        .map_err(|_| AutomationError::InvalidSchedule(format!("number overflow in {field:?}")))
 }
 
 fn is_leap_year(year: i64) -> bool {
@@ -275,7 +248,8 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (y, m as u32, d as u32)
 }
 
-pub(super) fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+/// Days from 1970-01-01 to a date.
+pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
     let y = y - i64::from(m <= 2);
     let era = if y >= 0 { y } else { y - 399 } / 400;
     let yoe = (y - era * 400) as u64;

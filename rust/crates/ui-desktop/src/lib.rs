@@ -4,10 +4,11 @@
 //! - `session` keeps the state in step with the Hub and sends what a person asks for, and
 //!   `answers` says how it went.
 //! - `live`, `live_sync` and `live_events` talk to the Hub on a thread of their own.
-//! - `hub_lists` names the lists of the Hub, and `hub_map` turns them into rows.
+//! - `hub_lists` names the lists of the Hub, and `hub_map` and `hub_records` turn them
+//!   into rows.
 //! - `launch` opens the window first and then finds the Hub.
 //! - `connect` sets up the Hub, and `store` remembers it.
-//! - `form_dialog` runs the forms, and `hub_calls` sends every change.
+//! - `form_dialog` and `record_dialog` run the forms, and `hub_calls` sends every change.
 
 mod answers;
 mod clock;
@@ -16,6 +17,7 @@ mod form_dialog;
 mod hub_calls;
 mod hub_lists;
 mod hub_map;
+mod hub_records;
 pub mod hub_sync;
 mod inputs;
 pub mod keybindings;
@@ -23,6 +25,7 @@ mod launch;
 mod live;
 mod live_events;
 mod live_sync;
+mod record_dialog;
 pub mod services;
 mod session;
 mod store;
@@ -279,7 +282,9 @@ impl DesktopShell {
         if self.state.palette.open {
             self.palette_event(PaletteUiEvent::Close, window, cx);
         } else if self.state.dialog.is_some() {
-            self.close_dialog(window, cx);
+            if !self.close_form_list(window, cx) {
+                self.close_dialog(window, cx);
+            }
         } else {
             self.close_panel(cx);
             window.focus(&self.focus, cx);
@@ -295,6 +300,7 @@ impl DesktopShell {
             Page::Services => infra.selected_service_id = None,
             Page::Groups => infra.selected_group_id = None,
             Page::Containers => infra.show_container_hosts = false,
+            Page::Alerts => self.state.automation.show_alert_rules = false,
             Page::Actions => self.state.automation.selected_action_id = None,
             Page::Schedules => self.state.automation.selected_schedule_id = None,
             _ => {}

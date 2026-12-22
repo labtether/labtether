@@ -1,6 +1,6 @@
 //! Request validation and query-string parsing helpers for `/api/v2` compat routes.
 
-use super::{ApiError, MAX_FIELD_LEN, MAX_ID_LEN, MAX_PORTS, MAX_URL_LEN};
+use super::{ApiError, MAX_FIELD_LEN, MAX_ID_LEN, MAX_PORTS};
 
 pub(super) fn parse_optional_id(raw: &str) -> Result<Option<String>, ApiError> {
     let trimmed = check_text(raw, "id", MAX_ID_LEN, false)?;
@@ -11,7 +11,7 @@ pub(super) fn parse_optional_id(raw: &str) -> Result<Option<String>, ApiError> {
     Ok(Some(trimmed))
 }
 
-pub(super) fn reject_ws_or_ctrl(value: &str, field: &str) -> Result<(), ApiError> {
+fn reject_ws_or_ctrl(value: &str, field: &str) -> Result<(), ApiError> {
     if value.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(ApiError::bad_request(format!(
             "{field} must not contain whitespace or control characters"
@@ -66,22 +66,6 @@ pub(super) fn normalize_ports(raw_ports: &[String]) -> Result<Vec<String>, ApiEr
             },
         )
         .collect()
-}
-
-pub(super) fn validate_optional_http_url(
-    value: &Option<String>,
-) -> Result<Option<String>, ApiError> {
-    let Some(url) = check_opt(value, "url", MAX_URL_LEN)? else {
-        return Ok(None);
-    };
-    reject_ws_or_ctrl(&url, "url")?;
-    let lower = url.to_ascii_lowercase();
-    let valid = (lower.starts_with("http://") && lower.len() > 7)
-        || (lower.starts_with("https://") && lower.len() > 8);
-    if !valid {
-        return Err(ApiError::bad_request("url must use http or https scheme"));
-    }
-    Ok(Some(url))
 }
 
 pub(super) fn query_param(query: &str, key: &str) -> Result<Option<String>, ApiError> {

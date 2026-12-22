@@ -280,7 +280,11 @@ impl HubSync {
                 self.answer(HubUpdate::ActionDone { action, result }, waits, !ends);
             }
             Finished::Form(id, result) => {
-                let waits = matches!(result, Ok(FormAnswer::Done) | Err(HubFailure::GroupChanged));
+                let waits = matches!(
+                    result,
+                    Ok(FormAnswer::Done | FormAnswer::Saved(_))
+                        | Err(HubFailure::GroupChanged | HubFailure::RecordChanged)
+                );
                 self.answer(HubUpdate::FormDone { id, result }, waits, true);
             }
         }

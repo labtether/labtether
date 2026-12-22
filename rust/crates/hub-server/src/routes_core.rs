@@ -1,6 +1,7 @@
 //! Hub identity, devices, their alerts and the HTTP heartbeat.
 
 use std::collections::HashSet;
+use std::sync::PoisonError;
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -8,6 +9,7 @@ use axum::http::HeaderMap;
 use labtether_client_core::hub_records::{AlertRecord, NodeMetrics, NodeRecord};
 use labtether_client_core::{AlertAckResponse, AlertSummary, HeartbeatAck, NodeSummary};
 use labtether_hub_core::HubError;
+use labtether_hub_core::alerting::Standing;
 use labtether_hub_core::device_alerts::AlertKind;
 use labtether_hub_db::unix_now;
 use labtether_protocol::HeartbeatData;
@@ -96,9 +98,13 @@ pub(crate) async fn list_alerts(
     let records = alerts.into_iter().map(|alert| {
         let kind = AlertKind::of_summary(&alert.summary);
         let suppression = state.engine().suppression();
+        let severity = match kind {
+            AlertKind::Rule if alert.active => rule_severity(&state, &alert.asset_id, now),
+            _ => None,
+        };
         AlertRecord {
             kind: kind.as_str().to_owned(),
-            severity: kind.severity().to_owned(),
+            severity: severity.unwrap_or(kind.severity()).to_owned(),
             started_unix: alert.started_unix,
             acknowledged_unix: alert.acknowledged_unix,
             resolved_unix: alert.resolved_unix,
@@ -114,6 +120,16 @@ pub(crate) async fn list_alerts(
         }
     });
     Ok(Json(records.collect()))
+}
+
+/// The severity of the rule that a device breaks now.
+fn rule_severity(state: &AppState, asset_id: &str, now: i64) -> Option<&'static str> {
+    let rules = state.alerting().read();
+    let rules = rules.unwrap_or_else(PoisonError::into_inner);
+    match rules.standing(asset_id, now) {
+        Standing::Firing { severity, .. } => Some(severity.as_str()),
+        _ => None,
+    }
 }
 
 pub(crate) async fn ack_alert(

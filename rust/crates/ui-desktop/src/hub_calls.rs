@@ -5,6 +5,7 @@
 
 use labtether_client_core::hub_calls::Switchable;
 use labtether_client_core::people::SignIn;
+use labtether_client_core::record_edits::RecordKind;
 use labtether_client_core::v3_mutations::PowerActionRequestDto;
 use labtether_client_core::{ClientError, HubClient};
 use labtether_ui_state::forms::{FormAnswer, FormRequest};
@@ -73,6 +74,14 @@ pub(crate) async fn send(
             client.set_enabled(Switchable::Schedule, id, *on).await?;
         }
         HubAction::DeleteSchedule(_) => client.delete_schedule(id).await?,
+        HubAction::DeleteService(_) => client.delete_record(RecordKind::Service, id).await?,
+        HubAction::SetHealthCheckEnabled(_, on) => {
+            client.set_enabled(Switchable::HealthCheck, id, *on).await?;
+        }
+        HubAction::DeleteHealthCheck(_) => {
+            client.delete_record(RecordKind::HealthCheck, id).await?;
+        }
+        HubAction::DeleteAlertRule(_) => client.delete_alert_rule(id).await?,
         HubAction::SetUserEnabled(_, on) => client.set_enabled(Switchable::User, id, *on).await?,
         HubAction::RevokeApiKey(_) => client.delete_api_key(id).await?,
         HubAction::RevokeEnrollmentToken(_) => {
@@ -119,6 +128,10 @@ pub(crate) async fn submit(
                 .test_docker_host(&host)
                 .await
                 .map(FormAnswer::HostTest);
+        }
+        FormRequest::SaveRecord { id, draft, .. } => {
+            let saved = client.save_record(id.as_deref(), &draft).await;
+            return saved.map(FormAnswer::Saved);
         }
         FormRequest::AddUser(user) => client.create_user(&user).await.map(drop)?,
         FormRequest::AddDockerHost(host) => client.add_docker_host(&host).await.map(drop)?,

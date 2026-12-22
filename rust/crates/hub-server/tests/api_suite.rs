@@ -27,6 +27,12 @@ mod group_targets;
 #[path = "suite/group_edit.rs"]
 mod group_edit;
 
+#[path = "suite/record_kinds.rs"]
+mod record_kinds;
+
+#[path = "suite/record_edit.rs"]
+mod record_edit;
+
 #[path = "suite/removal.rs"]
 mod removal;
 

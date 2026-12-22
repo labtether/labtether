@@ -8,6 +8,7 @@ pub mod audit_log;
 pub mod daemons;
 pub mod data_key;
 pub mod devices;
+mod edits;
 pub mod healthcheck;
 pub mod http_util;
 pub mod mcp;

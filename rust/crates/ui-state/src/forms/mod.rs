@@ -5,6 +5,7 @@
 
 mod add_device;
 mod api_key;
+pub mod records;
 mod request;
 
 use labtether_client_core::docker_hosts::DockerHostTest;
@@ -13,10 +14,12 @@ pub use add_device::{AddDevice, DeviceSystem, IssuedToken, install_command};
 pub use api_key::{KeyAccess, KeyForm, KeyLife};
 pub use request::{FormAnswer, FormRequest, device_address};
 
+use records::{RecordForm, Slot};
+
 use crate::GroupItem;
 use crate::hub_action::{GroupWindowKind, Target};
 
-/// A text field of a form.
+/// A text field of a form, or another place in it that can have a problem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Field {
     Name,
@@ -28,6 +31,21 @@ pub enum Field {
     CaCertificate,
     ClientCertificate,
     ClientKey,
+    Category,
+    Command,
+    Cron,
+    HostPort,
+    /// A percentage.
+    Limit,
+    Minute,
+    Time,
+    /// The search in an open list.
+    Find,
+    StepCommand(u16),
+    /// A choice from a list.
+    Chosen(Slot),
+    Events,
+    Steps,
 }
 
 impl Field {
@@ -37,6 +55,11 @@ impl Field {
             self,
             Self::CaCertificate | Self::ClientCertificate | Self::ClientKey
         )
+    }
+
+    /// Whether it holds a command or something else that a computer reads.
+    pub const fn is_code(self) -> bool {
+        matches!(self, Self::Command | Self::StepCommand(_) | Self::Cron)
     }
 
     /// Whether what is typed must not be shown.
@@ -158,6 +181,7 @@ pub enum Form {
     User(Role),
     DockerHost(DockerHostForm),
     Group(GroupForm),
+    Record(Box<RecordForm>),
     Silence {
         subject: SilenceSubject,
         hours: i64,
@@ -180,6 +204,7 @@ impl Form {
                 None => "New group".to_owned(),
                 Some(group) => format!("Edit {}", group.name),
             },
+            Self::Record(form) => form.title(),
             Self::Silence { subject, .. } => match subject {
                 SilenceSubject::Device(target)
                 | SilenceSubject::Group(target, GroupWindowKind::Silence) => {
@@ -237,12 +262,14 @@ impl Form {
                 spec(Field::Name, "Name", "Storage"),
                 spec(Field::Description, "Description", ""),
             ],
+            Self::Record(form) => form.fields(),
         }
     }
 
     /// The main button. `None` when the form has nothing left to send.
     pub const fn submit_label(&self) -> Option<&'static str> {
         match self {
+            Self::Record(form) => form.submit_label(),
             Self::Owner => Some("Create owner"),
             Self::AddDevice(form) if form.token.is_none() => Some("Show command"),
             Self::ApiKey(form) if form.created.is_none() => Some("Create key"),
@@ -331,6 +358,7 @@ impl OpenForm {
                 form.created = Some(key.clone());
                 true
             }
+            (Form::Record(form), FormAnswer::Saved(saved)) => form.take_answer(saved),
             (Form::DockerHost(form), FormAnswer::HostTest(test)) => {
                 form.test = Some(test.clone());
                 true

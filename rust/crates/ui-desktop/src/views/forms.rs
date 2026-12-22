@@ -16,7 +16,7 @@ use labtether_ui_state::forms::{
 };
 
 use super::parts::on_click;
-use super::{Ui, add_device, dialogs};
+use super::{Ui, add_device, dialogs, record_forms};
 use crate::DesktopShell;
 use crate::answers::host_test_words;
 use crate::keybindings::FORM_CONTEXT;
@@ -27,7 +27,7 @@ const MEMBERS_HEIGHT: f32 = 216.0;
 /// Commands and keys are long.
 pub(super) const fn width(form: &Form) -> f32 {
     match form {
-        Form::AddDevice(_) | Form::ApiKey(_) => WIDE,
+        Form::AddDevice(_) | Form::ApiKey(_) | Form::Record(_) => WIDE,
         _ => dialogs::WIDTH,
     }
 }
@@ -57,17 +57,28 @@ pub(super) fn render(ui: &Ui, open: &OpenForm, cx: &Context<DesktopShell>) -> Di
                 .children(words)
         }
         Form::Group(form) => fields(ui, open).child(members(ui, form, cx)),
+        Form::Record(form) => record_forms::render(ui, open, form, cx),
         Form::Silence { hours, .. } => column().child(durations(*hours, cx)),
     };
     let whole_form = open.error.as_ref().filter(|error| {
         let shown = |spec: FieldSpec| error.field == Some(spec.field);
-        !form.fields().into_iter().any(shown)
+        match (form, error.field) {
+            (Form::Record(form), Some(field)) => !form.shows(field),
+            _ => !form.fields().into_iter().any(shown),
+        }
     });
-    dialog(form.title())
+    let panel = dialog(form.title())
         .debug_selector(|| "form-dialog".to_owned())
         .key_context(FORM_CONTEXT)
-        .w(px(width(form)))
-        .child(content)
+        .w(px(width(form)));
+    let panel = match form {
+        Form::Record(form) => panel
+            .min_h(px(0.0))
+            .child(record_forms::scrolling(content))
+            .children(record_forms::problem_out_of_sight(form, open).map(problem)),
+        _ => panel.child(content),
+    };
+    panel
         .children(whole_form.map(|error| problem(error.message.clone())))
         .child(footer(ui, open, cx))
 }
@@ -127,7 +138,7 @@ fn fields_from(ui: &Ui, open: &OpenForm, first: Field) -> Vec<Div> {
         .collect()
 }
 
-fn field(ui: &Ui, open: &OpenForm, spec: FieldSpec) -> Div {
+pub(super) fn field(ui: &Ui, open: &OpenForm, spec: FieldSpec) -> Div {
     let input = ui.form_inputs.and_then(|inputs| inputs.get(spec.field));
     let error = open
         .error

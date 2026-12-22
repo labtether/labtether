@@ -3,7 +3,7 @@
 use gpui::Context;
 use labtether_client_core::docker_hosts::DockerHostTest;
 use labtether_client_core::people::SignedIn;
-use labtether_ui_state::forms::{FormAnswer, FormError};
+use labtether_ui_state::forms::{Form, FormAnswer, FormError};
 use labtether_ui_state::{HubAction, HubFailure, RunStatus, ToastLevel};
 
 use crate::live::ActionAnswer;
@@ -108,8 +108,18 @@ impl DesktopShell {
         if failure == HubFailure::GroupChanged && self.form_with_id(id).is_some() {
             self.catch_up_group(cx);
         }
+        if failure == HubFailure::RecordChanged && self.form_with_id(id).is_some() {
+            self.catch_up_record(cx);
+        }
         if let Some(open) = self.form_with_id(id) {
-            open.fail(FormError::of_form(message));
+            let place = match (&open.form, &failure) {
+                (Form::Record(form), HubFailure::Refused { field, .. }) => form.place_of(field),
+                _ => None,
+            };
+            open.fail(place.map_or_else(
+                || FormError::of_form(message.clone()),
+                |field| FormError::at(field, message.clone()),
+            ));
         }
     }
 

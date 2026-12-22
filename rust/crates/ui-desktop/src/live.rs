@@ -282,9 +282,12 @@ impl Hub {
             ClientError::Unauthorized => HubFailure::TokenRefused,
             ClientError::HttpStatus { .. } => match error.hub_code().as_deref() {
                 Some("group_changed") => HubFailure::GroupChanged,
-                _ => error
-                    .hub_sentence()
-                    .map_or(HubFailure::UnknownAnswer, HubFailure::Said),
+                Some("changed") => HubFailure::RecordChanged,
+                _ => match (error.hub_sentence(), error.hub_field()) {
+                    (Some(why), Some(field)) => HubFailure::Refused { field, why },
+                    (Some(why), None) => HubFailure::Said(why),
+                    (None, _) => HubFailure::UnknownAnswer,
+                },
             },
             ClientError::InvalidUrl(_) | ClientError::Decode(_) | ClientError::ResponseTooLarge => {
                 HubFailure::UnknownAnswer

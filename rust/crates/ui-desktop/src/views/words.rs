@@ -8,6 +8,12 @@ pub(super) fn cron_words(cron: &str) -> String {
     describe(cron).unwrap_or_else(|| cron.to_owned())
 }
 
+/// "03:00" for a moment, in the time the Hub runs schedules in.
+pub(super) fn utc_words(unix: i64) -> String {
+    let minutes = unix.div_euclid(60).rem_euclid(24 * 60);
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
 fn describe(cron: &str) -> Option<String> {
     let fields: Vec<&str> = cron.split_whitespace().collect();
     let [minute, hour, day, month, weekday] = fields.as_slice() else {

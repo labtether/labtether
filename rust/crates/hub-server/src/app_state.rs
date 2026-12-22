@@ -221,7 +221,8 @@ impl AppState {
         )
         .with_pg(pg.clone())
         .with_audit(audit.clone())
-        .with_live_data(connectors.clone(), edges.clone());
+        .with_live_data(connectors.clone(), edges.clone())
+        .with_devices(devices.clone());
         let ws = WsApiState::new(
             Arc::clone(&api_tokens),
             Arc::clone(&agent_tokens),

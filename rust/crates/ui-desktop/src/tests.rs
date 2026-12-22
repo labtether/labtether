@@ -14,6 +14,8 @@ use tokio::sync::mpsc;
 use crate::keybindings::register_keybindings;
 use crate::{Clock, DesktopShell, HubUpdate, PlatformServices, Startup, Watch};
 
+mod records;
+
 #[derive(Default)]
 struct FakeHub {
     sent: Mutex<Vec<HubAction>>,
