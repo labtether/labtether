@@ -265,6 +265,12 @@ jobs:
           cargo nextest run --locked --profile gate --no-fail-fast --no-tests=pass "${test_args[@]}"
           exit "${lint}"
       # A thread, a file or a socket in the app compiles on Linux and breaks it in the browser.
+      # A release builds them in one go, so their dependencies share features. Alone, each one
+      # can compile while the release does not.
+      - name: Check the programs of a Linux release together
+        run: >-
+          cargo check --locked -p labtether-hub-rs -p labtether-agent-rs
+          -p labtether-cli-rs -p labtether-desktop
       - name: Clippy the app for browsers (WebAssembly)
         if: ${{ !cancelled() && contains(needs.select.outputs.gpui_packages, 'labtether-web') }}
         run: >-
