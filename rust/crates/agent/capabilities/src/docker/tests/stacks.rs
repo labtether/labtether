@@ -30,7 +30,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-text=; [ -z "$file" ] || while read -r line; do text="$text $line"; done < "$file"
+text=; [ -z "$file" ] || while read -r line || [ -n "$line" ]; do text="$text $line"; done < "$file"
 case "$action $text" in
   config*wrong*) echo "$file: services must be a mapping"; exit 1 ;;
   up*gone*) echo "manifest unknown"; exit 1 ;;

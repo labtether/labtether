@@ -130,19 +130,20 @@ pub(super) async fn open(
     Path((id, container_id)): Path<(String, String)>,
     request: Request,
 ) -> Result<Response, ApiError> {
-    require_bearer(&state, request.headers())?;
+    // The body of a request cannot be shared between threads, so only the head is kept.
+    let (mut parts, _) = request.into_parts();
+    require_bearer(&state, &parts.headers)?;
     let Ok(place) = OPEN.try_acquire() else {
         return Err(ApiError::too_many_requests("Too many logs are open."));
     };
     let (host, client) = state.docker_host(&id)?;
-    let number = |key| query_value(request.uri(), key).and_then(|text| text.parse::<u32>().ok());
+    let number = |key| query_value(&parts.uri, key).and_then(|text| text.parse::<u32>().ok());
     let tail = number("tail").unwrap_or(DEFAULT_TAIL).min(MAX_LOG_TAIL);
     let ask = LogRequest {
         tail,
         since_unix: number("since").filter(|since| *since > 0).map(i64::from),
         follow: true,
     };
-    let (mut parts, _body) = request.into_parts();
     let ws = match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
         Ok(ws) => ws,
         Err(rejection) => return Ok(rejection.into_response()),

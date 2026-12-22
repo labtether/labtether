@@ -206,7 +206,13 @@ mod tests {
         log.search("Error");
         let mut rows = 0;
         for round in 0..12 {
-            let text = |n: usize| if n % 10 == 0 { "an ERROR" } else { "fine" };
+            let text = |n: usize| {
+                if n.is_multiple_of(10) {
+                    "an ERROR"
+                } else {
+                    "fine"
+                }
+            };
             let lines = (0..1_000).map(|n| line(round, text(n))).collect();
             let change = log.push(0, lines);
             rows = rows + change.new - change.gone;
