@@ -58,7 +58,7 @@ impl Stop {
     /// The reason goes to the log of the helper, and the person gets the outcome.
     pub fn lost(why: impl fmt::Display) -> Self {
         log::warn!("the screen cannot be read: {why}");
-        Self("The screen of this device cannot be shown any more.".to_owned())
+        Self("The screen of this device cannot be shown.".to_owned())
     }
 }
 

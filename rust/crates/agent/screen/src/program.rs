@@ -97,7 +97,7 @@ mod tests {
         fs::write(&path, "old").expect("write");
         let program = Program::at(path.clone()).expect("program");
         assert!(!program.is_replaced());
-        fs::write(&new, "new").expect("write");
+        fs::write(&new, "the new one").expect("write");
         fs::rename(&new, &path).expect("replace");
         assert!(program.is_replaced());
         fs::remove_dir_all(&folder).expect("remove");
