@@ -1,6 +1,8 @@
 //! Shared typed Hub HTTP client for LabTether desktop, CLI, and mobile clients.
 
 pub mod endpoints;
+pub mod hub_calls;
+pub mod hub_records;
 pub mod raw_http;
 pub mod v3_mutations;
 
@@ -271,7 +273,13 @@ impl HubClient {
                 message,
             });
         }
-        Ok(serde_json::from_slice(&collected)?)
+        // A `204 No Content` answer has no body.
+        let payload: &[u8] = if collected.is_empty() {
+            b"null"
+        } else {
+            &collected
+        };
+        Ok(serde_json::from_slice(payload)?)
     }
 }
 
