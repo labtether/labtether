@@ -2,6 +2,7 @@
 
 mod addon_init;
 mod env_bootstrap;
+mod first_start;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -42,6 +43,7 @@ async fn main() {
             std::process::exit(2);
         }
     }
+    let args = env_bootstrap::healthcheck_args_with_auto_ca(&env_get, args);
     match parse_healthcheck_args(&args) {
         Ok(Some(cfg)) => match run_healthcheck(&cfg).await {
             Ok(report) => {
@@ -139,12 +141,10 @@ async fn main() {
         }
     };
 
-    if let Some(ca_path) =
-        non_empty_env("LABTETHER_CA_CERT").or_else(|| non_empty_env("LABTETHER_HEALTHCHECK_CA"))
-        && let Ok(pem) = std::fs::read_to_string(&ca_path)
-    {
-        state.parity().set_ca_pem(Some(pem));
-    }
+    first_start::create_admin_account(&state, &env_get).await;
+
+    let ca_pem = first_start::load_ca_pem(&env_get, tls_material.as_ref());
+    state.parity().set_ca_pem(ca_pem.clone());
 
     let listener = TcpListener::bind(addr).await.unwrap_or_else(|err| {
         eprintln!("failed to bind {addr}: {err}");
@@ -200,6 +200,9 @@ async fn main() {
             "labtether-hub: listening on https://{addr} (PQ TLS 1.3, strict_pq={})",
             tls.strict_pq
         );
+        for line in first_start::next_steps(&env_get, addr, true, ca_pem.as_deref()) {
+            eprintln!("labtether-hub: {line}");
+        }
         serve_pq_tls(
             listener,
             app,
@@ -212,6 +215,9 @@ async fn main() {
         .map_err(|err| format!("hub TLS server exited with error: {err}"))
     } else {
         eprintln!("labtether-hub: listening on http://{addr}");
+        for line in first_start::next_steps(&env_get, addr, false, None) {
+            eprintln!("labtether-hub: {line}");
+        }
         axum::serve(listener, app)
             .with_graceful_shutdown(shutdown_signal())
             .await

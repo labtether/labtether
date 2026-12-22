@@ -185,6 +185,9 @@ pub fn prepare_addon_environment(cfg: &AddonInitConfig) -> Result<PreparedAddonE
     if let Some(strict) = option_str(&options, "tls_strict_pq") {
         env_vars.insert("LABTETHER_TLS_STRICT_PQ".to_owned(), strict);
     }
+    if let Some(password) = option_str(&options, "labtether_admin_password") {
+        env_vars.insert("LABTETHER_ADMIN_PASSWORD".to_owned(), password);
+    }
 
     Ok(PreparedAddonEnv {
         pgdata_dir,
@@ -362,7 +365,7 @@ mod tests {
 
         fs::write(
             dir.join("options.json"),
-            r#"{"database_url":"postgres://demo:pw@192.0.2.10:5432/labtether","labtether_api_token":"opt-tok"}"#,
+            r#"{"database_url":"postgres://demo:pw@192.0.2.10:5432/labtether","labtether_api_token":"opt-tok","labtether_admin_password":"correct horse battery"}"#,
         )
         .expect("write options.json");
         let ext = prepare_addon_environment(&cfg).expect("external db prepare");
@@ -374,6 +377,13 @@ mod tests {
         assert_eq!(
             ext.env_vars.get("LABTETHER_API_TOKEN").map(String::as_str),
             Some("opt-tok")
+        );
+        // Risk: the "Owner password" option is ignored and nobody can sign in.
+        assert_eq!(
+            ext.env_vars
+                .get("LABTETHER_ADMIN_PASSWORD")
+                .map(String::as_str),
+            Some("correct horse battery")
         );
 
         let _ = fs::remove_dir_all(&dir);
