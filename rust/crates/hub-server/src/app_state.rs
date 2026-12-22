@@ -19,6 +19,7 @@ use crate::accounts::Accounts;
 use crate::agent_access::AgentAccess;
 use crate::audit_log::AuditLog;
 use crate::daemons::collector::CollectorSupervisor;
+use crate::data_key::DataKey;
 use crate::devices::Devices;
 use crate::sign_in_limit::SignInLimit;
 use crate::topology_edges::TopologyEdges;
@@ -186,7 +187,8 @@ impl AppState {
             .with_limit(limit);
         let connectors = ConnectorsApiState::with_tokens(Arc::clone(&api_tokens))
             .with_pg(pg.clone())
-            .with_audit(audit.clone());
+            .with_audit(audit.clone())
+            .with_docker_hosts(collector.clone(), DataKey::from_env());
         let realtime = RealtimeApiState::new(
             Arc::clone(&api_tokens),
             Arc::clone(&agents),

@@ -6,6 +6,7 @@ pub mod agent_access;
 mod app_state;
 pub mod audit_log;
 pub mod daemons;
+pub mod data_key;
 pub mod devices;
 pub mod healthcheck;
 pub mod http_util;

@@ -21,6 +21,12 @@ mod accounts_and_keys;
 #[path = "suite/device_enrollment.rs"]
 mod device_enrollment;
 
+#[path = "suite/fake_docker.rs"]
+mod fake_docker;
+
+#[path = "suite/docker_hosts.rs"]
+mod docker_hosts;
+
 #[path = "suite/sign_in_limit.rs"]
 mod sign_in_limit;
 

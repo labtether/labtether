@@ -6,7 +6,10 @@ use http::Method;
 use rustls::RootCertStore;
 use url::Url;
 
-use crate::models::{ContainerAction, DockerContainer, DockerContainerInspect, DockerImage};
+use crate::access::ClientIdentity;
+use crate::models::{
+    ContainerAction, DockerContainer, DockerContainerInspect, DockerImage, DockerVersion,
+};
 use crate::{
     ConnectorError, DEFAULT_TIMEOUT, HttpClient, build_http_client, build_http_client_with_roots,
     decode_list, execute_request, join_url, validate_base_url,
@@ -48,8 +51,18 @@ impl DockerClient {
         ca_pem: Option<&[u8]>,
         strict_pq: bool,
     ) -> Result<Self, ConnectorError> {
+        Self::with_identity(base_url, ca_pem, None, strict_pq)
+    }
+
+    /// Like [`Self::with_tls`], and shows `identity` when the host asks who connects.
+    pub fn with_identity(
+        base_url: &str,
+        ca_pem: Option<&[u8]>,
+        identity: Option<&ClientIdentity>,
+        strict_pq: bool,
+    ) -> Result<Self, ConnectorError> {
         let base_url = validate_base_url(base_url)?;
-        let http = build_http_client(ca_pem, strict_pq)?;
+        let http = build_http_client(ca_pem, identity, strict_pq)?;
         Ok(Self {
             base_url,
             timeout: DEFAULT_TIMEOUT,
@@ -64,7 +77,7 @@ impl DockerClient {
         strict_pq: bool,
     ) -> Result<Self, ConnectorError> {
         let base_url = validate_base_url(base_url)?;
-        let http = build_http_client_with_roots(roots, strict_pq)?;
+        let http = build_http_client_with_roots(roots, None, strict_pq)?;
         Ok(Self {
             base_url,
             timeout: DEFAULT_TIMEOUT,
@@ -83,6 +96,13 @@ impl DockerClient {
     /// Returns the normalized base URL.
     pub fn base_url(&self) -> &Url {
         &self.base_url
+    }
+
+    /// Reads the Docker version via `GET /version`. Another kind of server fails to decode.
+    pub async fn version(&self) -> Result<DockerVersion, ConnectorError> {
+        let target = join_url(&self.base_url, "version")?;
+        let body = execute_request(&self.http, Method::GET, &target, None, self.timeout).await?;
+        Ok(serde_json::from_slice(&body)?)
     }
 
     /// Lists containers via `GET /containers/json?all={all}`.

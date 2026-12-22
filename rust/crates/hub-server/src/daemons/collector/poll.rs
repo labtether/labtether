@@ -10,6 +10,8 @@ use labtether_connector_storage::{PbsClient, TrueNasClient};
 use labtether_hub_core::telemetry::MetricPoint;
 use labtether_hub_db::StoredAsset;
 
+use crate::routes_connectors::docker_host_error;
+
 use super::{ConnectorPollStatus, ConnectorTarget, MAX_ERROR_CHARS};
 
 type PollOutput = (Vec<StoredAsset>, Vec<MetricPoint>, String);
@@ -46,7 +48,7 @@ pub(super) async fn poll_target_bounded(
             )
         }
         Err(_) => {
-            let message = "poll timed out".to_owned();
+            let message = format!("No answer from {name}.");
             (
                 false,
                 Vec::new(),
@@ -104,19 +106,22 @@ async fn execute_poll(
         ConnectorTarget::Docker {
             base_url,
             ca_pem,
+            identity,
             strict_pq,
             ..
         } => {
             let ca_bytes = clean_pem(ca_pem).map(str::as_bytes);
-            let client = DockerClient::with_tls(base_url, ca_bytes, *strict_pq)
-                .map_err(err_string)?
-                .with_timeout(timeout);
-            let containers = client.list_containers(true).await.map_err(err_string)?;
+            let client =
+                DockerClient::with_identity(base_url, ca_bytes, identity.as_ref(), *strict_pq)
+                    .map_err(err_string)?
+                    .with_timeout(timeout);
+            let containers = client.list_containers(true).await;
+            let containers = containers.map_err(|err| docker_host_error(name, &err))?;
             let running = containers
                 .iter()
                 .filter(|item| item.state.eq_ignore_ascii_case("running"))
                 .count();
-            let asset_id = format!("docker:{id}");
+            let asset_id = docker_asset_id(id);
             let metrics = vec![
                 metric_point(
                     &asset_id,
@@ -273,6 +278,10 @@ async fn execute_poll(
             Ok((Vec::new(), Vec::new(), detail))
         }
     }
+}
+
+pub(super) fn docker_asset_id(id: &str) -> String {
+    format!("docker:{id}")
 }
 
 fn build_asset(

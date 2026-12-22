@@ -76,6 +76,8 @@ pub fn unix_now() -> i64 {
 /// Object-safe async persistence boundary shared by in-memory and Postgres Hub backends.
 pub trait HubStore: Send + Sync + fmt::Debug {
     fn upsert_asset(&self, asset: StoredAsset) -> StoreFuture<'_, ()>;
+    /// Forgets a device and its alert. A device that does not exist is not an error.
+    fn remove_asset<'a>(&'a self, asset_id: &'a str) -> StoreFuture<'a, ()>;
     fn list_assets(&self) -> StoreFuture<'_, Vec<StoredAsset>>;
     fn upsert_alert(&self, alert: StoredAlert) -> StoreFuture<'_, ()>;
     fn get_alert<'a>(&'a self, asset_id: &'a str) -> StoreFuture<'a, Option<StoredAlert>>;
@@ -119,6 +121,15 @@ impl HubStore for MemoryStore {
                 alert.asset_name.clone_from(&asset.name);
             }
             state.assets.insert(asset.asset_id.clone(), asset);
+            Ok(())
+        })
+    }
+
+    fn remove_asset<'a>(&'a self, asset_id: &'a str) -> StoreFuture<'a, ()> {
+        Box::pin(async move {
+            let mut guard = self.state.write().map_err(|_| StoreError::LockPoisoned)?;
+            guard.assets.remove(asset_id);
+            guard.alerts.remove(asset_id);
             Ok(())
         })
     }
