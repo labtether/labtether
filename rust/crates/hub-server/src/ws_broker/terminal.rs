@@ -76,6 +76,7 @@ pub struct TerminalSessionInfo {
     pub session_id: String,
     pub asset_id: String,
     pub size: TerminalSize,
+    pub is_recorded: bool,
 }
 
 /// Why no shell was opened or joined.
@@ -111,6 +112,8 @@ struct Entry {
     asset_id: String,
     agent_session: u64,
     size: TerminalSize,
+    /// What the person was told, so that nobody is recorded without knowing.
+    is_recorded: bool,
     /// Weak, so an open shell never holds a replaced agent connection.
     to_agent: mpsc::WeakSender<BrokerFrame>,
     /// Its length is bounded by [`WINDOW_BYTES`], counted in `on_the_way`.
@@ -135,6 +138,7 @@ impl TerminalSessionBroker {
         owner: &str,
         connection: Option<(AgentSessionInfo, mpsc::WeakSender<BrokerFrame>)>,
         size: TerminalSize,
+        is_recorded: bool,
     ) -> Result<OpeningTerminal, TerminalRefusal> {
         let (agent, to_agent) = connection.ok_or(TerminalRefusal::NotConnected)?;
         if !agent.capabilities.iter().any(|c| c == TERMINAL_CAPABILITY) {
@@ -170,6 +174,7 @@ impl TerminalSessionBroker {
                 asset_id: canonical_enrollment_asset_id(&agent.asset_id),
                 agent_session: agent.session_id,
                 size,
+                is_recorded,
                 to_agent,
                 to_person,
                 output: Some(output),
@@ -201,6 +206,9 @@ impl TerminalSessionBroker {
         Ok(AttachedTerminal {
             broker: Arc::clone(self),
             session_id: session_id.to_owned(),
+            to_record: entry
+                .is_recorded
+                .then(|| (entry.asset_id.clone(), entry.size)),
             to_agent: entry.to_agent.clone(),
             output,
             waiting: None,
@@ -315,6 +323,7 @@ impl TerminalSessionBroker {
                 session_id: session_id.clone(),
                 asset_id: entry.asset_id.clone(),
                 size: entry.size,
+                is_recorded: entry.is_recorded,
             })
             .collect();
         sessions.sort_by(|a, b| a.session_id.cmp(&b.session_id));
@@ -340,6 +349,8 @@ impl Entry {
 pub struct AttachedTerminal {
     broker: Arc<TerminalSessionBroker>,
     session_id: String,
+    /// The device and the size of the window, when this shell is recorded.
+    pub to_record: Option<(String, TerminalSize)>,
     to_agent: mpsc::WeakSender<BrokerFrame>,
     output: mpsc::UnboundedReceiver<TerminalEvent>,
     /// Read ahead while joining output, given out next.

@@ -4,14 +4,15 @@
 use std::thread;
 use std::time::Duration;
 
-use labtether_client_core::recordings::{Recorded, RecordingEvent, RecordingPart};
-use labtether_rfb::{Client, Event, Tile};
+use labtether_client_core::recordings::RecordingPart;
+use labtether_rfb::Tile;
 use tokio::runtime::Builder;
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::mpsc::{self, Receiver, Sender, UnboundedReceiver, UnboundedSender};
 use tokio::time::{Instant, sleep, timeout};
 
 use super::playback::Playback;
+use super::stage::Stage;
 use crate::LiveHubConfig;
 use crate::live::Hub;
 
@@ -61,13 +62,17 @@ pub(super) struct Worker {
 }
 
 impl Worker {
-    pub fn start(hub: LiveHubConfig, id: String) -> (Self, UnboundedReceiver<Update>) {
+    pub fn start(
+        hub: LiveHubConfig,
+        id: String,
+        stage: Stage,
+    ) -> (Self, UnboundedReceiver<Update>) {
         let (commands, command_rx) = mpsc::unbounded_channel();
         let (updates, update_rx) = mpsc::unbounded_channel();
         // Without a thread the channel closes, and the player says that it does not go on.
         let _ = thread::Builder::new()
             .name("labtether-player".to_owned())
-            .spawn(move || run(&hub, &id, command_rx, &updates));
+            .spawn(move || run(&hub, &id, stage, command_rx, &updates));
         (Self { commands }, update_rx)
     }
 
@@ -79,6 +84,7 @@ impl Worker {
 fn run(
     hub: &LiveHubConfig,
     id: &str,
+    stage: Stage,
     commands: UnboundedReceiver<Command>,
     updates: &UnboundedSender<Update>,
 ) {
@@ -89,10 +95,9 @@ fn run(
         let (parts, arrived) = mpsc::channel(PARTS_WAITING);
         let player = Player {
             playback: Playback::new(),
-            screen: Client::replay(),
+            stage,
             updates,
             is_drawn: true,
-            is_whole: false,
             told: None,
         };
         // Reading and playing go on side by side. Only a problem ends the reading early.
@@ -133,12 +138,10 @@ async fn read(
 
 struct Player<'a> {
     playback: Playback,
-    screen: Client,
+    stage: Stage,
     updates: &'a UnboundedSender<Update>,
     /// The person sees the last picture that went to them.
     is_drawn: bool,
-    /// The screen holds all of an update, and not only its upper half.
-    is_whole: bool,
     /// What the window knows.
     told: Option<Progress>,
 }
@@ -201,38 +204,26 @@ impl Player<'_> {
             }
         };
         if starts_over {
-            self.screen = Client::replay();
-            self.is_whole = false;
+            self.stage.start_over();
         }
     }
 
     fn show_due(&mut self) -> Result<(), labtether_rfb::RfbError> {
-        for RecordingEvent { what, .. } in self.playback.take_due(SLICE) {
-            let Recorded::Output(bytes) = what else {
-                continue;
-            };
-            let events = self.screen.receive(bytes)?;
-            self.is_whole |= events.contains(&Event::Updated);
-        }
-        // Nobody reads the answers to a recording.
-        drop(self.screen.take_output());
-        Ok(())
+        let due = self.playback.take_due(SLICE);
+        due.iter()
+            .try_for_each(|event| self.stage.show(&event.what))
     }
 
     /// One picture at a time, and the next one when the last one is drawn.
     fn show_picture(&mut self) {
-        if !self.is_drawn || !self.is_whole || !self.screen.screen().has_changes() {
-            return;
+        let is_over = self.playback.is_complete && self.playback.position() >= self.playback.end();
+        self.stage.draw_terminal(is_over);
+        if self.is_drawn
+            && let Some(picture) = self.stage.picture()
+        {
+            self.is_drawn = false;
+            let _ = self.updates.send(picture);
         }
-        let screen = self.screen.screen_mut();
-        let picture = Update::Picture {
-            width: screen.width(),
-            height: screen.height(),
-            tiles: screen.take_changed(),
-        };
-        self.is_drawn = false;
-        self.is_whole = false;
-        let _ = self.updates.send(picture);
     }
 
     fn tell(&mut self) {
@@ -261,6 +252,7 @@ impl Player<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use labtether_client_core::recordings::{Recorded, RecordingEvent};
 
     /// A screen that is two pixels wide and one high, with a name of no letters.
     fn description() -> Vec<u8> {
@@ -302,10 +294,9 @@ mod tests {
         let (parts, arrived) = mpsc::channel(1);
         let player = Player {
             playback: Playback::new(),
-            screen: Client::replay(),
+            stage: Stage::new(None),
             updates: &updates,
             is_drawn: true,
-            is_whole: false,
             told: None,
         };
         let person = async {

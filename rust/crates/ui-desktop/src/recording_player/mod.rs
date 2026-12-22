@@ -2,9 +2,11 @@
 //!
 //! - `playback` knows which moment it is and what was on the screen then.
 //! - `worker` reads the recording from the Hub and plays it, on a thread of its own.
+//! - `stage` is the remote screen or the terminal that it plays on.
 //! - `view` draws it, and the controls below it.
 
 mod playback;
+mod stage;
 mod view;
 mod worker;
 
@@ -12,14 +14,18 @@ pub(crate) use view::back_button;
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Weak;
 use std::time::Duration;
 
 use gpui::{AppContext, Bounds, Context, Entity, FocusHandle, Pixels, Task, Window};
 use labtether_client_core::recordings::RecordingRecord;
 use labtether_ui_state::Page;
 
-use crate::DesktopShell;
 use crate::remote_view::picture::Picture;
+use crate::terminal::TerminalView;
+use crate::views::recording_words::title;
+use crate::{DesktopShell, LiveHubConfig};
+use stage::Stage;
 use worker::{Command, Progress, Update, Worker};
 
 /// How far one press of an arrow key goes.
@@ -36,6 +42,8 @@ pub(crate) struct RecordingPlayer {
     held: Option<Duration>,
     problem: Option<String>,
     picture: Picture,
+    /// Instead of `picture`, when this is the recording of a terminal.
+    terminal: Option<Entity<TerminalView>>,
     /// A picture came that was not drawn yet.
     is_fresh: bool,
     /// Where the slider is in the window.
@@ -47,11 +55,19 @@ pub(crate) struct RecordingPlayer {
 impl RecordingPlayer {
     fn new(
         recording: RecordingRecord,
-        worker: Worker,
-        mut updates: tokio::sync::mpsc::UnboundedReceiver<Update>,
+        hub: LiveHubConfig,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let shared = (recording.kind == "terminal").then(stage::terminal);
+        let terminal = shared.clone().map(|shared| {
+            let label = title(&recording);
+            cx.new(|cx| {
+                TerminalView::new("player-terminal".to_owned(), label, Weak::new(), shared, cx)
+            })
+        });
+        let id = recording.id.clone();
+        let (worker, mut updates) = Worker::start(hub, id, Stage::new(shared));
         let task = cx.spawn_in(window, async move |player, cx| {
             while let Some(update) = updates.recv().await {
                 let handled = player.update_in(cx, |player, window, cx| {
@@ -77,6 +93,7 @@ impl RecordingPlayer {
             held: None,
             problem: None,
             picture: Picture::default(),
+            terminal,
             is_fresh: false,
             track: Rc::default(),
             focus,
@@ -161,8 +178,7 @@ impl DesktopShell {
             return;
         };
         self.close_player(window, cx);
-        let (worker, updates) = Worker::start(hub, recording.id.clone());
-        let player = cx.new(|cx| RecordingPlayer::new(recording, worker, updates, window, cx));
+        let player = cx.new(|cx| RecordingPlayer::new(recording, hub, window, cx));
         self.player = Some(player);
         cx.notify();
     }

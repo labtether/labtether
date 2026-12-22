@@ -22,6 +22,7 @@ use tokio::sync::broadcast;
 use crate::access::Standing;
 use crate::agent_access::AgentAccess;
 use crate::http_util::{ApiError, extract_bearer};
+use crate::recordings::Recordings;
 use crate::sign_in_limit::Client;
 
 use crate::ws_broker::{
@@ -45,6 +46,8 @@ pub struct WsApiState {
     store: Arc<dyn HubStore>,
     access: AgentAccess,
     engine: Arc<HubEngine>,
+    /// `None` when the routes run on their own, as in a test.
+    recordings: Option<Recordings>,
 }
 
 impl WsApiState {
@@ -69,6 +72,7 @@ impl WsApiState {
             events,
             engine: Arc::new(HubEngine::with_store(Arc::clone(&store))),
             store,
+            recordings: None,
         }
     }
 
@@ -76,6 +80,12 @@ impl WsApiState {
     pub fn with_access_and_engine(mut self, access: AgentAccess, engine: Arc<HubEngine>) -> Self {
         self.access = access;
         self.engine = engine;
+        self
+    }
+
+    /// Keeps what terminals show, while an admin wants that.
+    pub fn with_recordings(mut self, recordings: Recordings) -> Self {
+        self.recordings = Some(recordings);
         self
     }
 

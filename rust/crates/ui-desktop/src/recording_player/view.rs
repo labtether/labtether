@@ -23,7 +23,7 @@ const TRACK_HEIGHT: f32 = 4.0;
 const KNOB: f32 = 12.0;
 
 impl Render for RecordingPlayer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // From here on the next picture may come. A page that is not on screen never says so.
         if std::mem::take(&mut self.is_fresh) {
             self.send(Command::Drawn);
@@ -39,7 +39,7 @@ impl Render for RecordingPlayer {
             .id("recording-player")
             .debug_selector(|| "recording-player".to_owned())
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::key_down))
+            .capture_key_down(cx.listener(Self::key_down))
             .flex()
             .flex_col()
             .flex_1()
@@ -47,7 +47,7 @@ impl Render for RecordingPlayer {
             .size_full()
             .gap(px(12.0))
             .child(self.heading(cx))
-            .child(self.screen())
+            .child(self.screen(window, cx))
             .children(problem)
             .child(self.controls(cx))
     }
@@ -80,7 +80,35 @@ impl RecordingPlayer {
             .child(segments().children(speeds))
     }
 
-    fn screen(&self) -> Div {
+    fn screen(&self, window: &Window, cx: &App) -> Div {
+        let frame = div()
+            .debug_selector(|| "player-screen".to_owned())
+            .flex_1()
+            .min_h(px(0.0))
+            .w_full()
+            .overflow_hidden()
+            .border_1()
+            .border_color(solid(theme().ring));
+        if let Some(terminal) = &self.terminal {
+            // As large as it was. A small window shows a part of it.
+            let size = terminal.read(cx).recorded_size(window);
+            return frame.bg(solid(theme().sunk)).child(
+                div()
+                    .id("player-terminal-part")
+                    .size_full()
+                    .overflow_scroll()
+                    .p(px(10.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_none()
+                            .w(size.width)
+                            .h(size.height)
+                            .child(terminal.clone()),
+                    ),
+            );
+        }
         let (pieces, size) = (self.picture.pieces(), self.picture.size());
         let paint = move |view: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
             let place = Place::scaled(view, size);
@@ -88,14 +116,7 @@ impl RecordingPlayer {
                 piece.paint(place, window);
             }
         };
-        div()
-            .debug_selector(|| "player-screen".to_owned())
-            .flex_1()
-            .min_h(px(0.0))
-            .w_full()
-            .overflow_hidden()
-            .border_1()
-            .border_color(solid(theme().ring))
+        frame
             .bg(black())
             .child(canvas(|_, _, _| (), paint).size_full())
     }
@@ -248,7 +269,10 @@ impl RecordingPlayer {
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // A button that has the keyboard takes the space bar itself.
         let stroke = &event.keystroke;
-        if !self.focus.is_focused(window) || self.worker.is_none() || stroke.modifiers.modified() {
+        let terminal = self.terminal.as_ref();
+        let in_terminal = terminal.is_some_and(|view| view.read(cx).is_focused(window));
+        let is_here = in_terminal || self.focus.is_focused(window);
+        if !is_here || self.worker.is_none() || stroke.modifiers.modified() {
             return;
         }
         let now = self.progress.position;

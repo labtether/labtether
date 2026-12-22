@@ -22,6 +22,7 @@ use crate::audit_log::AuditLog;
 use crate::devices::Devices;
 pub use crate::http_util::ErrorBody;
 use crate::http_util::{ApiError, read_json_body};
+use crate::recordings::Recordings;
 
 use crate::ws_broker::{
     AgentBroker, AgentSessionInfo, BrokerError, CommandReply, TerminalSessionBroker,
@@ -47,6 +48,8 @@ pub struct RealtimeApiState {
     terminals: Arc<TerminalSessionBroker>,
     audit: AuditLog,
     devices: Devices,
+    /// `None` when the routes run on their own, as in a test.
+    recordings: Option<Recordings>,
 }
 
 impl Default for RealtimeApiState {
@@ -57,6 +60,7 @@ impl Default for RealtimeApiState {
             terminals: Arc::new(TerminalSessionBroker::default()),
             audit: AuditLog::default(),
             devices: Devices::default(),
+            recordings: None,
         }
     }
 }
@@ -74,6 +78,7 @@ impl RealtimeApiState {
             terminals,
             audit: AuditLog::default(),
             devices: Devices::default(),
+            recordings: None,
         }
     }
 
@@ -86,6 +91,12 @@ impl RealtimeApiState {
     /// Knows the Hub's devices, which a terminal is opened on.
     pub fn with_devices(mut self, devices: Devices) -> Self {
         self.devices = devices;
+        self
+    }
+
+    /// Says whether a new terminal is recorded.
+    pub fn with_recordings(mut self, recordings: Recordings) -> Self {
+        self.recordings = Some(recordings);
         self
     }
 
@@ -126,6 +137,9 @@ pub struct TerminalSessionStatus {
     pub asset_id: String,
     pub cols: i64,
     pub rows: i64,
+    /// Whether the Hub keeps what the person sees. The app must say so.
+    #[serde(default)]
+    pub recorded: bool,
 }
 
 /// Response returned by `GET /api/v2/terminal/sessions`.

@@ -198,13 +198,6 @@ impl AppState {
             .with_pg(pg.clone())
             .with_audit(audit.clone())
             .with_docker_hosts(collector.clone(), key.clone());
-        let realtime = RealtimeApiState::new(
-            Arc::clone(&api_tokens),
-            Arc::clone(&agents),
-            Arc::clone(&terminals),
-        )
-        .with_audit(audit.clone())
-        .with_devices(devices.clone());
         let settings = Arc::new(RwLock::new(RuntimeSettingsStore::default()));
         let recordings = Recordings::new(
             pg.as_ref(),
@@ -214,6 +207,14 @@ impl AppState {
             audit.clone(),
             Arc::clone(&api_tokens),
         );
+        let realtime = RealtimeApiState::new(
+            Arc::clone(&api_tokens),
+            Arc::clone(&agents),
+            Arc::clone(&terminals),
+        )
+        .with_audit(audit.clone())
+        .with_devices(devices.clone())
+        .with_recordings(recordings.clone());
         let remote_view =
             RemoteViewState::new(Arc::clone(&api_tokens), Arc::clone(&agents), audit.clone())
                 .with_recordings(recordings.clone());
@@ -245,7 +246,8 @@ impl AppState {
             events.clone(),
             Arc::clone(&store),
         )
-        .with_access_and_engine(access.clone(), Arc::clone(&engine));
+        .with_access_and_engine(access.clone(), Arc::clone(&engine))
+        .with_recordings(recordings.clone());
         let mcp = McpState::new(Arc::clone(&store), api_token)
             .with_tokens(Arc::clone(&api_tokens))
             .with_audit(audit.clone());
