@@ -1,0 +1,83 @@
+//! The dialogs: confirm an action, and set up the Hub.
+
+use gpui::{
+    Context, Div, FocusHandle, InteractiveElement, ParentElement, StatefulInteractiveElement,
+    Styled, div, prelude::FluentBuilder, px,
+};
+use labtether_ui_kit::{
+    TextStyles, danger_button, dialog, dialog_footer, primary_button, quiet_button, scrim, solid,
+    theme,
+};
+use labtether_ui_state::{Dialog, HubAction};
+
+use super::parts::on_click;
+use super::{Ui, connect_form};
+use crate::DesktopShell;
+
+pub(super) fn render(
+    ui: &Ui,
+    focus: &FocusHandle,
+    cancel_focus: &FocusHandle,
+    cx: &Context<DesktopShell>,
+) -> Option<Div> {
+    let panel = match ui.state.dialog.as_ref()? {
+        Dialog::Confirm(action) => confirm(action, cancel_focus, cx)?,
+        Dialog::Connection => dialog("Hub connection")
+            .debug_selector(|| "connection-dialog".to_owned())
+            .child(connect_form::render(ui, true, cx)),
+    };
+    // Tab stays inside this block.
+    Some(
+        scrim().child(
+            div()
+                .track_focus(focus)
+                .tab_group()
+                .w(px(440.0))
+                .max_w_full()
+                .child(panel),
+        ),
+    )
+}
+
+fn confirm(
+    action: &HubAction,
+    cancel_focus: &FocusHandle,
+    cx: &Context<DesktopShell>,
+) -> Option<Div> {
+    let question = action.confirmation()?;
+    let sent = action.clone();
+    let button = if action.is_danger() {
+        danger_button
+    } else {
+        primary_button
+    };
+    Some(
+        dialog(question.title)
+            .debug_selector(|| "confirm-dialog".to_owned())
+            .when_some(question.body, |panel, body| {
+                panel.child(
+                    div()
+                        .text_body()
+                        .text_color(solid(theme().text2))
+                        .child(body),
+                )
+            })
+            .child(
+                dialog_footer()
+                    .child(
+                        quiet_button("dialog-cancel", "Cancel")
+                            .track_focus(cancel_focus)
+                            .on_click(on_click(cx, |shell, window, cx| {
+                                shell.close_dialog(window, cx);
+                            })),
+                    )
+                    .child(button("dialog-confirm", action.label()).on_click(on_click(
+                        cx,
+                        move |shell, window, cx| {
+                            shell.close_dialog(window, cx);
+                            shell.perform(sent.clone(), cx);
+                        },
+                    ))),
+            ),
+    )
+}

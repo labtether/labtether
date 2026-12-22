@@ -1,225 +1,296 @@
-//! Devices view: clickable device inventory list and selected device detail panel.
+//! Devices: the list, problems first, and the details of one device.
 
 use gpui::{
-    ClickEvent, Context, Div, FontWeight, InteractiveElement, ParentElement, Role, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
-use labtether_ui_kit::{DARK_PALETTE, status_badge, to_gpui_rgb};
-use labtether_ui_state::{DesktopState, NodeSummary};
+use labtether_ui_kit::{
+    ButtonKind, chip, clickable, detail_panel, empty_state, key_value, link, secondary_button,
+    segment, segments, small, solid, tall_row, two_lines,
+};
+use labtether_ui_state::{
+    DeviceStatus, HubAction, ListFilter, NodeSummary, Page, PowerAction, Target, platform_label,
+    title_case,
+};
 
+use super::alerts::alert_text;
+use super::long_list::{Row, equal_rows};
+use super::parts::{
+    close_panel, device_link, device_state, device_tone, health_tone, hub_button, link_list,
+    moment, no_rows, on_click, row_dot, row_end, state_word,
+};
+use super::{PageView, Ui};
 use crate::DesktopShell;
-use crate::views::{
-    detail_pane_id, format_unix_timestamp, node_status_color, node_status_label, split_page,
-    split_panes,
-};
 
-pub(crate) fn render(state: &DesktopState, cx: &Context<DesktopShell>) -> Div {
-    let palette = DARK_PALETTE;
-    let nodes = state.filtered_nodes();
-    let selected_id = state.selected_asset_id.as_deref();
-
-    let mut list_column = div().flex().flex_col().flex_1().gap(px(8.0));
-    if nodes.is_empty() {
-        list_column = list_column.child(
-            div()
-                .p(px(16.0))
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(to_gpui_rgb(palette.border))
-                .bg(to_gpui_rgb(palette.panel))
-                .text_sm()
-                .text_color(to_gpui_rgb(palette.text_secondary))
-                .child("No devices"),
-        );
-    } else {
-        list_column = list_column.children(nodes.into_iter().enumerate().map(|(idx, node)| {
-            let is_selected = selected_id == Some(node.asset_id.as_str());
-            let (bg, border, hover_bg) = if is_selected {
-                (
-                    palette.surface_selected,
-                    palette.accent,
-                    palette.surface_selected,
-                )
-            } else {
-                (palette.panel, palette.border, palette.surface_hover)
-            };
-            let click_id = node.asset_id.clone();
-            let selector_id = node.asset_id.clone();
-            let row_id = SharedString::from(format!("device-row-{idx}-{}", node.asset_id));
-
-            div()
-                .id(row_id)
-                .role(Role::Button)
-                .debug_selector(move || format!("device-row-{selector_id}"))
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .p(px(12.0))
-                .gap(px(12.0))
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(to_gpui_rgb(border))
-                .bg(to_gpui_rgb(bg))
-                .cursor_pointer()
-                .hover(move |style| style.bg(to_gpui_rgb(hover_bg)))
-                .on_click(cx.listener(move |shell, _event: &ClickEvent, _window, cx| {
-                    shell.select_node(Some(click_id.clone()), cx);
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(to_gpui_rgb(palette.text_primary))
-                                .child(SharedString::from(node.name.as_str())),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(to_gpui_rgb(palette.text_secondary))
-                                .child(SharedString::from(node.platform.as_str())),
-                        ),
-                )
-                .child(status_badge(
-                    node_status_label(&node.status),
-                    node_status_color(&node.status),
-                ))
-        }));
-    }
-
-    split_page()
-        .child(
-            div()
-                .text_xl()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(to_gpui_rgb(palette.text_primary))
-                .child("Devices"),
-        )
-        .child(split_panes(
-            "devices-list",
-            list_column,
-            detail_pane_id("devices", selected_id),
-            render_detail(state.selected_node()),
-        ))
+pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
+    let state = ui.state;
+    let chosen = state.selected_asset_id.as_deref();
+    let empty = || {
+        if state.nodes.is_empty() {
+            empty_state(
+                "No devices yet",
+                "Install the agent on a device to see it here.",
+            )
+        } else if state.nodes.filter().query.trim().is_empty() {
+            empty_state("No device needs attention", "")
+        } else {
+            empty_state("No matches", "")
+        }
+    };
+    let row: Row = |ui, index, cx| {
+        let node = ui.state.nodes.shown_at(index)?;
+        let selected = ui.state.selected_asset_id.as_ref() == Some(&node.asset_id);
+        Some(device_row(ui, "device", node, selected, cx).into_any_element())
+    };
+    let page = match state.nodes.shown_count() {
+        0 => PageView::new(no_rows(ui, empty, cx)),
+        count => equal_rows("devices", count, None, row, cx),
+    };
+    page.toolbar(toolbar(ui, cx)).panel(
+        chosen.unwrap_or_default().to_owned(),
+        state.selected_node().map(|node| details(ui, node, cx)),
+    )
 }
 
-fn render_detail(selected: Option<&NodeSummary>) -> Div {
-    let palette = DARK_PALETTE;
-    let panel = div()
-        .debug_selector(|| "device-detail".to_owned())
+fn toolbar(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
+    let choice = |id: &'static str, label: &'static str, filter: ListFilter| {
+        segment(id, label, ui.state.nodes.filter().list == filter).on_click(on_click(
+            cx,
+            move |shell, _, cx| {
+                shell.state.filter_devices(filter);
+                cx.notify();
+            },
+        ))
+    };
+    div()
         .flex()
-        .flex_col()
-        .w(px(320.0))
-        .p(px(16.0))
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
         .gap(px(12.0))
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(to_gpui_rgb(palette.border))
-        .bg(to_gpui_rgb(palette.panel));
+        .child(div().w(px(360.0)).child(ui.inputs.devices_filter.clone()))
+        .child(
+            segments()
+                .child(choice("devices-filter-all", "All", ListFilter::All))
+                .child(choice(
+                    "devices-filter-attention",
+                    "Needs attention",
+                    ListFilter::Narrow,
+                )),
+        )
+}
 
-    let Some(node) = selected else {
-        return panel.child(
-            div()
-                .text_sm()
-                .text_color(to_gpui_rgb(palette.text_secondary))
-                .child("Select a device"),
-        );
-    };
-
-    let capabilities = if node.capabilities.is_empty() {
-        div()
-            .text_sm()
-            .text_color(to_gpui_rgb(palette.text_secondary))
-            .child("None")
+/// "Seen 3 min ago", or nothing for a device that never checked in.
+pub(super) fn seen(ui: &Ui, node: &NodeSummary) -> String {
+    if node.last_seen_unix > 0 {
+        format!("Seen {}", moment(ui, node.last_seen_unix))
     } else {
-        div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(px(6.0))
-            .children(node.capabilities.iter().map(|cap| {
-                div()
-                    .px(px(8.0))
-                    .py(px(2.0))
-                    .rounded(px(4.0))
-                    .border_1()
-                    .border_color(to_gpui_rgb(palette.border))
-                    .bg(to_gpui_rgb(palette.canvas))
-                    .text_xs()
-                    .text_color(to_gpui_rgb(palette.text_primary))
-                    .child(SharedString::from(cap.as_str()))
-            }))
-    };
+        "No check-in yet".to_owned()
+    }
+}
 
-    panel
+/// A device with its state below the name. `list` keeps the ids of two lists apart.
+pub(super) fn device_row(
+    ui: &Ui,
+    list: &str,
+    node: &NodeSummary,
+    selected: bool,
+    cx: &Context<DesktopShell>,
+) -> Stateful<Div> {
+    let status = DeviceStatus::parse(&node.status);
+    let tone = device_tone(status);
+    let detail = if status.is_problem() {
+        div()
+            .text_color(solid(tone.word()))
+            .truncate()
+            .child(problem_words(ui, node))
+    } else {
+        div().child(platform_label(&node.platform))
+    };
+    let asset_id = node.asset_id.clone();
+    clickable(tall_row(format!("{list}-row-{asset_id}")), selected)
+        .child(row_dot(tone))
+        .child(two_lines(
+            SharedString::from(ui.state.device_name(&node.asset_id).to_owned()),
+            detail,
+        ))
+        // An offline device already says since when.
+        .when(status != DeviceStatus::Offline, |row| {
+            row.child(row_end(seen(ui, node)))
+        })
+        .on_click(on_click(cx, move |shell, _, cx| {
+            shell.open_device(&asset_id, cx);
+        }))
+}
+
+/// Why a device needs a person: its alert when there is one, else its state.
+fn problem_words(ui: &Ui, node: &NodeSummary) -> String {
+    let status = DeviceStatus::parse(&node.status);
+    match ui.state.open_alert_of(&node.asset_id) {
+        Some(alert) if status == DeviceStatus::Degraded => alert_text(alert),
+        _ => device_state(ui.clock, node),
+    }
+}
+
+fn details(ui: &Ui, node: &NodeSummary, cx: &Context<DesktopShell>) -> Div {
+    let state = ui.state;
+    let id = node.asset_id.as_str();
+    let name = state.device_name(id).to_owned();
+    let tone = device_tone(DeviceStatus::parse(&node.status));
+    let logs_of = name.clone();
+    let power = [
+        PowerAction::Restart,
+        PowerAction::ShutDown,
+        PowerAction::Wake,
+    ]
+    .into_iter()
+    .filter_map(|power| {
+        let target = Target::new(id, name.clone());
+        let button_id = format!("device-power-{}", power_id(power));
+        hub_button(
+            ui,
+            button_id,
+            HubAction::Power(target, power),
+            ButtonKind::Secondary,
+            cx,
+        )
+    });
+    let capabilities: Vec<_> = node
+        .capabilities
+        .iter()
+        // Every device sends heartbeats. It is not a feature.
+        .filter(|name| !name.eq_ignore_ascii_case("heartbeat"))
+        .map(|name| chip(title_case(&name.replace(['_', '-'], " "))))
+        .collect();
+    detail_panel(name.clone(), close_panel(cx))
+        .debug_selector(|| "device-detail".to_owned())
+        .child(state_word(tone, problem_words(ui, node)).whitespace_normal())
         .child(
             div()
                 .flex()
                 .flex_row()
-                .items_center()
-                .justify_between()
+                .flex_wrap()
                 .gap(px(8.0))
                 .child(
-                    div()
-                        .text_lg()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(to_gpui_rgb(palette.text_primary))
-                        .child(SharedString::from(node.name.as_str())),
+                    small(secondary_button("device-logs", "Logs"))
+                        .on_click(on_click(cx, move |shell, _, cx| {
+                            shell.open_logs_of(&logs_of, cx)
+                        })),
                 )
-                .child(status_badge(
-                    node_status_label(&node.status),
-                    node_status_color(&node.status),
-                )),
+                .children(power),
         )
-        .child(detail_field(
-            "Asset ID",
-            SharedString::from(node.asset_id.as_str()),
-        ))
-        .child(detail_field(
-            "Platform",
-            SharedString::from(node.platform.as_str()),
-        ))
-        .child(detail_field(
-            "Last Seen",
-            SharedString::from(format_unix_timestamp(node.last_seen_unix)),
-        ))
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(to_gpui_rgb(palette.text_secondary))
-                        .child("Capabilities"),
-                )
-                .child(capabilities),
+                .child(key_value("Status", device_state(ui.clock, node)))
+                .when(node.last_seen_unix > 0, |rows| {
+                    rows.child(key_value("Last seen", moment(ui, node.last_seen_unix)))
+                })
+                .when(!node.platform.trim().is_empty(), |rows| {
+                    rows.child(key_value("Platform", platform_label(&node.platform)))
+                })
+                .when(name != id, |rows| {
+                    rows.child(key_value("ID", id.to_owned()))
+                })
+                .children(groups_of(ui, id, cx).map(|groups| key_value("Groups", groups)))
+                .children(services_on(ui, id, cx).map(|services| key_value("Services", services)))
+                .children(relations_of(ui, "device", id, cx))
+                .when(!capabilities.is_empty(), |rows| {
+                    rows.child(key_value(
+                        "Features",
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .gap(px(6.0))
+                            .children(capabilities),
+                    ))
+                }),
         )
 }
 
-fn detail_field(label: &'static str, value: SharedString) -> Div {
-    let palette = DARK_PALETTE;
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(2.0))
-        .child(
-            div()
-                .text_xs()
-                .text_color(to_gpui_rgb(palette.text_secondary))
-                .child(label),
-        )
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(to_gpui_rgb(palette.text_primary))
-                .child(value),
-        )
+const fn power_id(power: PowerAction) -> &'static str {
+    match power {
+        PowerAction::Restart => "restart",
+        PowerAction::ShutDown => "shut-down",
+        PowerAction::Wake => "wake",
+    }
+}
+
+fn groups_of(ui: &Ui, id: &str, cx: &Context<DesktopShell>) -> Option<Div> {
+    let links: Vec<AnyElement> = ui
+        .state
+        .infra
+        .groups
+        .iter()
+        .filter(|group| group.member_ids.iter().any(|member| member == id))
+        .map(|group| {
+            let group_id = group.id.clone();
+            link(format!("device-group-{group_id}"), group.name.clone())
+                .on_click(on_click(cx, move |shell, _, cx| {
+                    shell.state.infra.selected_group_id = Some(group_id.clone());
+                    shell.select_page(Page::Groups, cx);
+                }))
+                .into_any_element()
+        })
+        .collect();
+    (!links.is_empty()).then(|| link_list(links))
+}
+
+fn services_on(ui: &Ui, id: &str, cx: &Context<DesktopShell>) -> Option<Div> {
+    let links: Vec<AnyElement> =
+        ui.state
+            .infra
+            .services
+            .iter()
+            .filter(|service| service.host_id == id)
+            .map(|service| {
+                let service_id = service.id.clone();
+                let name = link(format!("device-service-{service_id}"), service.name.clone())
+                    .on_click(on_click(cx, move |shell, _, cx| {
+                        shell.state.infra.selected_service_id = Some(service_id.clone());
+                        shell.select_page(Page::Services, cx);
+                    }));
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .when(service.status.is_problem(), |entry| {
+                        entry.child(row_dot(health_tone(service.status)))
+                    })
+                    .child(name)
+                    .into_any_element()
+            })
+            .collect();
+    (!links.is_empty()).then(|| link_list(links))
+}
+
+/// "Runs on pve01", "Hosts docker01, media01": one line for each kind of link.
+pub(super) fn relations_of(
+    ui: &Ui,
+    prefix: &str,
+    id: &str,
+    cx: &Context<DesktopShell>,
+) -> Vec<Div> {
+    let mut lines: Vec<(&'static str, Vec<AnyElement>)> = Vec::new();
+    for link in ui.state.infra.topology.links_of(id) {
+        let element = device_link(
+            ui,
+            format!("{prefix}-link-{}", link.other_id),
+            link.other_id,
+            "",
+            cx,
+        );
+        match lines.iter_mut().find(|(word, _)| *word == link.word) {
+            Some((_, links)) => links.push(element),
+            None => lines.push((link.word, vec![element])),
+        }
+    }
+    lines
+        .into_iter()
+        .map(|(word, links)| key_value(word, link_list(links)))
+        .collect()
 }

@@ -13,8 +13,9 @@ use labtether_hub_db::MemoryStore;
 use labtether_hub_server::TestHub;
 use labtether_pq_crypto::{pq_client_config, root_cert_store_from_pem};
 use labtether_protocol::HeartbeatData;
+use labtether_ui_desktop::keybindings::register_keybindings;
 use labtether_ui_desktop::{DesktopShell, LiveHubConfig};
-use labtether_ui_state::{ActionRunStatus, ConnectionState, DesktopState, Page, ScheduleKind};
+use labtether_ui_state::{ConnectionState, DesktopState, HubFailure, Page};
 use rustls::NamedGroup;
 use rustls_pki_types::ServerName;
 use serde_json::{Value, json};
@@ -270,32 +271,20 @@ fn wait_until(
     }
 }
 
-fn wait_reconnecting_error(
-    view: &Entity<DesktopShell>,
-    cx: &mut VisualTestContext,
-    expected: &str,
-) {
-    assert!(
-        wait_until(cx, SYNC_TIMEOUT, |cx| {
-            view.read_with(cx, |shell, _| {
-                matches!(
-                    shell.state().connection,
-                    ConnectionState::Reconnecting { .. }
-                ) && shell.state().last_error.is_some()
-            })
-        }),
-        "timed out waiting for error banner `{expected}`"
-    );
-    view.read_with(cx, |shell, _| {
-        let err = shell.state().last_error.as_deref().expect("error banner");
-        assert_eq!(err, expected);
-        assert_no_internal_leaks(err);
-        if let ConnectionState::Reconnecting { reason, .. } = &shell.state().connection {
-            assert_no_internal_leaks(reason);
-        }
-        assert!(shell.state().nodes.is_empty());
-        assert!(shell.state().alerts.is_empty());
+fn wait_for_failure(view: &Entity<DesktopShell>, cx: &mut VisualTestContext, expected: HubFailure) {
+    let offline = wait_until(cx, SYNC_TIMEOUT, |cx| {
+        view.read_with(cx, |shell, _| {
+            shell.state().connection == ConnectionState::Offline(expected)
+        })
     });
+    view.read_with(cx, |shell, _| {
+        let state = shell.state();
+        assert!(offline, "expected {expected:?}, got {:?}", state.connection);
+        // Not the address of the test Hub: its port can hold the digits of a status code.
+        assert_no_internal_leaks(&expected.message("https://hub01:8443"));
+        assert!(state.nodes.is_empty() && state.alerts.is_empty());
+    });
+    assert!(cx.debug_bounds("problem-banner").is_some());
 }
 
 fn assert_no_internal_leaks(message: &str) {
@@ -323,6 +312,7 @@ fn desktop_shell_syncs_full_v3_state_over_strict_pq_https_and_navigates_via_pale
     cx: &mut TestAppContext,
 ) {
     cx.executor().allow_parking();
+    cx.update(register_keybindings);
     let mut hub = RunningPqHub::start(true);
     let config = live_config(
         &hub.base_url,
@@ -331,9 +321,8 @@ fn desktop_shell_syncs_full_v3_state_over_strict_pq_https_and_navigates_via_pale
         Duration::from_millis(100),
     );
 
-    let (view, cx) = cx.add_window_view(|_window, cx| {
-        DesktopShell::with_live_hub(DesktopState::default(), config, cx)
-            .expect("mount DesktopShell against live strict-PQ HTTPS Hub")
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        DesktopShell::with_live_hub(DesktopState::default(), config, window, cx)
     });
 
     assert!(
@@ -358,13 +347,12 @@ fn desktop_shell_syncs_full_v3_state_over_strict_pq_https_and_navigates_via_pale
             (2, 1, 1, 0)
         );
         assert_eq!(counts.active_alerts, 1);
-        assert!(state.last_error.is_none());
 
         let sched = &state.automation.schedules[0];
         assert_eq!(sched.name, "Nightly scrub");
-        assert_eq!(sched.kind, ScheduleKind::Cron("0 3 * * *".to_owned()));
-        assert_eq!(sched.target_scope, "node-nas01");
-        assert!(sched.enabled && sched.last_run_status == ActionRunStatus::Never);
+        assert_eq!(sched.cron, "0 3 * * *");
+        assert_eq!(sched.targets, ["nas01"]);
+        assert!(sched.enabled && sched.last_run_status.is_none());
 
         let log = &state.access.logs.rows()[0];
         assert_eq!(log.asset_name, "nas01");
@@ -378,10 +366,7 @@ fn desktop_shell_syncs_full_v3_state_over_strict_pq_https_and_navigates_via_pale
     // Open the command palette and narrow to nas01 so the device row sits in view.
     click_selector(cx, "open-command-palette");
     view.read_with(cx, |shell, _| assert!(shell.state().palette.open));
-    view.update(cx, |shell, cx| {
-        shell.update_state(|state| state.palette.set_query("nas01"), cx);
-    });
-    cx.run_until_parked();
+    cx.simulate_input("nas01");
 
     click_selector(cx, "palette-item-device-node-nas01");
     view.read_with(cx, |shell, _| {
@@ -431,43 +416,37 @@ fn desktop_shell_surfaces_auth_failure_and_recovers_after_reconnecting(cx: &mut 
     let mut hub = RunningPqHub::start(false);
     let poll = Duration::from_secs(30);
 
-    // 1. Wrong token enters Reconnecting with a plain error banner and dismisses cleanly.
+    // 1. A wrong token says so.
     {
         let cfg = live_config(&hub.base_url, WRONG_API_TOKEN, &hub.ca_pem, poll);
-        let (view, cx) = cx.add_window_view(|_window, cx| {
-            DesktopShell::with_live_hub(DesktopState::default(), cfg, cx)
-                .expect("mount DesktopShell with wrong token")
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            DesktopShell::with_live_hub(DesktopState::default(), cfg, window, cx)
         });
-        wait_reconnecting_error(&view, cx, "Hub authentication failed");
-        click_selector(cx, "dismiss-error");
-        view.read_with(cx, |shell, _| assert!(shell.state().last_error.is_none()));
+        wait_for_failure(&view, cx, HubFailure::TokenRefused);
         drop(view);
     }
 
-    // 2. Untrusted/mismatched CA fails closed without leaking TLS internals or stack traces.
+    // 2. A certificate from another authority is refused, and the message says why.
     {
         let cfg = live_config(&hub.base_url, API_TOKEN, untrusted_ca_pem(), poll);
-        let (view, cx) = cx.add_window_view(|_window, cx| {
-            DesktopShell::with_live_hub(DesktopState::default(), cfg, cx)
-                .expect("mount DesktopShell with untrusted CA")
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            DesktopShell::with_live_hub(DesktopState::default(), cfg, window, cx)
         });
-        wait_reconnecting_error(&view, cx, "Could not reach Hub");
+        wait_for_failure(&view, cx, HubFailure::UntrustedCertificate);
         drop(view);
     }
 
     // 3. Reconnecting with the valid token and trusted CA restores full sync.
     {
         let cfg = live_config(&hub.base_url, API_TOKEN, &hub.ca_pem, poll);
-        let (view, cx) = cx.add_window_view(|_window, cx| {
-            DesktopShell::with_live_hub(DesktopState::default(), cfg, cx)
-                .expect("mount DesktopShell with valid strict-PQ config")
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            DesktopShell::with_live_hub(DesktopState::default(), cfg, window, cx)
         });
         assert!(
             wait_until(cx, SYNC_TIMEOUT, |cx| {
                 view.read_with(cx, |shell, _| {
                     shell.state().connection == ConnectionState::Connected
                         && shell.state().nodes.len() == 2
-                        && shell.state().last_error.is_none()
                 })
             }),
             "timed out waiting for recovery against strict PQ Hub"

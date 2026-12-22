@@ -1,0 +1,147 @@
+//! The fields that set up a Hub. Used in the dialog and on the Dashboard of a new install.
+
+use gpui::{
+    Context, Div, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div,
+    prelude::FluentBuilder, px,
+};
+use labtether_ui_kit::{
+    TextStyles, dialog_footer, field_label, primary_button, quiet_button, secondary_button,
+    segment, segments, small, solid, theme,
+};
+use labtether_ui_state::ConnectField;
+
+use super::Ui;
+use super::parts::on_click;
+use crate::DesktopShell;
+use crate::keybindings::CONNECT_CONTEXT;
+
+pub(super) fn render(ui: &Ui, in_dialog: bool, cx: &Context<DesktopShell>) -> Div {
+    let form = &ui.state.connect_form;
+    let keeps_token = in_dialog && ui.state.settings.has_token;
+    div()
+        .key_context(CONNECT_CONTEXT)
+        .flex()
+        .flex_col()
+        .gap(px(16.0))
+        .child(field(
+            ui,
+            ConnectField::Address,
+            field_label("Hub address", ui.inputs.hub_address.clone()),
+        ))
+        .child(
+            field(
+                ui,
+                ConnectField::Token,
+                field_label("API token", ui.inputs.api_token.clone()),
+            )
+            .when(keeps_token, |field| {
+                field.child(hint("Leave empty to keep the saved token."))
+            }),
+        )
+        .map(|fields| {
+            if form.show_certificate {
+                fields.child(certificate_step(ui, cx))
+            } else {
+                fields.child(
+                    div().flex().child(
+                        small(quiet_button(
+                            "show-certificate",
+                            "Certificate and encryption",
+                        ))
+                        .ml(px(-10.0))
+                        .on_click(on_click(cx, |shell, _, cx| {
+                            shell.toggle_certificate_step(cx);
+                        })),
+                    ),
+                )
+            }
+        })
+        .child(
+            dialog_footer()
+                .when(in_dialog, |footer| {
+                    footer.child(
+                        quiet_button("dialog-cancel", "Cancel")
+                            .on_click(on_click(cx, |shell, window, cx| {
+                                shell.close_dialog(window, cx)
+                            })),
+                    )
+                })
+                .child(if form.connecting {
+                    primary_button("connect-submit", "Connecting").opacity(0.6)
+                } else {
+                    primary_button("connect-submit", "Connect").on_click(on_click(
+                        cx,
+                        |shell, _, cx| {
+                            shell.submit_connection(cx);
+                        },
+                    ))
+                }),
+        )
+}
+
+fn certificate_step(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
+    let require_pq = ui.state.connect_form.require_pq;
+    let certificate = div()
+        .flex()
+        .flex_row()
+        .gap(px(8.0))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .child(ui.inputs.certificate.clone()),
+        )
+        .child(
+            secondary_button("choose-certificate", "Choose file")
+                .on_click(on_click(cx, |shell, _, cx| shell.choose_certificate(cx))),
+        );
+    let choice = |id: &'static str, label: &'static str, value: bool| {
+        segment(id, label, require_pq == value).on_click(on_click(cx, move |shell, _, cx| {
+            shell.set_require_pq(value, cx);
+        }))
+    };
+    field(
+        ui,
+        ConnectField::Certificate,
+        field_label("CA certificate, if the Hub made its own", certificate),
+    )
+    .child(
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .pt(px(10.0))
+            .child(div().flex_1().text_body().child("Post-quantum TLS"))
+            .child(
+                segments()
+                    .child(choice("pq-required", "Required", true))
+                    .child(choice("pq-optional", "Optional", false)),
+            ),
+    )
+}
+
+/// A field with the problem that belongs to it right below.
+fn field(ui: &Ui, field: ConnectField, content: Div) -> Div {
+    let error = ui
+        .state
+        .connect_form
+        .error
+        .as_ref()
+        .filter(|error| error.field == field);
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .child(content)
+        .children(error.map(|error| {
+            div()
+                .debug_selector(|| "connect-error".to_owned())
+                .text_meta()
+                .text_color(solid(theme().bad_text))
+                .child(error.message.clone())
+        }))
+}
+
+fn hint(text: &'static str) -> Div {
+    div().text_meta().child(text)
+}

@@ -11,6 +11,7 @@ publish.workspace = true
 futures-util.workspace = true
 gpui.workspace = true
 http.workspace = true
+jiff.workspace = true
 labtether-client-core.workspace = true
 labtether-pq-crypto.workspace = true
 labtether-ui-kit = { workspace = true, features = ["gpui"] }

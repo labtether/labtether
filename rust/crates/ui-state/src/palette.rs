@@ -1,6 +1,10 @@
 //! Pure GPUI-free state machine for the desktop command palette.
 
+use crate::status::{DeviceStatus, platform_label};
 use crate::{NodeSummary, Page};
+
+/// How many devices the palette lists. Typing one more letter is faster than reading further.
+const MAX_DEVICES: usize = 50;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaletteTarget {
@@ -12,6 +16,7 @@ pub enum PaletteTarget {
 pub struct PaletteEntry {
     pub id: String,
     pub label: String,
+    /// Heading above the first row of its kind.
     pub category: &'static str,
     pub detail: String,
     pub target: PaletteTarget,
@@ -31,31 +36,18 @@ pub struct CommandPaletteState {
     pub open: bool,
     pub query: String,
     pub selected_index: usize,
+    /// What matches the query, best first.
+    pub entries: Vec<PaletteEntry>,
 }
 
 impl CommandPaletteState {
     pub fn open(&mut self) {
+        self.close();
         self.open = true;
-        self.query.clear();
-        self.selected_index = 0;
     }
 
     pub fn close(&mut self) {
-        self.open = false;
-        self.query.clear();
-        self.selected_index = 0;
-    }
-
-    pub fn set_query(&mut self, query: impl Into<String>) {
-        self.query = query.into();
-    }
-
-    pub fn clamp_selection(&mut self, item_count: usize) {
-        if item_count == 0 {
-            self.selected_index = 0;
-        } else if self.selected_index >= item_count {
-            self.selected_index = item_count - 1;
-        }
+        *self = Self::default();
     }
 
     /// Moves selection by `delta`, wrapping around `0..item_count`.
@@ -70,52 +62,18 @@ impl CommandPaletteState {
         self.selected_index = next as usize;
     }
 
-    pub fn filter_entries(&self, pages: &[Page], nodes: &[NodeSummary]) -> Vec<PaletteEntry> {
-        let query: Vec<char> = self
-            .query
-            .trim()
-            .chars()
-            .flat_map(char::to_lowercase)
-            .collect();
-
-        if query.is_empty() {
-            let mut entries: Vec<PaletteEntry> = pages.iter().copied().map(page_entry).collect();
-            entries.extend(nodes.iter().filter_map(device_entry));
-            return entries;
+    /// Looks up the entries again, after typing or when the devices changed.
+    pub fn refresh(&mut self, pages: &[Page], nodes: &[NodeSummary]) {
+        if self.open {
+            self.entries = find_entries(&self.query, pages, nodes);
+            let last = self.entries.len().saturating_sub(1);
+            self.selected_index = self.selected_index.min(last);
         }
-
-        let mut ranked = Vec::new();
-        for &page in pages {
-            if let Some((tier, primary, secondary)) = match_score(&query, page.title()) {
-                let entry = page_entry(page);
-                let label_lower = entry.label.to_lowercase();
-                ranked.push(((tier, 0_u8, primary, secondary, 0_u8, label_lower), entry));
-            }
-        }
-        for node in nodes {
-            let Some(entry) = device_entry(node) else {
-                continue;
-            };
-            if let Some((tier, field_rank, primary, secondary)) = match_device(&query, node) {
-                let label_lower = entry.label.to_lowercase();
-                ranked.push((
-                    (tier, field_rank, primary, secondary, 1_u8, label_lower),
-                    entry,
-                ));
-            }
-        }
-        ranked.sort_by(|(a_key, a_entry), (b_key, b_entry)| {
-            a_key.cmp(b_key).then_with(|| a_entry.id.cmp(&b_entry.id))
-        });
-        ranked.into_iter().map(|(_, entry)| entry).collect()
     }
 
-    pub fn confirm_selection(&self, entries: &[PaletteEntry]) -> Option<PaletteTarget> {
-        if !self.open || entries.is_empty() {
-            return None;
-        }
-        let idx = self.selected_index.min(entries.len() - 1);
-        Some(entries[idx].target.clone())
+    /// The marked entry, which Enter opens.
+    pub fn chosen(&self) -> Option<&PaletteEntry> {
+        self.entries.get(self.selected_index)
     }
 
     /// Applies a UI event, returning the chosen target when a selection is confirmed.
@@ -128,99 +86,105 @@ impl CommandPaletteState {
         match event {
             PaletteUiEvent::Open => {
                 self.open();
-                None
+                self.refresh(pages, nodes);
             }
-            PaletteUiEvent::Close => {
-                self.close();
-                None
-            }
+            PaletteUiEvent::Close => self.close(),
             PaletteUiEvent::SetQuery(query) => {
-                self.set_query(query);
-                let count = self.filter_entries(pages, nodes).len();
-                self.clamp_selection(count);
-                None
+                self.query = query;
+                self.selected_index = 0;
+                self.refresh(pages, nodes);
             }
             PaletteUiEvent::MoveSelection(delta) => {
-                if self.open {
-                    let count = self.filter_entries(pages, nodes).len();
-                    self.move_selection(delta, count);
-                }
-                None
+                self.move_selection(delta, self.entries.len());
             }
             PaletteUiEvent::Select(target) => {
                 self.close();
-                Some(target)
+                return Some(target);
             }
+        }
+        None
+    }
+}
+
+fn find_entries(query: &str, pages: &[Page], nodes: &[NodeSummary]) -> Vec<PaletteEntry> {
+    let query: Vec<char> = query.trim().chars().flat_map(char::to_lowercase).collect();
+    let devices = nodes.iter().filter(|node| !node.asset_id.trim().is_empty());
+    if query.is_empty() {
+        // Pages are one click away in the sidebar; devices are why a person opens this.
+        // The list of devices already has problems first.
+        let mut entries: Vec<_> = devices.take(MAX_DEVICES).map(device_entry).collect();
+        entries.extend(pages.iter().copied().map(page_entry));
+        return entries;
+    }
+    let mut ranked: Vec<_> = pages
+        .iter()
+        .filter_map(|&page| {
+            let (tier, primary, secondary) = match_score(&query, page.title())?;
+            Some(((tier, 0, primary, secondary), Found::Page(page)))
+        })
+        .chain(devices.filter_map(|node| Some((match_device(&query, node)?, Found::Device(node)))))
+        .collect();
+    ranked.sort_by(|(a_score, a), (b_score, b)| {
+        a_score.cmp(b_score).then_with(|| a.name().cmp(&b.name()))
+    });
+    ranked.truncate(MAX_DEVICES);
+    ranked.into_iter().map(|(_, found)| found.entry()).collect()
+}
+
+/// A match, before it is written out.
+enum Found<'a> {
+    Page(Page),
+    Device(&'a NodeSummary),
+}
+
+impl Found<'_> {
+    /// Pages come before devices that match equally well.
+    fn name(&self) -> (bool, &str, &str) {
+        match self {
+            Self::Page(page) => (false, page.title(), ""),
+            Self::Device(node) => (true, node.name.trim(), &node.asset_id),
+        }
+    }
+
+    fn entry(&self) -> PaletteEntry {
+        match self {
+            Self::Page(page) => page_entry(*page),
+            Self::Device(node) => device_entry(node),
         }
     }
 }
 
 fn page_entry(page: Page) -> PaletteEntry {
     PaletteEntry {
-        id: format!("page-{}", page_slug(page)),
+        id: format!("page-{}", page.slug()),
         label: page.title().to_owned(),
-        category: "Page",
+        category: "Pages",
         detail: String::new(),
         target: PaletteTarget::Page(page),
     }
 }
 
-fn device_entry(node: &NodeSummary) -> Option<PaletteEntry> {
+fn device_entry(node: &NodeSummary) -> PaletteEntry {
     let asset_id = node.asset_id.trim();
-    if asset_id.is_empty() {
-        return None;
-    }
     let name = node.name.trim();
     let label = if name.is_empty() {
         asset_id.to_owned()
     } else {
         name.to_owned()
     };
-    let status = node_status_label(&node.status);
-    let platform = node.platform.trim();
-    let detail = if platform.is_empty() {
-        status.to_owned()
-    } else {
-        format!("{platform} | {status}")
+    let status = DeviceStatus::parse(&node.status);
+    let platform = platform_label(&node.platform);
+    let detail = match (platform.is_empty(), status.is_problem()) {
+        (_, false) => platform,
+        (true, true) => status.label().to_owned(),
+        (false, true) => format!("{platform} \u{b7} {}", status.label()),
     };
-    Some(PaletteEntry {
+    PaletteEntry {
         id: format!("device-{asset_id}"),
         label,
-        category: "Device",
+        category: "Devices",
         detail,
         target: PaletteTarget::Device(asset_id.to_owned()),
-    })
-}
-
-fn node_status_label(status: &str) -> &'static str {
-    match status.trim().to_ascii_lowercase().as_str() {
-        "online" | "healthy" => "Online",
-        "degraded" | "warning" | "warn" => "Degraded",
-        _ => "Offline",
-    }
-}
-
-fn page_slug(page: Page) -> &'static str {
-    match page {
-        Page::Dashboard => "dashboard",
-        Page::Devices => "devices",
-        Page::Topology => "topology",
-        Page::Services => "services",
-        Page::Containers => "containers",
-        Page::Terminal => "terminal",
-        Page::Files => "files",
-        Page::RemoteView => "remote-view",
-        Page::Logs => "logs",
-        Page::Alerts => "alerts",
-        Page::Actions => "actions",
-        Page::Webhooks => "webhooks",
-        Page::Schedules => "schedules",
-        Page::Groups => "groups",
-        Page::Health => "health",
-        Page::Users => "users",
-        Page::Security => "security",
-        Page::AuditLog => "audit-log",
-        Page::Settings => "settings",
     }
 }
 
@@ -275,7 +239,7 @@ fn subsequence_span(needle: &[char], haystack: &[char]) -> Option<(usize, usize)
 
 #[cfg(test)]
 mod tests {
-    use super::{CommandPaletteState, PaletteTarget, PaletteUiEvent};
+    use super::{CommandPaletteState, PaletteEntry, PaletteTarget, PaletteUiEvent};
     use crate::{NodeSummary, Page};
 
     fn node(asset_id: &str, name: &str, status: &str, platform: &str) -> NodeSummary {
@@ -289,138 +253,90 @@ mod tests {
         }
     }
 
+    /// Problems first, as `DesktopState` keeps them.
     fn sample_nodes() -> Vec<NodeSummary> {
         vec![
-            node("asset-db-01", "db-host-01", "online", "linux"),
-            node("asset-web-02", "web-host-02", "degraded", "linux"),
             node("asset-mac-01", "build-mac-01", "offline", "macos"),
+            node("asset-web-02", "web-host-02", "degraded", "linux"),
             node("   ", "blank-id-node", "online", "linux"),
+            node("asset-db-01", "db-host-01", "online", "linux"),
         ]
+    }
+
+    fn typed(state: &mut CommandPaletteState, query: &str) -> Vec<PaletteEntry> {
+        let event = PaletteUiEvent::SetQuery(query.to_owned());
+        assert!(
+            state
+                .apply_event(event, &Page::ALL, &sample_nodes())
+                .is_none()
+        );
+        state.entries.clone()
     }
 
     /// Risk: case-sensitive or substring-only filtering prevents jumping quickly to pages
     /// and devices by partial name, asset ID, or platform, or leaks blank asset IDs.
     #[test]
-    fn filter_entries_supports_case_insensitive_fuzzy_and_skips_blank_ids() {
-        let nodes = sample_nodes();
+    fn typing_finds_pages_and_devices_by_any_part_and_skips_blank_ids() {
         let mut state = CommandPaletteState::default();
-        state.open();
-
-        let all = state.filter_entries(&Page::ALL, &nodes);
+        state.apply_event(PaletteUiEvent::Open, &Page::ALL, &sample_nodes());
+        let all = state.entries.clone();
         assert_eq!(all.len(), Page::ALL.len() + 3);
-        assert_eq!(all[0].category, "Page");
-        assert_eq!(all[0].id, "page-dashboard");
-        assert_eq!(all[Page::ALL.len()].category, "Device");
-        assert_eq!(all[Page::ALL.len()].detail, "linux | Online");
+        assert_eq!(all[1].label, "web-host-02");
+        assert_eq!(all[1].detail, "Linux \u{b7} Degraded");
+        assert_eq!(all[2].detail, "Linux");
+        assert_eq!(all[3].id, "page-dashboard");
         assert!(!all.iter().any(|entry| entry.label == "blank-id-node"));
 
-        state.set_query("dsh");
-        let fuzzy_page = state.filter_entries(&Page::ALL, &nodes);
+        let dashboard = PaletteTarget::Page(Page::Dashboard);
         assert!(
-            fuzzy_page
+            typed(&mut state, "dsh")
                 .iter()
-                .any(|entry| entry.target == PaletteTarget::Page(Page::Dashboard))
+                .any(|e| e.target == dashboard)
         );
-
-        state.set_query("HOST-02");
-        let host_match = state.filter_entries(&Page::ALL, &nodes);
-        assert_eq!(host_match.len(), 1);
-        assert_eq!(host_match[0].id, "device-asset-web-02");
-        assert_eq!(
-            host_match[0].target,
-            PaletteTarget::Device("asset-web-02".to_owned())
-        );
-
-        state.set_query("MACOS");
-        let platform_match = state.filter_entries(&Page::ALL, &nodes);
-        assert_eq!(platform_match.len(), 1);
-        assert_eq!(
-            platform_match[0].target,
-            PaletteTarget::Device("asset-mac-01".to_owned())
-        );
-
-        state.set_query("ASSET-DB-01");
-        let id_match = state.filter_entries(&Page::ALL, &nodes);
-        assert_eq!(id_match.len(), 1);
-        assert_eq!(
-            id_match[0].target,
-            PaletteTarget::Device("asset-db-01".to_owned())
-        );
-
-        state.set_query("no-such-item-xyz");
-        assert!(state.filter_entries(&Page::ALL, &nodes).is_empty());
+        for (query, asset_id) in [
+            ("HOST-02", "asset-web-02"),
+            ("MACOS", "asset-mac-01"),
+            ("ASSET-DB-01", "asset-db-01"),
+        ] {
+            let found = typed(&mut state, query);
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].target, PaletteTarget::Device(asset_id.to_owned()));
+        }
+        assert!(typed(&mut state, "no-such-item-xyz").is_empty());
+        assert!(state.chosen().is_none());
     }
 
-    /// Risk: stale `selected_index` after narrowing a query or broken keyboard wrap-around
-    /// leaves no row highlighted or confirms an unintended entry.
+    /// Risk: Enter opens an entry that is not marked, after typing or after moving past the end.
     #[test]
-    fn selection_wraps_and_clamps_when_query_narrows() {
-        let nodes = sample_nodes();
+    fn selection_wraps_and_starts_again_when_the_query_changes() {
         let mut state = CommandPaletteState::default();
         state.open();
-
-        state.move_selection(-1, 4);
-        assert_eq!(state.selected_index, 3);
-        state.move_selection(1, 4);
+        assert_eq!(typed(&mut state, "host-0").len(), 2);
+        let moved = |state: &mut CommandPaletteState, by| {
+            state.apply_event(PaletteUiEvent::MoveSelection(by), &[], &[]);
+            state.selected_index
+        };
+        assert_eq!(moved(&mut state, -1), 1);
+        assert_eq!(moved(&mut state, 1), 0);
+        assert_eq!(moved(&mut state, 1), 1);
+        assert_eq!(state.chosen().unwrap().label, "web-host-02");
+        typed(&mut state, "host-02");
         assert_eq!(state.selected_index, 0);
-        state.move_selection(2, 4);
-        assert_eq!(state.selected_index, 2);
-
-        state.selected_index = 10;
-        let narrowed = state.apply_event(
-            PaletteUiEvent::SetQuery("host-0".to_owned()),
-            &Page::ALL,
-            &nodes,
-        );
-        assert!(narrowed.is_none());
-        let entries = state.filter_entries(&Page::ALL, &nodes);
-        assert_eq!(entries.len(), 2);
-        assert_eq!(state.selected_index, 1);
-        assert_eq!(
-            state.confirm_selection(&entries),
-            Some(PaletteTarget::Device("asset-web-02".to_owned()))
-        );
-
-        state.apply_event(
-            PaletteUiEvent::SetQuery("no-match-zzz".to_owned()),
-            &Page::ALL,
-            &nodes,
-        );
-        assert_eq!(state.selected_index, 0);
-        assert!(state.confirm_selection(&[]).is_none());
     }
 
-    /// Risk: leftover query text or selection index across open/close cycles causes the
-    /// palette to reopen with stale filters or confirm while hidden.
+    /// Risk: the palette opens again with old text, or answers Enter while it is hidden.
     #[test]
-    fn open_close_and_select_reset_query_and_selection() {
-        let nodes = sample_nodes();
+    fn closing_and_choosing_clear_the_palette() {
         let mut state = CommandPaletteState::default();
-        let pages = [Page::Dashboard, Page::Devices];
-
         state.open();
-        state.set_query("dev");
-        state.selected_index = 3;
-        let entries = state.filter_entries(&pages, &nodes);
-
+        typed(&mut state, "dev");
         state.close();
-        assert!(!state.open);
-        assert!(state.query.is_empty());
-        assert_eq!(state.selected_index, 0);
-        assert!(state.confirm_selection(&entries).is_none());
+        assert!(!state.open && state.query.is_empty() && state.chosen().is_none());
 
-        state.query = "stale".to_owned();
-        state.selected_index = 4;
         state.open();
-        assert!(state.open);
-        assert!(state.query.is_empty());
-        assert_eq!(state.selected_index, 0);
-
         let target = PaletteTarget::Page(Page::Devices);
-        let picked = state.apply_event(PaletteUiEvent::Select(target.clone()), &pages, &nodes);
+        let picked = state.apply_event(PaletteUiEvent::Select(target.clone()), &[], &[]);
         assert_eq!(picked, Some(target));
-        assert!(!state.open);
-        assert!(state.query.is_empty());
-        assert_eq!(state.selected_index, 0);
+        assert!(!state.open && state.query.is_empty());
     }
 }

@@ -1,9 +1,6 @@
-//! Live realtime WebSocket event applier and UI mutation mappers for `DesktopState`.
+//! Applies the Hub's realtime events to `DesktopState`.
 
-use labtether_ui_state::{
-    AlertSummary, AutomationUiEvent, ConnectionState, ContainerAction, DesktopState, InfraUiEvent,
-    NodeSummary,
-};
+use labtether_ui_state::{AlertSummary, ConnectionState, DesktopState, HubFailure, NodeSummary};
 use serde_json::Value;
 
 use crate::live_ws::{RealtimePushEvent, WsSubscriberUpdate};
@@ -26,21 +23,6 @@ const OK_STATUSES: &[&str] = &["ok", "succeeded", "success", "completed", "passe
 pub struct RealtimeApplySummary {
     pub state_changed: bool,
     pub notification: Option<String>,
-}
-
-/// Hub API mutation requested by a desktop UI interaction.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LiveMutationRequest {
-    AckAlert {
-        asset_id: String,
-    },
-    RunAction {
-        action_id: String,
-    },
-    ContainerAction {
-        container_id: String,
-        action: ContainerAction,
-    },
 }
 
 /// Applies a single Hub push event onto `state` and returns any factual notification.
@@ -75,52 +57,25 @@ pub fn apply_realtime_push_event(
     }
 }
 
-/// Applies a WebSocket subscriber lifecycle update or event onto `state`.
+/// Applies an update of the event connection, or an event, to `state`.
 pub fn apply_ws_subscriber_update(
     state: &mut DesktopState,
     update: WsSubscriberUpdate,
+    now_unix: i64,
 ) -> RealtimeApplySummary {
     match update {
         WsSubscriberUpdate::Connected => {
-            let changed =
-                state.connection != ConnectionState::Connected || state.last_error.is_some();
-            state.mark_connected();
-            state.clear_error();
+            let changed = state.connection != ConnectionState::Connected;
+            state.mark_connected(now_unix);
             out(changed, None)
         }
         WsSubscriberUpdate::Event(event) => apply_realtime_push_event(state, &event),
-        WsSubscriberUpdate::Disconnected(reason) => {
-            let msg = non_empty(&reason).unwrap_or("Hub event stream disconnected");
-            state.record_disconnect(msg);
-            state.set_error(msg);
-            out(true, Some(msg.to_owned()))
+        WsSubscriberUpdate::Disconnected(_) => {
+            let changed = state.connection != ConnectionState::Offline(HubFailure::NoAnswer);
+            state.mark_offline(HubFailure::NoAnswer);
+            out(changed, None)
         }
     }
-}
-
-/// Maps an automation UI click into a Hub mutation request when network dispatch is needed.
-pub fn mutation_for_automation_event(event: &AutomationUiEvent) -> Option<LiveMutationRequest> {
-    let AutomationUiEvent::RunAction { id } = event else {
-        return None;
-    };
-    non_empty(id).map(|id| LiveMutationRequest::RunAction {
-        action_id: id.into(),
-    })
-}
-
-/// Maps an infrastructure UI click into a Hub mutation request when network dispatch is needed.
-pub fn mutation_for_infra_event(event: &InfraUiEvent) -> Option<LiveMutationRequest> {
-    let InfraUiEvent::RequestContainerAction {
-        container_id,
-        action,
-    } = event
-    else {
-        return None;
-    };
-    non_empty(container_id).map(|id| LiveMutationRequest::ContainerAction {
-        container_id: id.into(),
-        action: *action,
-    })
 }
 
 fn on_connected(
@@ -216,7 +171,7 @@ fn on_alert(
     };
     let text = summary.trim();
     let resolved = display_name(state, id);
-    let mut alerts = state.alerts.clone();
+    let mut alerts = state.alerts.to_vec();
     let (ch, notify, body) = if let Some(a) = alerts.iter_mut().find(|a| a.asset_id == id) {
         let was_open = a.active && !a.acknowledged;
         let mut ch = a.active != active || a.acknowledged != acknowledged;
@@ -291,7 +246,7 @@ fn with_nodes<T>(
     state: &mut DesktopState,
     f: impl FnOnce(&mut Vec<NodeSummary>) -> (T, bool),
 ) -> (T, bool) {
-    let mut nodes = state.nodes.clone();
+    let mut nodes = state.nodes.to_vec();
     let (val, ch) = f(&mut nodes);
     if ch {
         state.set_nodes(nodes);
@@ -376,7 +331,7 @@ mod tests {
             },
         );
         assert!(r.state_changed && r.notification.as_deref() == Some("n1 came online"));
-        assert!(s.nodes.len() == 2 && s.nodes[0].asset_id == "n1");
+        assert!(s.nodes.len() == 2 && s.nodes[1].asset_id == "n1");
         let hb = |id: &str, heartbeat| HeartbeatReceived {
             asset_id: id.into(),
             heartbeat,
@@ -393,8 +348,8 @@ mod tests {
             &mut s,
             hb("n1", json!({"name": "alpha01", "status": "degraded"})),
         );
-        assert!(h2.state_changed && s.nodes[0].name == "alpha01");
-        assert!(s.nodes[0].status == "degraded" && s.nodes[0].last_seen_unix == 250);
+        assert!(h2.state_changed && s.nodes[1].name == "alpha01");
+        assert!(s.nodes[1].status == "degraded" && s.nodes[1].last_seen_unix == 250);
         let off = send(
             &mut s,
             AgentDisconnected {
@@ -425,7 +380,7 @@ mod tests {
         assert!(ack.state_changed && ack.notification.is_none());
         assert!(s.fleet_counts().active_alerts == 0 && s.alerts[0].acknowledged);
         let res = send(&mut s, ev("n1", false, true, ""));
-        assert!(res.state_changed && !s.alerts[0].active && s.active_alerts().is_empty());
+        assert!(res.state_changed && !s.alerts[0].active && s.open_alerts().next().is_none());
         assert!(!send(&mut s, ev("x", false, false, "Done")).state_changed);
         assert_eq!(s.alerts.len(), 1);
     }
@@ -474,47 +429,17 @@ mod tests {
         assert!(s.access.terminal.lines().iter().eq(["line 1", "line 2"]));
     }
 
-    /// Risk: disconnects skip backoff or reconnect leaves stale error banners behind.
+    /// Risk: a lost event connection leaves the app saying "Connected", or a new one leaves it
+    /// saying that the Hub is offline.
     #[test]
-    fn ws_subscriber_updates_manage_backoff_and_clear_stale_errors() {
+    fn a_lost_event_connection_shows_until_it_is_back() {
         let mut s = DesktopState::default();
-        let d = |m: &str| WsSubscriberUpdate::Disconnected(m.into());
-        assert!(apply_ws_subscriber_update(&mut s, d("closed")).state_changed);
-        assert_eq!(
-            s.connection,
-            ConnectionState::Reconnecting {
-                attempt: 1,
-                delay_secs: 1,
-                reason: "closed".into(),
-            }
-        );
-        assert_eq!(s.last_error.as_deref(), Some("closed"));
-        assert!(apply_ws_subscriber_update(&mut s, d("lost")).state_changed);
-        let c = apply_ws_subscriber_update(&mut s, WsSubscriberUpdate::Connected);
-        assert!(c.state_changed && s.connection == ConnectionState::Connected);
-        assert!(s.last_error.is_none());
-    }
-
-    /// Risk: UI clicks fail to emit Hub mutations or send blank target IDs.
-    #[test]
-    fn mutation_mappers_translate_action_and_container_clicks() {
-        let (ma, mi) = (mutation_for_automation_event, mutation_for_infra_event);
-        let act = |id: &str| AutomationUiEvent::RunAction { id: id.into() };
-        let run = LiveMutationRequest::RunAction {
-            action_id: "act-1".into(),
-        };
-        assert!(ma(&act(" act-1 ")) == Some(run) && ma(&act("  ")).is_none());
-        assert!(ma(&AutomationUiEvent::ToggleWebhook { id: "w".into() }).is_none());
-        let ctr = |id: &str, action| InfraUiEvent::RequestContainerAction {
-            container_id: id.into(),
-            action,
-        };
-        let req = LiveMutationRequest::ContainerAction {
-            container_id: "c1".into(),
-            action: ContainerAction::Restart,
-        };
-        assert!(mi(&ctr("c1", ContainerAction::Restart)) == Some(req));
-        assert!(mi(&ctr("", ContainerAction::Stop)).is_none());
-        assert!(mi(&InfraUiEvent::SelectService(None)).is_none());
+        let lost = || WsSubscriberUpdate::Disconnected("closed".into());
+        assert!(apply_ws_subscriber_update(&mut s, lost(), 5).state_changed);
+        assert_eq!(s.connection, ConnectionState::Offline(HubFailure::NoAnswer));
+        assert!(!apply_ws_subscriber_update(&mut s, lost(), 6).state_changed);
+        let back = apply_ws_subscriber_update(&mut s, WsSubscriberUpdate::Connected, 7);
+        assert!(back.state_changed && s.connection == ConnectionState::Connected);
+        assert_eq!(s.last_sync_unix, Some(7));
     }
 }

@@ -15,7 +15,6 @@ path = "src/main.rs"
 gpui.workspace = true
 gpui_platform.workspace = true
 labtether-ui-desktop.workspace = true
-labtether-ui-state.workspace = true
 
 [lints]
 workspace = true

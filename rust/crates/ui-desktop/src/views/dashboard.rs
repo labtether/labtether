@@ -1,189 +1,197 @@
-//! Dashboard view: fleet summary counts, Hub connection status, and recent active alerts.
+//! Dashboard: counts, what needs a person, and the devices.
 
 use gpui::{
-    ClickEvent, Context, Div, FontWeight, InteractiveElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
+    Context, Div, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled,
+    div, px,
 };
-use labtether_ui_kit::{DARK_PALETTE, action_button, metric_cell, status_badge, to_gpui_rgb};
-use labtether_ui_state::{ConnectionState, DesktopState};
+use labtether_ui_kit::{
+    TextStyles, Tone, clickable, dialog, link, list_row, note, section, section_title, sheet,
+    stat_cell, stat_row,
+};
+use labtether_ui_state::{DeviceStatus, ListFilter, Page};
 
+use super::alerts::alert_row;
+use super::devices::{device_row, seen};
+use super::parts::{device_tone, no_rows, on_click, one_line, row_dot, row_end};
+use super::{PageView, Ui, connect_form};
 use crate::DesktopShell;
-use crate::views::{connection_status_color, connection_status_label, format_unix_timestamp};
 
-const MAX_RECENT_ALERTS: usize = 5;
+/// Longer lists end in a link to their page.
+const MAX_PROBLEMS: usize = 6;
+const MAX_DEVICES: usize = 12;
 
-pub(crate) fn render(state: &DesktopState, cx: &Context<DesktopShell>) -> Div {
-    let palette = DARK_PALETTE;
-    let counts = state.fleet_counts();
-    let status_label = connection_status_label(&state.connection);
-    let status_color = connection_status_color(&state.connection);
-    let hub_endpoint = if state.settings.hub_url.is_empty() {
-        SharedString::from("Not configured")
-    } else {
-        SharedString::from(state.settings.hub_url.as_str())
-    };
-
-    let mut hub_details = div()
-        .flex()
-        .flex_col()
-        .gap(px(4.0))
-        .child(
-            div()
-                .text_xs()
-                .text_color(to_gpui_rgb(palette.text_secondary))
-                .child("Hub"),
-        )
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(to_gpui_rgb(palette.text_primary))
-                .child(hub_endpoint),
-        );
-    if let ConnectionState::Reconnecting { reason, .. } = &state.connection
-        && !reason.trim().is_empty()
-    {
-        hub_details = hub_details.child(
-            div()
-                .text_xs()
-                .text_color(to_gpui_rgb(palette.status_warn))
-                .child(SharedString::from(reason.as_str())),
-        );
+pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
+    if !ui.state.has_hub() && !ui.state.starting {
+        return PageView::new(first_run(ui, cx));
     }
-
-    let connection_row = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .p(px(16.0))
-        .gap(px(12.0))
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(to_gpui_rgb(palette.border))
-        .bg(to_gpui_rgb(palette.panel))
-        .child(hub_details)
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(12.0))
-                .child(status_badge(status_label, status_color))
-                .child(
-                    action_button("reconnect-button", "Reconnect")
-                        .debug_selector(|| "reconnect-button".to_owned())
-                        .on_click(cx.listener(|shell, _event: &ClickEvent, _window, cx| {
-                            shell.request_reconnect(cx);
-                        })),
-                ),
-        );
-
-    let recent_alerts = state.unacknowledged_alerts();
-    let mut alerts_panel = div()
-        .flex()
-        .flex_col()
-        .p(px(16.0))
-        .gap(px(10.0))
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(to_gpui_rgb(palette.border))
-        .bg(to_gpui_rgb(palette.panel))
-        .child(
-            div()
-                .text_base()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(to_gpui_rgb(palette.text_primary))
-                .child("Active Alerts"),
-        );
-
-    if recent_alerts.is_empty() {
-        alerts_panel = alerts_panel.child(
-            div()
-                .text_sm()
-                .text_color(to_gpui_rgb(palette.text_secondary))
-                .child("No active alerts"),
-        );
-    } else {
-        alerts_panel = alerts_panel.children(
-            recent_alerts
-                .into_iter()
-                .take(MAX_RECENT_ALERTS)
-                .map(|alert| {
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .p(px(10.0))
-                        .gap(px(12.0))
-                        .rounded(px(4.0))
-                        .border_1()
-                        .border_color(to_gpui_rgb(palette.border))
-                        .bg(to_gpui_rgb(palette.canvas))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.0))
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(to_gpui_rgb(palette.text_primary))
-                                        .child(SharedString::from(alert.asset_name.as_str())),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(to_gpui_rgb(palette.text_secondary))
-                                        .child(SharedString::from(alert.summary.as_str())),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(10.0))
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(to_gpui_rgb(palette.text_secondary))
-                                        .child(format_unix_timestamp(alert.updated_unix)),
-                                )
-                                .child(status_badge("Active", palette.status_error)),
-                        )
-                }),
-        );
+    if !ui.state.has_synced() {
+        return PageView::new(no_rows(ui, || note(""), cx));
     }
+    PageView::new(
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(px(28.0))
+            .child(counts(ui, cx))
+            .child(needs_attention(ui, cx))
+            .child(devices(ui, cx)),
+    )
+}
 
+/// Asks for the Hub in the middle of the page, so a new install starts with one clear step.
+fn first_run(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
     div()
         .flex()
-        .flex_col()
-        .flex_1()
-        .gap(px(16.0))
+        .justify_center()
+        .pt(px(72.0))
+        .pb(px(24.0))
         .child(
-            div()
-                .text_xl()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(to_gpui_rgb(palette.text_primary))
-                .child("Dashboard"),
+            dialog("Connect to your Hub")
+                .shadow_none()
+                .child(connect_form::render(ui, false, cx)),
         )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .gap(px(12.0))
-                .child(metric_cell("Online", counts.online.to_string()))
-                .child(metric_cell("Degraded", counts.degraded.to_string()))
-                .child(metric_cell("Offline", counts.offline.to_string()))
-                .child(metric_cell(
-                    "Active Alerts",
-                    counts.active_alerts.to_string(),
-                )),
-        )
-        .child(connection_row)
-        .child(alerts_panel)
+}
+
+fn counts(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
+    let counts = ui.state.fleet_counts();
+    let cell = |id: &'static str, label: &'static str, count, tone, page, filter| {
+        clickable(stat_cell(id, label, count, tone), false).on_click(on_click(
+            cx,
+            move |shell, _, cx| {
+                shell.state.filter_devices(filter);
+                shell.select_page(page, cx);
+            },
+        ))
+    };
+    let current = ui.state.nodes.filter().list;
+    let (all, narrow) = (ListFilter::All, ListFilter::Narrow);
+    let devices = Page::Devices;
+    stat_row([
+        cell(
+            "stat-online",
+            "Online",
+            counts.online,
+            Tone::Ok,
+            devices,
+            all,
+        ),
+        cell(
+            "stat-degraded",
+            "Degraded",
+            counts.degraded,
+            Tone::Warn,
+            devices,
+            narrow,
+        ),
+        cell(
+            "stat-offline",
+            "Offline",
+            counts.offline,
+            Tone::Bad,
+            devices,
+            narrow,
+        ),
+        cell(
+            "stat-alerts",
+            "Alerts",
+            counts.active_alerts,
+            Tone::Bad,
+            Page::Alerts,
+            current,
+        ),
+    ])
+}
+
+/// Open alerts, then devices with a problem that has no alert.
+fn needs_attention(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
+    let state = ui.state;
+    // Problems stand first in the list of devices.
+    let silent = state
+        .nodes
+        .iter()
+        .take_while(|node| DeviceStatus::parse(&node.status).is_problem())
+        .filter(|node| state.open_alert_of(&node.asset_id).is_none());
+    let rows: Vec<_> = state
+        .open_alerts()
+        .map(|alert| {
+            let asset_id = alert.asset_id.clone();
+            clickable(
+                alert_row(ui, &format!("attention-{asset_id}"), alert, None),
+                false,
+            )
+            .on_click(on_click(cx, move |shell, _, cx| {
+                shell.open_device(&asset_id, cx)
+            }))
+            .into_any_element()
+        })
+        .chain(silent.map(|node| device_row(ui, "attention", node, false, cx).into_any_element()))
+        .take(MAX_PROBLEMS)
+        .collect();
+    let sheet = if rows.is_empty() {
+        sheet().child(note("No open alerts"))
+    } else {
+        sheet().children(rows)
+    };
+    section(
+        section_title("Needs attention").child(page_link(
+            "all-alerts",
+            "All alerts",
+            Page::Alerts,
+            cx,
+        )),
+        sheet,
+    )
+}
+
+fn devices(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
+    let rows: Vec<_> = ui
+        .state
+        .nodes
+        .iter()
+        .skip_while(|node| DeviceStatus::parse(&node.status).is_problem())
+        .take(MAX_DEVICES)
+        .map(|node| {
+            let asset_id = node.asset_id.clone();
+            let status = DeviceStatus::parse(&node.status);
+            clickable(list_row(format!("dashboard-device-{asset_id}")), false)
+                .child(row_dot(device_tone(status)))
+                .child(one_line(
+                    SharedString::from(ui.state.device_name(&node.asset_id).to_owned()),
+                    labtether_ui_state::platform_label(&node.platform),
+                ))
+                .child(row_end(seen(ui, node)))
+                .on_click(on_click(cx, move |shell, _, cx| {
+                    shell.open_device(&asset_id, cx)
+                }))
+                .into_any_element()
+        })
+        .collect();
+    let nothing = if ui.state.nodes.is_empty() {
+        "No devices yet"
+    } else {
+        "No device is online"
+    };
+    let sheet = if rows.is_empty() {
+        sheet().child(note(nothing))
+    } else {
+        sheet().children(rows)
+    };
+    section(
+        section_title("Devices").child(page_link("all-devices", "All devices", Page::Devices, cx)),
+        sheet,
+    )
+}
+
+fn page_link(
+    id: &'static str,
+    label: &'static str,
+    page: Page,
+    cx: &Context<DesktopShell>,
+) -> impl IntoElement {
+    div().flex_none().text_meta().child(
+        link(id, label).on_click(on_click(cx, move |shell, _, cx| {
+            shell.select_page(page, cx)
+        })),
+    )
 }
