@@ -26,6 +26,13 @@ pub(super) fn sentence(entry: &AuditLogItem, who: &str) -> Option<String> {
         "auth.login.blocked" if why.contains("two-factor code") => {
             Some(format!("Too many wrong two-factor codes for {who}"))
         }
+        // The summary is the name of the person it is about.
+        "auth.user.created" if worked && why == who => {
+            Some(format!("{who} got an account through single sign-on"))
+        }
+        "auth.user.sessions_revoked" if worked && why == who => {
+            Some(format!("{who} ended their other sign-ins"))
+        }
         // "anna is now operator, as at the provider."
         "auth.user.role_changed" if !why.is_empty() => Some(why.trim_end_matches('.').to_owned()),
         _ => None,
@@ -72,7 +79,8 @@ mod tests {
     use super::*;
 
     /// Risk: the log blames a wrong password when the password was right, which is the sign
-    /// that somebody else knows it, or hides that a recovery code was used.
+    /// that somebody else knows it, or hides that a recovery code was used, or that somebody
+    /// came in through the provider and was not added by an admin.
     #[test]
     fn the_log_tells_a_wrong_code_from_a_wrong_password() {
         let line = |event: &str, outcome, summary: &str| {
@@ -107,6 +115,13 @@ mod tests {
                 "Too many wrong two-factor codes, the last from 192.0.2.7. Next try in 5 seconds.",
                 "Too many wrong two-factor codes for anna",
             ),
+            // Not "anna added the user anna": nobody let them in but the provider.
+            (
+                "auth.user.created",
+                yes,
+                "anna",
+                "anna got an account through single sign-on",
+            ),
         ] {
             assert_eq!(line(event, outcome, summary).as_deref(), Some(expected));
         }
@@ -115,5 +130,6 @@ mod tests {
             None
         );
         assert_eq!(line("auth.login", yes, ""), None);
+        assert_eq!(line("auth.user.created", yes, "vera"), None);
     }
 }
