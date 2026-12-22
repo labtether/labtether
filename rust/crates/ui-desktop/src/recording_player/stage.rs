@@ -12,7 +12,7 @@ use crate::terminal::{GridSize, Phase, Screen, Shared};
 
 pub(super) enum Stage {
     Picture {
-        client: Client,
+        client: Box<Client>,
         /// It holds all of an update, and not only its upper half.
         is_whole: bool,
     },
@@ -20,7 +20,7 @@ pub(super) enum Stage {
         /// What the window draws.
         shared: Arc<Shared>,
         /// A new terminal that is still on its way to the moment the person jumped to.
-        next: Option<Screen>,
+        next: Option<Box<Screen>>,
         /// A program wants to be seen only when it is done, but not later than this.
         show_at: Option<Instant>,
         has_news: bool,
@@ -50,7 +50,7 @@ impl Stage {
                 has_news: false,
             },
             None => Self::Picture {
-                client: Client::replay(),
+                client: Box::new(Client::replay()),
                 is_whole: false,
             },
         }
@@ -60,7 +60,7 @@ impl Stage {
     pub fn start_over(&mut self) {
         match self {
             Self::Picture { client, is_whole } => {
-                *client = Client::replay();
+                **client = Client::replay();
                 *is_whole = false;
             }
             Self::Terminal {
@@ -69,7 +69,7 @@ impl Stage {
                 has_news,
                 ..
             } => {
-                *next = Some(empty());
+                *next = Some(Box::new(empty()));
                 *show_at = None;
                 *has_news = true;
             }
@@ -122,7 +122,7 @@ impl Stage {
             return;
         };
         if let Some(screen) = next.take() {
-            *shared.screen() = screen;
+            *shared.screen() = *screen;
         }
         if show_at.is_some_and(|at| is_over || Instant::now() >= at) {
             *show_at = None;
