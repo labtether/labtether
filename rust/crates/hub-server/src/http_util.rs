@@ -1,6 +1,9 @@
 //! Shared HTTP error envelopes, bearer verification, JSON body parsing,
 //! constant-time equality, and post-quantum HTTPS client construction for `hub-server`.
 
+use std::future::Future;
+use std::time::Duration;
+
 use axum::Json;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, StatusCode, header};
@@ -19,6 +22,9 @@ use serde::{Deserialize, Serialize};
 
 /// Shared outbound post-quantum HTTPS client type for webhooks and push relay calls.
 pub type PqHttpClient = Client<HttpsConnector<HttpConnector>, Full<Bytes>>;
+
+/// Longest wait for work on a device before the Hub answers that it is still running.
+pub const ANSWER_WITHIN: Duration = Duration::from_secs(20);
 
 /// Standard JSON error payload returned by Hub API sub-routers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,6 +94,10 @@ impl ApiError {
         Self::new(StatusCode::SERVICE_UNAVAILABLE, message)
     }
 
+    pub fn bad_gateway(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::BAD_GATEWAY, message)
+    }
+
     pub fn gateway_timeout(message: impl Into<String>) -> Self {
         Self::new(StatusCode::GATEWAY_TIMEOUT, message)
     }
@@ -98,6 +108,10 @@ impl ApiError {
 
     pub fn status(&self) -> StatusCode {
         self.status
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
     }
 }
 
@@ -114,6 +128,20 @@ impl IntoResponse for ApiError {
     }
 }
 
+/// Runs `work` to its end even when the client goes away.
+///
+/// Returns its result, or `None` when it is still running after [`ANSWER_WITHIN`].
+pub async fn finish_or_continue<T: Send + 'static>(
+    work: impl Future<Output = T> + Send + 'static,
+) -> Result<Option<T>, ApiError> {
+    let mut task = tokio::spawn(work);
+    match tokio::time::timeout(ANSWER_WITHIN, &mut task).await {
+        Ok(Ok(done)) => Ok(Some(done)),
+        Ok(Err(_)) => Err(ApiError::internal("The Hub could not finish this.")),
+        Err(_) => Ok(None),
+    }
+}
+
 /// Constant-time byte slice equality helper.
 pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     let mut diff = a.len() ^ b.len();
@@ -121,6 +149,13 @@ pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
         diff |= usize::from(a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0));
     }
     diff == 0
+}
+
+/// Returns `prefix-` followed by 16 random hex digits.
+pub fn random_id(prefix: &str) -> String {
+    let mut bytes = [0_u8; 8];
+    aws_lc_rs::rand::fill(&mut bytes).expect("system random generator");
+    format!("{prefix}-{}", data_encoding::HEXLOWER.encode(&bytes))
 }
 
 /// Extracts a non-empty `Authorization: Bearer <token>` value without whitespace.

@@ -238,6 +238,10 @@ async fn agent_ws_register_events_heartbeat_command_and_disconnect() {
         }
         other => panic!("expected HeartbeatReceived, got {other:?}"),
     }
+    assert!(matches!(
+        recv_json::<HubEvent>(&mut events_ws).await,
+        HubEvent::AlertChanged { active: true, .. }
+    ));
     let assets = store.list_assets().await.expect("list persisted assets");
     assert_eq!(assets.len(), 1);
     assert_eq!(assets[0].asset_id, "lab-node-01");

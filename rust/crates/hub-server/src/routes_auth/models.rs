@@ -15,6 +15,7 @@ pub use crate::http_util::ErrorBody;
 pub enum AuthKind {
     ApiToken,
     Session,
+    ApiKey,
 }
 
 /// Request body for `POST /api/v2/auth/login`.
@@ -78,6 +79,9 @@ pub struct CreateEnrollmentTokenRequest {
     pub label: String,
     #[serde(default)]
     pub ttl_seconds: Option<i64>,
+    /// The only device that may use the token. Needed for one that already has access.
+    #[serde(default)]
+    pub asset_id: Option<String>,
 }
 
 /// Response body returned once by `POST /api/v2/enrollment/tokens`.
@@ -88,6 +92,8 @@ pub struct CreateEnrollmentTokenResponse {
     pub token: String,
     pub label: String,
     pub expires_unix: i64,
+    #[serde(default)]
+    pub asset_id: Option<String>,
 }
 
 impl fmt::Debug for CreateEnrollmentTokenResponse {
@@ -107,19 +113,37 @@ impl fmt::Debug for CreateEnrollmentTokenResponse {
 pub struct EnrollmentTokenSummary {
     pub id: String,
     pub label: String,
+    /// The only device that may use it, or `None` for any new device.
+    #[serde(default)]
+    pub asset_id: Option<String>,
     pub created_by: String,
     pub created_unix: i64,
     pub expires_unix: i64,
     pub used_unix: Option<i64>,
     pub used_by_asset_id: Option<String>,
     pub revoked: bool,
+    /// `unused`, `used`, `expired` or `revoked`.
+    #[serde(default)]
+    pub status: String,
 }
 
-impl From<EnrollmentTokenRecord> for EnrollmentTokenSummary {
-    fn from(record: EnrollmentTokenRecord) -> Self {
+impl EnrollmentTokenSummary {
+    /// Describes a token as it stands at `now`.
+    pub fn at(record: EnrollmentTokenRecord, now: i64) -> Self {
+        let status = if record.revoked {
+            "revoked"
+        } else if record.used_unix.is_some() {
+            "used"
+        } else if now >= record.expires_unix {
+            "expired"
+        } else {
+            "unused"
+        };
         Self {
+            status: status.to_owned(),
             id: record.id,
             label: record.label,
+            asset_id: record.asset_id,
             created_by: record.created_by,
             created_unix: record.created_unix,
             expires_unix: record.expires_unix,
@@ -128,6 +152,39 @@ impl From<EnrollmentTokenRecord> for EnrollmentTokenSummary {
             revoked: record.revoked,
         }
     }
+}
+
+/// Response body for `GET /api/v2/auth/setup`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnerSetupStatus {
+    pub account_exists: bool,
+}
+
+/// Request body for `POST /api/v2/auth/setup`. Its `Debug` output redacts `password`.
+#[derive(Clone, Deserialize)]
+pub struct SetupRequest {
+    pub username: String,
+    pub password: String,
+    #[serde(default)]
+    pub display_name: String,
+}
+
+impl fmt::Debug for SetupRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SetupRequest")
+            .field("username", &self.username)
+            .field("password", &"[REDACTED]")
+            .field("display_name", &self.display_name)
+            .finish()
+    }
+}
+
+/// Response body for `POST /api/v2/auth/setup`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnerCreated {
+    pub user_id: String,
+    pub username: String,
+    pub role: Role,
 }
 
 /// Request body for `POST /api/v2/enrollment/enroll`.
