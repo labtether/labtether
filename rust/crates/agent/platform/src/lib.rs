@@ -19,6 +19,7 @@
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 compile_error!("the LabTether Rust agent supports Linux, macOS, and Windows");
 
+pub mod screen;
 pub mod windows;
 
 #[cfg(target_os = "linux")]
