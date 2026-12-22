@@ -4,19 +4,22 @@
 use std::io::Read;
 use std::os::fd::{AsFd, OwnedFd};
 use std::process::{Child, ChildStdout};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use labtether_agent_security::screen_stream;
 use labtether_rfb::{Canvas, Overlay, PointerKind, Rect};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use tokio::sync::mpsc::UnboundedSender;
+use tokio::time::{sleep, timeout};
 
 use super::{Act, Monitor};
 use crate::source::{Screen, Stop};
 
 const PIXEL_BYTES: usize = 4;
+/// How long the desktop may take for the first picture.
+const FIRST_PICTURE: Duration = Duration::from_secs(10);
+const LOOK_AGAIN: Duration = Duration::from_millis(20);
 
 struct Feed {
     program: Child,
@@ -31,8 +34,8 @@ pub struct Capture {
     monitors: Vec<Rect>,
     size: (u32, u32),
     picture: Vec<u8>,
-    /// The person ended it with the means of the desktop.
-    is_closed: Arc<AtomicBool>,
+    /// Why the desktop shares the screen no longer.
+    end: Arc<OnceLock<&'static str>>,
     /// The session of the portal lives as long as this.
     _open: UnboundedSender<Act>,
 }
@@ -41,7 +44,7 @@ impl Capture {
     pub fn start(
         pictures: OwnedFd,
         monitors: Vec<Monitor>,
-        is_closed: Arc<AtomicBool>,
+        end: Arc<OnceLock<&'static str>>,
         open: UnboundedSender<Act>,
     ) -> std::io::Result<Self> {
         if monitors.is_empty() {
@@ -69,16 +72,27 @@ impl Capture {
             monitors: places().collect(),
             size,
             picture: Vec::new(),
-            is_closed,
+            end,
             _open: open,
         })
     }
 
+    /// Reading waits for ever when a desktop shares a monitor and gives no picture.
+    pub async fn first_picture(&self) -> std::io::Result<()> {
+        let all = async {
+            while !self.feeds.iter().all(Feed::has_more) {
+                sleep(LOOK_AGAIN).await;
+            }
+        };
+        let come = timeout(FIRST_PICTURE, all).await;
+        come.map_err(|_| std::io::Error::other("the desktop gives no picture"))
+    }
+
     fn check(&self) -> Result<(), Stop> {
-        if self.is_closed.load(Ordering::Acquire) {
-            return Err(Stop("The person at the device ended it.".to_owned()));
+        match self.end.get() {
+            Some(why) => Err(Stop((*why).to_owned())),
+            None => Ok(()),
         }
-        Ok(())
     }
 }
 
@@ -128,8 +142,8 @@ impl Screen for Capture {
             let stride = place.width as usize * PIXEL_BYTES;
             self.picture.resize(stride * place.height as usize, 0);
             if let Err(error) = feed.pictures.read_exact(&mut self.picture) {
-                if self.is_closed.load(Ordering::Acquire) {
-                    return Err(Stop("The person at the device ended it.".to_owned()));
+                if let Some(why) = self.end.get() {
+                    return Err(Stop((*why).to_owned()));
                 }
                 return Err(Stop::lost(error));
             }
@@ -145,6 +159,17 @@ impl Screen for Capture {
 
     fn overlay(&mut self) -> Option<Overlay> {
         None
+    }
+}
+
+impl Feed {
+    /// Something to read, or the end.
+    fn has_more(&self) -> bool {
+        let mut waiting = [PollFd::from_borrowed_fd(
+            self.pictures.as_fd(),
+            PollFlags::IN,
+        )];
+        poll(&mut waiting, Some(&Timespec::default())).is_ok_and(|count| count > 0)
     }
 }
 

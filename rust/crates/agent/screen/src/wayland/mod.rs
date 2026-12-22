@@ -3,10 +3,10 @@
 
 mod capture;
 
+use std::ops::Deref;
 use std::path::Path;
 use std::pin::pin;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use ashpd::desktop::remote_desktop::{
@@ -15,11 +15,12 @@ use ashpd::desktop::remote_desktop::{
 use ashpd::desktop::screencast::{
     CursorMode, Screencast, SelectSourcesOptions, SourceType, Stream,
 };
-use ashpd::desktop::{PersistMode, ResponseError, Session};
+use ashpd::desktop::{PersistMode, ResponseError, Session, SessionPortal};
 use futures_util::{Stream as Signals, StreamExt};
 use labtether_agent_platform::screen::Obstacle;
 use labtether_agent_security::screen_stream;
 use labtether_rfb::{KeyPress, Rect};
+use tokio::runtime::Handle;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::time::timeout;
 
@@ -30,6 +31,8 @@ use capture::Capture;
 const ANSWER_TIME: Duration = Duration::from_secs(45);
 const ONLY_WATCH: &str =
     "This desktop lets others watch its screen, not control it. Open it as View only.";
+const ENDED: &str = "The person at the device ended it.";
+const GONE: &str = "The desktop of this device stopped sharing its screen.";
 const PLUGINS: [&str; 4] = [
     "/usr/lib/x86_64-linux-gnu/gstreamer-1.0",
     "/usr/lib/aarch64-linux-gnu/gstreamer-1.0",
@@ -85,7 +88,7 @@ fn sources(cursor: CursorMode) -> SelectSourcesOptions {
 
 async fn open_to_watch() -> Result<Source, ashpd::Error> {
     let portal = Screencast::new().await?;
-    let session = portal.create_session(Default::default()).await?;
+    let session = Open::new(portal.create_session(Default::default()).await?);
     // The pointer is in the picture.
     let sources = sources(CursorMode::EMBEDDED);
     portal.select_sources(&session, sources).await?.response()?;
@@ -95,17 +98,20 @@ async fn open_to_watch() -> Result<Source, ashpd::Error> {
     let pictures = portal
         .open_pipe_wire_remote(&session, Default::default())
         .await?;
-    let is_closed = Arc::new(AtomicBool::new(false));
+    let end = Arc::new(OnceLock::new());
     let (open, mut done) = mpsc::unbounded_channel();
-    let screen = Capture::start(pictures, places, Arc::clone(&is_closed), open)?;
+    let screen = Capture::start(pictures, places, Arc::clone(&end), open)?;
     tokio::spawn(async move {
         let closed = until_closed(session.receive_closed(), portal.receive_owner_changed());
         tokio::select! {
-            () = closed => is_closed.store(true, Ordering::Release),
+            why = closed => {
+                let _ = end.set(why);
+            }
             _ = done.recv() => {}
         }
-        let _ = session.close().await;
+        drop(session);
     });
+    screen.first_picture().await?;
     Ok(Source {
         screen: Box::new(screen),
         hands: None,
@@ -116,7 +122,7 @@ async fn open_to_control(
     portal: RemoteDesktop,
     screens: Screencast,
 ) -> Result<Source, ashpd::Error> {
-    let session = portal.create_session(Default::default()).await?;
+    let session = Open::new(portal.create_session(Default::default()).await?);
     let devices = SelectDevicesOptions::default()
         .set_devices(DeviceType::KEYBOARD | DeviceType::POINTER)
         .set_persist_mode(PersistMode::DoNot);
@@ -133,18 +139,21 @@ async fn open_to_control(
     let pictures = screens
         .open_pipe_wire_remote(&session, Default::default())
         .await?;
-    let is_closed = Arc::new(AtomicBool::new(false));
+    let end = Arc::new(OnceLock::new());
     let (moves, next) = mpsc::unbounded_channel();
     let monitors = places.clone();
-    let screen = Capture::start(pictures, places, Arc::clone(&is_closed), moves.clone())?;
+    let screen = Capture::start(pictures, places, Arc::clone(&end), moves.clone())?;
     tokio::spawn(async move {
         let closed = until_closed(session.receive_closed(), portal.receive_owner_changed());
         tokio::select! {
-            () = closed => is_closed.store(true, Ordering::Release),
+            why = closed => {
+                let _ = end.set(why);
+            }
             () = act(&portal, &session, next, &monitors) => {}
         }
-        let _ = session.close().await;
+        drop(session);
     });
+    screen.first_picture().await?;
     let hands = Remote { moves, buttons: 0 };
     Ok(Source {
         screen: Box::new(screen),
@@ -152,19 +161,50 @@ async fn open_to_control(
     })
 }
 
-/// The person at the device ends it with the means of the desktop, or the desktop or its portal is
-/// gone. PipeWire may go on with the picture then, but nobody could end it.
+/// A session of the desktop. It ends with this, also while the desktop still asks the person:
+/// their answer would share the screen with nobody.
+struct Open<T: SessionPortal + Send + Sync + 'static>(Option<Session<T>>);
+
+impl<T: SessionPortal + Send + Sync + 'static> Open<T> {
+    fn new(session: Session<T>) -> Self {
+        Self(Some(session))
+    }
+}
+
+impl<T: SessionPortal + Send + Sync + 'static> Deref for Open<T> {
+    type Target = Session<T>;
+
+    fn deref(&self) -> &Session<T> {
+        self.0.as_ref().expect("it is there until the end")
+    }
+}
+
+impl<T: SessionPortal + Send + Sync + 'static> Drop for Open<T> {
+    fn drop(&mut self) {
+        // Without a runtime the helper ends, and the desktop notices that.
+        if let (Some(session), Ok(runtime)) = (self.0.take(), Handle::try_current()) {
+            runtime.spawn(async move {
+                let _ = session.close().await;
+            });
+        }
+    }
+}
+
+/// Waits until the person at the device ends it with the means of the desktop, or the desktop or
+/// its portal is gone, and says which. PipeWire may go on with the picture without the portal, but
+/// nobody could end it then.
 async fn until_closed<C: Signals, G: Signals>(
     closed: impl Future<Output = Result<C, ashpd::Error>>,
     gone: impl Future<Output = Result<G, ashpd::zbus::Error>>,
-) {
+) -> &'static str {
     if let (Ok(closed), Ok(gone)) = (closed.await, gone.await) {
         let (mut closed, mut gone) = (pin!(closed), pin!(gone));
         tokio::select! {
-            _ = closed.next() => {}
+            _ = closed.next() => return ENDED,
             _ = gone.next() => {}
         }
     }
+    GONE
 }
 
 /// One monitor: its number in PipeWire and where it lies on the picture.
