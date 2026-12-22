@@ -49,6 +49,8 @@ cmd_build_linux() {
   local out pkg_stage deb_stage appdir rpm_topdir appimage_arch clean_ver
   clean_ver="${VERSION#v}"
   export "${RUSTFLAGS_VAR}=-C link-arg=-fuse-ld=mold"
+  export LABTETHER_AGENT_VERSION="${VERSION}" LABTETHER_DESKTOP_VERSION="${VERSION}" \
+    LABTETHER_HUB_VERSION="${VERSION}"
   (
     unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STATE GITHUB_STEP_SUMMARY \
       GITHUB_ARTIFACTS GITHUB_ARTIFACTS_LIST

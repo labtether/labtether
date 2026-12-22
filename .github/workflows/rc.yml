@@ -94,9 +94,15 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  build-web:
+    needs: [preflight, verify-policy]
+    uses: ./.github/workflows/rc-web.yml
+    with:
+      version: ${{ needs.preflight.outputs.version }}
+
   build-linux:
     name: Build Linux (${{ matrix.arch }})
-    needs: [preflight, verify-policy]
+    needs: [preflight, verify-policy, build-web]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     env:
@@ -134,14 +140,12 @@ jobs:
           r2_bucket: ${{ vars.LABTETHER_SCCACHE_R2_BUCKET }}
           r2_access_key_id: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
           r2_secret_access_key: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
+      - uses: ./.github/actions/download-web-pages
       - name: Build Linux binaries, packages, and run native smoke check
         env:
           RUSTFLAGS_VAR: ${{ matrix.rustflags_var }}
           VERSION: ${{ needs.preflight.outputs.version }}
           ARCH: ${{ matrix.arch }}
-          LABTETHER_AGENT_VERSION: ${{ needs.preflight.outputs.version }}
-          LABTETHER_DESKTOP_VERSION: ${{ needs.preflight.outputs.version }}
-          LABTETHER_HUB_VERSION: ${{ needs.preflight.outputs.version }}
         run: ../scripts/ci/rc-release.sh build-linux
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -1,0 +1,53 @@
+name: Build the App for Browsers
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-web-${{ inputs.version }}
+  cancel-in-progress: false
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  build-web:
+    name: Build the app for browsers (WebAssembly)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install missing mold linker
+        run: ../scripts/ci/apt-install-missing.sh mold
+      - name: Setup Rust build cache
+        uses: ./.github/actions/setup-rust-build
+        with:
+          cache_key: rc-web-stable
+          save_cache: ${{ github.ref == 'refs/heads/main' }}
+          targets: wasm32-unknown-unknown
+      - name: Build the WebAssembly app and its page
+        env:
+          LABTETHER_HUB_VERSION: ${{ inputs.version }}
+        run: cargo run --locked -p xtask --features web -- build-web --out-dir ../dist/web-pages
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-pages
+          path: dist/web-pages
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1

@@ -228,6 +228,7 @@ jobs:
         with:
           cache_key: ci-gpui-linux-x64-stable
           lint_components: "true"
+          targets: wasm32-unknown-unknown
           save_cache: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') }}
       - name: Restore cargo-nextest archive
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -257,6 +258,13 @@ jobs:
             test_args+=(-p labtether-ui-desktop)
           fi
           cargo nextest run --locked --profile gate --no-tests=pass "${test_args[@]}"
+      # A thread, a file or a socket in the app compiles on Linux and breaks it in the browser.
+      - name: Clippy the app for browsers (WebAssembly)
+        if: contains(needs.select.outputs.gpui_packages, 'labtether-web')
+        run: >-
+          cargo clippy --locked --no-deps --target wasm32-unknown-unknown
+          -p labtether-client-core -p labtether-ui-kit -p labtether-ui-state
+          -p labtether-ui-desktop -p labtether-web -- -D warnings
 
   macos-check:
     name: macOS platform check
