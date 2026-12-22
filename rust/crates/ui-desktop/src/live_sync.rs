@@ -22,6 +22,7 @@ use crate::live::{ActionAnswer, Hub, HubCommand, HubUpdate, REQUEST_TIMEOUT};
 use crate::live_docker::LiveDocker;
 use crate::live_events::HubEvent;
 use crate::live_files::LiveFiles;
+use crate::live_incidents::LiveIncidents;
 use crate::services::{LogQuery, Watch};
 
 /// The Hub waits up to 20 seconds for a device before it says that a run is still going on.
@@ -73,6 +74,7 @@ pub(crate) struct HubSync {
     tasks: JoinSet<Finished>,
     files: LiveFiles,
     docker: LiveDocker,
+    incidents: LiveIncidents,
     syncing: bool,
     due: Due,
     tags: Tags,
@@ -114,6 +116,7 @@ impl HubSync {
             device,
             tasks: JoinSet::new(),
             files: LiveFiles::new(),
+            incidents: LiveIncidents::new(poll_interval),
             syncing: false,
             due: Self::everything(),
             tags: Tags::default(),
@@ -216,6 +219,9 @@ impl HubSync {
             // The sign-in is over.
             HubCommand::Code(_) => {}
             HubCommand::Docker(command) => self.docker.take(command),
+            HubCommand::Incidents(command) => {
+                self.incidents.take(command, &self.hub, &self.updates);
+            }
             HubCommand::Run(action) => {
                 let hub = self.hub.clone();
                 self.tasks.spawn(async move {

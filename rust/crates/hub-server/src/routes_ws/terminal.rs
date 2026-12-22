@@ -13,6 +13,7 @@ use serde::Deserialize;
 use super::{ACCESS_CHECK_INTERVAL, WsApiState, access_ended, require_bearer, send_close, send_ws};
 use crate::access::{self, Standing};
 use crate::http_util::ApiError;
+use crate::recordings::{Recorder, RecordingKind};
 use crate::ws_broker::{
     AttachedTerminal, MAX_TERMINAL_CHUNK_BYTES, MAX_WS_FRAME_BYTES, TerminalEvent, TerminalRefusal,
     TerminalSize,
@@ -60,17 +61,36 @@ pub(super) async fn connect(
         Err(_) => return ApiError::not_found("This terminal is no longer open.").into_response(),
     };
     let standing = parts.extensions.remove::<Standing>();
+    let actor = access::actor();
     // Keep the transport cap above MAX_TERMINAL_CHUNK_BYTES so oversized chunks
     // receive an explicit RFC 6455 close code 1009.
     ws.max_message_size(MAX_WS_FRAME_BYTES)
         .max_frame_size(MAX_WS_FRAME_BYTES)
         .on_upgrade(move |mut socket| async move {
             let mut shell = shell;
-            match pump(&mut socket, &mut shell, standing.as_ref()).await {
+            let mut recorder = record(&state, &shell, &actor).await;
+            let end = pump(&mut socket, &mut shell, standing.as_ref(), &mut recorder).await;
+            drop(recorder);
+            match end {
                 Stop::Because(reason) => shell.end(reason),
                 Stop::ShellEnded | Stop::Lost => drop(shell),
             }
         })
+}
+
+/// Starts the recording that the person was told about.
+async fn record(state: &WsApiState, shell: &AttachedTerminal, actor: &str) -> Option<Recorder> {
+    let (device, size) = shell.to_record.as_ref()?;
+    let recordings = state.recordings.as_ref()?;
+    let recorder = recordings.start(RecordingKind::Terminal, device, actor);
+    let mut recorder = recorder.await?;
+    set_size(&mut recorder, *size);
+    Some(recorder)
+}
+
+fn set_size(recorder: &mut Recorder, size: TerminalSize) {
+    let count = |cells: i64| u16::try_from(cells).unwrap_or(u16::MAX);
+    recorder.size(count(size.cols), count(size.rows));
 }
 
 /// Moves bytes until either side ends.
@@ -78,6 +98,7 @@ async fn pump(
     socket: &mut WebSocket,
     shell: &mut AttachedTerminal,
     standing: Option<&Standing>,
+    recorder: &mut Option<Recorder>,
 ) -> Stop {
     let mut recheck = tokio::time::interval(ACCESS_CHECK_INTERVAL);
     loop {
@@ -93,6 +114,9 @@ async fn pump(
                 }
                 match event {
                     Some(TerminalEvent::Output(bytes)) => {
+                        if let Some(recorder) = recorder {
+                            recorder.output(&bytes);
+                        }
                         let size = bytes.len();
                         if !send_ws(socket, Message::Binary(bytes.into())).await
                             || !shell.took(size).await
@@ -134,6 +158,9 @@ async fn pump(
                             }
                         };
                         if let Ok(size) = size {
+                            if let Some(recorder) = recorder {
+                                set_size(recorder, size);
+                            }
                             let _ = shell.resize(size).await;
                         }
                     }

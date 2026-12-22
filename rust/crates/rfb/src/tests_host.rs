@@ -216,3 +216,29 @@ fn the_pointer_is_in_the_picture_of_a_person_who_watches() {
     pair.canvas.read(rect(298, 199, 2, 1), &mut row);
     assert_eq!(row, [0, 0x00ff_0000]);
 }
+
+/// Risk: with LabTether's own screen server, every recording stops at its first picture.
+#[test]
+fn a_recording_shows_what_the_viewer_saw() {
+    let (mut pair, wishes) = Pair::open(Mode::Control);
+    let Wish::Picture { area, takes, .. } = &wishes[0] else {
+        panic!("{wishes:?}");
+    };
+    pair.fill(pair.canvas.whole(), |x, y| [(x / 40) as u8, y as u8, 7, 0]);
+    let (canvas, screens) = (&mut pair.canvas, &pair.screens);
+    let update = pair
+        .painter
+        .update(canvas, *area, screens, PointerKind::Text, *takes)
+        .expect("a picture");
+    let size_and_format = [&[1, 44, 0, 200][..], &[0; 16]].concat();
+    let description = [&size_and_format[..], &[0, 0, 0, 5], b"nas01"].concat();
+
+    let mut picture = PictureOnly::default();
+    let mut kept = picture.pass(&description).expect("a description");
+    kept.extend(picture.pass(&update).expect("a picture"));
+    let mut replay = Client::replay();
+    replay.receive(&kept).expect("a replay");
+    pair.client.receive(&update).expect("a picture");
+    assert!(pair.is_equal());
+    assert_eq!(replay.screen().pixels(), pair.client.screen().pixels());
+}

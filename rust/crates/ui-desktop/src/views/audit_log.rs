@@ -10,10 +10,13 @@ use labtether_ui_state::{AuditFilter, AuditLogItem, AuditOutcome};
 use super::audit_words::sentence;
 use super::long_list::{Row, different_rows};
 use super::parts::{no_rows, on_click, row_dot, state_word};
-use super::{PageView, Ui};
+use super::{PageView, Ui, recordings};
 use crate::DesktopShell;
 
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
+    if recordings::are_on_screen(ui) {
+        return recordings::render(ui, cx);
+    }
     let admin = &ui.state.admin;
     let audit_row: Row = |ui, index, _| Some(entry_with_day(ui, index)?.into_any_element());
     let page = if admin.audit_logs.shown_count() == 0 {
@@ -41,7 +44,7 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
             },
         ))
     });
-    page.toolbar(div().flex().child(segments().children(choices)))
+    page.toolbar(recordings::tabs(ui, cx).child(segments().children(choices)))
 }
 
 /// The entry, below the name of its day when it is the first of that day.

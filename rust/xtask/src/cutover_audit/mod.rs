@@ -239,7 +239,9 @@ fn check_pq_tls(root: &Path) -> AuditCheck {
 }
 
 fn check_pages(root: &Path) -> AuditCheck {
-    let code = strip_rs(&read(&root.join("crates/ui-state/src/lib.rs")));
+    let ui_state = root.join("crates/ui-state/src");
+    let code = read(&ui_state.join("pages.rs")) + &read(&ui_state.join("lib.rs"));
+    let code = strip_rs(&code);
     let body = code
         .split_once("pub enum Page")
         .and_then(|(_, r)| r.split_once('{'))

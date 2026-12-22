@@ -15,11 +15,13 @@ pub mod fleet_calls;
 pub mod fleet_records;
 pub mod hub_calls;
 pub mod hub_records;
+pub mod incidents;
 pub mod notifications;
 mod optional_time;
 pub mod people;
 pub mod raw_http;
 pub mod record_edits;
+pub mod recordings;
 pub mod remote_view;
 pub mod sso;
 pub mod stacks;
@@ -308,6 +310,15 @@ impl HubClient {
             return Ok(None);
         }
         Ok(Some((serde_json::from_slice(&answer.body)?, answer.tag)))
+    }
+
+    /// Reads an answer that is not JSON.
+    pub(crate) async fn read_bytes(&self, path: &str) -> Result<Bytes, ClientError> {
+        let token = self.token.as_deref();
+        let answer = self
+            .exchange(Method::GET, path, None::<&()>, token, None)
+            .await?;
+        Ok(answer.body)
     }
 
     async fn exchange<Req: Serialize>(

@@ -25,6 +25,7 @@ use crate::hub_lists::FullSyncSnapshot;
 use crate::live_docker::{DockerCommand, DockerUpdate};
 use crate::live_events::EventStream;
 use crate::live_files::{FileCommand, FileUpdate};
+use crate::live_incidents::{IncidentCommand, IncidentUpdate};
 use crate::live_sign_in::{SignInWith, Talk, sign_in};
 use crate::live_sync::HubSync;
 use crate::services::Watch;
@@ -81,6 +82,7 @@ pub(crate) enum HubCommand {
     Run(HubAction),
     Submit(u64, FormRequest),
     Watch(Watch),
+    Incidents(IncidentCommand),
     OpenTerminal(TerminalRequest),
     Files(FileCommand),
     /// The code for [`HubUpdate::CodeNeeded`].
@@ -127,6 +129,7 @@ pub enum HubUpdate {
         result: Result<PartData, HubFailure>,
     },
     Docker(DockerUpdate),
+    Incidents(IncidentUpdate),
 }
 
 /// What came back with an action that the Hub carried out.
@@ -184,6 +187,10 @@ impl LiveHubWorker {
 
     pub(crate) fn watch(&self, watch: Watch) {
         self.send(HubCommand::Watch(watch));
+    }
+
+    pub(crate) fn incidents(&self, command: IncidentCommand) {
+        self.send(HubCommand::Incidents(command));
     }
 
     pub(crate) fn open_terminal(&self, request: TerminalRequest) {
@@ -297,6 +304,10 @@ async fn open_hub(
                     Some(answer) => HubUpdate::Docker(answer),
                     None => continue,
                 },
+                HubCommand::Incidents(command) => match command.refused(failure.clone()) {
+                    Some(answer) => HubUpdate::Incidents(answer),
+                    None => continue,
+                },
             };
             updates.send(answer).ok()?;
         }
@@ -353,6 +364,7 @@ impl Hub {
             ClientError::HttpStatus { .. } => match error.hub_code().as_deref() {
                 Some("group_changed") => HubFailure::GroupChanged,
                 Some("changed") => HubFailure::RecordChanged,
+                Some("incident_changed") => HubFailure::IncidentChanged,
                 _ => match (error.hub_sentence(), error.hub_field()) {
                     (Some(why), Some(field)) => HubFailure::Refused { field, why },
                     (Some(why), None) => HubFailure::Said(why),

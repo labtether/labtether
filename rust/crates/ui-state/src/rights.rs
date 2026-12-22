@@ -7,7 +7,7 @@ use labtether_client_core::record_edits::RecordKind;
 use crate::hub_action::HubAction;
 
 /// Areas that an operator and a viewer cannot open at all.
-const ADMIN_AREAS: [&str; 7] = [
+const ADMIN_AREAS: [&str; 8] = [
     "users",
     "credentials",
     "settings",
@@ -15,6 +15,7 @@ const ADMIN_AREAS: [&str; 7] = [
     "api-keys",
     "audit",
     "docker-admin",
+    "recordings",
 ];
 
 /// What is inside a device, which a viewer cannot open.
@@ -107,6 +108,7 @@ impl Rights {
             HubAction::Docker(action) => self.can(action.scope()),
             HubAction::RunAction(_) => self.can("actions:run"),
             HubAction::DeleteLink(_) => self.can("topology:write"),
+            HubAction::DeleteRecording(_) => self.can("recordings:write"),
             HubAction::DeleteAction(_) => self.can("actions:write"),
             HubAction::RunSchedule(_) | HubAction::SetScheduleEnabled(_, true) => {
                 self.can("schedules:run")

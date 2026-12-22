@@ -4,6 +4,8 @@ mod connections;
 mod device;
 mod docker;
 mod files;
+mod incidents;
+mod recordings;
 mod records;
 mod sign_in;
 
@@ -20,7 +22,8 @@ use tokio::sync::mpsc;
 
 use crate::keybindings::register_keybindings;
 use crate::{
-    Clock, DesktopShell, DockerCommand, FileCommand, HubUpdate, PlatformServices, Startup, Watch,
+    Clock, DesktopShell, DockerCommand, FileCommand, HubUpdate, IncidentCommand, PlatformServices,
+    Startup, Watch,
 };
 
 #[derive(Default)]
@@ -30,6 +33,7 @@ struct FakeHub {
     watched: Mutex<Vec<Watch>>,
     files: Mutex<Vec<FileCommand>>,
     docker: Mutex<Vec<DockerCommand>>,
+    incidents: Mutex<Vec<IncidentCommand>>,
 }
 
 impl PlatformServices for FakeHub {
@@ -53,6 +57,10 @@ impl PlatformServices for FakeHub {
 
     fn docker(&self, command: DockerCommand) {
         self.docker.lock().unwrap().push(command);
+    }
+
+    fn incidents(&self, command: IncidentCommand) {
+        self.incidents.lock().unwrap().push(command);
     }
 }
 

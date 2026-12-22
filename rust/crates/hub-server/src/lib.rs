@@ -15,11 +15,13 @@ mod edits;
 pub mod healthcheck;
 pub mod http_util;
 pub mod import_v2;
+pub mod incidents;
 pub mod mcp;
 mod metric_history;
 mod not_modified;
 pub mod notifications;
 pub mod pg_backing;
+pub mod recordings;
 pub mod remote_view;
 mod restore_hold;
 pub mod routes_admin;
@@ -113,6 +115,8 @@ pub fn router(state: AppState) -> Router {
     let parity = state.parity().clone();
     let notifications = state.notifications().clone();
     let agent_updates = state.agent_updates().clone();
+    let incidents = state.incidents().clone();
+    let recordings = state.recordings().clone();
     let gate = AccessGate::new(
         state.api_tokens().clone(),
         state.auth().auth().clone(),
@@ -153,6 +157,8 @@ pub fn router(state: AppState) -> Router {
         .merge(parity_router(parity))
         .merge(notifications::router(notifications))
         .merge(agent_updates_router(agent_updates))
+        .merge(incidents::router(incidents))
+        .merge(recordings::router(recordings))
         .layer(axum::middleware::from_fn(not_modified::answer));
     gate.protect(routes)
 }

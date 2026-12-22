@@ -6,7 +6,8 @@ use crate::reader::{be16, be32};
 use crate::{RfbError, VERSION_3_7, VERSION_3_8, VERSION_BYTES, from_latin1, security};
 
 /// The longest text a screen server says about itself.
-const MAX_TEXT_BYTES: usize = 4 * 1024;
+/// The longest text a screen server says about itself.
+pub(crate) const MAX_TEXT_BYTES: usize = 4 * 1024;
 const MAX_REASON_CHARS: usize = 200;
 
 impl Client {

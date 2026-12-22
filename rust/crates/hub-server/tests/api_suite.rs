@@ -98,5 +98,7 @@ mod two_factor;
 #[path = "suite/fake_provider.rs"]
 mod fake_provider;
 
+#[path = "suite/incidents.rs"]
+mod incidents;
 #[path = "suite/single_sign_on.rs"]
 mod single_sign_on;

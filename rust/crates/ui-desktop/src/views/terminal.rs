@@ -161,6 +161,9 @@ fn state_line(ui: &Ui, tab: &TerminalTab, cx: &Context<DesktopShell>) -> Option<
     let id = tab.id;
     let (tone, words, when, button): (_, _, _, Option<AnyElement>) = match tab.view.read(cx).phase()
     {
+        Phase::Open if tab.view.read(cx).is_recorded() => {
+            (Tone::Bad, "Recorded".to_owned(), None, None)
+        }
         Phase::Open => return None,
         Phase::Connecting => {
             let words = format!("Connecting to {}", tab.device.name);

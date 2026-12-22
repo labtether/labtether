@@ -8,6 +8,7 @@ use labtether_client_core::hub_calls::{CreatedApiKey, FirstAccount, GroupEdit, N
 use labtether_client_core::notifications::{ChannelDraft, ChannelTest};
 use labtether_client_core::people::{NewUser, SignedIn};
 use labtether_client_core::record_edits::{RecordDraft, SavedRecord};
+use labtether_client_core::recordings::RecordingSettings;
 use labtether_client_core::v3_mutations::CreateAlertSilencePayload;
 
 use super::add_device::check_device_address;
@@ -67,6 +68,10 @@ pub enum FormRequest {
         window: NewGroupWindow,
     },
     SignIn(SignInRequest),
+    ChangeRecording {
+        now: RecordingSettings,
+        wanted: RecordingSettings,
+    },
 }
 
 /// What the Hub answered to a [`FormRequest`].
@@ -165,6 +170,10 @@ impl Form {
             Self::SignIn(form) => FormRequest::SignIn(form.request(&typed)?),
             Self::Channel(form) => form.request(&typed)?,
             Self::Silence { subject, hours } => silence(subject, hours * HOUR, now_unix),
+            Self::Recording(form) => FormRequest::ChangeRecording {
+                now: form.saved,
+                wanted: form.wanted,
+            },
         })
     }
 }
@@ -276,6 +285,12 @@ impl FormRequest {
             | Self::OpenGroupWindow { group: target, .. } => {
                 format!("Alerts silenced for {target}.")
             }
+            Self::ChangeRecording { now, wanted } => match wanted.enabled {
+                on if on == now.enabled => "Saved the recording settings.",
+                true => "Session recording is on.",
+                false => "Session recording is off.",
+            }
+            .to_owned(),
         }
     }
 }

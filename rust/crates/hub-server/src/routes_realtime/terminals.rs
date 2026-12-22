@@ -17,6 +17,7 @@ use super::{
 };
 use crate::access;
 use crate::http_util::{ApiError, no_store_json, read_json_body};
+use crate::recordings::Recordings;
 use crate::ws_broker::{
     MAX_TERMINALS_PER_PERSON, OpeningTerminal, TerminalRefusal, TerminalSessionInfo, TerminalSize,
 };
@@ -43,6 +44,7 @@ impl From<TerminalSessionInfo> for TerminalSessionStatus {
             asset_id: info.asset_id,
             cols: info.size.cols,
             rows: info.size.rows,
+            recorded: info.is_recorded,
         }
     }
 }
@@ -82,9 +84,10 @@ pub(super) async fn open(
         "" => asset_id.clone(),
         name => name.to_owned(),
     };
+    let is_recorded = state.recordings.as_ref().is_some_and(Recordings::are_on);
     // An app that goes away must not keep the shell open or out of the audit log.
     let work = tokio::spawn(async move {
-        let opened = start(&state, &owner, &asset_id, &name, size).await;
+        let opened = start(&state, &owner, &asset_id, &name, (size, is_recorded)).await;
         let (outcome, detail) = match &opened {
             Ok(_) => ("succeeded", ""),
             Err((outcome, error)) => (*outcome, error.message()),
@@ -99,6 +102,7 @@ pub(super) async fn open(
             asset_id: asset_id.clone(),
             cols: size.cols,
             rows: size.rows,
+            recorded: is_recorded,
         };
         tokio::spawn(watch(state, opening, actor, asset_id));
         Ok(no_store_json(StatusCode::CREATED, status))
@@ -113,12 +117,12 @@ async fn start(
     owner: &str,
     asset_id: &str,
     name: &str,
-    size: TerminalSize,
+    (size, is_recorded): (TerminalSize, bool),
 ) -> Result<OpeningTerminal, (&'static str, ApiError)> {
     let connection = state.agents.connection(asset_id);
     let mut opening = state
         .terminals
-        .open(owner, connection, size)
+        .open(owner, connection, size, is_recorded)
         .map_err(|refusal| ("refused", refused(refusal, name)))?;
     match tokio::time::timeout(START_LIMIT, &mut opening.started).await {
         Ok(Ok(())) => Ok(opening),

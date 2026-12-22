@@ -12,6 +12,7 @@ pub mod docker;
 pub mod files;
 pub mod forms;
 mod hub_action;
+pub mod incidents;
 mod infra;
 mod logs;
 mod notifications;
@@ -30,6 +31,7 @@ use std::collections::HashMap;
 use docker::OpenDockerForm;
 use files::FileDialog;
 use forms::OpenForm;
+use incidents::{IncidentDialog, IncidentsState};
 
 pub use access::AccessState;
 pub use admin_ui::{
@@ -142,6 +144,8 @@ pub enum Dialog {
     File(Box<FileDialog>),
     /// A container, a stack, or removing one.
     Docker(Box<OpenDockerForm>),
+    /// Opens or changes an incident.
+    Incident(Box<IncidentDialog>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -176,6 +180,7 @@ pub struct DesktopState {
     pub rights: Option<Rights>,
     pub infra: InfraState,
     pub access: AccessState,
+    pub incidents: IncidentsState,
     pub automation: AutomationUiState,
     pub admin: AdminUiState,
     /// Where the Hub sends alerts, and what it sent. `None` until the Hub has said it.
@@ -212,6 +217,7 @@ impl Default for DesktopState {
             rights: None,
             infra: InfraState::default(),
             access: AccessState::default(),
+            incidents: IncidentsState::default(),
             automation: AutomationUiState::default(),
             admin: AdminUiState::default(),
             channels: None,
@@ -277,6 +283,7 @@ impl DesktopState {
         self.rights = None;
         self.infra = fresh.infra;
         self.access = fresh.access;
+        self.incidents = fresh.incidents;
         self.automation = fresh.automation;
         self.admin = fresh.admin;
         self.channels = None;

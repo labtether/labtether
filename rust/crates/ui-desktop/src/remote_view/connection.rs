@@ -48,8 +48,10 @@ pub(super) enum Command {
 }
 
 pub(super) enum Update {
-    /// Signed in.
-    Ready,
+    /// Signed in. From here on a recording has everything that is on the screen.
+    Ready {
+        is_recorded: bool,
+    },
     /// The parts of the screen that changed, and its size.
     Picture {
         tiles: Vec<Tile>,
@@ -129,7 +131,7 @@ fn run(wanted: Wanted, commands: UnboundedReceiver<Command>, updates: &Unbounded
             () = updates.closed() => return,
         };
         let end = match socket {
-            Ok(socket) => show(socket, wanted, commands, updates).await,
+            Ok((socket, is_recorded)) => show(socket, is_recorded, wanted, commands, updates).await,
             Err(end) => Some(end),
         };
         if let Some(end) = end {
@@ -138,27 +140,31 @@ fn run(wanted: Wanted, commands: UnboundedReceiver<Command>, updates: &Unbounded
     });
 }
 
-/// Gets a ticket for the device and opens the WebSocket with it.
-async fn reach_hub(wanted: &Wanted) -> Result<Socket, End> {
+/// Gets a ticket for the device and opens the WebSocket with it. Also says whether the Hub
+/// records the screen.
+async fn reach_hub(wanted: &Wanted) -> Result<(Socket, bool), End> {
     let address = &wanted.hub.hub_url;
     let failed = |failure: labtether_ui_state::HubFailure| End::Failed(failure.message(address));
     let hub = Hub::known(&wanted.hub).map_err(failed)?;
     let control = wanted.mode == Mode::Control;
     let ask = hub.client.ask_for_screen(&wanted.asset_id, control);
     let ticket = match timeout(REQUEST_TIMEOUT, ask).await {
-        Ok(Ok(ticket)) => ticket.token,
+        Ok(Ok(ticket)) => ticket,
         Ok(Err(error)) => return Err(failed(hub.explain(&error).await)),
         Err(_) => return Err(lost()),
     };
-    let ticket = HeaderValue::from_str(&ticket).map_err(|_| lost())?;
+    let is_recorded = ticket.recorded;
+    let ticket = HeaderValue::from_str(&ticket.token).map_err(|_| lost())?;
     let socket = hub.events.ok_or_else(lost)?;
     let socket = socket.with_header(TICKET_HEADER, ticket);
-    socket.open_at(REMOTE_VIEW_PATH).await.ok_or_else(lost)
+    let socket = socket.open_at(REMOTE_VIEW_PATH).await.ok_or_else(lost)?;
+    Ok((socket, is_recorded))
 }
 
 /// Shows the screen until one side ends it. `None` when the person did.
 async fn show(
     socket: Socket,
+    is_recorded: bool,
     wanted: Wanted,
     commands: UnboundedReceiver<Command>,
     updates: &UnboundedSender<Update>,
@@ -169,6 +175,7 @@ async fn show(
         client: Client::new(wanted.mode, wanted.password),
         updates,
         outgoing,
+        is_recorded,
         is_ready: false,
         ready_by: Instant::now() + SIGN_IN_TIME,
         is_drawn: true,
@@ -198,6 +205,7 @@ struct Viewer<'a> {
     client: Client,
     updates: &'a UnboundedSender<Update>,
     outgoing: UnboundedSender<Vec<u8>>,
+    is_recorded: bool,
     is_ready: bool,
     ready_by: Instant,
     /// The person sees the last picture that went to them.
@@ -261,7 +269,8 @@ impl Viewer<'_> {
                 Event::Greeted => self.ready_by = Instant::now() + ANSWER_TIME,
                 Event::Ready { .. } => {
                     self.is_ready = true;
-                    self.tell(Update::Ready);
+                    let is_recorded = self.is_recorded;
+                    self.tell(Update::Ready { is_recorded });
                 }
                 Event::Updated => {
                     self.is_whole = true;
@@ -368,6 +377,7 @@ mod tests {
             client: Client::new(Mode::ViewOnly, None),
             updates: &updates,
             outgoing: mpsc::unbounded_channel().0,
+            is_recorded: false,
             is_ready: false,
             ready_by: Instant::now(),
             is_drawn: true,

@@ -135,6 +135,7 @@ pub(crate) async fn send(
         HubAction::SetAutomaticAgentUpdates(_, on) => {
             client.set_automatic_agent_updates(*on).await?;
         }
+        HubAction::DeleteRecording(_) => client.delete_recording(id).await?,
         HubAction::SignOut(_) => client.sign_out().await?,
         HubAction::Device(action) => {
             let answer = match action {
@@ -229,6 +230,9 @@ pub(crate) async fn submit(
         }
         FormRequest::OpenGroupWindow { group, window } => {
             client.open_group_window(&group.id, &window).await?;
+        }
+        FormRequest::ChangeRecording { now, wanted } => {
+            client.change_recording_settings(now, wanted).await?;
         }
     }
     Ok(FormAnswer::Done)

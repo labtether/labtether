@@ -22,7 +22,9 @@ use crate::audit_log::AuditLog;
 use crate::daemons::collector::CollectorSupervisor;
 use crate::data_key::{KeySlot, is_sealed_text};
 use crate::devices::Devices;
+use crate::incidents::{FleetView, Incidents};
 use crate::notifications::{Notifications, Parts as NotificationParts};
+use crate::recordings::Recordings;
 use crate::restore_hold::RestoreHold;
 use crate::sign_in_limit::SignInLimit;
 use crate::topology_edges::TopologyEdges;
@@ -32,6 +34,8 @@ use crate::{
     McpState, OpsControlState, ParityApiState, PgDomainSummary, PgHubRepos, RealtimeApiState,
     RemoteViewState, StacksApiState, V2CompatState, WsApiState, apply_builtin_migrations,
 };
+
+mod parts;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -69,6 +73,8 @@ pub struct AppState {
     audit: AuditLog,
     devices: Devices,
     edges: TopologyEdges,
+    incidents: Incidents,
+    recordings: Recordings,
     key: KeySlot,
     restore_hold: RestoreHold,
     applied_migrations: Arc<BTreeMap<u32, String>>,
@@ -211,25 +217,37 @@ impl AppState {
             .with_audit(audit.clone())
             .with_docker_hosts(collector.clone(), key.clone())
             .with_connections(connections.clone());
+        let settings = Arc::new(RwLock::new(RuntimeSettingsStore::default()));
+        let recordings = Recordings::new(
+            pg.as_ref(),
+            key.clone(),
+            Arc::clone(&settings),
+            devices.clone(),
+            audit.clone(),
+            Arc::clone(&api_tokens),
+        );
         let realtime = RealtimeApiState::new(
             Arc::clone(&api_tokens),
             Arc::clone(&agents),
             Arc::clone(&terminals),
         )
         .with_audit(audit.clone())
-        .with_devices(devices.clone());
+        .with_devices(devices.clone())
+        .with_recordings(recordings.clone());
         let remote_view =
-            RemoteViewState::new(Arc::clone(&api_tokens), Arc::clone(&agents), audit.clone());
+            RemoteViewState::new(Arc::clone(&api_tokens), Arc::clone(&agents), audit.clone())
+                .with_recordings(recordings.clone());
         let ops_control = OpsControlState::new(
             Arc::clone(&api_tokens),
             Arc::new(RwLock::new(PowerController::default())),
-            Arc::new(RwLock::new(RuntimeSettingsStore::default())),
+            settings,
             Arc::new(RwLock::new(UpdatePlanner::default())),
             Arc::clone(&groups),
             Arc::clone(&agents),
         )
         .with_pg(pg.clone())
         .with_devices_and_audit(devices.clone(), audit.clone())
+        .with_key(key.clone())
         .with_fleet(fleet.clone());
         let files = FilesApiState::new(
             Arc::clone(&api_tokens),
@@ -261,7 +279,8 @@ impl AppState {
             events.clone(),
             Arc::clone(&store),
         )
-        .with_access_and_engine(access.clone(), Arc::clone(&engine));
+        .with_access_and_engine(access.clone(), Arc::clone(&engine))
+        .with_recordings(recordings.clone());
         let mcp = McpState::new(Arc::clone(&store), api_token)
             .with_tokens(Arc::clone(&api_tokens))
             .with_audit(audit.clone());
@@ -280,7 +299,7 @@ impl AppState {
             key: key.clone(),
             audit: audit.clone(),
             store: Arc::clone(&store),
-            suppression: AlertSuppression::new(Arc::clone(&groups), Arc::clone(&alerting)),
+            suppression: engine.suppression().clone(),
             groups: Arc::clone(&groups),
             accounts: accounts.clone(),
             hold: restore_hold.clone(),
@@ -296,6 +315,18 @@ impl AppState {
             fleet: fleet.clone(),
             ops: ops_control.clone(),
         });
+        let fleet_view = FleetView {
+            store: Arc::clone(&store),
+            groups: Arc::clone(&groups),
+            edges: edges.clone(),
+            suppression: engine.suppression().clone(),
+        };
+        let incidents = Incidents::new(
+            pg.as_ref(),
+            fleet_view,
+            audit.clone(),
+            Arc::clone(&api_tokens),
+        );
 
         Self {
             api_tokens,
@@ -332,6 +363,8 @@ impl AppState {
             audit,
             devices,
             edges,
+            incidents,
+            recordings,
             key,
             restore_hold,
             applied_migrations: Arc::new(applied_migrations),
@@ -345,6 +378,8 @@ impl AppState {
         };
         self.audit.hydrate_from_pg().await?;
         self.edges.hydrate_from_pg().await?;
+        self.incidents.hydrate_from_pg().await?;
+        self.recordings.hydrate_from_pg().await?;
         self.fleet.hydrate_from_pg().await?;
         self.admin.hydrate_from_pg().await?;
         self.auth.hydrate_from_pg().await?;
@@ -356,143 +391,6 @@ impl AppState {
         pg.load_domain_summary().await
     }
 
-    pub fn api_tokens(&self) -> &Arc<TokenRegistry> {
-        &self.api_tokens
-    }
-
-    pub fn agent_tokens(&self) -> &Arc<TokenRegistry> {
-        &self.agent_tokens
-    }
-
-    pub fn engine(&self) -> &Arc<HubEngine> {
-        &self.engine
-    }
-
-    pub fn store(&self) -> &Arc<dyn HubStore> {
-        &self.store
-    }
-
-    pub fn pg_repos(&self) -> Option<&Arc<PgHubRepos>> {
-        self.pg.as_ref()
-    }
-
-    pub fn alerting(&self) -> &Arc<RwLock<AlertingEngine>> {
-        &self.alerting
-    }
-
-    pub fn groups(&self) -> &Arc<RwLock<GroupManager>> {
-        &self.groups
-    }
-
-    pub fn schedules(&self) -> &Arc<AsyncRwLock<ScheduleManager>> {
-        &self.schedules
-    }
-
-    pub fn jobs(&self) -> &Arc<AsyncRwLock<JobQueue>> {
-        &self.jobs
-    }
-
-    pub fn telemetry(&self) -> &Arc<RwLock<TelemetryStore>> {
-        &self.telemetry
-    }
-
-    pub fn synthetics(&self) -> &Arc<RwLock<SyntheticRegistry>> {
-        &self.synthetics
-    }
-
-    pub fn collector(&self) -> &CollectorSupervisor {
-        &self.collector
-    }
-
-    pub fn fleet(&self) -> &FleetApiState {
-        &self.fleet
-    }
-
-    pub fn admin(&self) -> &AdminApiState {
-        &self.admin
-    }
-
-    pub fn auth(&self) -> &AuthApiState {
-        &self.auth
-    }
-
-    pub fn connectors(&self) -> &ConnectorsApiState {
-        &self.connectors
-    }
-
-    pub fn connections(&self) -> &Connections {
-        &self.connections
-    }
-
-    pub fn realtime(&self) -> &RealtimeApiState {
-        &self.realtime
-    }
-
-    pub fn remote_view(&self) -> &RemoteViewState {
-        &self.remote_view
-    }
-
-    pub fn ops_control(&self) -> &OpsControlState {
-        &self.ops_control
-    }
-
-    pub fn files(&self) -> &FilesApiState {
-        &self.files
-    }
-
-    pub fn stacks(&self) -> &StacksApiState {
-        &self.stacks
-    }
-
-    pub fn v2_compat(&self) -> &V2CompatState {
-        &self.v2_compat
-    }
-
-    pub fn ws(&self) -> &WsApiState {
-        &self.ws
-    }
-
-    pub fn mcp(&self) -> &McpState {
-        &self.mcp
-    }
-
-    pub fn parity(&self) -> &ParityApiState {
-        &self.parity
-    }
-
-    pub fn notifications(&self) -> &Notifications {
-        &self.notifications
-    }
-
-    pub fn agent_updates(&self) -> &AgentUpdateState {
-        &self.agent_updates
-    }
-
-    pub fn events(&self) -> &RealtimeEventBus {
-        &self.events
-    }
-
-    pub fn access(&self) -> &AgentAccess {
-        &self.access
-    }
-
-    pub fn accounts(&self) -> &Accounts {
-        &self.accounts
-    }
-
-    pub(crate) fn audit(&self) -> &AuditLog {
-        &self.audit
-    }
-
-    pub(crate) fn devices(&self) -> &Devices {
-        &self.devices
-    }
-
-    /// The key that encrypts saved credentials. Set it before the Hub loads its database.
-    pub fn key(&self) -> &KeySlot {
-        &self.key
-    }
-
     /// Whether the database holds something that only the Hub's own key opens.
     pub async fn has_encrypted_credentials(&self) -> Result<bool, String> {
         let Some(pg) = &self.pg else {
@@ -500,6 +398,9 @@ impl AppState {
         };
         let secrets = pg.secrets.list_secret_metadata().await;
         if !secrets.map_err(|err| err.to_string())?.is_empty() {
+            return Ok(true);
+        }
+        if self.recordings.exist().await? {
             return Ok(true);
         }
         let webhooks = pg.automation.list_webhooks().await;

@@ -114,6 +114,8 @@ pub enum HubAction {
     },
     CheckAgentRelease(Target),
     SetAutomaticAgentUpdates(Target, bool),
+    /// The target is called "the recording of nas01".
+    DeleteRecording(Target),
     /// Ends the session of the person who uses the app.
     SignOut(Target),
     /// From the view of one device.
@@ -177,6 +179,7 @@ impl HubAction {
             | Self::DeleteService(_)
             | Self::DeleteHealthCheck(_)
             | Self::DeleteAlertRule(_)
+            | Self::DeleteRecording(_)
             | Self::DeleteChannel(_) => "Delete",
             Self::SetUserEnabled(_, true) => "Enable",
             Self::SetUserEnabled(_, false) => "Disable",
@@ -220,6 +223,7 @@ impl HubAction {
             | Self::DeleteService(_)
             | Self::DeleteHealthCheck(_)
             | Self::DeleteAlertRule(_)
+            | Self::DeleteRecording(_)
             | Self::DeleteChannel(_) => "Deleting",
             Self::SignOut(_) => "Signing out",
             Self::Device(action) => action.busy_label(),
@@ -259,6 +263,7 @@ impl HubAction {
                 | Self::DeleteAction(_)
                 | Self::DeleteWebhook(_)
                 | Self::DeleteChannel(_)
+                | Self::DeleteRecording(_)
                 | Self::DeleteSchedule(_)
                 | Self::DeleteService(_)
                 | Self::DeleteHealthCheck(_)
@@ -372,6 +377,7 @@ impl HubAction {
             | Self::DeleteService(_)
             | Self::DeleteHealthCheck(_)
             | Self::DeleteAlertRule(_)
+            | Self::DeleteRecording(_)
             | Self::DeleteChannel(_) => {
                 format!("Deleted {target}.")
             }
@@ -444,6 +450,7 @@ impl HubAction {
             | Self::SetChannelEnabled(target, _)
             | Self::TestChannel(target)
             | Self::DeleteChannel(target)
+            | Self::DeleteRecording(target)
             | Self::DeleteSchedule(target)
             | Self::DeleteService(target)
             | Self::SetHealthCheckEnabled(target, _)

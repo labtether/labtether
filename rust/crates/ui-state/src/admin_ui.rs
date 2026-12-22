@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use labtether_client_core::agent_updates::AgentUpdates;
 use labtether_client_core::connections::ConnectionRecord;
+use labtether_client_core::recordings::RecordingList;
 use labtether_client_core::sso::SsoSettings;
 use labtether_client_core::two_factor::{SessionSummary, TwoFactorStatus};
 
@@ -159,6 +160,10 @@ pub struct AdminUiState {
     pub single_sign_on: Option<SsoSettings>,
     /// `None` until the Hub has answered.
     pub agent_updates: Option<AgentUpdates>,
+    /// `None` until the Hub has answered.
+    pub recordings: Option<RecordingList>,
+    /// Whether the Audit Log page shows them.
+    pub recordings_on_screen: bool,
 }
 
 impl AdminUiState {

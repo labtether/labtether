@@ -18,7 +18,9 @@ use labtether_ui_state::forms::{
 };
 
 use super::parts::on_click;
-use super::{Ui, add_device, channel_form, connections, dialogs, record_forms, sign_in_forms};
+use super::{
+    Ui, add_device, channel_form, connections, dialogs, record_forms, recordings, sign_in_forms,
+};
 use crate::DesktopShell;
 use crate::answers::host_test_words;
 use crate::keybindings::FORM_CONTEXT;
@@ -64,6 +66,7 @@ pub(super) fn render(ui: &Ui, open: &OpenForm, cx: &Context<DesktopShell>) -> Di
         Form::SignIn(form) => sign_in_forms::render(ui, open, form, cx),
         Form::Channel(form) => channel_form::render(ui, open, form, cx),
         Form::Silence { hours, .. } => column().child(durations(*hours, cx)),
+        Form::Recording(form) => recordings::settings(form, cx),
     };
     let whole_form = open.error.as_ref().filter(|error| {
         let shown = |spec: FieldSpec| error.field == Some(spec.field);
@@ -382,7 +385,7 @@ fn member(shell: &DesktopShell, index: usize, cx: &Context<DesktopShell>) -> Opt
     )
 }
 
-/// A row with a tick when it is chosen.
+/// A name with a tick when it is chosen.
 pub(super) fn tick_row(id: String, name: String, chosen: bool) -> Stateful<Div> {
     let mark = div()
         .flex()
