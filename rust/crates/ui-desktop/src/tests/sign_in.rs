@@ -1,13 +1,14 @@
 //! Two-factor sign-in, from the Security page to the next start of the app.
 
-use gpui::TestAppContext;
+use gpui::{TestAppContext, px, size};
 use labtether_client_core::people::SignIn;
+use labtether_client_core::sso::{SsoSettings, SsoTest};
 use labtether_client_core::two_factor::{RecoveryCodes, TwoFactorSetup, TwoFactorStatus};
 use labtether_client_core::{HubClient, hub_calls::FirstAccount};
 use labtether_hub_core::auth::totp::code_at_time;
 use labtether_hub_server::TestHub;
 use labtether_hub_server::data_key::DataKey;
-use labtether_ui_state::forms::sign_in::{SignInAnswer, SignInForm, SignInRequest};
+use labtether_ui_state::forms::sign_in::{SignInAnswer, SignInForm, SignInRequest, SsoForm};
 use labtether_ui_state::forms::{Form, FormAnswer, FormRequest};
 use labtether_ui_state::{HubFailure, Rights, SignInKind};
 
@@ -71,6 +72,27 @@ fn two_factor_is_set_up_in_three_steps(cx: &mut TestAppContext) {
     });
     click(cx, "dialog-cancel");
     view.read_with(cx, |shell, _| assert_eq!(shell.state().dialog, None));
+}
+
+/// Risk: a person tests the provider in a small window and sees no answer, because it stands
+/// below the visible part of the form.
+#[gpui::test]
+fn the_answer_of_the_provider_is_in_sight(cx: &mut TestAppContext) {
+    let (view, _hub, _answers, cx) = mount(connected_state(), cx);
+    cx.simulate_resize(size(px(1000.0), px(700.0)));
+    view.update_in(cx, |shell, window, cx| {
+        let mut form = SsoForm::new(SsoSettings::default());
+        form.test = Some(SsoTest {
+            ok: false,
+            error: Some("The provider does not know this client.".to_owned()),
+        });
+        let form = SignInForm::SingleSignOn(Box::new(form));
+        shell.open_form(Form::SignIn(form), window, cx);
+    });
+    cx.run_until_parked();
+    let answer = cx.debug_bounds("form-error").unwrap();
+    let save = cx.debug_bounds("form-submit").unwrap();
+    assert!(answer.bottom() <= save.top(), "{answer:?} {save:?}");
 }
 
 /// Risk: somebody with two-factor sign-in cannot get into the app at all, or one wrong code

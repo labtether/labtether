@@ -118,11 +118,6 @@ fn single_sign_on(ui: &Ui, open: &OpenForm, form: &SsoForm, cx: &Context<Desktop
             cx,
         ),
     );
-    let test = form.test.as_ref().map(|test| match &test.error {
-        None if test.ok => meaning("The provider answered and knows this client."),
-        Some(error) => problem(error.clone()),
-        None => problem("The provider did not answer."),
-    });
     column()
         .child(state(form.enabled, cx))
         .child(addresses)
@@ -133,7 +128,18 @@ fn single_sign_on(ui: &Ui, open: &OpenForm, form: &SsoForm, cx: &Context<Desktop
         .child(pair(SignInField::RoleClaim, SignInField::Scopes))
         .children(one(Field::SignIn(SignInField::DisplayName)))
         .children(one(Field::CaCertificate))
-        .children(test)
+}
+
+/// What the provider answered to "Test". It stands below the scrolling part, always in sight.
+pub(super) fn test_result(form: &SignInForm) -> Option<Div> {
+    let SignInForm::SingleSignOn(form) = form else {
+        return None;
+    };
+    form.test.as_ref().map(|test| match &test.error {
+        None if test.ok => meaning("The provider answered and knows this client."),
+        Some(error) => problem(error.clone()),
+        None => problem("The provider did not answer."),
+    })
 }
 
 type Choose = fn(&mut Form, usize);
