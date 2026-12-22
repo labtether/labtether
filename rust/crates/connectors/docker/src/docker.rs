@@ -31,9 +31,9 @@ pub fn validate_container_id(id: &str) -> Result<&str, ConnectorError> {
 /// Client for the Docker Engine HTTP/HTTPS API.
 #[derive(Debug, Clone)]
 pub struct DockerClient {
-    base_url: Url,
-    timeout: Duration,
-    http: HttpClient,
+    pub(crate) base_url: Url,
+    pub(crate) timeout: Duration,
+    pub(crate) http: HttpClient,
 }
 
 impl DockerClient {

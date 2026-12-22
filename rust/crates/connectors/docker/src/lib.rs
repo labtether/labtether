@@ -3,14 +3,19 @@
 #![forbid(unsafe_code)]
 
 mod access;
+mod container_logs;
+mod containers;
+mod details;
 mod docker;
+mod images;
 mod models;
 mod portainer;
+mod reason;
 
 use std::time::Duration;
 
-use http::header::{ACCEPT, CONTENT_LENGTH, HeaderName, HeaderValue};
-use http::{Method, Request, StatusCode};
+use http::header::{ACCEPT, CONTENT_LENGTH, CONTENT_TYPE, HeaderName, HeaderValue};
+use http::{Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
 use hyper::body::{Bytes, Incoming};
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
@@ -25,13 +30,18 @@ use thiserror::Error;
 use url::Url;
 
 pub use access::{ClientIdentity, DockerAddress};
+pub use container_logs::{LogLine, LogRequest, LogStream};
+pub use containers::Recreation;
+pub use details::{ContainerDetails, ContainerUsage, EnvVariable, MountPoint, NetworkAttachment};
 pub use docker::{DockerClient, validate_container_id};
+pub use images::{ImageDetails, ImageReference, NetworkSummary, PullProgress, validate_image_id};
 pub use models::{
     ContainerAction, ContainerPort, DockerContainer, DockerContainerConfig, DockerContainerInspect,
     DockerContainerState, DockerImage, DockerVersion, PortainerEndpoint, PortainerStack,
     PortainerStackGitConfig,
 };
 pub use portainer::PortainerClient;
+pub use reason::plain_reason;
 
 /// Maximum response payload accepted by Docker and Portainer clients (4 MiB).
 pub const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
@@ -180,6 +190,19 @@ async fn send_once(
     target: &Url,
     api_key: Option<&HeaderValue>,
 ) -> Result<Vec<u8>, ConnectorError> {
+    let answer = open(http, method, target, api_key, None).await?;
+    read_body_bounded(answer.into_body(), MAX_RESPONSE_BYTES).await
+}
+
+/// Sends a request and returns the answer as soon as its head is there. A refusal is an error
+/// with the reason that the server gave.
+pub(crate) async fn open(
+    http: &HttpClient,
+    method: Method,
+    target: &Url,
+    api_key: Option<&HeaderValue>,
+    json: Option<Vec<u8>>,
+) -> Result<Response<Incoming>, ConnectorError> {
     let mut builder = Request::builder()
         .method(method)
         .uri(target.as_str())
@@ -187,8 +210,11 @@ async fn send_once(
     if let Some(key) = api_key {
         builder = builder.header(API_KEY_HEADER, key.clone());
     }
+    if json.is_some() {
+        builder = builder.header(CONTENT_TYPE, "application/json");
+    }
     let req = builder
-        .body(Full::new(Bytes::new()))
+        .body(Full::new(Bytes::from(json.unwrap_or_default())))
         .map_err(|err| ConnectorError::Transport(err.to_string()))?;
 
     let resp = http
@@ -205,18 +231,17 @@ async fn send_once(
     if declared_too_large {
         return Err(ConnectorError::ResponseTooLarge);
     }
-
+    if status.is_success() {
+        return Ok(resp);
+    }
     let body = read_body_bounded(resp.into_body(), MAX_RESPONSE_BYTES).await?;
     if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
         return Err(ConnectorError::Unauthorized);
     }
-    if !status.is_success() {
-        return Err(ConnectorError::HttpStatus {
-            status: status.as_u16(),
-            message: format_error_message(&body),
-        });
-    }
-    Ok(body)
+    Err(ConnectorError::HttpStatus {
+        status: status.as_u16(),
+        message: format_error_message(&body),
+    })
 }
 
 async fn read_body_bounded(mut body: Incoming, limit: usize) -> Result<Vec<u8>, ConnectorError> {
