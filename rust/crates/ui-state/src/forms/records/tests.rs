@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use labtether_client_core::connections::{ConnectionDraft, ConnectionRecord};
 use labtether_client_core::record_edits::{ActionDraft, ScheduleDraft, StepRecord, WebhookDraft};
 
 use super::*;
@@ -183,4 +184,35 @@ fn a_webhook_gets_only_the_events_that_were_chosen() {
     }
     let refused = draft(&form, &renamed).unwrap_err();
     assert_eq!(refused.field, Some(Field::Events));
+}
+
+/// Risk: a new name for a connection sends the certificate or an empty secret with it, so the
+/// saved ones are lost, or the Hub keeps trusting a certificate that the person took away.
+#[test]
+fn a_connection_sends_only_what_is_different() {
+    let saved = ConnectionRecord {
+        id: "link-1".to_owned(),
+        name: "Rack".to_owned(),
+        address: "https://pve01:8006".to_owned(),
+        token_id: "labtether@pve!hub".to_owned(),
+        fingerprint: Some("AB:CD".to_owned()),
+        version: "v1".to_owned(),
+        ..ConnectionRecord::default()
+    };
+    let mut form = RecordForm::from(RecordKind::Connection(ConnectionForm::from(&saved)));
+    let sent = draft(&form, &typed(&form, &[(Field::Name, "Basement")])).unwrap();
+    let mut only_name = ConnectionDraft {
+        version: Some("v1".to_owned()),
+        name: Some("Basement".to_owned()),
+        ..ConnectionDraft::default()
+    };
+    assert_eq!(sent, RecordDraft::Connection(only_name.clone()));
+    assert!(!only_name.changes_access());
+
+    if let RecordKind::Connection(form) = &mut form.kind {
+        form.check = CertificateCheck::Known;
+    }
+    let sent = draft(&form, &typed(&form, &[(Field::Name, "Basement")])).unwrap();
+    only_name.fingerprint = Some(String::new());
+    assert_eq!(sent, RecordDraft::Connection(only_name));
 }

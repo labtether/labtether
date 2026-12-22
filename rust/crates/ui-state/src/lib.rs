@@ -46,6 +46,9 @@ pub use infra::{
     ContainerHostItem, ContainerItem, GroupItem, GroupWindow, InfraState, ListFilter, ServiceItem,
     SilenceItem,
 };
+pub use labtether_client_core::connections::{
+    ConnectionKind, ConnectionRecord, ConnectionTest, GuestAction, StorageVolume,
+};
 pub use labtether_client_core::hub_records::{AlertRecord, NodeRecord};
 pub use labtether_client_core::record_edits::{Percent, StepRecord};
 pub use labtether_client_core::{AlertSummary, NodeSummary, cron};
@@ -203,6 +206,8 @@ pub struct FleetCounts {
     pub offline: usize,
     /// Devices that have not checked in yet.
     pub unknown: usize,
+    /// Guests that are turned off.
+    pub stopped: usize,
     /// Alerts that nobody has acknowledged.
     pub active_alerts: usize,
 }
@@ -450,6 +455,7 @@ impl DesktopState {
                 DeviceStatus::Degraded => self.counts.degraded += 1,
                 DeviceStatus::Offline => self.counts.offline += 1,
                 DeviceStatus::Unknown => self.counts.unknown += 1,
+                DeviceStatus::Stopped => self.counts.stopped += 1,
             }
         }
         self.nodes.set_items(nodes);

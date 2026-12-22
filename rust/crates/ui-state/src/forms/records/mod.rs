@@ -1,11 +1,13 @@
 //! The forms for what a person keeps on the Hub: saved actions, schedules, webhooks, services,
-//! health checks, alert rules and links between devices. Each one adds a record or changes one.
+//! health checks, alert rules, links between devices and connections to other servers. Each one
+//! adds a record or changes one.
 //!
 //! A form for a change starts from the saved record. It sends only what is different, and the
 //! version that the person saw, so that nobody takes back what somebody else saved meanwhile.
 
 mod action;
 mod alert_rule;
+mod connection;
 mod health_check;
 mod link;
 mod pick;
@@ -13,10 +15,12 @@ mod schedule;
 mod service;
 mod webhook;
 
+use labtether_client_core::connections::ConnectionTest;
 use labtether_client_core::record_edits::{RecordDraft, SavedRecord};
 
 pub use action::{ActionForm, StepDraft};
 pub use alert_rule::{AlertRuleForm, WAITS};
+pub use connection::{CertificateCheck, ConnectionForm};
 pub use health_check::{HealthCheckForm, INTERVALS};
 pub use link::LinkForm;
 pub use pick::{Choice, Slot};
@@ -79,6 +83,7 @@ pub enum RecordKind {
     HealthCheck(HealthCheckForm),
     AlertRule(AlertRuleForm),
     Link(LinkForm),
+    Connection(ConnectionForm),
 }
 
 macro_rules! each {
@@ -91,6 +96,7 @@ macro_rules! each {
             RecordKind::HealthCheck($form) => $call,
             RecordKind::AlertRule($form) => $call,
             RecordKind::Link($form) => $call,
+            RecordKind::Connection($form) => $call,
         }
     };
 }
@@ -229,6 +235,37 @@ impl RecordForm {
             _ => false,
         }
     }
+
+    /// Whether the server can be tried before the form is saved.
+    pub const fn can_test(&self) -> bool {
+        matches!(self.kind, RecordKind::Connection(_))
+    }
+
+    /// Keeps what a test of the connection found. Returns the problem and its place, if any.
+    pub(super) fn take_test(&mut self, test: &ConnectionTest) -> Option<FormError> {
+        if let RecordKind::Connection(form) = &mut self.kind {
+            form.test = Some(test.clone());
+        }
+        if test.ok {
+            return None;
+        }
+        let why = test
+            .error
+            .as_deref()
+            .unwrap_or("The server did not answer.");
+        let field = test.field.as_deref().and_then(|name| self.place_of(name));
+        Some(FormError {
+            field,
+            message: why.to_owned(),
+        })
+    }
+
+    /// A test says nothing any more once the form has changed or is sent again.
+    pub fn forget_test(&mut self) {
+        if let RecordKind::Connection(form) = &mut self.kind {
+            form.test = None;
+        }
+    }
 }
 
 const fn is_new(kind: &RecordKind) -> bool {
@@ -240,6 +277,7 @@ const fn is_new(kind: &RecordKind) -> bool {
         RecordKind::HealthCheck(form) => form.saved.is_none(),
         RecordKind::AlertRule(form) => form.saved.is_none(),
         RecordKind::Link(form) => form.saved.is_none(),
+        RecordKind::Connection(form) => form.is_new(),
     }
 }
 

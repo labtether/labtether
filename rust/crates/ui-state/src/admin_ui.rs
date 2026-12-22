@@ -2,6 +2,8 @@
 
 use std::collections::BTreeSet;
 
+use labtether_client_core::connections::ConnectionRecord;
+
 use crate::rows::{RowFilter, Rows};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -144,6 +146,8 @@ pub struct AdminUiState {
     pub account_exists: Option<bool>,
     /// IDs of the devices with access of their own, which can be revoked.
     pub devices_with_access: BTreeSet<String>,
+    /// The servers that the Hub asks for devices and storage, by name. Only for admins.
+    pub connections: Vec<ConnectionRecord>,
 }
 
 impl AdminUiState {

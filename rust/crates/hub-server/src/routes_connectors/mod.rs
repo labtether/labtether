@@ -25,6 +25,7 @@ use labtether_connector_proxmox::ProxmoxClient;
 use labtether_connector_storage::{PbsClient, TrueNasClient};
 use labtether_hub_core::TokenRegistry;
 
+use crate::Connections;
 use crate::audit_log::AuditLog;
 use crate::http_util;
 use crate::pg_backing::PgHubRepos;
@@ -83,6 +84,7 @@ pub struct ConnectorsApiState {
     audit: AuditLog,
     inner: Arc<RwLock<ConnectorRegistry>>,
     hosts: DockerHosts,
+    connections: Option<Connections>,
 }
 
 impl fmt::Debug for ConnectorsApiState {
@@ -113,6 +115,7 @@ impl ConnectorsApiState {
             audit: AuditLog::default(),
             inner: Arc::new(RwLock::new(ConnectorRegistry::default())),
             hosts: DockerHosts::default(),
+            connections: None,
         }
     }
 
@@ -124,6 +127,12 @@ impl ConnectorsApiState {
     /// Writes container actions to the Hub's shared audit log.
     pub fn with_audit(mut self, audit: AuditLog) -> Self {
         self.audit = audit;
+        self
+    }
+
+    /// Also lists the containers of the connected Portainer servers.
+    pub fn with_connections(mut self, connections: Connections) -> Self {
+        self.connections = Some(connections);
         self
     }
 

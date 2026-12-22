@@ -48,6 +48,12 @@ mod fake_docker;
 #[path = "suite/docker_hosts.rs"]
 mod docker_hosts;
 
+#[path = "suite/fake_servers.rs"]
+mod fake_servers;
+
+#[path = "suite/connections.rs"]
+mod connections;
+
 #[path = "suite/sign_in_limit.rs"]
 mod sign_in_limit;
 

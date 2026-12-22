@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
+use labtether_client_core::connections::ConnectionTest;
 use labtether_client_core::docker_hosts::DockerHostTest;
 use labtether_client_core::hub_records::{AlertRecord, NodeRecord, RunStep};
 use labtether_client_core::people::{SignIn, SignedIn};
@@ -116,6 +117,9 @@ pub enum ActionAnswer {
         error: Option<String>,
     },
     HostTest(DockerHostTest),
+    ConnectionTest(ConnectionTest),
+    /// It takes longer than a request may. The Hub said what is still going on.
+    StillRunning(String),
 }
 
 pub(crate) struct LiveHubWorker {

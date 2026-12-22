@@ -4,11 +4,13 @@ use std::fmt;
 use std::time::Duration;
 
 use http::Method;
-use rustls::RootCertStore;
+use rustls::{ClientConfig, RootCertStore};
 use serde::Deserialize;
 use url::Url;
 
-use crate::models::{PbsBackupGroup, PbsDatastore, PbsDatastoreStatus, PbsTask};
+use crate::models::{
+    PbsBackupGroup, PbsDatastore, PbsDatastoreStatus, PbsDatastoreUsage, PbsTask, PbsVersion,
+};
 use crate::{HttpTransport, StorageError, load_root_cert_store, validate_credential};
 
 const PBS_API_PREFIX: &str = "/api2/json";
@@ -76,6 +78,20 @@ impl PbsClient {
         })
     }
 
+    /// Creates a client that trusts what `tls_config` trusts.
+    pub fn with_tls_config(
+        base_url: &str,
+        token_id: &str,
+        token_secret: &str,
+        tls_config: ClientConfig,
+    ) -> Result<Self, StorageError> {
+        Ok(Self {
+            token_id: validate_credential(token_id, "PBS token ID", false)?,
+            token_secret: validate_credential(token_secret, "PBS token secret", true)?,
+            transport: HttpTransport::with_tls_config(base_url, PBS_API_PREFIX, tls_config)?,
+        })
+    }
+
     /// Overrides the per-request timeout when `timeout` is non-zero.
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.transport.set_timeout(timeout);
@@ -85,6 +101,19 @@ impl PbsClient {
     /// Returns the normalized base URL without `/api2/json`.
     pub fn base_url(&self) -> &Url {
         self.transport.base_url()
+    }
+
+    /// Returns the version of the server.
+    pub async fn version(&self) -> Result<PbsVersion, StorageError> {
+        let envelope: PbsEnvelope<PbsVersion> = self.get("api2/json/version").await?;
+        envelope.data.ok_or(StorageError::EmptyResponse)
+    }
+
+    /// Lists how full every datastore is that the token may see.
+    pub async fn datastore_usage(&self) -> Result<Vec<PbsDatastoreUsage>, StorageError> {
+        let path = "api2/json/status/datastore-usage";
+        let envelope: PbsEnvelope<Vec<PbsDatastoreUsage>> = self.get(path).await?;
+        Ok(envelope.data.unwrap_or_default())
     }
 
     /// Lists datastores from `GET /api2/json/admin/datastore`.

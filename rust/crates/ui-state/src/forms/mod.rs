@@ -46,6 +46,12 @@ pub enum Field {
     Chosen(Slot),
     Events,
     Steps,
+    /// The part of an API token that is no secret.
+    TokenId,
+    /// A token secret or an API key.
+    Secret,
+    /// SHA-256 of a certificate.
+    Fingerprint,
 }
 
 impl Field {
@@ -59,12 +65,18 @@ impl Field {
 
     /// Whether it holds a command or something else that a computer reads.
     pub const fn is_code(self) -> bool {
-        matches!(self, Self::Command | Self::StepCommand(_) | Self::Cron)
+        matches!(
+            self,
+            Self::Command | Self::StepCommand(_) | Self::Cron | Self::Fingerprint
+        )
     }
 
     /// Whether what is typed must not be shown.
     pub const fn is_secret(self) -> bool {
-        matches!(self, Self::Password | Self::PasswordAgain | Self::ClientKey)
+        matches!(
+            self,
+            Self::Password | Self::PasswordAgain | Self::ClientKey | Self::Secret
+        )
     }
 }
 
@@ -116,7 +128,7 @@ impl Role {
         match self {
             Self::Viewer => "Sees everything except users, keys and the audit log.",
             Self::Operator => "Also restarts devices and runs actions and schedules.",
-            Self::Admin => "Also manages users, keys, tokens and Docker hosts.",
+            Self::Admin => "Also manages users, keys, tokens, Docker hosts and connections.",
         }
     }
 }
@@ -359,6 +371,10 @@ impl OpenForm {
                 true
             }
             (Form::Record(form), FormAnswer::Saved(saved)) => form.take_answer(saved),
+            (Form::Record(form), FormAnswer::ConnectionTest(test)) => {
+                self.error = form.take_test(test);
+                true
+            }
             (Form::DockerHost(form), FormAnswer::HostTest(test)) => {
                 form.test = Some(test.clone());
                 true

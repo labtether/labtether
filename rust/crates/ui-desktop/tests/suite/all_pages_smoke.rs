@@ -60,6 +60,7 @@ fn seed_infra(state: &mut DesktopState) {
         source_id: "node-nas01".to_owned(),
         target_id: "node-pve01".to_owned(),
         relation: Relation::HostedOn,
+        is_read_only: false,
     }]));
     state.infra.set_services(vec![ServiceItem {
         id: "svc-dns".to_owned(),

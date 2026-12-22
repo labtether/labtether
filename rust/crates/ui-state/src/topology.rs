@@ -77,6 +77,8 @@ pub struct TopologyEdge {
     pub source_id: String,
     pub target_id: String,
     pub relation: Relation,
+    /// The Hub read it from a hypervisor, so nobody changes it here.
+    pub is_read_only: bool,
 }
 
 /// One relation of a device, in words.
@@ -221,6 +223,7 @@ mod tests {
             source_id: source.to_owned(),
             target_id: target.to_owned(),
             relation,
+            is_read_only: false,
         }
     }
 

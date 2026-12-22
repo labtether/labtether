@@ -9,6 +9,7 @@ use std::fmt;
 use http::Method;
 use serde::{Deserialize, Serialize};
 
+use crate::connections::ConnectionDraft;
 use crate::endpoints::validate_path_segment;
 use crate::{ClientError, HubClient};
 
@@ -197,6 +198,7 @@ pub enum RecordKind {
     HealthCheck,
     AlertRule,
     Link,
+    Connection,
 }
 
 impl RecordKind {
@@ -209,6 +211,7 @@ impl RecordKind {
             Self::HealthCheck => "synthetic-checks",
             Self::AlertRule => "alerts/rules",
             Self::Link => "topology/edges",
+            Self::Connection => "connections",
         }
     }
 }
@@ -224,6 +227,7 @@ pub enum RecordDraft {
     HealthCheck(HealthCheckDraft),
     AlertRule(AlertRuleDraft),
     Link(LinkDraft),
+    Connection(ConnectionDraft),
 }
 
 impl RecordDraft {
@@ -236,6 +240,7 @@ impl RecordDraft {
             Self::HealthCheck(_) => RecordKind::HealthCheck,
             Self::AlertRule(_) => RecordKind::AlertRule,
             Self::Link(_) => RecordKind::Link,
+            Self::Connection(_) => RecordKind::Connection,
         }
     }
 }

@@ -2,8 +2,8 @@
 
 use labtether_ui_state::{AuditLogItem, AuditOutcome, DesktopState};
 
-use super::audit_records;
 use super::words::event_words;
+use super::{audit_connections, audit_records};
 
 /// The actor that the Hub writes for its own API token.
 const HUB_TOKEN: &str = "api-token";
@@ -182,7 +182,7 @@ fn words(entry: &AuditLogItem) -> Option<Words> {
         ),
         "backup.restore" => say("restored a backup", "restore a backup", ""),
         "setting.update" => say("changed the setting {}", "change the setting {}", ""),
-        event => return audit_records::words(event),
+        event => return audit_records::words(event).or_else(|| audit_connections::words(event)),
     })
 }
 
@@ -237,6 +237,7 @@ fn target(state: &DesktopState, entry: &AuditLogItem) -> String {
             on_device(command.map(str::to_owned), "a command")
         }
         event if event.starts_with("container.") => container(state, id),
+        event if audit_connections::words(event).is_some() => id.to_owned(),
         event if audit_records::words(event).is_some() => {
             audit_records::target(state, entry).unwrap_or_default()
         }

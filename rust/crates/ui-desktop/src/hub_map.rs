@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use labtether_client_core::admin::{ApiKeySummary, EnrollmentTokenSummary, UserSummary};
+use labtether_client_core::connections::ConnectionKind;
 use labtether_client_core::endpoints::{
     AlertSilenceSummary, AuditEventSummary, LogEntrySummary, WhoAmIResponse,
 };
@@ -122,6 +123,7 @@ pub(crate) fn topology(edges: Vec<EdgeRecord>) -> Topology {
                 source_id: dto.source_asset_id,
                 target_id: dto.target_asset_id,
                 relation: Relation::parse(&dto.relationship_type),
+                is_read_only: dto.origin == ConnectionKind::Proxmox.slug(),
             })
             .collect(),
     )

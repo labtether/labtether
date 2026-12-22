@@ -39,6 +39,9 @@ pub fn apply_full_sync_snapshot(state: &mut DesktopState, snapshot: FullSyncSnap
     if let Some(hosts) = rows(snapshot.docker_hosts, |dto| (dto.id, dto.address)) {
         infra.docker_addresses = hosts.into_iter().collect();
     }
+    if let Some(volumes) = snapshot.storage.into_new() {
+        infra.volumes = volumes;
+    }
     if let Some(groups) = rows(snapshot.groups, hub_map::group) {
         infra.set_groups(groups);
     }
@@ -67,6 +70,9 @@ pub fn apply_full_sync_snapshot(state: &mut DesktopState, snapshot: FullSyncSnap
     let admin = &mut state.admin;
     if let Some(audit) = rows(snapshot.audit, hub_map::audit_entry) {
         admin.set_audit_logs(audit);
+    }
+    if let Some(connections) = snapshot.connections.into_new() {
+        admin.connections = connections;
     }
     if let Some(keys) = rows(snapshot.api_keys, hub_map::api_key) {
         admin.set_api_keys(keys);

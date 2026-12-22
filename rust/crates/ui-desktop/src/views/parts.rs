@@ -15,6 +15,7 @@ use labtether_ui_state::{
     HubFailure, NodeSummary, Target,
 };
 
+use super::connected_devices::is_connected;
 use super::{PageView, Ui};
 use crate::{Clock, DesktopShell};
 
@@ -33,7 +34,8 @@ pub(super) const fn device_tone(status: DeviceStatus) -> Tone {
         DeviceStatus::Online => Tone::Ok,
         DeviceStatus::Degraded => Tone::Warn,
         DeviceStatus::Offline => Tone::Bad,
-        DeviceStatus::Unknown => Tone::Neutral,
+        // A guest that a person stopped is not a fault.
+        DeviceStatus::Unknown | DeviceStatus::Stopped => Tone::Neutral,
     }
 }
 
@@ -77,9 +79,15 @@ pub(super) fn row_dot(tone: Tone) -> Div {
 pub(super) fn device_state(clock: &Clock, node: &NodeSummary) -> String {
     let status = DeviceStatus::parse(&node.status);
     match status {
+        // Another server says so, and nobody measured since when.
+        DeviceStatus::Offline if node.last_seen_unix <= 0 && is_connected(node) => {
+            status.label().to_owned()
+        }
         // The Hub has no time for a device that was never online.
         DeviceStatus::Offline if node.last_seen_unix <= 0 => "Never online".to_owned(),
         DeviceStatus::Offline => clock.since(status.label(), Some(node.last_seen_unix)),
+        // A server that does not answer says nothing about the devices behind it.
+        DeviceStatus::Unknown if is_connected(node) => "Unknown".to_owned(),
         _ => status.label().to_owned(),
     }
 }

@@ -2,6 +2,7 @@
 //!
 //! Each is read as "source relation target", for example "plex hosted_on pve01".
 
+use std::collections::HashSet;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use aws_lc_rs::digest::{SHA256, digest};
@@ -9,6 +10,7 @@ use data_encoding::HEXLOWER;
 use labtether_hub_db::pg_groups::PgTopologyEdgeRow;
 use labtether_hub_db::unix_now;
 
+use crate::connections::Inventory;
 use crate::pg_backing::PgHubRepos;
 
 const MAX_EDGES: usize = 10_000;
@@ -82,6 +84,8 @@ fn stable_id(source: &str, relation: &str, target: &str) -> String {
 pub struct TopologyEdges {
     edges: Arc<RwLock<Vec<Edge>>>,
     pg: Option<Arc<PgHubRepos>>,
+    /// Knows which guest runs on which node.
+    inventory: Inventory,
 }
 
 impl TopologyEdges {
@@ -89,10 +93,34 @@ impl TopologyEdges {
         Self {
             edges: Arc::default(),
             pg,
+            inventory: Inventory::default(),
         }
     }
 
+    pub(crate) fn with_inventory(mut self, inventory: Inventory) -> Self {
+        self.inventory = inventory;
+        self
+    }
+
+    /// The links that people made, and those that a hypervisor reports.
     pub fn list(&self) -> Vec<Edge> {
+        let mut edges = self.saved();
+        let known: HashSet<String> = edges.iter().map(|edge| edge.id.clone()).collect();
+        for (guest, node) in self.inventory.hosted_on() {
+            let reported = Edge {
+                origin: "proxmox".to_owned(),
+                created_unix: 0,
+                ..Edge::new(guest, node, "hosted_on")
+            };
+            if !known.contains(&reported.id) {
+                edges.push(reported);
+            }
+        }
+        edges
+    }
+
+    /// The links that people made.
+    pub fn saved(&self) -> Vec<Edge> {
         let edges = self.edges.read().unwrap_or_else(PoisonError::into_inner);
         edges.clone()
     }

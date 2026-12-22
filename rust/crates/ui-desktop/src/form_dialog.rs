@@ -189,7 +189,11 @@ impl DesktopShell {
         self.send_form(test, cx);
     }
 
-    fn send_form(&mut self, make: impl FnOnce(FormRequest) -> FormRequest, cx: &mut Context<Self>) {
+    pub(crate) fn send_form(
+        &mut self,
+        make: impl FnOnce(FormRequest) -> FormRequest,
+        cx: &mut Context<Self>,
+    ) {
         let typed = self.typed_texts(cx);
         let Some(open) = self.state.form_mut().filter(|open| !open.sending) else {
             return;
@@ -200,6 +204,9 @@ impl DesktopShell {
         open.error = None;
         if let Form::DockerHost(form) = &mut open.form {
             form.test = None;
+        }
+        if let Form::Record(form) = &mut open.form {
+            form.forget_test();
         }
         let request = typed.and_then(|typed| {
             let text = |field| typed.get(&field).cloned().unwrap_or_default();

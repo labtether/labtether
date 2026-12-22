@@ -50,7 +50,8 @@ impl Rights {
         by_role && (self.kind == SignInKind::Person || self.has_scope(scope, area))
     }
 
-    /// Whether the Hub lets this caller manage users, API keys and Docker hosts.
+    /// Whether the Hub lets this caller manage users, API keys, Docker hosts and
+    /// connections.
     pub fn is_full_admin(&self) -> bool {
         match self.kind {
             SignInKind::HubToken => true,
@@ -77,6 +78,7 @@ impl Rights {
             RecordKind::HealthCheck => self.can("services:write"),
             RecordKind::AlertRule => self.can("alerts:write"),
             RecordKind::Link => self.can("topology:write"),
+            RecordKind::Connection => self.is_full_admin(),
         }
     }
 
@@ -89,7 +91,7 @@ impl Rights {
             HubAction::SetHealthCheckEnabled(..) | HubAction::DeleteHealthCheck(_) => {
                 self.can("services:write")
             }
-            HubAction::Power(..) => self.can("assets:run"),
+            HubAction::Power(..) | HubAction::Guest(..) => self.can("assets:run"),
             HubAction::Container { .. } => self.can("docker:write"),
             HubAction::RunAction(_) => self.can("actions:run"),
             HubAction::DeleteLink(_) => self.can("topology:write"),
@@ -112,7 +114,9 @@ impl Rights {
             HubAction::SetUserEnabled(..)
             | HubAction::RevokeApiKey(_)
             | HubAction::TestDockerHost(_)
-            | HubAction::RemoveDockerHost(_) => self.is_full_admin(),
+            | HubAction::RemoveDockerHost(_)
+            | HubAction::TestConnection(_)
+            | HubAction::RemoveConnection(_) => self.is_full_admin(),
             HubAction::SignOut(_) => self.kind == SignInKind::Person,
         }
     }

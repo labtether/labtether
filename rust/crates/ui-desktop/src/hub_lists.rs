@@ -2,6 +2,7 @@
 //! it, and what the Hub answered.
 
 use labtether_client_core::admin::{ApiKeySummary, EnrollmentTokenSummary, UserSummary};
+use labtether_client_core::connections::{ConnectionRecord, StorageVolume};
 use labtether_client_core::docker_hosts::DockerHostRecord;
 use labtether_client_core::endpoints::{
     AlertSilenceSummary, AuditEventSummary, LogEntrySummary, WhoAmIResponse, audit_events_path,
@@ -118,6 +119,7 @@ impl ListSet {
                 List::Services,
                 List::DeviceAccess,
                 List::Silences,
+                List::Storage,
             ],
             Page::Topology => &[List::Edges],
             Page::Services => &[List::Services],
@@ -132,7 +134,7 @@ impl ListSet {
             Page::Users => &[List::Users, List::AccountStatus],
             Page::Security => &[List::ApiKeys, List::EnrollmentTokens, List::Posture],
             Page::AuditLog => &[List::Audit],
-            Page::Settings => &[List::WhoAmI, List::Posture],
+            Page::Settings => &[List::WhoAmI, List::Posture, List::Connections],
             Page::Dashboard | Page::Terminal | Page::Files | Page::RemoteView => &[],
         })
     }
@@ -211,6 +213,8 @@ lists! {
     containers, Containers: Vec<ContainerRecord> = "api/v2/containers", Some(Page::Containers);
     container_hosts, ContainerHosts: Vec<ContainerHostRecord> = "api/v2/containers/hosts", None;
     docker_hosts, DockerHosts: Vec<DockerHostRecord> = "api/v2/connectors/docker", None;
+    connections, Connections: Vec<ConnectionRecord> = "api/v2/connections", None;
+    storage, Storage: Vec<StorageVolume> = "api/v2/storage", None;
     actions, Actions: Vec<ActionRecord> = "api/v2/actions", Some(Page::Actions);
     schedules, Schedules: Vec<ScheduleRecord> = "api/v2/schedules", Some(Page::Schedules);
     webhooks, Webhooks: Vec<WebhookRecord> = "api/v2/webhooks", Some(Page::Webhooks);

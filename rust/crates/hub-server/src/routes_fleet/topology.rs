@@ -111,7 +111,7 @@ pub(super) async fn update_topology_edge(
     let actor = access::actor();
     let saved = finish(async move {
         let _one_at_a_time = state.group_changes.lock().await;
-        let known = state.edges.list().into_iter().find(|edge| edge.id == id);
+        let known = state.edges.saved().into_iter().find(|edge| edge.id == id);
         let before = known.ok_or_else(|| ApiError::not_found(NOT_FOUND))?;
         let mut after = read_edge(
             &req.source_asset_id

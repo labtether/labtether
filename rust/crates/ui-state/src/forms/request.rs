@@ -1,5 +1,6 @@
 //! From a filled-in form to the request for the Hub.
 
+use labtether_client_core::connections::{ConnectionDraft, ConnectionTest};
 use labtether_client_core::docker_hosts::{DockerHostTest, NewDockerHost};
 use labtether_client_core::enrollment::{CreatedEnrollmentToken, NewEnrollmentToken};
 use labtether_client_core::fleet_calls::{GroupDraft, NewGroupWindow};
@@ -40,6 +41,11 @@ pub enum FormRequest {
         name: String,
         draft: RecordDraft,
     },
+    /// Tries a connection without saving it. With `id` it is a change of a saved one.
+    TestConnection {
+        id: Option<String>,
+        draft: ConnectionDraft,
+    },
     SilenceDevice {
         device: Target,
         silence: CreateAlertSilencePayload,
@@ -59,6 +65,7 @@ pub enum FormAnswer {
     EnrollmentToken(CreatedEnrollmentToken),
     ApiKey(CreatedApiKey),
     HostTest(DockerHostTest),
+    ConnectionTest(ConnectionTest),
     Saved(SavedRecord),
 }
 
@@ -225,12 +232,18 @@ impl FormRequest {
     pub fn done_message(&self) -> String {
         match self {
             Self::CreateOwner(owner) => format!("Signed in as {}.", owner.username),
-            Self::CreateEnrollmentToken(_) | Self::CreateApiKey(_) | Self::TestDockerHost(_) => {
-                String::new()
-            }
+            Self::CreateEnrollmentToken(_)
+            | Self::CreateApiKey(_)
+            | Self::TestDockerHost(_)
+            | Self::TestConnection { .. } => String::new(),
             Self::AddUser(user) => format!("Added {}.", user.username),
             Self::AddDockerHost(host) => format!("Added {}.", host.name),
             Self::AddGroup(group) => format!("Created {}.", group.name),
+            Self::SaveRecord {
+                id: None,
+                name,
+                draft: RecordDraft::Connection(_),
+            } => format!("Added {name}."),
             Self::SaveRecord { id: None, name, .. } => format!("Created {name}."),
             Self::ChangeGroup { name, .. } | Self::SaveRecord { name, .. } => {
                 format!("Saved {name}.")

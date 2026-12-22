@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use labtether_client_core::connections::StorageVolume;
+
 use crate::hub_action::GroupWindowKind;
 use crate::rows::{RowFilter, Rows};
 use crate::status::{ContainerStatus, HealthStatus};
@@ -124,6 +126,8 @@ pub struct InfraState {
     /// Whether the Containers page shows its hosts beside the list.
     pub show_container_hosts: bool,
     pub silences: Vec<SilenceItem>,
+    /// Pools, datastores and other storage of the devices.
+    pub volumes: Vec<StorageVolume>,
     pub groups: Vec<GroupItem>,
     pub selected_group_id: Option<String>,
 }

@@ -16,7 +16,7 @@ use labtether_ui_state::forms::{
 };
 
 use super::parts::on_click;
-use super::{Ui, add_device, dialogs, record_forms};
+use super::{Ui, add_device, connections, dialogs, record_forms};
 use crate::DesktopShell;
 use crate::answers::host_test_words;
 use crate::keybindings::FORM_CONTEXT;
@@ -80,6 +80,7 @@ pub(super) fn render(ui: &Ui, open: &OpenForm, cx: &Context<DesktopShell>) -> Di
     };
     panel
         .children(whole_form.map(|error| problem(error.message.clone())))
+        .children(connections::test_result(form, cx))
         .child(footer(ui, open, cx))
 }
 
@@ -92,17 +93,21 @@ fn footer(ui: &Ui, open: &OpenForm, cx: &Context<DesktopShell>) -> Div {
     .on_click(on_click(cx, |shell, window, cx| {
         shell.close_dialog(window, cx);
     }));
-    let is_host = matches!(open.form, Form::DockerHost(_));
+    let test: Option<fn(&mut DesktopShell, &mut Context<DesktopShell>)> = match &open.form {
+        Form::DockerHost(_) => Some(DesktopShell::test_docker_host),
+        Form::Record(form) if form.can_test() => Some(DesktopShell::test_connection),
+        _ => None,
+    };
     dialog_footer()
         .child(close)
-        .when(is_host, |footer| {
-            let test = secondary_button("form-test", "Test");
-            footer.child(if open.sending {
-                test.opacity(0.6)
+        .children(test.map(|run| {
+            let button = secondary_button("form-test", "Test");
+            if open.sending {
+                button.opacity(0.6)
             } else {
-                test.on_click(on_click(cx, |shell, _, cx| shell.test_docker_host(cx)))
-            })
-        })
+                button.on_click(on_click(cx, move |shell, _, cx| run(shell, cx)))
+            }
+        }))
         .children(label.map(|label| {
             if open.sending {
                 return primary_button("form-submit", "Sending").opacity(0.6);

@@ -37,8 +37,8 @@ impl FakeDocker {
     pub async fn start(client_certificates: bool) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("address");
-        let tls = client_certificates.then(acceptor);
-        let server = tokio::spawn(serve(listener, routes(), tls));
+        let tls = client_certificates.then(|| acceptor(true));
+        let server = tokio::spawn(serve(listener, docker_routes(), tls));
         Self { addr, server }
     }
 
@@ -53,7 +53,8 @@ impl FakeDocker {
     }
 }
 
-fn routes() -> Router {
+/// The Docker API itself, which Portainer passes on too.
+pub fn docker_routes() -> Router {
     let states: States = Arc::new(Mutex::new(vec![
         (PLEX, "plex", "running"),
         (STUCK, "stuck", "running"),
@@ -104,23 +105,26 @@ async fn act(
     (StatusCode::OK, Json(Value::Null))
 }
 
-fn acceptor() -> TlsAcceptor {
+pub fn acceptor(client_certificates: bool) -> TlsAcceptor {
     let pki = shared_test_pki();
     let provider = pq_crypto_provider();
-    let verifier =
-        WebPkiClientVerifier::builder_with_provider(Arc::new(pki.roots()), Arc::clone(&provider))
-            .build()
-            .expect("client verifier");
-    let config = ServerConfig::builder_with_provider(provider)
+    let config = ServerConfig::builder_with_provider(Arc::clone(&provider))
         .with_protocol_versions(&[&rustls::version::TLS13])
-        .expect("TLS 1.3")
-        .with_client_cert_verifier(verifier)
+        .expect("TLS 1.3");
+    let config = if client_certificates {
+        let roots = Arc::new(pki.roots());
+        let verifier = WebPkiClientVerifier::builder_with_provider(roots, provider);
+        config.with_client_cert_verifier(verifier.build().expect("client verifier"))
+    } else {
+        config.with_no_client_auth()
+    };
+    let config = config
         .with_single_cert(pki.server_certs(), pki.server_key())
         .expect("server certificate");
     TlsAcceptor::from(Arc::new(config))
 }
 
-async fn serve(listener: TcpListener, app: Router, tls: Option<TlsAcceptor>) {
+pub async fn serve(listener: TcpListener, app: Router, tls: Option<TlsAcceptor>) {
     let mut open = JoinSet::new();
     while let Ok((stream, _)) = listener.accept().await {
         let (app, tls) = (app.clone(), tls.clone());

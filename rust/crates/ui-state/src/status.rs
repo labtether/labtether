@@ -1,5 +1,7 @@
 //! What the Hub's status words mean, in one place for every page.
 
+use labtether_client_core::connections::ConnectionKind;
+
 /// State of a device. The order puts problems first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DeviceStatus {
@@ -8,6 +10,8 @@ pub enum DeviceStatus {
     /// The Hub has not said, or said something this app does not know.
     Unknown,
     Online,
+    /// Turned off on its hypervisor, which is no problem.
+    Stopped,
 }
 
 impl DeviceStatus {
@@ -21,6 +25,8 @@ impl DeviceStatus {
             Self::Degraded
         } else if is_one_of(&["offline", "down"]) {
             Self::Offline
+        } else if is_one_of(&["stopped"]) {
+            Self::Stopped
         } else {
             Self::Unknown
         }
@@ -32,6 +38,7 @@ impl DeviceStatus {
             Self::Degraded => "Degraded",
             Self::Unknown => "No check-in yet",
             Self::Online => "Online",
+            Self::Stopped => "Stopped",
         }
     }
 
@@ -122,7 +129,10 @@ pub fn platform_label(raw: &str) -> String {
         "macos" | "darwin" => "macOS".to_owned(),
         "windows" => "Windows".to_owned(),
         "docker" => "Docker".to_owned(),
-        _ => raw.trim().to_owned(),
+        other => match ConnectionKind::parse(other) {
+            Some(kind) => kind.label().to_owned(),
+            None => raw.trim().to_owned(),
+        },
     }
 }
 

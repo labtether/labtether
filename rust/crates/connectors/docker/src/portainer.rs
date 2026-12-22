@@ -5,13 +5,14 @@ use std::time::Duration;
 
 use http::Method;
 use http::header::HeaderValue;
-use rustls::RootCertStore;
+use rustls::{ClientConfig, RootCertStore};
 use url::Url;
 
-use crate::models::{PortainerEndpoint, PortainerStack};
+use crate::docker::DockerClient;
+use crate::models::{PortainerEndpoint, PortainerStack, PortainerStatus};
 use crate::{
     ConnectorError, DEFAULT_TIMEOUT, HttpClient, build_http_client, build_http_client_with_roots,
-    decode_list, execute_request, join_url, validate_base_url, validate_positive_id,
+    client_with, decode_list, execute_request, join_url, validate_base_url, validate_positive_id,
 };
 
 fn build_api_key_header(api_key: &str) -> Result<HeaderValue, ConnectorError> {
@@ -92,6 +93,29 @@ impl PortainerClient {
         })
     }
 
+    /// Creates a client that trusts what `tls_config` trusts.
+    pub fn with_tls_config(
+        base_url: &str,
+        api_key: impl AsRef<str>,
+        tls_config: ClientConfig,
+    ) -> Result<Self, ConnectorError> {
+        Ok(Self {
+            base_url: validate_base_url(base_url)?,
+            api_key: build_api_key_header(api_key.as_ref())?,
+            timeout: DEFAULT_TIMEOUT,
+            http: client_with(tls_config),
+        })
+    }
+
+    /// The Docker API of one environment, which Portainer passes on at
+    /// `/api/endpoints/{id}/docker/`.
+    pub fn docker(&self, endpoint_id: i64) -> Result<DockerClient, ConnectorError> {
+        let id = validate_positive_id("endpoint id", endpoint_id)?;
+        let base_url = join_url(&self.base_url, &format!("api/endpoints/{id}/docker/"))?;
+        let (http, key) = (self.http.clone(), self.api_key.clone());
+        Ok(DockerClient::behind(base_url, http, key, self.timeout))
+    }
+
     /// Sets the per-request timeout. Zero durations are ignored.
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         if !timeout.is_zero() {
@@ -103,6 +127,14 @@ impl PortainerClient {
     /// Returns the normalized base URL.
     pub fn base_url(&self) -> &Url {
         &self.base_url
+    }
+
+    /// Returns the version of the server via `GET /api/system/status`.
+    pub async fn system_status(&self) -> Result<PortainerStatus, ConnectorError> {
+        let target = join_url(&self.base_url, "api/system/status")?;
+        let key = Some(&self.api_key);
+        let body = execute_request(&self.http, Method::GET, &target, key, self.timeout).await?;
+        Ok(serde_json::from_slice(&body)?)
     }
 
     /// Lists environments via `GET /api/endpoints`.

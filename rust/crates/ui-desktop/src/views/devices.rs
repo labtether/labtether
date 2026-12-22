@@ -14,6 +14,7 @@ use labtether_ui_state::{
 };
 
 use super::alerts::alert_text;
+use super::connected_devices::{guest_button, guest_items, is_connected, storage_of, type_words};
 use super::long_list::{Row, equal_rows};
 use super::parts::{
     ActionMenu, close_panel, device_link, device_state, device_tone, health_tone, hub_button,
@@ -88,9 +89,12 @@ fn toolbar(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
         )
 }
 
-/// "Seen 3 min ago", or nothing for a device that never checked in.
+/// "Seen 3 min ago", "Stopped" for a guest that is turned off, or that a device never checked in.
 pub(super) fn seen(ui: &Ui, node: &NodeSummary) -> String {
-    if node.last_seen_unix > 0 {
+    let status = DeviceStatus::parse(&node.status);
+    if status == DeviceStatus::Stopped || (status == DeviceStatus::Unknown && is_connected(node)) {
+        device_state(ui.clock, node)
+    } else if node.last_seen_unix > 0 {
         format!("Seen {}", moment(ui, node.last_seen_unix))
     } else {
         "No check-in yet".to_owned()
@@ -151,7 +155,7 @@ fn details(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Div {
         .capabilities
         .iter()
         // Every device sends heartbeats. It is not a feature.
-        .filter(|name| !name.eq_ignore_ascii_case("heartbeat"))
+        .filter(|name| !name.eq_ignore_ascii_case("heartbeat") && !is_connected(node))
         .map(|name| match name.as_str() {
             "exec" => chip("Commands"),
             name => chip(title_case(&name.replace(['_', '-'], " "))),
@@ -189,7 +193,8 @@ fn details(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Div {
                 .when(!node.platform.trim().is_empty(), |rows| {
                     rows.child(key_value("Platform", platform_label(&node.platform)))
                 })
-                .when(name != id, |rows| {
+                .children(type_words(node).map(|words| key_value("Type", words)))
+                .when(name != id && !is_connected(node), |rows| {
                     rows.child(key_value("ID", id.to_owned()))
                 })
                 .children(groups_of(ui, id, cx).map(|groups| key_value("Groups", groups)))
@@ -207,6 +212,7 @@ fn details(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Div {
                     ))
                 }),
         )
+        .children(storage_of(ui, id))
 }
 
 /// Only an agent that is connected and offers it can restart or shut down its device.
@@ -221,9 +227,12 @@ fn power_button(
     target: Target,
     cx: &Context<DesktopShell>,
 ) -> Option<Stateful<Div>> {
+    if let Some(action) = guest_button(node, &target) {
+        return hub_button(ui, "guest-power", action, ButtonKind::Secondary, cx);
+    }
     let (id, power) = if has_power(node) {
         ("device-restart", PowerAction::Restart)
-    } else if DeviceStatus::parse(&node.status) == DeviceStatus::Offline {
+    } else if DeviceStatus::parse(&node.status) == DeviceStatus::Offline && !is_connected(node) {
         ("device-wake", PowerAction::Wake)
     } else {
         return None;
@@ -240,7 +249,7 @@ fn device_menu(
 ) -> Option<impl IntoElement> {
     let has_access = ui.state.admin.devices_with_access.contains(&target.id);
     let menu = ActionMenu::new(ui, "device-menu", &target.name, cx);
-    silence_item(menu, target.clone())
+    guest_items(silence_item(menu, target.clone()), node, &target)
         .when(has_power(node), |menu| {
             menu.hub(HubAction::Power(target.clone(), PowerAction::ShutDown))
         })

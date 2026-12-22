@@ -13,6 +13,7 @@
 mod answers;
 mod clock;
 mod connect;
+mod connection_form;
 mod form_dialog;
 mod hub_calls;
 mod hub_lists;

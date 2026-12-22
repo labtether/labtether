@@ -21,6 +21,9 @@ pub(crate) const fn field_id(field: Field) -> &'static str {
         Field::Minute => "form-minute",
         Field::Time => "form-time",
         Field::Find => "form-find",
+        Field::TokenId => "form-token-id",
+        Field::Secret => "form-secret",
+        Field::Fingerprint => "form-fingerprint",
         _ => "form-other",
     }
 }
@@ -76,6 +79,8 @@ impl DesktopShell {
                 .topology
                 .edge(id)
                 .map(|it| RecordKind::Link(it.into())),
+            Kind::Connection => find(&self.state.admin.connections, id, |it| &it.id)
+                .map(|it| RecordKind::Connection(it.into())),
         };
         if let Some(form) = form {
             self.open_record(form, window, cx);
@@ -89,7 +94,8 @@ impl DesktopShell {
         }
     }
 
-    /// Adds the text fields that a choice made visible, with what the saved record says there.
+    /// Adds the text fields that a choice made visible, with what the saved record says there. The
+    /// others can mean something else after the choice.
     pub(crate) fn show_new_fields(&mut self, cx: &mut Context<Self>) {
         let Some(open) = self.state.form_mut() else {
             return;
@@ -102,7 +108,11 @@ impl DesktopShell {
         let inputs = self.form_inputs.get_or_insert_default();
         let mut added = Vec::new();
         for spec in fields {
-            if inputs.get(spec.field).is_none() {
+            if let Some(input) = inputs.get(spec.field) {
+                input.update(cx, |input, cx| {
+                    input.rename(spec.label, spec.placeholder, cx)
+                });
+            } else {
                 inputs.add(spec, cx);
                 added.push(spec.field);
             }

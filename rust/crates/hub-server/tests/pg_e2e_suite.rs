@@ -24,6 +24,13 @@ mod fake_docker;
 #[path = "suite/pg_docker_hosts.rs"]
 mod pg_docker_hosts;
 
+#[path = "suite/fake_servers.rs"]
+#[expect(dead_code, reason = "the tests of the API need more of the servers")]
+mod fake_servers;
+
+#[path = "suite/pg_connections.rs"]
+mod pg_connections;
+
 #[path = "suite/pg_restore_route.rs"]
 mod pg_restore_route;
 

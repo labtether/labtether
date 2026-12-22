@@ -1,5 +1,5 @@
-//! The forms for saved actions, schedules, webhooks, services, health checks, alert rules and
-//! links between devices.
+//! The forms for saved actions, schedules, webhooks, services, health checks, alert rules,
+//! links between devices and connections.
 
 use gpui::{
     Context, Div, InteractiveElement, ParentElement, Stateful, StatefulInteractiveElement, Styled,
@@ -47,6 +47,7 @@ pub(super) fn render(
         RecordKind::HealthCheck(check) => view.health_check(check),
         RecordKind::AlertRule(rule) => view.alert_rule(rule),
         RecordKind::Link(link) => view.link(link),
+        RecordKind::Connection(connection) => view.connection(connection),
     }
 }
 
@@ -84,7 +85,7 @@ pub(super) struct View<'a, 'b> {
 
 impl View<'_, '_> {
     /// One text field of the form, with its problem right below. Nothing when it does not show.
-    fn text(&self, wanted: Field) -> Div {
+    pub fn text(&self, wanted: Field) -> Div {
         let mut specs = self.open.form.fields().into_iter();
         let spec = specs.find(|spec| spec.field == wanted);
         spec.map_or_else(div, |spec| field(self.ui, self.open, spec))
@@ -104,7 +105,7 @@ impl View<'_, '_> {
     }
 
     /// A row of choices below its name. `set` puts one into the form.
-    fn options<T: Copy + PartialEq + 'static>(
+    pub fn options<T: Copy + PartialEq + 'static>(
         &self,
         label: &'static str,
         id: &'static str,

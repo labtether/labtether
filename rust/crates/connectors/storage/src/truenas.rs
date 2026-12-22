@@ -4,7 +4,7 @@ use std::fmt;
 use std::time::Duration;
 
 use http::Method;
-use rustls::RootCertStore;
+use rustls::{ClientConfig, RootCertStore};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -66,6 +66,18 @@ impl TrueNasClient {
         Ok(Self {
             transport,
             api_key: validated_key,
+        })
+    }
+
+    /// Creates a client that trusts what `tls_config` trusts.
+    pub fn with_tls_config(
+        base_url: &str,
+        api_key: &str,
+        tls_config: ClientConfig,
+    ) -> Result<Self, StorageError> {
+        Ok(Self {
+            api_key: validate_credential(api_key, "TrueNAS API key", true)?,
+            transport: HttpTransport::with_tls_config(base_url, TRUENAS_API_PREFIX, tls_config)?,
         })
     }
 

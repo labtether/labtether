@@ -129,8 +129,12 @@ fn relations(ui: &Ui, id: &str, cx: &Context<DesktopShell>) -> Vec<Div> {
         let name = ui.state.device_name(link.other_id);
         let what = format!("the link to {name}");
         let menu = ActionMenu::new(ui, format!("link-menu-{}", link.edge_id), &what, cx);
-        let menu = edit_item(menu, ui, Kind::Link, link.edge_id)
-            .hub(HubAction::DeleteLink(Target::new(link.edge_id, what)))
+        let edge = ui.state.infra.topology.edge(link.edge_id);
+        let menu = menu
+            .when(edge.is_some_and(|edge| !edge.is_read_only), |menu| {
+                edit_item(menu, ui, Kind::Link, link.edge_id)
+                    .hub(HubAction::DeleteLink(Target::new(link.edge_id, what)))
+            })
             .build();
         let device = device_link(
             ui,

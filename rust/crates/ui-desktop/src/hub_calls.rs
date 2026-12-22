@@ -3,9 +3,10 @@
 //! `Rights` in `ui-state` decides which controls a page shows. A result comes from here, and
 //! only when the Hub has answered.
 
+use labtether_client_core::connections::ConnectionDraft;
 use labtether_client_core::hub_calls::Switchable;
 use labtether_client_core::people::SignIn;
-use labtether_client_core::record_edits::RecordKind;
+use labtether_client_core::record_edits::{RecordDraft, RecordKind};
 use labtether_client_core::v3_mutations::PowerActionRequestDto;
 use labtether_client_core::{ClientError, HubClient};
 use labtether_ui_state::forms::{FormAnswer, FormRequest};
@@ -95,6 +96,22 @@ pub(crate) async fn send(
                 .map(ActionAnswer::HostTest);
         }
         HubAction::RemoveDockerHost(_) => client.remove_docker_host(id).await?,
+        HubAction::TestConnection(_) => {
+            let nothing_new = ConnectionDraft::default();
+            return client
+                .test_connection(Some(id), &nothing_new)
+                .await
+                .map(ActionAnswer::ConnectionTest);
+        }
+        HubAction::RemoveConnection(_) => client.remove_connection(id).await?,
+        HubAction::Guest(_, action) => match client.guest_action(id, *action).await {
+            // A system can take minutes to shut down. The Hub goes on without this request.
+            Err(error) if matches!(error, ClientError::HttpStatus { status: 504, .. }) => {
+                let words = error.hub_sentence().ok_or(error)?;
+                return Ok(ActionAnswer::StillRunning(words));
+            }
+            done => done?,
+        },
         HubAction::SignOut(_) => client.sign_out().await?,
     }
     Ok(ActionAnswer::Done)
@@ -129,7 +146,20 @@ pub(crate) async fn submit(
                 .await
                 .map(FormAnswer::HostTest);
         }
+        FormRequest::TestConnection { id, draft } => {
+            let test = client.test_connection(id.as_deref(), &draft).await;
+            return test.map(FormAnswer::ConnectionTest);
+        }
         FormRequest::SaveRecord { id, draft, .. } => {
+            // The answer to a test also has the certificate that the server showed.
+            if let RecordDraft::Connection(connection) = &draft
+                && connection.changes_access()
+            {
+                let test = client.test_connection(id.as_deref(), connection).await?;
+                if !test.ok {
+                    return Ok(FormAnswer::ConnectionTest(test));
+                }
+            }
             let saved = client.save_record(id.as_deref(), &draft).await;
             return saved.map(FormAnswer::Saved);
         }
