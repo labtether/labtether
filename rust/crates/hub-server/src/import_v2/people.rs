@@ -108,12 +108,12 @@ async fn add_users(old: &mut OldHub, plan: &mut Plan) -> Result<Vec<Value>, Stri
         if usable {
             admin_can_sign_in |= role == "admin";
         } else {
-            section.to_do(SET_UP_SSO, "");
-            section.to_do(SET_PASSWORD, &user.username);
+            section.ask(SET_UP_SSO, "");
+            section.ask(SET_PASSWORD, &user.username);
             no_password.push(user.username.clone());
         }
         if user.second_factor {
-            section.to_do(
+            section.ask(
                 "Turn on two-factor sign-in on the Security page, each for their own account",
                 &user.username,
             );

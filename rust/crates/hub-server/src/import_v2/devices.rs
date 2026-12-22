@@ -88,7 +88,7 @@ pub(super) async fn add(old: &mut OldHub, plan: &mut Plan, links: &[Link]) -> Re
             "source": device.source,
         }));
         if is_agent {
-            section.to_do(INSTALL_AGENT, name);
+            section.ask(INSTALL_AGENT, name);
             agents.push(name.to_owned());
             access.push(closed_access(&new_id, plan.now)?);
         }

@@ -104,7 +104,7 @@ pub(super) async fn add(
                         "{} was connected without a check of its certificate. v3 always checks it, and sends the token only after that.",
                         shown(&name)
                     ));
-                    section.to_do(
+                    section.ask(
                         "Edit the connection on the Settings page and confirm its certificate",
                         &name,
                     );

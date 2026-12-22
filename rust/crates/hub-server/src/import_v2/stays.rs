@@ -386,7 +386,7 @@ async fn ask_for_channels(old: &mut OldHub, section: &mut Section) -> Result<(),
             "apns" => "Sign in with the iPhone app, and add an iPhone channel on the Settings page",
             _ => "Add the notification channel on the Settings page",
         };
-        section.to_do(task, &channel.name);
+        section.ask(task, &channel.name);
     }
     Ok(())
 }
@@ -403,7 +403,7 @@ async fn add_system_settings(old: &mut OldHub, section: &mut Section) -> Result<
                     "settings of single sign-on",
                     "The provider needs the redirect addresses of v3.",
                 );
-                section.to_do(SET_UP_SSO, "");
+                section.ask(SET_UP_SSO, "");
             }
             key => section.stays(&key.replace('_', " "), "v3 does not have these settings."),
         }

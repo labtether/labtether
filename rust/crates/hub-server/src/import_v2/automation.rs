@@ -309,7 +309,7 @@ pub(super) async fn add_webhooks(
     }
     for row in &rows {
         let name = row["name"].as_str().unwrap_or_default();
-        section.to_do("Check the program that gets the webhook", name);
+        section.ask("Check the program that gets the webhook", name);
     }
     if signed {
         section.note("v3 signs in the header X-LabTether-Signature, as t=time,v1=signature. Programs that check the signature of 2.0 need this change.");

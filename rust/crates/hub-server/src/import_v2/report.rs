@@ -78,10 +78,10 @@ impl Section {
     /// Like [`Self::stays`], for something that a person can set up again.
     pub(super) fn again(&mut self, name: &str, why: impl Into<String>, task: &str) {
         self.stays(name, why);
-        self.to_do(task, name);
+        self.ask(task, name);
     }
 
-    pub(super) fn to_do(&mut self, task: &str, name: &str) {
+    pub(super) fn ask(&mut self, task: &str, name: &str) {
         let at = self.to_do.iter().position(|(known, _)| known == task);
         let at = at.unwrap_or_else(|| {
             self.to_do.push((task.to_owned(), Vec::new()));
