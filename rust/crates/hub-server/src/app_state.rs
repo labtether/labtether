@@ -24,13 +24,11 @@ use crate::devices::Devices;
 use crate::restore_hold::RestoreHold;
 use crate::sign_in_limit::SignInLimit;
 use crate::topology_edges::TopologyEdges;
-use crate::ws_broker::{
-    AgentBroker, RealtimeEventBus, RemoteViewTicketStore, TerminalSessionBroker,
-};
+use crate::ws_broker::{AgentBroker, RealtimeEventBus, TerminalSessionBroker};
 use crate::{
     AdminApiState, AuthApiState, ConnectorsApiState, FleetApiState, McpState, OpsControlState,
-    ParityApiState, PgDomainSummary, PgHubRepos, RealtimeApiState, V2CompatState, WsApiState,
-    apply_builtin_migrations,
+    ParityApiState, PgDomainSummary, PgHubRepos, RealtimeApiState, RemoteViewState, V2CompatState,
+    WsApiState, apply_builtin_migrations,
 };
 
 #[derive(Clone)]
@@ -52,6 +50,7 @@ pub struct AppState {
     auth: AuthApiState,
     connectors: ConnectorsApiState,
     realtime: RealtimeApiState,
+    remote_view: RemoteViewState,
     ops_control: OpsControlState,
     v2_compat: V2CompatState,
     ws: WsApiState,
@@ -155,7 +154,6 @@ impl AppState {
         let events = RealtimeEventBus::default();
         let agents = Arc::new(AgentBroker::new(Arc::new(events.clone())));
         let terminals = Arc::new(TerminalSessionBroker::default());
-        let tickets = Arc::new(RemoteViewTicketStore::default());
 
         let audit = AuditLog::new(pg.clone());
         let auth_service = Arc::new(RwLock::new(AuthService::new()));
@@ -200,9 +198,10 @@ impl AppState {
             Arc::clone(&api_tokens),
             Arc::clone(&agents),
             Arc::clone(&terminals),
-            tickets,
         )
         .with_audit(audit.clone());
+        let remote_view =
+            RemoteViewState::new(Arc::clone(&api_tokens), Arc::clone(&agents), audit.clone());
         let ops_control = OpsControlState::new(
             Arc::clone(&api_tokens),
             Arc::new(RwLock::new(PowerController::default())),
@@ -263,6 +262,7 @@ impl AppState {
             auth,
             connectors,
             realtime,
+            remote_view,
             ops_control,
             v2_compat,
             ws,
@@ -362,6 +362,10 @@ impl AppState {
 
     pub fn realtime(&self) -> &RealtimeApiState {
         &self.realtime
+    }
+
+    pub fn remote_view(&self) -> &RemoteViewState {
+        &self.remote_view
     }
 
     pub fn ops_control(&self) -> &OpsControlState {
