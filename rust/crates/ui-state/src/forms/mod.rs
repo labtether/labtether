@@ -111,6 +111,26 @@ pub struct DockerHostForm {
     pub test: Option<DockerHostTest>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GroupForm {
+    /// `None` for a new group.
+    pub group: Option<Target>,
+    /// Which state of the group the person saw.
+    pub version: String,
+    pub members: Vec<String>,
+}
+
+impl GroupForm {
+    /// Adds a device, or takes it out.
+    pub fn toggle(&mut self, asset_id: &str) {
+        let before = self.members.len();
+        self.members.retain(|member| member != asset_id);
+        if self.members.len() == before {
+            self.members.push(asset_id.to_owned());
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Form {
     /// The first account of a new Hub.
@@ -119,11 +139,7 @@ pub enum Form {
     ApiKey(KeyForm),
     User(Role),
     DockerHost(DockerHostForm),
-    /// `None` for a new group.
-    Group {
-        group: Option<Target>,
-        members: Vec<String>,
-    },
+    Group(GroupForm),
     Silence {
         subject: SilenceSubject,
         hours: i64,
@@ -142,10 +158,10 @@ impl Form {
             Self::ApiKey(_) => "New API key".to_owned(),
             Self::User(_) => "Add user".to_owned(),
             Self::DockerHost(_) => "Add Docker host".to_owned(),
-            Self::Group { group: None, .. } => "New group".to_owned(),
-            Self::Group {
-                group: Some(group), ..
-            } => format!("Edit {group}"),
+            Self::Group(form) => match &form.group {
+                None => "New group".to_owned(),
+                Some(group) => format!("Edit {group}"),
+            },
             Self::Silence { subject, .. } => match subject {
                 SilenceSubject::Device(target)
                 | SilenceSubject::Group(target, GroupWindowKind::Silence) => {
@@ -199,7 +215,7 @@ impl Form {
                 }
                 fields
             }
-            Self::Group { .. } => vec![
+            Self::Group(_) => vec![
                 spec(Field::Name, "Name", "Storage"),
                 spec(Field::Description, "Description", ""),
             ],
@@ -215,8 +231,8 @@ impl Form {
             Self::AddDevice(_) | Self::ApiKey(_) => None,
             Self::User(_) => Some("Add user"),
             Self::DockerHost(_) => Some("Add"),
-            Self::Group { group: None, .. } => Some("Create group"),
-            Self::Group { group: Some(_), .. } => Some("Save"),
+            Self::Group(form) if form.group.is_none() => Some("Create group"),
+            Self::Group(_) => Some("Save"),
             Self::Silence { subject, .. } => Some(match subject {
                 SilenceSubject::Group(_, GroupWindowKind::Maintenance) => "Start maintenance",
                 _ => "Silence alerts",

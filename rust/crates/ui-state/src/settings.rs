@@ -4,6 +4,8 @@
 pub struct SettingsDraft {
     pub hub_url: String,
     pub has_token: bool,
+    /// The person who signed in with a password. `None` with an API token.
+    pub username: Option<String>,
     /// The address comes from `LABTETHER_HUB_URL`, which wins over anything set in the app.
     pub from_environment: bool,
     pub validation_error: Option<String>,

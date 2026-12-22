@@ -56,16 +56,22 @@ pub enum ClientError {
 impl ClientError {
     /// The Hub's own reason, a sentence for a person. `None` when it gave none.
     pub fn hub_sentence(&self) -> Option<String> {
+        // Older routes send a code in `error` and the sentence in `message`.
+        self.hub_text("message").or_else(|| self.hub_text("error"))
+    }
+
+    /// The Hub's name for the reason, such as `group_changed`. Only some refusals have one.
+    pub fn hub_code(&self) -> Option<String> {
+        self.hub_text("code")
+    }
+
+    fn hub_text(&self, key: &str) -> Option<String> {
         let Self::HttpStatus { message, .. } = self else {
             return None;
         };
         let body: serde_json::Value = serde_json::from_str(message).ok()?;
-        let text = |key: &str| {
-            let text = body.get(key)?.as_str()?.trim();
-            (!text.is_empty()).then(|| text.to_owned())
-        };
-        // Older routes send a code in `error` and the sentence in `message`.
-        text("message").or_else(|| text("error"))
+        let text = body.get(key)?.as_str()?.trim();
+        (!text.is_empty()).then(|| text.to_owned())
     }
 }
 

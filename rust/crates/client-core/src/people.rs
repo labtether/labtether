@@ -66,6 +66,14 @@ impl fmt::Debug for NewUser {
 }
 
 impl HubClient {
+    /// The same Hub and the same connections, signed in with `token`.
+    pub fn with_token(&self, token: impl Into<String>) -> Self {
+        Self {
+            token: Some(token.into()),
+            ..self.clone()
+        }
+    }
+
     /// Signs in. A wrong name or password is [`ClientError::Unauthorized`].
     pub async fn sign_in(&self, who: &SignIn) -> Result<SignedIn, ClientError> {
         self.send_json_with_token(Method::POST, "api/v2/auth/login", Some(who), None)

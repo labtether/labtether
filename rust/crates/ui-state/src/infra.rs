@@ -1,5 +1,7 @@
 //! Services, containers, groups and the relations between devices.
 
+use std::collections::BTreeMap;
+
 use crate::hub_action::GroupWindowKind;
 use crate::rows::{RowFilter, Rows};
 use crate::status::{ContainerStatus, HealthStatus};
@@ -37,10 +39,7 @@ pub struct ContainerItem {
 pub struct ContainerHostItem {
     pub id: String,
     pub name: String,
-    /// `None` for a host that was not added in LabTether, such as a Portainer server.
-    pub address: Option<String>,
-    /// `None` until the Hub has asked it.
-    pub reachable: Option<bool>,
+    pub reachable: bool,
     pub container_count: Option<usize>,
     pub error: Option<String>,
 }
@@ -69,6 +68,8 @@ pub struct GroupItem {
     pub description: String,
     pub member_ids: Vec<String>,
     pub windows: Vec<GroupWindow>,
+    /// Goes back to the Hub with a change.
+    pub version: String,
 }
 
 impl GroupItem {
@@ -113,6 +114,9 @@ pub struct InfraState {
     pub selected_service_id: Option<String>,
     pub containers: Rows<ContainerItem, ListFilter>,
     pub container_hosts: Vec<ContainerHostItem>,
+    /// Addresses of the Docker hosts that were added in LabTether, by ID. Only these can be
+    /// tested and removed here.
+    pub docker_addresses: BTreeMap<String, String>,
     /// Whether the Containers page shows its hosts beside the list.
     pub show_container_hosts: bool,
     pub silences: Vec<SilenceItem>,

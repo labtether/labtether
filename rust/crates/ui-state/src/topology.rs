@@ -54,6 +54,8 @@ impl Relation {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TopologyEdge {
+    /// The Hub's ID of the link itself.
+    pub id: String,
     pub source_id: String,
     pub target_id: String,
     pub relation: Relation,
@@ -62,6 +64,7 @@ pub struct TopologyEdge {
 /// One relation of a device, in words.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Link<'a> {
+    pub edge_id: &'a str,
     pub word: &'static str,
     pub other_id: &'a str,
 }
@@ -96,11 +99,13 @@ impl Topology {
             .filter_map(|edge| {
                 if edge.source_id == id {
                     Some(Link {
+                        edge_id: &edge.id,
                         word: edge.relation.source_word(),
                         other_id: &edge.target_id,
                     })
                 } else if edge.target_id == id {
                     Some(Link {
+                        edge_id: &edge.id,
                         word: edge.relation.target_word(),
                         other_id: &edge.source_id,
                     })
@@ -190,6 +195,7 @@ mod tests {
 
     fn edge(source: &str, relation: Relation, target: &str) -> TopologyEdge {
         TopologyEdge {
+            id: format!("{source}-{target}"),
             source_id: source.to_owned(),
             target_id: target.to_owned(),
             relation,

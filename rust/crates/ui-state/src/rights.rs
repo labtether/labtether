@@ -2,7 +2,7 @@
 //!
 //! This only decides which controls to show. The Hub checks every request itself.
 
-use crate::hub_action::{ContainerAction, HubAction};
+use crate::hub_action::HubAction;
 
 /// Areas that an operator and a viewer cannot open at all.
 const ADMIN_AREAS: [&str; 6] = [
@@ -69,19 +69,22 @@ impl Rights {
                 self.can("alerts:write")
             }
             HubAction::Power(..) => self.can("assets:run"),
-            HubAction::Container {
-                action: ContainerAction::Start | ContainerAction::Stop | ContainerAction::Restart,
-                ..
-            } => self.can("docker:write"),
+            HubAction::Container { .. } => self.can("docker:write"),
             HubAction::RunAction(_) => self.can("actions:run"),
+            HubAction::DeleteLink(_) => self.can("topology:write"),
+            HubAction::DeleteAction(_) => self.can("actions:write"),
             HubAction::RunSchedule(_) | HubAction::SetScheduleEnabled(_, true) => {
                 self.can("schedules:run")
             }
-            HubAction::SetScheduleEnabled(_, false) => self.can("schedules:write"),
-            HubAction::SetWebhookEnabled(..) | HubAction::TestWebhook(_) => {
-                self.can("webhooks:write")
+            HubAction::SetScheduleEnabled(_, false) | HubAction::DeleteSchedule(_) => {
+                self.can("schedules:write")
             }
-            HubAction::EndGroupWindow { .. } => self.can("groups:write"),
+            HubAction::SetWebhookEnabled(..)
+            | HubAction::TestWebhook(_)
+            | HubAction::DeleteWebhook(_) => self.can("webhooks:write"),
+            HubAction::EndGroupWindow { .. } | HubAction::DeleteGroup(_) => {
+                self.can("groups:write")
+            }
             HubAction::RevokeEnrollmentToken(_) | HubAction::RevokeDeviceAccess(_) => {
                 self.can("credentials:write")
             }

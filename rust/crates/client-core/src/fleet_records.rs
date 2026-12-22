@@ -33,6 +33,9 @@ pub struct GroupRecord {
     pub asset_ids: Vec<String>,
     #[serde(default)]
     pub maintenance_windows: Vec<MaintenanceWindow>,
+    /// Goes back to the Hub with a change, so that it can tell when somebody else was faster.
+    #[serde(default)]
+    pub version: String,
 }
 
 /// A saved action from `GET /api/v2/actions`.

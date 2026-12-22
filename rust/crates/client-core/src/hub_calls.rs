@@ -42,7 +42,7 @@ pub struct NewApiKey {
 }
 
 /// A change of a group. A field that is `None` stays as it is.
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct GroupEdit {
     /// The `version` of the group that the person saw. The Hub answers `409` when somebody
     /// changed the group since.
@@ -84,9 +84,10 @@ impl fmt::Debug for CreatedApiKey {
     }
 }
 
-#[derive(Deserialize)]
-struct SetupStatus {
-    account_exists: bool,
+/// Whether somebody can sign in yet, from `GET /api/v2/auth/setup`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct SetupStatus {
+    pub account_exists: bool,
 }
 
 /// A control with an on and an off route.

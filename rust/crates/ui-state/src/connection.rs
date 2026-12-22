@@ -20,6 +20,8 @@ pub enum HubFailure {
     WrongPassword,
     /// Something answered, but not in a way this app understands.
     UnknownAnswer,
+    /// Somebody else changed the group that this app tried to change.
+    GroupChanged,
     /// The Hub said why, in a sentence.
     Said(String),
 }
@@ -36,6 +38,9 @@ impl HubFailure {
             Self::TokenRefused => format!("{host} does not accept this sign-in any more."),
             Self::WrongPassword => "Wrong name or password.".to_owned(),
             Self::UnknownAnswer => format!("{host} did not answer like a LabTether Hub."),
+            Self::GroupChanged => {
+                "Someone else changed this group. Check it and save again.".to_owned()
+            }
             Self::Said(sentence) => sentence.clone(),
         }
     }

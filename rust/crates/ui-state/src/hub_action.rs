@@ -62,6 +62,11 @@ pub enum HubAction {
         action: ContainerAction,
     },
     RunAction(Target),
+    DeleteAction(Target),
+    /// The target is called "the link to pve01".
+    DeleteLink(Target),
+    /// Its devices stay.
+    DeleteGroup(Target),
     EndGroupWindow {
         group: Target,
         window_id: String,
@@ -73,8 +78,10 @@ pub enum HubAction {
     },
     SetWebhookEnabled(Target, bool),
     TestWebhook(Target),
+    DeleteWebhook(Target),
     SetScheduleEnabled(Target, bool),
     RunSchedule(Target),
+    DeleteSchedule(Target),
     SetUserEnabled(Target, bool),
     RevokeApiKey(Target),
     RevokeEnrollmentToken(Target),
@@ -115,6 +122,11 @@ impl HubAction {
             Self::SetWebhookEnabled(_, true) | Self::SetScheduleEnabled(_, true) => "Turn on",
             Self::SetWebhookEnabled(_, false) | Self::SetScheduleEnabled(_, false) => "Turn off",
             Self::TestWebhook(_) => "Send test",
+            Self::DeleteGroup(_)
+            | Self::DeleteLink(_)
+            | Self::DeleteAction(_)
+            | Self::DeleteWebhook(_)
+            | Self::DeleteSchedule(_) => "Delete",
             Self::SetUserEnabled(_, true) => "Enable",
             Self::SetUserEnabled(_, false) => "Disable",
             Self::RevokeApiKey(_) | Self::RevokeEnrollmentToken(_) => "Revoke",
@@ -140,6 +152,11 @@ impl HubAction {
             Self::RunAction(_) | Self::RunSchedule(_) => "Running",
             Self::TestDockerHost(_) => "Testing",
             Self::RemoveDockerHost(_) => "Removing",
+            Self::DeleteGroup(_)
+            | Self::DeleteLink(_)
+            | Self::DeleteAction(_)
+            | Self::DeleteWebhook(_)
+            | Self::DeleteSchedule(_) => "Deleting",
             Self::SignOut(_) => "Signing out",
             _ => "Sending",
         }
@@ -159,6 +176,11 @@ impl HubAction {
                 | Self::RevokeEnrollmentToken(_)
                 | Self::RevokeDeviceAccess(_)
                 | Self::RemoveDockerHost(_)
+                | Self::DeleteGroup(_)
+                | Self::DeleteLink(_)
+                | Self::DeleteAction(_)
+                | Self::DeleteWebhook(_)
+                | Self::DeleteSchedule(_)
         )
     }
 
@@ -173,6 +195,8 @@ impl HubAction {
             Self::RemoveDockerHost(_) => {
                 Some("Its containers leave the list. Nothing changes on the host.")
             }
+            Self::DeleteGroup(_) => Some("Its devices stay."),
+            Self::DeleteLink(_) => Some("Both devices stay."),
             Self::SetUserEnabled(_, false) => {
                 Some("They are signed out, cannot sign in, and their API keys stop working.")
             }
@@ -222,6 +246,13 @@ impl HubAction {
             }
             Self::TestDockerHost(_) => format!("{target} answered."),
             Self::RemoveDockerHost(_) => format!("Removed {target}."),
+            Self::DeleteGroup(_)
+            | Self::DeleteLink(_)
+            | Self::DeleteAction(_)
+            | Self::DeleteWebhook(_)
+            | Self::DeleteSchedule(_) => {
+                format!("Deleted {target}.")
+            }
             Self::SignOut(_) => "Signed out.".to_owned(),
         }
     }
@@ -266,6 +297,11 @@ impl HubAction {
             | Self::RevokeDeviceAccess(target)
             | Self::TestDockerHost(target)
             | Self::RemoveDockerHost(target)
+            | Self::DeleteGroup(target)
+            | Self::DeleteLink(target)
+            | Self::DeleteAction(target)
+            | Self::DeleteWebhook(target)
+            | Self::DeleteSchedule(target)
             | Self::SignOut(target) => target,
         }
     }
@@ -294,6 +330,7 @@ mod tests {
             HubAction::RevokeEnrollmentToken(nas()),
             HubAction::RevokeDeviceAccess(nas()),
             HubAction::RemoveDockerHost(nas()),
+            HubAction::DeleteGroup(nas()),
             HubAction::SetUserEnabled(nas(), false),
         ] {
             let asked = action.confirmation().expect("asks first");

@@ -3,7 +3,7 @@
 use labtether_client_core::docker_hosts::{DockerHostTest, NewDockerHost};
 use labtether_client_core::enrollment::{CreatedEnrollmentToken, NewEnrollmentToken};
 use labtether_client_core::fleet_calls::{GroupDraft, NewGroupWindow};
-use labtether_client_core::hub_calls::{CreatedApiKey, FirstAccount, NewApiKey};
+use labtether_client_core::hub_calls::{CreatedApiKey, FirstAccount, GroupEdit, NewApiKey};
 use labtether_client_core::people::{NewUser, SignedIn};
 use labtether_client_core::v3_mutations::CreateAlertSilencePayload;
 
@@ -26,9 +26,11 @@ pub enum FormRequest {
     TestDockerHost(NewDockerHost),
     AddDockerHost(NewDockerHost),
     AddGroup(GroupDraft),
+    /// The Hub refuses it when the group is not at `edit.version` any more.
     ChangeGroup {
         id: String,
-        group: GroupDraft,
+        name: String,
+        edit: GroupEdit,
     },
     SilenceDevice(CreateAlertSilencePayload),
     OpenGroupWindow {
@@ -110,17 +112,23 @@ impl Form {
                 }
                 FormRequest::AddDockerHost(host)
             }
-            Self::Group { group, members } => {
+            Self::Group(form) => {
                 let draft = GroupDraft {
                     name: name()?,
                     description: text(Field::Description),
-                    asset_ids: members.clone(),
+                    asset_ids: form.members.clone(),
                 };
-                match group {
+                match &form.group {
                     None => FormRequest::AddGroup(draft),
                     Some(group) => FormRequest::ChangeGroup {
                         id: group.id.clone(),
-                        group: draft,
+                        name: draft.name.clone(),
+                        edit: GroupEdit {
+                            version: form.version.clone(),
+                            name: Some(draft.name),
+                            description: Some(draft.description),
+                            asset_ids: Some(draft.asset_ids),
+                        },
                     },
                 }
             }
@@ -191,7 +199,7 @@ impl FormRequest {
             Self::AddUser(user) => format!("Added {}.", user.username),
             Self::AddDockerHost(host) => format!("Added {}.", host.name),
             Self::AddGroup(group) => format!("Created {}.", group.name),
-            Self::ChangeGroup { group, .. } => format!("Saved {}.", group.name),
+            Self::ChangeGroup { name, .. } => format!("Saved {name}."),
             Self::SilenceDevice(_) => "Alerts silenced.".to_owned(),
             Self::OpenGroupWindow { window, .. } if window.block_actions => {
                 "Maintenance started.".to_owned()
