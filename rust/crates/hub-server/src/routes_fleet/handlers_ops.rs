@@ -5,13 +5,15 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::body::{Body, to_bytes};
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use labtether_hub_db::{HubSnapshot, HubStore, StoreError, unix_now};
 
 use crate::access;
+use crate::http_util::listed;
 use crate::restore_hold::Restoring;
 
+use super::group_edit::not_saved;
 use super::models::{
     ActionStep, BackupRestoreResponse, CreateSavedActionRequest, CreateUpdatePlanRequest,
     MAX_COMMAND_LEN, MAX_DESC_LEN, MAX_LONG_NAME_LEN, MAX_NAME_LEN, MAX_PLAN_SCOPES,
@@ -65,6 +67,7 @@ pub(super) async fn create_action(
 
     access::require("shell:run")?;
     let targets = steps.iter().map(|step| step.target.clone()).collect();
+    let _groups_stay = state.group_changes.lock().await;
     let targets = state.saved_targets(targets).await?;
     for (step, target) in steps.iter_mut().zip(targets) {
         step.target = target;
@@ -112,6 +115,20 @@ pub(super) async fn create_action(
     Ok((StatusCode::CREATED, Json(record)))
 }
 
+/// Deletes a saved action. A run that has started goes on, and the audit log keeps its runs.
+pub(super) async fn delete_action(
+    State(state): State<FleetApiState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<StatusCode, ApiError> {
+    require_bearer(&state, &headers)?;
+    let actor = access::actor();
+    // The database and the memory must not differ when the client goes away halfway.
+    let work = tokio::spawn(async move { state.remove_action(&id, &actor).await });
+    work.await.map_err(|_| not_saved("task stopped"))??;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 pub(super) async fn list_update_plans(
     State(state): State<FleetApiState>,
     headers: HeaderMap,
@@ -144,6 +161,7 @@ pub(super) async fn create_update_plan(
     if targets.is_empty() {
         return Err(ApiError::bad_request("at least one target is required"));
     }
+    let _groups_stay = state.group_changes.lock().await;
     let targets = state.saved_targets(targets).await?;
     if req.scopes.is_empty() || req.scopes.len() > MAX_PLAN_SCOPES {
         return Err(ApiError::bad_request(format!(
@@ -228,6 +246,35 @@ pub(super) async fn restore_backup(
 }
 
 impl FleetApiState {
+    async fn remove_action(&self, id: &str, actor: &str) -> Result<(), ApiError> {
+        // No schedule can be saved for this action meanwhile.
+        let _one_at_a_time = self.group_changes.lock().await;
+        let (name, users) = self.read(|data| {
+            let schedules = data.schedules.iter();
+            let users = schedules.filter(|item| item.action_id.as_deref() == Some(id));
+            let users: Vec<String> = users.map(|s| format!("schedule {}", s.name)).collect();
+            (data.actions.get(id).map(|a| a.name.clone()), users)
+        });
+        let name = name.ok_or_else(|| ApiError::not_found("This action no longer exists."))?;
+        if !users.is_empty() {
+            return Err(ApiError::conflict(format!(
+                "{name} is still used by {}. Delete those first.",
+                listed(&users)
+            ))
+            .with_code("action_in_use"));
+        }
+        if let Some(pg) = &self.pg {
+            let deleted = pg.automation.delete_saved_action(id).await;
+            deleted.map_err(not_saved)?;
+        }
+        self.write(|data| data.actions.remove(id));
+        let audit = &self.audit;
+        audit
+            .record_for(actor, "action.delete", id, "succeeded", &name)
+            .await;
+        Ok(())
+    }
+
     /// Replaces the database. What the Hub keeps in memory is then out of date, so with
     /// PostgreSQL the Hub writes nothing more and takes no requests until it is restarted.
     async fn restore(

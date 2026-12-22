@@ -9,8 +9,10 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use labtether_hub_db::unix_now;
 
+use crate::access;
 use crate::topology_edges::Edge;
 
+use super::group_edit::{GroupAnswer, not_saved};
 use super::models::{
     CreateGroupRequest, CreateServiceRequest, CreateTopologyEdgeRequest, GroupMaintenanceRequest,
     GroupRecord, MAX_DESC_LEN, MAX_GROUP_ASSETS, MAX_ID_LEN, MAX_NAME_LEN, MAX_REL_LEN,
@@ -25,20 +27,21 @@ use super::{ApiError, FleetApiState, MAX_REQUEST_BYTES, read_json_body, require_
 pub(super) async fn list_groups(
     State(state): State<FleetApiState>,
     headers: HeaderMap,
-) -> Result<Json<Vec<GroupRecord>>, ApiError> {
+) -> Result<Json<Vec<GroupAnswer>>, ApiError> {
     require_bearer(&state, &headers)?;
     let guard = state
         .data
         .read()
         .map_err(|_| ApiError::internal("fleet state lock failed"))?;
-    Ok(Json(guard.groups.values().cloned().collect()))
+    let groups = guard.groups.values().cloned();
+    Ok(Json(groups.map(GroupAnswer::from).collect()))
 }
 
 pub(super) async fn create_group(
     State(state): State<FleetApiState>,
     headers: HeaderMap,
     body: Body,
-) -> Result<(StatusCode, Json<GroupRecord>), ApiError> {
+) -> Result<(StatusCode, Json<GroupAnswer>), ApiError> {
     require_bearer(&state, &headers)?;
     let req: CreateGroupRequest = read_json_body(body, MAX_REQUEST_BYTES).await?;
     let name =
@@ -54,7 +57,7 @@ pub(super) async fn create_group(
     )
     .map_err(ApiError::bad_request)?;
 
-    let _one_at_a_time = state.new_groups.lock().await;
+    let _one_at_a_time = state.group_changes.lock().await;
     let (id, asset_ids) = state.new_group(&name, asset_ids).await?;
     let slug = slugify_ascii(&name);
     let node_count = asset_ids.len() as u32;
@@ -88,10 +91,10 @@ pub(super) async fn create_group(
     audit
         .record("group.create", &record.id, "succeeded", &record.name)
         .await;
-    Ok((StatusCode::CREATED, Json(record)))
+    Ok((StatusCode::CREATED, Json(record.into())))
 }
 
-fn slugify_ascii(name: &str) -> String {
+pub(super) fn slugify_ascii(name: &str) -> String {
     let mut slug = String::with_capacity(name.len());
     let mut prev_dash = true;
     for ch in name.chars() {
@@ -129,6 +132,7 @@ pub(super) async fn add_group_maintenance(
         ));
     }
 
+    let _not_deleted_meanwhile = state.group_changes.lock().await;
     let window = {
         let mut guard = state
             .data
@@ -286,6 +290,30 @@ pub(super) async fn create_topology_edge(
         .await
         .map_err(ApiError::internal)?;
     Ok((StatusCode::CREATED, Json(topology_edge(edge))))
+}
+
+pub(super) async fn delete_topology_edge(
+    State(state): State<FleetApiState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<StatusCode, ApiError> {
+    require_bearer(&state, &headers)?;
+    let actor = access::actor();
+    let work = tokio::spawn(async move {
+        let removed = state.edges.remove(&id).await.map_err(not_saved)?;
+        let edge =
+            removed.ok_or_else(|| ApiError::not_found("This connection no longer exists."))?;
+        let what = format!(
+            "{} {} {}",
+            edge.source_asset_id, edge.relation, edge.target_asset_id
+        );
+        let audit = &state.audit;
+        audit
+            .record_for(&actor, "topology.edge.delete", &id, "succeeded", &what)
+            .await;
+        Ok(StatusCode::NO_CONTENT)
+    });
+    work.await.map_err(|_| not_saved("task stopped"))?
 }
 
 pub(super) async fn list_services(

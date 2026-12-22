@@ -125,6 +125,14 @@ impl GroupProfile {
     }
 }
 
+/// Whether `text` looks like the id of a group. New devices cannot use such an id or name,
+/// also when that group was deleted, so what was meant for a group never reaches a device.
+pub fn is_group_id(text: &str) -> bool {
+    let text = text.trim().to_ascii_lowercase();
+    let number = text.strip_prefix("grp-").unwrap_or_default();
+    !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 /// Named group of assets with an optional health profile and sorted member IDs.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

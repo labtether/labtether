@@ -26,6 +26,18 @@ pub type PqHttpClient = Client<HttpsConnector<HttpConnector>, Full<Bytes>>;
 /// Longest wait for work on a device before the Hub answers that it is still running.
 pub const ANSWER_WITHIN: Duration = Duration::from_secs(20);
 
+/// Most names in one sentence.
+const MAX_LISTED: usize = 10;
+
+/// Joins names for a sentence, such as "nas01, nas02 and 3 more".
+pub fn listed(names: &[String]) -> String {
+    let shown = names[..names.len().min(MAX_LISTED)].join(", ");
+    match names.len().saturating_sub(MAX_LISTED) {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
+    }
+}
+
 /// Standard JSON error payload returned by Hub API sub-routers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ErrorBody {

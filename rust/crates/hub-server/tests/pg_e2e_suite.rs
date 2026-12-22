@@ -35,3 +35,9 @@ mod last_seen;
 
 #[path = "suite/pg_last_seen.rs"]
 mod pg_last_seen;
+
+#[path = "suite/pg_group_edit.rs"]
+mod pg_group_edit;
+
+#[path = "suite/pg_removal.rs"]
+mod pg_removal;
