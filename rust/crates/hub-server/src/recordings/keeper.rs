@@ -9,6 +9,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{MissedTickBehavior, interval};
 
 use super::Recordings;
+use crate::audit_log::HUB_ITSELF;
 
 const EVERY: Duration = Duration::from_secs(60);
 const DAY: i64 = 24 * 60 * 60;
@@ -52,7 +53,13 @@ impl Recordings {
         if pg.delete(&old.id).await? {
             let audit = &self.inner.audit;
             audit
-                .record_for("", "recording.expire", &old.asset_id, "succeeded", why)
+                .record_for(
+                    HUB_ITSELF,
+                    "recording.expire",
+                    &old.asset_id,
+                    "succeeded",
+                    why,
+                )
                 .await;
         }
         Ok(())

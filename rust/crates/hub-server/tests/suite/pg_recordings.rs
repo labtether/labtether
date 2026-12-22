@@ -151,7 +151,7 @@ async fn only_an_admin_turns_recording_on_and_watches_it_and_the_log_says_who() 
 }
 
 /// Risk: recordings fill the disk or stay for ever, or one that a stopped Hub left open can
-/// never be deleted.
+/// never be deleted, or nobody can see later that the Hub deleted one.
 #[tokio::test]
 async fn old_and_large_recordings_go_and_a_restart_closes_open_ones() {
     let Some(db) = database("pg19_recording_limits").await else {
@@ -189,6 +189,13 @@ async fn old_and_large_recordings_go_and_a_restart_closes_open_ones() {
     // Another Hub starts while the first one never closed its recording.
     let hub = start(&db).await;
     assert_eq!(ended(&hub, 1).await[0].end, "hub_stopped");
+    let (_, log) = call(&hub, HUB_TOKEN, Method::GET, "/api/v2/audit", None).await;
+    let entries = log.as_array().expect("entries").iter();
+    let gone = entries.filter(|it| it["event_type"] == "recording.expire");
+    let why: Vec<_> = gone.map(|it| (&it["actor_id"], &it["summary"])).collect();
+    let system = &json!("system");
+    let (old, large) = (&json!("after 30 days"), &json!("to make room"));
+    assert_eq!(why, [(system, large), (system, old)]);
     let (status, _) = call(&hub, HUB_TOKEN, Method::DELETE, &path, None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     drop((open, hub));

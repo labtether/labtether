@@ -53,6 +53,8 @@ fn size(bytes: u64) -> String {
     let megabytes = bytes as f64 / MB;
     if megabytes >= 1024.0 {
         format!("{:.1} GB", megabytes / 1024.0)
+    } else if megabytes < 0.1 {
+        format!("{} KB", bytes.div_ceil(1024))
     } else {
         format!("{megabytes:.1} MB")
     }

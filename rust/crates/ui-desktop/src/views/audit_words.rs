@@ -225,7 +225,7 @@ fn thing(entry: &AuditLogItem) -> &'static str {
 
 pub(super) fn actor(state: &DesktopState, id: &str) -> String {
     match id {
-        "" => "The Hub".to_owned(),
+        "" | "system" => "The Hub".to_owned(),
         HUB_TOKEN => "The Hub API token".to_owned(),
         "unknown" => "Somebody".to_owned(),
         _ => match id.strip_prefix("schedule ") {
