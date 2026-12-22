@@ -94,7 +94,7 @@ pub(super) async fn add(old: &mut OldHub, plan: &mut Plan, links: &[Link]) -> Re
         }
     }
     if !agents.is_empty() {
-        section.note("Devices with an agent show up as Unknown until the v3 agent on them connects. Make an enrollment token for each device by its ID. The shared agent token does not let them in.");
+        section.note("Devices with an agent say \"No check-in yet\" until the v3 agent on them connects. Make an enrollment token for each device by its ID. The shared agent token does not let them in.");
         let ids: Vec<String> = access
             .iter()
             .zip(&agents)

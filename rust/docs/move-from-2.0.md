@@ -134,7 +134,7 @@ Open the new Hub in a browser or in the desktop app as in [Set up LabTether](set
 
 ## 6. Move the devices
 
-The 2.0 agent cannot talk to a v3 Hub. Replace it on one device after the other. Until then the device is listed in v3 with the status Unknown, and goes on working with the old Hub.
+The 2.0 agent cannot talk to a v3 Hub. Replace it on one device after the other. Until then v3 lists the device with the status "No check-in yet", and it goes on working with the old Hub.
 
 A device keeps its name, groups and history when the v3 agent connects with the same ID. The list in step 5 has the ID of each device, for example `Big NAS = nas01`. Nobody can connect under this ID without a token that an admin made for it. The shared `LABTETHER_AGENT_TOKEN` does not work for moved devices.
 
