@@ -17,6 +17,7 @@ use tokio::sync::RwLock as AsyncRwLock;
 
 use crate::accounts::Accounts;
 use crate::agent_access::AgentAccess;
+use crate::agent_updates::{AgentUpdateState, Parts};
 use crate::audit_log::AuditLog;
 use crate::daemons::collector::CollectorSupervisor;
 use crate::data_key::{KeySlot, is_sealed_text};
@@ -57,6 +58,7 @@ pub struct AppState {
     ws: WsApiState,
     mcp: McpState,
     parity: ParityApiState,
+    agent_updates: AgentUpdateState,
     events: RealtimeEventBus,
     access: AgentAccess,
     accounts: Accounts,
@@ -244,6 +246,15 @@ impl AppState {
             strict_pq,
         )
         .with_audit(audit.clone());
+        let agent_updates = AgentUpdateState::new(Parts {
+            api_tokens: Arc::clone(&api_tokens),
+            access: access.clone(),
+            devices: devices.clone(),
+            engine: Arc::clone(&engine),
+            audit: audit.clone(),
+            fleet: fleet.clone(),
+            ops: ops_control.clone(),
+        });
 
         Self {
             api_tokens,
@@ -268,6 +279,7 @@ impl AppState {
             ws,
             mcp,
             parity,
+            agent_updates,
             events,
             access,
             accounts,
@@ -382,6 +394,10 @@ impl AppState {
 
     pub fn parity(&self) -> &ParityApiState {
         &self.parity
+    }
+
+    pub fn agent_updates(&self) -> &AgentUpdateState {
+        &self.agent_updates
     }
 
     pub fn events(&self) -> &RealtimeEventBus {

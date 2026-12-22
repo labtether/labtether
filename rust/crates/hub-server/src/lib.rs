@@ -3,6 +3,7 @@
 pub mod access;
 pub mod accounts;
 pub mod agent_access;
+pub mod agent_updates;
 mod app_state;
 pub mod audit_log;
 pub mod daemons;
@@ -38,6 +39,7 @@ use axum::routing::{get, post};
 use labtether_hub_db::{MIGRATIONS, MigrationError, plan_migrations};
 
 use access::AccessGate;
+pub use agent_updates::{AgentUpdateState, agent_updates_router};
 pub use app_state::AppState;
 pub use healthcheck::{
     HealthcheckConfig, HealthcheckReport, parse_healthcheck_args, run_healthcheck,
@@ -92,6 +94,7 @@ pub fn router(state: AppState) -> Router {
     let ws = state.ws().clone();
     let mcp = state.mcp().clone();
     let parity = state.parity().clone();
+    let agent_updates = state.agent_updates().clone();
     let gate = AccessGate::new(
         state.api_tokens().clone(),
         state.auth().auth().clone(),
@@ -122,6 +125,7 @@ pub fn router(state: AppState) -> Router {
         .merge(ws_router(ws))
         .merge(mcp_router(mcp))
         .merge(parity_router(parity))
+        .merge(agent_updates_router(agent_updates))
         .layer(axum::middleware::from_fn(not_modified::answer));
     gate.protect(routes)
 }

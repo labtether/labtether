@@ -1,5 +1,6 @@
 //! Core Hub domain logic: token authentication, heartbeat ingestion, and alert lifecycle.
 
+pub mod agent_update_report;
 pub mod alerting;
 pub mod auth;
 pub mod automation;

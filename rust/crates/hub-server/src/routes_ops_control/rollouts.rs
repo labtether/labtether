@@ -24,6 +24,15 @@ use super::{
     read_optional_json_body, require_asset_id, require_bearer, write_lock,
 };
 
+/// What a rollout updates when it is made here: the packages of the system.
+const PACKAGE_SCOPES: [&str; 4] = ["os", "os_packages", "packages", "system"];
+/// What a rollout of [`crate::agent_updates`] updates. It runs by itself, step after step.
+pub(crate) const AGENT_SCOPE: &str = "agent";
+
+pub(crate) fn is_for_agents(plan: &UpdatePlan) -> bool {
+    plan.scopes.iter().any(|scope| scope == AGENT_SCOPE)
+}
+
 pub(super) async fn create_rollout(
     State(state): State<OpsControlState>,
     headers: HeaderMap,
@@ -40,6 +49,17 @@ pub(super) async fn create_rollout(
         return Err(ApiError::bad_request(format!(
             "scopes must not exceed {MAX_ROLLOUT_SCOPES} entries"
         )));
+    }
+    let is_package = |scope: &&String| {
+        let scope = scope.trim().to_ascii_lowercase();
+        PACKAGE_SCOPES.contains(&scope.as_str())
+    };
+    if let Some(scope) = req.scopes.iter().find(|scope| !is_package(scope)) {
+        return Err(ApiError::bad_request(if scope.trim() == AGENT_SCOPE {
+            "Agents are updated under Settings, not with a rollout made here.".to_owned()
+        } else {
+            format!("A rollout can only update system packages, not {scope}.")
+        }));
     }
     let create_req = CreateUpdatePlanRequest {
         plan_id: req.plan_id,
@@ -60,9 +80,7 @@ pub(super) async fn create_rollout(
             .map_err(map_operations_error)?
             .clone()
     };
-    if let Some(pg) = &state.pg {
-        super::pg_sync::persist_rollout_plan(pg, &plan).await?;
-    }
+    let plan = state.save_rollout(&plan.plan_id).await?;
     let audit = &state.audit;
     audit
         .record("rollout.create", &plan.plan_id, "succeeded", &plan.name)
@@ -94,18 +112,31 @@ pub(super) async fn advance_rollout(
     let normalized_outcomes = validate_rollout_outcomes(&req.outcomes)?;
     let now = unix_now();
     let plan_key = plan_id.trim();
-    if normalized_outcomes.is_empty() {
-        let (assets, dry_run) = {
-            let updates = read_lock(&state.updates);
-            let assets = updates
-                .next_stage_assets(plan_key)
-                .map_err(map_operations_error)?;
-            let plan = updates.get_plan(plan_key);
-            (assets, plan.is_some_and(|plan| plan.dry_run))
-        };
-        if !assets.is_empty() && !dry_run {
-            return update_stage(state, plan_key, assets).await.map(Json);
-        }
+    let (assets, dry_run, for_agents) = {
+        let updates = read_lock(&state.updates);
+        let assets = updates
+            .next_stage_assets(plan_key)
+            .map_err(map_operations_error)?;
+        let plan = updates.get_plan(plan_key);
+        (
+            assets,
+            plan.is_some_and(|plan| plan.dry_run),
+            plan.is_some_and(is_for_agents),
+        )
+    };
+    if for_agents {
+        return Err(ApiError::conflict(
+            "This rollout goes on by itself, step after step.",
+        ));
+    }
+    // A result of a real update comes from the device and from nobody else.
+    if !dry_run && !normalized_outcomes.is_empty() {
+        return Err(ApiError::conflict(
+            "Results can be sent only for a dry run. The devices report the others.",
+        ));
+    }
+    if normalized_outcomes.is_empty() && !assets.is_empty() && !dry_run {
+        return update_stage(state, plan_key, assets).await.map(Json);
     }
 
     let updated = {
@@ -161,9 +192,7 @@ pub(super) async fn advance_rollout(
             .cloned()
             .ok_or_else(|| ApiError::not_found(format!("record not found: {plan_key}")))?
     };
-    if let Some(pg) = &state.pg {
-        super::pg_sync::persist_rollout_plan(pg, &updated).await?;
-    }
+    let updated = state.save_rollout(&updated.plan_id).await?;
     let audit = &state.audit;
     audit
         .record("rollout.advance", plan_key, "succeeded", &updated.name)
@@ -227,23 +256,12 @@ async fn update_stage(
                 .record_for(&actor, "packages.update", &asset_id, word, &detail)
                 .await;
         }
-        save_plan(&ops, &plan_id).await
+        ops.save_rollout(&plan_id).await
     };
     match finish_or_continue(work).await? {
         Some(result) => result,
-        None => save_plan(&state, plan_key).await,
+        None => state.save_rollout(plan_key).await,
     }
-}
-
-async fn save_plan(state: &OpsControlState, plan_key: &str) -> Result<UpdatePlan, ApiError> {
-    let plan = read_lock(&state.updates)
-        .get_plan(plan_key)
-        .cloned()
-        .ok_or_else(|| ApiError::not_found(format!("record not found: {plan_key}")))?;
-    if let Some(pg) = &state.pg {
-        super::pg_sync::persist_rollout_plan(pg, &plan).await?;
-    }
-    Ok(plan)
 }
 
 fn validate_rollout_outcomes(

@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use labtether_hub_db::cli_migrate::{parse_db_cli_command, run_db_cli_command};
 use labtether_hub_db::{MemoryStore, PostgresStore};
+use labtether_hub_server::agent_updates::ReleaseSource;
 use labtether_hub_server::daemons::alert_evaluator::{AlertEvaluatorConfig, AlertEvaluatorDaemon};
 use labtether_hub_server::daemons::maintenance::{MaintenanceConfig, MaintenanceDaemon};
 use labtether_hub_server::{
@@ -156,6 +157,12 @@ async fn main() {
 
     let ca_pem = first_start::load_ca_pem(&env_get, tls_material.as_ref());
     state.parity().set_ca_pem(ca_pem.clone());
+    let release_address = non_empty_env("LABTETHER_AGENT_RELEASE_URL");
+    state.agent_updates().set_source(ReleaseSource::new(
+        &encryption_key::data_folder(&env_get),
+        release_address,
+        None,
+    ));
 
     let listener = TcpListener::bind(addr).await.unwrap_or_else(|err| {
         eprintln!("failed to bind {addr}: {err}");

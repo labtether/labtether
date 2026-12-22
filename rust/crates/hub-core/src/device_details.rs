@@ -6,6 +6,8 @@ use std::sync::RwLock;
 use labtether_protocol::HeartbeatData;
 use serde::{Deserialize, Serialize};
 
+use crate::agent_update_report::AgentUpdateReport;
+
 /// Measurements a device sent with its latest heartbeat.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -21,6 +23,7 @@ pub struct DeviceMetrics {
 pub struct DeviceDetails {
     pub agent_version: Option<String>,
     pub metrics: Option<DeviceMetrics>,
+    pub agent_update: AgentUpdateReport,
 }
 
 /// Details of the devices heard since the Hub started.
@@ -38,6 +41,7 @@ impl DeviceDetailsRegistry {
                 .map(|version| version.trim().to_owned())
                 .filter(|version| !version.is_empty()),
             metrics: read_metrics(&heartbeat.metadata, now),
+            agent_update: AgentUpdateReport::of(heartbeat),
         };
         self.inner
             .write()

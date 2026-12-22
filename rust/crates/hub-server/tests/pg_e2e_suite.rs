@@ -44,3 +44,6 @@ mod pg_removal;
 
 #[path = "suite/pg_old_targets.rs"]
 mod pg_old_targets;
+
+#[path = "suite/pg_rollouts.rs"]
+mod pg_rollouts;

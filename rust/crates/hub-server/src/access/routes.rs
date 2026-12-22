@@ -47,6 +47,12 @@ fn needed_v2(method: &Method, segments: &[&str]) -> Need {
         | ["agents", "ws"]
         | ["agents", "heartbeat"]
         | ["enrollment", "enroll"] => Need::Public,
+        // Devices show their own secret here, checked by the handler.
+        ["agents", "update", "manifest" | "signature"] | ["agents", "update", "files", _]
+            if *method == Method::GET =>
+        {
+            Need::Public
+        }
         ["auth", ..] | ["whoami"] => Need::SignedIn,
         ["backup", ..] => Need::Admin,
         // A limited key must not make a stronger key or account.
@@ -73,6 +79,7 @@ fn needed_v2(method: &Method, segments: &[&str]) -> Need {
         ["updates", "plans", _, "execute"] | ["updates", "rollouts", _, "advance"] => {
             scope("updates", "run")
         }
+        ["updates", "agent", ..] if *method != Method::GET => scope("updates", "run"),
         [
             area @ ("agents" | "alerts" | "actions" | "api-keys" | "audit" | "connectors"
             | "events" | "groups" | "logs" | "schedules" | "security" | "services"
