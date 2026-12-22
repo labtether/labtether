@@ -8,7 +8,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use labtether_hub_core::TokenRegistry;
-use labtether_hub_db::{HubStore, MemoryStore, StoreError};
+use labtether_hub_db::{HubStore, MemoryStore, NEVER_SEEN, StoreError};
 use serde_json::{Map, Value, json};
 
 use crate::access;
@@ -220,7 +220,15 @@ async fn handle_tools_call(state: &McpState, id: Value, params: Option<&Value>) 
     }
     match name {
         "list_nodes" => match state.store.list_assets().await {
-            Ok(assets) => tool_json(id, &assets),
+            Ok(assets) => {
+                let mut nodes = json!(assets);
+                for node in nodes.as_array_mut().into_iter().flatten() {
+                    if node["last_seen_unix"] == NEVER_SEEN {
+                        node["last_seen_unix"] = Value::Null;
+                    }
+                }
+                tool_json(id, &nodes)
+            }
             Err(_) => rpc_error(id, ERR_INTERNAL, "failed to list nodes"),
         },
         "list_alerts" => {

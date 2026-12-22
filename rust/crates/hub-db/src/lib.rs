@@ -27,5 +27,5 @@ pub use postgres::{
     STATEMENT_TIMEOUT_MS, build_pool_options, parse_connect_options,
 };
 pub use store::{
-    HubStore, MemoryStore, StoreError, StoreFuture, StoredAlert, StoredAsset, unix_now,
+    HubStore, MemoryStore, NEVER_SEEN, StoreError, StoreFuture, StoredAlert, StoredAsset, unix_now,
 };

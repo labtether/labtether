@@ -47,3 +47,9 @@ mod http_calls;
 
 #[path = "suite/parity_and_revocation.rs"]
 mod parity_and_revocation;
+
+#[path = "suite/last_seen.rs"]
+mod last_seen;
+
+#[path = "suite/connector_last_seen.rs"]
+mod connector_last_seen;

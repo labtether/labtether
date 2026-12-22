@@ -8,7 +8,7 @@ use labtether_connector_integrations::{HomeAssistantClient, WebServiceProbe};
 use labtether_connector_proxmox::ProxmoxClient;
 use labtether_connector_storage::{PbsClient, TrueNasClient};
 use labtether_hub_core::telemetry::MetricPoint;
-use labtether_hub_db::StoredAsset;
+use labtether_hub_db::{NEVER_SEEN, StoredAsset};
 
 use crate::routes_connectors::docker_host_error;
 
@@ -290,8 +290,14 @@ fn build_asset(
     status: &str,
     platform: &str,
     capability: &str,
-    last_seen_unix: i64,
+    now_unix: i64,
 ) -> StoredAsset {
+    // The connector answered, but that says nothing about a device it cannot reach.
+    let last_seen_unix = if status == "online" {
+        now_unix
+    } else {
+        NEVER_SEEN
+    };
     StoredAsset {
         asset_id,
         name: name.to_owned(),

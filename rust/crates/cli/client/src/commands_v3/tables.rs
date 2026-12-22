@@ -98,7 +98,11 @@ pub(super) fn fmt_nodes(v: &[NodeSummary]) -> String {
             d(&n.status),
             d(&n.platform),
             csv(&n.capabilities),
-            n.last_seen_unix.to_string(),
+            if n.last_seen_unix > 0 {
+                n.last_seen_unix.to_string()
+            } else {
+                "-".into()
+            },
         ]
     })
 }
