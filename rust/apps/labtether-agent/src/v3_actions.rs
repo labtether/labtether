@@ -291,7 +291,7 @@ fn program_reason(output: &str, service: bool) -> Option<String> {
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty());
-    let line = if service { lines.next() } else { lines.last() }?;
+    let line = if service { lines.next() } else { lines.next_back() }?;
     // "Failed to restart x.service: Unit x.service not found."
     let reason = line
         .strip_prefix("Failed to ")
