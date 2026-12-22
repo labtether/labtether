@@ -20,7 +20,28 @@ pub struct NodeMetrics {
     pub cpu_percent: Option<f64>,
     pub memory_percent: Option<f64>,
     pub disk_percent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub network_rx_bytes_per_sec: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub network_tx_bytes_per_sec: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperature_celsius: Option<f64>,
     pub updated_unix: i64,
+}
+
+/// A measurement that breaks an alert rule of the Hub now.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RuleBreach {
+    /// The rule's own name.
+    pub rule: String,
+    /// What it watches, such as `cpu_percent`.
+    pub metric: String,
+    /// `gt`, `gte`, `lt`, `lte` or `eq`.
+    pub comparator: String,
+    pub threshold: f64,
+    /// `critical`, `warning` or `info`.
+    pub severity: String,
+    pub since_unix: i64,
 }
 
 /// A device from `GET /api/v2/nodes`.
@@ -41,6 +62,9 @@ pub struct NodeRecord {
     pub agent_version: Option<String>,
     #[serde(default)]
     pub metrics: Option<NodeMetrics>,
+    /// The alert rules it breaks now.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub breaches: Vec<RuleBreach>,
 }
 
 impl From<NodeSummary> for NodeRecord {
@@ -52,6 +76,7 @@ impl From<NodeSummary> for NodeRecord {
             connected: false,
             agent_version: None,
             metrics: None,
+            breaches: Vec::new(),
         }
     }
 }

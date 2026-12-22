@@ -10,6 +10,7 @@ use crate::DesktopShell;
 pub(crate) struct Inputs {
     pub palette: Entity<TextInput>,
     pub devices_filter: Entity<TextInput>,
+    pub device_part_filter: Entity<TextInput>,
     pub logs_filter: Entity<TextInput>,
     pub files_filter: Entity<TextInput>,
     /// While a dialog asks for the name of a file.
@@ -39,6 +40,11 @@ impl Inputs {
                     .leading(Icon::Search);
                 input.set_text(state.nodes.filter().query.clone(), cx);
                 input
+            }),
+            device_part_filter: cx.new(|cx| {
+                TextInput::new("device-part-filter", "Filter", cx)
+                    .placeholder("Filter by name")
+                    .leading(Icon::Search)
             }),
             logs_filter: cx.new(|cx| {
                 let mut input = TextInput::new("logs-filter", "Filter logs", cx)
@@ -84,6 +90,11 @@ impl Inputs {
         });
         on_change(&inputs.devices_filter, |shell, text, _| {
             shell.state.search_devices(text);
+        });
+        on_change(&inputs.device_part_filter, |shell, text, _| {
+            if let Some(view) = &mut shell.state.device_view {
+                view.search(text);
+            }
         });
         on_change(&inputs.logs_filter, |shell, text, _| {
             shell.state.access.logs.set_query(text);

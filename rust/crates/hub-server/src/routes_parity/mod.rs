@@ -3,6 +3,7 @@
 //! and `/api/v2/assets/{id}` system-operations sub-routes.
 
 mod assets_v2;
+mod device_page;
 mod docker;
 pub mod push;
 mod push_relay;
@@ -116,6 +117,7 @@ pub struct ParityApiState {
     v2_compat: V2CompatState,
     devices: Devices,
     audit: AuditLog,
+    package_changes: device_page::PackageChanges,
     push_relay: Option<Arc<PushRelayForwarder>>,
     inner: Arc<RwLock<ParityRecords>>,
 }
@@ -140,6 +142,7 @@ impl ParityApiState {
             api_tokens,
             devices: Devices::new(agents, Arc::clone(&store)),
             audit: AuditLog::default(),
+            package_changes: device_page::PackageChanges::default(),
             store,
             connectors,
             v2_compat,
@@ -311,6 +314,7 @@ pub fn parity_router(state: ParityApiState) -> Router {
             "/api/v2/assets/{id}/users",
             get(assets_v2::list_asset_users),
         )
+        .merge(device_page::routes())
         .with_state(state)
 }
 

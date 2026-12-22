@@ -131,6 +131,9 @@ impl DesktopShell {
                 Some(Dialog::Form(open))
                     if matches!(&open.form, Form::AddDevice(form) if form.token.is_some())
             ),
+            device: (self.state.active_page == Page::Devices)
+                .then(|| self.state.device_query())
+                .flatten(),
         };
         if let Some(session) = &mut self.session
             && session.watched.as_ref() != Some(&watch)
@@ -169,7 +172,9 @@ impl DesktopShell {
                     cx.notify();
                     return;
                 }
-                HubUpdate::ActionDone { .. } | HubUpdate::FormDone { .. } => return,
+                HubUpdate::ActionDone { .. }
+                | HubUpdate::FormDone { .. }
+                | HubUpdate::Device { .. } => return,
                 _ => self.candidate_accepted(cx),
             }
         }
@@ -214,6 +219,10 @@ impl DesktopShell {
             HubUpdate::ActionDone { action, result } => {
                 self.action_done(action, result, now, cx);
                 changed = true;
+            }
+            HubUpdate::Device { query, result } => {
+                let view = state.device_view.as_mut();
+                changed = view.is_some_and(|view| view.take(&query, result));
             }
             HubUpdate::FormDone { id, result } => {
                 self.form_done(id, result, cx);
@@ -313,6 +322,27 @@ impl DesktopShell {
     }
 }
 
+/// The measurements as the pages write them, so that a change behind the comma draws nothing.
+fn measured_words(node: &NodeRecord) -> Option<[Option<i64>; 6]> {
+    let metrics = node.metrics.as_ref()?;
+    let whole = |value: Option<f64>| value.map(|value| value.round() as i64);
+    // Two digits of a rate: 1.2 MB/s and 1.3 MB/s differ, 1.23 and 1.24 do not.
+    let rate = |value: Option<f64>| {
+        value.map(|value| {
+            let digits = 10_f64.powf(value.max(1.0).log10().floor() - 1.0);
+            (value / digits).round() as i64 + digits as i64 * 100
+        })
+    };
+    Some([
+        whole(metrics.cpu_percent),
+        whole(metrics.memory_percent),
+        whole(metrics.disk_percent),
+        whole(metrics.temperature_celsius),
+        rate(metrics.network_rx_bytes_per_sec),
+        rate(metrics.network_tx_bytes_per_sec),
+    ])
+}
+
 /// Devices check in all the time. A newer check-in that reads the same, such as "just now", is
 /// no reason to draw. The redraw once a minute keeps "2 min ago" right.
 fn look_same(old: &[NodeRecord], new: &[NodeRecord], clock: &Clock) -> bool {
@@ -320,9 +350,9 @@ fn look_same(old: &[NodeRecord], new: &[NodeRecord], clock: &Clock) -> bool {
         let mut old_now = old.clone();
         let (old_seen, new_seen) = (old.last_seen_unix, new.last_seen_unix);
         old_now.summary.last_seen_unix = new_seen;
-        // No page shows these measurements yet.
         old_now.metrics = new.metrics.clone();
         old_now == *new
+            && measured_words(old) == measured_words(new)
             && DeviceStatus::parse(&new.status) != DeviceStatus::Offline
             && clock.ago(old_seen) == clock.ago(new_seen)
     };

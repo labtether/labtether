@@ -18,13 +18,13 @@ type RuleAssetKey = (String, String);
 /// silence windows, maintenance suppression, and transition-only notifications.
 #[derive(Debug, Clone)]
 pub struct AlertingEngine {
-    rules: BTreeMap<String, AlertRule>,
+    pub(super) rules: BTreeMap<String, AlertRule>,
     silences: BTreeMap<String, AlertSilence>,
-    incidents: BTreeMap<String, Incident>,
-    active_incidents: BTreeMap<RuleAssetKey, String>,
+    pub(super) incidents: BTreeMap<String, Incident>,
+    pub(super) active_incidents: BTreeMap<RuleAssetKey, String>,
     pending_since: BTreeMap<RuleAssetKey, i64>,
-    notified_incidents: BTreeSet<String>,
-    notes: BTreeMap<String, Vec<IncidentNote>>,
+    pub(super) notified_incidents: BTreeSet<String>,
+    pub(super) notes: BTreeMap<String, Vec<IncidentNote>>,
     next_incident_seq: u64,
     next_note_id: i64,
 }

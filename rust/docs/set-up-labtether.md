@@ -129,7 +129,7 @@ LABTETHER_REMOTE_VIEW_VNC=127.0.0.1:5900
 
 The address must be on the device itself. When the VNC server answers, the device has a Remote View button in the desktop app. The app asks for the VNC password each time and does not save it.
 
-This needs the role operator or admin. A viewer sees how devices are doing, but not their screens, files or terminals.
+This needs the role operator or admin. A viewer sees how devices are doing, but not their screens, files, terminals, processes, cron jobs or service logs.
 
 ## When it does not connect
 

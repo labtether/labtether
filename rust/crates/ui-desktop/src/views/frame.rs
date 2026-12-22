@@ -36,6 +36,7 @@ impl DesktopShell {
             audit_list: &self.audit_list,
             remote: &self.remote,
             terminals: &self.terminals,
+            service_log_list: &self.service_log_list,
             clock,
             version: &self.version,
         }
@@ -105,6 +106,7 @@ fn page(ui: &Ui, gutter: f32, cx: &Context<DesktopShell>) -> Div {
         fills,
         is_wide,
         panel,
+        heading,
     } = render_page(ui, cx);
     let banner = problem(ui.state, ui.clock).map(|message| banner(message, ui, cx));
     // The id is per page, so a page does not open at the scroll position of another one.
@@ -132,7 +134,8 @@ fn page(ui: &Ui, gutter: f32, cx: &Context<DesktopShell>) -> Div {
         .flex_1()
         .min_h(px(0.0))
         .child(
-            page_title(page.title())
+            heading
+                .unwrap_or_else(|| page_title(page.title()))
                 .pt(px(24.0))
                 .pb(px(20.0))
                 .children(actions),

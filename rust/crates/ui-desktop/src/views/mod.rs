@@ -11,6 +11,11 @@ mod audit_words;
 mod connect_form;
 mod containers;
 mod dashboard;
+mod device_charts;
+mod device_lists;
+mod device_packages;
+mod device_services;
+mod device_view;
 mod devices;
 mod dialogs;
 mod file_words;
@@ -21,6 +26,7 @@ mod groups;
 mod health;
 mod logs;
 pub(crate) mod long_list;
+mod measured;
 pub(crate) mod palette;
 mod parts;
 mod remote_view;
@@ -36,7 +42,7 @@ mod users;
 mod webhooks;
 mod words;
 
-use gpui::{AnyElement, Context, Entity, IntoElement, SharedString};
+use gpui::{AnyElement, Context, Div, Entity, IntoElement, SharedString};
 use labtether_ui_state::{DesktopState, Page};
 use long_list::LongList;
 
@@ -56,6 +62,7 @@ pub(crate) struct Ui<'a> {
     pub audit_list: &'a LongList,
     pub remote: &'a Entity<RemoteScreen>,
     pub terminals: &'a Terminals,
+    pub service_log_list: &'a LongList,
     pub clock: &'a Clock,
     pub version: &'a str,
 }
@@ -73,6 +80,8 @@ pub(crate) struct PageView {
     pub is_wide: bool,
     /// Details of the chosen item. The key starts the panel at the top again when it changes.
     pub panel: Option<(SharedString, AnyElement)>,
+    /// Takes the place of the page's title.
+    pub heading: Option<Div>,
 }
 
 impl PageView {
@@ -84,6 +93,7 @@ impl PageView {
             fills: false,
             is_wide: false,
             panel: None,
+            heading: None,
         }
     }
 

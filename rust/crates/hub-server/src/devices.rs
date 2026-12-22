@@ -15,6 +15,8 @@ use crate::ws_broker::{AgentBroker, BrokerError, CommandReply};
 
 const REPLY_OK: &str = "ok";
 const REPLY_REJECTED: &str = "rejected";
+/// How an agent ends its answer when the settings of the device forbid a program.
+const REFUSALS: [&str; 2] = ["blocked by runtime policy", "is not allowlisted"];
 /// Longest reason copied from a device into an error message.
 const MAX_REASON_CHARS: usize = 300;
 
@@ -166,11 +168,14 @@ impl Devices {
         match reply.status.as_str() {
             REPLY_OK => Ok(reply),
             REPLY_REJECTED => Err(DeviceError::Refused(name)),
-            _ => Err(DeviceError::Failed(failure(
-                &name,
-                doing,
-                &reason(&reply.output),
-            ))),
+            _ => {
+                let reason = reason(&reply.output);
+                Err(if REFUSALS.iter().any(|end| reason.ends_with(end)) {
+                    DeviceError::Refused(name)
+                } else {
+                    DeviceError::Failed(failure(&name, doing, &reason))
+                })
+            }
         }
     }
 
@@ -282,6 +287,12 @@ mod tests {
         let err = err.unwrap_err();
         assert_eq!(err.to_string(), "nas01 does not allow this command.");
         assert!(err.nothing_happened());
+
+        let output = r#"{"error":"command \"apt-get\" blocked by runtime policy"}"#;
+        let blocked = device_answering("error", output).await;
+        let command = "sysop.packages.update:curl";
+        let err = blocked.run("node-01", "update curl", command).await;
+        assert_eq!(err.unwrap_err(), DeviceError::Refused("nas01".to_owned()));
 
         let output = r#"{"status":"failed","error":"Unit nginx.service not found."}"#;
         let failed = device_answering("error", output).await;

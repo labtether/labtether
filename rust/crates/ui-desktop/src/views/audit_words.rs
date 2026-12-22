@@ -248,11 +248,16 @@ fn actor(state: &DesktopState, id: &str) -> String {
 fn target(state: &DesktopState, entry: &AuditLogItem) -> String {
     let id = entry.target.as_str();
     let device = || state.device_name(id).to_owned();
-    // On a failure the summary is the reason instead of what was asked.
-    let worked = entry.outcome == Some(AuditOutcome::Allowed);
+    // On a failure the summary is the reason, such as "nas01 could not stop nginx: ...".
+    let asked = if entry.outcome == Some(AuditOutcome::Allowed) {
+        Some(entry.summary.as_str())
+    } else {
+        let reason = entry.summary.split_once(" could not ");
+        reason.and_then(|(_, rest)| Some(rest.split_once(": ")?.0))
+    };
     let summary = |prefix: &str| {
-        let rest = entry.summary.strip_prefix(prefix)?;
-        (worked && !rest.trim().is_empty()).then(|| rest.trim().to_owned())
+        let rest = asked?.strip_prefix(prefix)?.trim();
+        (!rest.is_empty()).then(|| rest.to_owned())
     };
     let on_device = |what: Option<String>, other: &str| {
         format!("{} on {}", what.as_deref().unwrap_or(other), device())
@@ -484,6 +489,13 @@ mod tests {
                 Allowed,
                 "The device disconnected.",
                 "The terminal of alice on nas01 ended. The device disconnected.",
+            ),
+            (
+                "process.kill",
+                "node-7f",
+                Failed,
+                "nas01 could not stop nginx (process 56): nas01 is not connected.",
+                "alice could not stop nginx (process 56) on nas01",
             ),
             ("auth.login", "", Allowed, "", "alice signed in"),
             (

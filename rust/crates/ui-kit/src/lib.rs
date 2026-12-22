@@ -8,6 +8,8 @@ pub mod tokens;
 #[cfg(feature = "gpui")]
 mod buttons;
 #[cfg(feature = "gpui")]
+mod chart;
+#[cfg(feature = "gpui")]
 mod color;
 #[cfg(feature = "gpui")]
 mod icons;
@@ -34,6 +36,8 @@ pub use buttons::{
     ButtonKind, button, danger_button, focus_ring, icon_button, link, primary_button, quiet_button,
     secondary_button, small,
 };
+#[cfg(feature = "gpui")]
+pub use chart::{LineChart, chart_card, line_chart};
 #[cfg(feature = "gpui")]
 pub use color::{Paint, solid};
 #[cfg(feature = "gpui")]

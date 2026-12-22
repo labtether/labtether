@@ -39,9 +39,9 @@ const ADMIN_ONLY_CATEGORIES: &[&str] = &[
     "audit",
 ];
 
-/// What is inside a device. A viewer sees how devices are doing, but neither their files nor
-/// their screens, not even to read.
-const OPERATOR_CATEGORIES: &[&str] = &["files", "remote-view", "terminal"];
+/// What is inside a device. A viewer sees how devices are doing, but not their files, their
+/// screens or the command lines on them, which can hold passwords.
+const OPERATOR_CATEGORIES: &[&str] = &["cron", "files", "processes", "remote-view", "terminal"];
 
 const KNOWN_SCOPE_CATEGORIES: &[&str] = &[
     "assets",

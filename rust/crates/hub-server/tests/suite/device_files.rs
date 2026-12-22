@@ -260,6 +260,13 @@ async fn nobody_does_more_than_their_role_allows() {
         let (status, _) = post(&viewer, rest, body).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{rest}");
     }
+    // Command lines, accounts and logs of a device can hold as much as its files.
+    let device_path = FILES.trim_end_matches("/files");
+    for rest in ["processes", "cron", "users", "services/nginx/logs"] {
+        let path = format!("{device_path}/{rest}");
+        let (status, _) = call(&hub, &viewer, Method::GET, &path, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{rest}");
+    }
     let (status, _) = post(&reader, "list", json!({"path": "/srv"})).await;
     assert_eq!(status, StatusCode::OK);
     let two = json!({"from": "/srv/a", "to": "/srv/b"});

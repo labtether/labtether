@@ -14,6 +14,8 @@ pub(super) enum Need {
     /// `<area>:<read|write|run>`. `groups:write` can change which devices a schedule or
     /// action reaches, because both can target a group.
     Scope(String),
+    /// The scope, and more than a viewer: text from inside a device can hold passwords.
+    Inside(String),
     /// An admin whose token is not limited by scopes.
     Admin,
 }
@@ -90,9 +92,12 @@ fn needed_asset(method: &Method, segments: &[&str]) -> Need {
     match segments {
         // Reading files is a POST because it sends a path.
         ["files", "list" | "search" | "read" | "downloads", ..] => scope("files", "read"),
+        // What a program wrote, not whether it runs.
+        ["services", _, "logs"] => Need::Inside("logs:read".to_owned()),
         ["power"] if *method != Method::GET => scope("assets", "run"),
-        // `users` here are the accounts of the device, not of the Hub.
-        [] | ["power"] | ["users"] => read_or_write("assets", method),
+        // The accounts of the device, not of the Hub.
+        ["users"] if *method == Method::GET => Need::Inside("assets:read".to_owned()),
+        [] | ["metrics"] | ["power"] | ["users"] => read_or_write("assets", method),
         [
             area @ ("cron" | "disks" | "files" | "network" | "packages" | "processes" | "services"),
             ..,

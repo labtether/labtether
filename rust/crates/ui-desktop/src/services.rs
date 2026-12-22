@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use labtether_ui_state::forms::FormRequest;
-use labtether_ui_state::{HubAction, LogLevelFilter, Page};
+use labtether_ui_state::{DeviceQuery, HubAction, LogLevelFilter, Page};
 use tokio::sync::mpsc;
 
 use crate::live::{HubUpdate, LiveHubConfig, LiveHubWorker};
@@ -18,6 +18,8 @@ pub struct Watch {
     pub logs: Option<LogQuery>,
     /// The app shows a command for a new device and waits for it.
     pub adding_device: bool,
+    /// The part of a device that is open.
+    pub device: Option<DeviceQuery>,
 }
 
 /// Which log lines the Hub sends.

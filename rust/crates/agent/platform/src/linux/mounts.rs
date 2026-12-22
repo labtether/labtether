@@ -117,9 +117,8 @@ pub fn saturating_bytes(blocks: u64, block_size: u64) -> u64 {
     blocks.saturating_mul(block_size)
 }
 
-/// Go's `StatfsMountPoint` arithmetic: used is total minus free (the root
-/// reserve counts as used), available is what unprivileged users get, and
-/// the percent is used over total.
+/// Used is total minus free, available is what unprivileged users get, and
+/// the percent is the one `df` shows, the same as in the heartbeat.
 pub fn usage(entry: &MountEntry, capacity: &Capacity) -> MountUsage {
     let block_size = u64::try_from(capacity.block_size).unwrap_or(0);
     let total = saturating_bytes(capacity.blocks, block_size);
@@ -127,7 +126,7 @@ pub fn usage(entry: &MountEntry, capacity: &Capacity) -> MountUsage {
     let free = saturating_bytes(capacity.free_blocks, block_size);
     let used = total.saturating_sub(free);
     let use_pct = if total > 0 {
-        used as f64 / total as f64 * 100.0
+        capacity.used_percent()
     } else {
         0.0
     };

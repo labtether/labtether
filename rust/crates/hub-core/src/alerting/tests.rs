@@ -459,3 +459,36 @@ fn rejects_invalid_inputs_and_handles_backward_clock_skew() {
     );
     assert!(engine.list_incidents(None).is_empty());
 }
+
+/// Risk: a device stays on the Dashboard for a rule that was silenced, turned off or deleted.
+#[test]
+fn a_breach_ends_with_its_rule_and_hides_while_silenced() {
+    let mut engine = AlertingEngine::new();
+    let hot = rule("cpu-hot", Comparator::Gt, 90.0, 0);
+    engine.create_rule(hot.clone()).unwrap();
+    let high = sample("nas01", "cpu_percent", 97.0, 1_000);
+    engine.evaluate_sample(&high, 1_000, false).unwrap();
+    let breaches = engine.breaches("nas01", 1_010);
+    assert_eq!(breaches.len(), 1);
+    assert_eq!(
+        (breaches[0].threshold, breaches[0].since_unix),
+        (90.0, 1_000)
+    );
+    assert!(engine.breaches("nas02", 1_010).is_empty());
+
+    let quiet = silence("s1", Some("cpu-hot"), Some("nas01"), 1_000, 1_100);
+    engine.create_silence(quiet).unwrap();
+    assert!(engine.breaches("nas01", 1_050).is_empty());
+    assert_eq!(engine.breaches("nas01", 1_100).len(), 1);
+
+    engine
+        .update_rule(AlertRule {
+            enabled: false,
+            ..hot
+        })
+        .unwrap();
+    engine.close_orphans(1_200, |_| true);
+    assert!(engine.breaches("nas01", 1_200).is_empty());
+    let open = engine.list_incidents(Some(IncidentState::Open));
+    assert!(open.is_empty(), "{open:?}");
+}

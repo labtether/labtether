@@ -15,7 +15,7 @@ const ADMIN_AREAS: [&str; 6] = [
 ];
 
 /// What is inside a device, which a viewer cannot open.
-const OPERATOR_AREAS: [&str; 3] = ["files", "remote-view", "terminal"];
+const OPERATOR_AREAS: [&str; 5] = ["cron", "files", "processes", "remote-view", "terminal"];
 
 /// How the app signed in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +49,13 @@ impl Rights {
             _ => verb == "read" && !ADMIN_AREAS.contains(&area) && !OPERATOR_AREAS.contains(&area),
         };
         by_role && (self.kind == SignInKind::Person || self.has_scope(scope, area))
+    }
+
+    /// [`Self::can`] for text from inside a device, such as the log of a service, which a viewer
+    /// cannot read.
+    pub fn can_look_inside(&self, scope: &str) -> bool {
+        let is_viewer = !matches!(self.role.as_str(), "admin" | "operator");
+        self.can(scope) && (self.kind == SignInKind::HubToken || !is_viewer)
     }
 
     /// Whether the Hub lets this caller manage users, API keys and Docker hosts.
@@ -96,6 +103,7 @@ impl Rights {
             | HubAction::TestDockerHost(_)
             | HubAction::RemoveDockerHost(_) => self.is_full_admin(),
             HubAction::SignOut(_) => self.kind == SignInKind::Person,
+            HubAction::Device(action) => self.can(action.scope()),
         }
     }
 }
@@ -120,8 +128,10 @@ mod tests {
         let viewer = rights(SignInKind::Person, "viewer", &["*"]);
         assert!(viewer.can("docker:read") && !viewer.can("docker:write"));
         assert!(!viewer.can("users:read") && !viewer.can("files:read"));
+        assert!(viewer.can("logs:read") && !viewer.can_look_inside("logs:read"));
         let operator = rights(SignInKind::Person, "operator", &["*"]);
         assert!(operator.can("docker:write") && operator.can("schedules:run"));
+        assert!(operator.can_look_inside("logs:read") && !operator.can_look_inside("users:read"));
         assert!(!operator.can("credentials:write") && !operator.is_full_admin());
         assert!(rights(SignInKind::Person, "admin", &["*"]).is_full_admin());
 

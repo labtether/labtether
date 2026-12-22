@@ -12,6 +12,7 @@ mod logger;
 mod parent;
 mod v3_actions;
 mod v3_exec;
+mod v3_metrics;
 mod v3_mode;
 mod v3_setup;
 mod v3_status;

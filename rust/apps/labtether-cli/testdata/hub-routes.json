@@ -990,7 +990,8 @@
         "ps",
         "kill",
         "agent-1",
-        "123"
+        "123",
+        "nginx"
       ],
       "method": "POST",
       "path": "/api/v2/assets/agent-1/processes/kill",

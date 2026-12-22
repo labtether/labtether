@@ -58,11 +58,11 @@ fn mounts_keep_go_order_and_skip_rules() {
     );
 }
 
-// Fault: used space is counted from the blocks free to users (Go counts it
-// from all free blocks, so the root reserve is used), the percent is not
-// used over total, or the block product overflows instead of saturating.
+// Fault: the disk list says another percentage than `df` and the heartbeat,
+// used space is counted from the blocks free to users, or the block product
+// overflows instead of saturating.
 #[test]
-fn mount_usage_counts_the_root_reserve_as_used() {
+fn mount_usage_is_the_one_of_df() {
     let entry = &parse_mounts("/dev/sda1 / ext4 rw 0 0\n")[0];
     let capacity = Capacity {
         blocks: 1000,
@@ -74,7 +74,7 @@ fn mount_usage_counts_the_root_reserve_as_used() {
     assert_eq!(row.total, 4_096_000);
     assert_eq!(row.used, 650 * 4096);
     assert_eq!(row.available, 300 * 4096);
-    assert_eq!(row.use_pct, 65.0);
+    assert!((row.use_pct - 650.0 / 950.0 * 100.0).abs() < 1e-9);
     let unknown = usage(
         entry,
         &Capacity {

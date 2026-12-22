@@ -1,6 +1,7 @@
 //! Shared typed Hub HTTP client for LabTether desktop, CLI, and mobile clients.
 
 pub mod admin;
+pub mod device_details;
 mod diagnose;
 pub mod docker_hosts;
 pub mod endpoints;

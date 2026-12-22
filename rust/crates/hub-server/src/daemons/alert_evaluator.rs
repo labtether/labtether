@@ -1,8 +1,10 @@
 //! Periodic evaluator for stale agent heartbeats and metric alert rules.
 
-use std::sync::{Arc, RwLock};
+use std::collections::BTreeSet;
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
+use labtether_hub_core::HubEngine;
 use labtether_hub_core::alerting::{AlertingEngine, MetricSample, NotificationEventKind};
 use labtether_hub_core::device_alerts::{
     AlertSuppression, apply_device_status, is_alert_status, offline_summary, status_summary,
@@ -14,6 +16,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::{self, MissedTickBehavior};
 
+use crate::metric_history::rule_samples;
 use crate::ws_broker::{HubEvent, RealtimeEventBus};
 
 /// Default interval between periodic heartbeat and alert evaluation sweeps.
@@ -55,6 +58,8 @@ pub struct AlertEvaluatorDaemon {
     alerting: Arc<RwLock<AlertingEngine>>,
     suppression: AlertSuppression,
     events: RealtimeEventBus,
+    /// Where the devices' own measurements are.
+    engine: Option<Arc<HubEngine>>,
 }
 
 impl AlertEvaluatorDaemon {
@@ -71,7 +76,14 @@ impl AlertEvaluatorDaemon {
             suppression: AlertSuppression::new(groups, Arc::clone(&alerting)),
             alerting,
             events,
+            engine: None,
         }
+    }
+
+    /// Checks the rules against what the devices measure.
+    pub fn with_measurements(mut self, engine: Arc<HubEngine>) -> Self {
+        self.engine = Some(engine);
+        self
     }
 
     pub fn config(&self) -> &AlertEvaluatorConfig {
@@ -97,6 +109,7 @@ impl AlertEvaluatorDaemon {
             checked_assets: assets.len(),
             ..EvaluationCycleReport::default()
         };
+        let known: BTreeSet<String> = assets.iter().map(|asset| asset.asset_id.clone()).collect();
 
         for mut asset in assets {
             let age_secs = now_unix.saturating_sub(asset.last_seen_unix);
@@ -153,6 +166,10 @@ impl AlertEvaluatorDaemon {
             };
             intents.extend(emitted);
         }
+        self.alerting
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .close_orphans(now_unix, |asset_id| known.contains(asset_id));
 
         for intent in intents {
             let active = intent.event == NotificationEventKind::Fired;
@@ -190,7 +207,11 @@ impl AlertEvaluatorDaemon {
                         if *shutdown.borrow() {
                             break;
                         }
-                        let _ = self.evaluate_once(&[], unix_now()).await;
+                        let now = unix_now();
+                        // A device that stopped sending breaks no rule.
+                        let since = now.saturating_sub(self.config.heartbeat_timeout_secs);
+                        let samples = rule_samples(self.engine.as_deref(), since);
+                        let _ = self.evaluate_once(&samples, now).await;
                     }
                 }
             }
@@ -492,6 +513,7 @@ mod tests {
         let mut env = setup(90);
         let r = rule("cpu-high", "High CPU", "cpu_percent", 85.0, 60);
         env.alerting.write().unwrap().create_rule(r).unwrap();
+        seed(&env.store, "node-01", "nas01", "online", 1_060).await;
 
         for (val, ts) in [(91.0, 1_000), (92.0, 1_059)] {
             assert_eq!(

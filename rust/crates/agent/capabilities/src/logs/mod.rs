@@ -63,6 +63,19 @@ pub fn register(features: &mut Features, settings: &Settings, commands: &Command
     }
 }
 
+/// Only the query, for the logs of one service.
+pub fn register_query(features: &mut Features, commands: &Commands) {
+    let policy = Arc::clone(&commands.policy);
+    if command_exists("journalctl", policy.search_path()) {
+        features.on_request(
+            MSG_JOURNAL_QUERY,
+            MSG_JOURNAL_ENTRIES,
+            request_id,
+            move |request| query::answer(&policy, request, query::GO_TIMEOUT),
+        );
+    }
+}
+
 fn request_id(request: &JournalQueryData) -> &str {
     &request.request_id
 }

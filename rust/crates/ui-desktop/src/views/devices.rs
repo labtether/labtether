@@ -5,8 +5,8 @@ use gpui::{
     Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use labtether_ui_kit::{
-    ButtonKind, TextStyles, chip, clickable, detail_panel, empty_state, key_value, link,
-    primary_button, secondary_button, segment, segments, small, solid, tall_row, two_lines,
+    ButtonKind, TextStyles, Tone, chip, clickable, detail_panel, empty_state, key_value, link,
+    primary_button, secondary_button, segment, segments, small, solid, tall_row, theme, two_lines,
 };
 use labtether_ui_state::{
     DeviceStatus, HubAction, ListFilter, NodeRecord, NodeSummary, Page, PowerAction, Target,
@@ -14,17 +14,26 @@ use labtether_ui_state::{
 };
 
 use super::alerts::alert_text;
+use super::device_lists::{self, Column};
 use super::long_list::{Row, equal_rows};
+use super::measured::{Measure, breach_tone, breach_words, latest};
 use super::parts::{
     ActionMenu, close_panel, device_link, device_state, device_tone, health_tone, hub_button,
     link_list, moment, no_rows, on_click, row_dot, row_end, silence_item, silenced, state_word,
 };
-use super::{PageView, Ui, remote_view};
+use super::{PageView, Ui, device_view, remote_view};
 use crate::DesktopShell;
 use crate::terminal::offers_terminal;
 
+/// Wide enough for "Not measured".
+const VALUE_WIDTH: f32 = 84.0;
+const SEEN_WIDTH: f32 = 124.0;
+
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     let state = ui.state;
+    if let Some((view, node)) = state.open_view() {
+        return device_view::render(ui, view, node, cx);
+    }
     let chosen = state.selected_asset_id.as_deref();
     let empty = || {
         if state.nodes.is_empty() {
@@ -42,7 +51,11 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     };
     let page = match state.nodes.shown_count() {
         0 => PageView::new(no_rows(ui, empty, cx)),
-        count => equal_rows("devices", count, None, row, cx),
+        // Beside a panel there is no room for the columns, and the panel has the values.
+        count => {
+            let headings = state.selected_node().is_none().then(headings);
+            equal_rows("devices", count, headings, row, cx)
+        }
     };
     let page = if state.has_synced() && state.can("credentials:write") {
         page.action(
@@ -89,6 +102,25 @@ fn toolbar(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
         )
 }
 
+fn headings() -> Div {
+    let columns = Measure::MAIN
+        .map(|measure| Column::Number(measure.label(), VALUE_WIDTH))
+        .into_iter()
+        .chain([Column::Number("Last seen", SEEN_WIDTH)])
+        .collect::<Vec<_>>();
+    // The dot of a row comes before its name.
+    device_lists::headings("Name", &columns, 0.0).pl(px(32.0))
+}
+
+/// "3 min ago", under a heading that says of what.
+fn last_seen(ui: &Ui, node: &NodeSummary) -> String {
+    if node.last_seen_unix > 0 {
+        moment(ui, node.last_seen_unix)
+    } else {
+        seen(ui, node)
+    }
+}
+
 /// "Seen 3 min ago", or nothing for a device that never checked in.
 pub(super) fn seen(ui: &Ui, node: &NodeSummary) -> String {
     if node.last_seen_unix > 0 {
@@ -102,20 +134,21 @@ pub(super) fn seen(ui: &Ui, node: &NodeSummary) -> String {
 pub(super) fn device_row(
     ui: &Ui,
     list: &str,
-    node: &NodeSummary,
+    node: &NodeRecord,
     selected: bool,
     cx: &Context<DesktopShell>,
 ) -> Stateful<Div> {
     let status = DeviceStatus::parse(&node.status);
-    let tone = device_tone(status);
-    let detail = if status.is_problem() {
+    let tone = node_tone(node);
+    let detail = if status.is_problem() || !node.breaches.is_empty() {
         div()
             .text_color(solid(tone.word()))
             .truncate()
-            .child(problem_words(ui, node))
+            .child(device_words(ui, node))
     } else {
         div().child(platform_label(&node.platform))
     };
+    let has_columns = list == "device" && ui.state.selected_node().is_none();
     let asset_id = node.asset_id.clone();
     clickable(tall_row(format!("{list}-row-{asset_id}")), selected)
         .child(row_dot(tone))
@@ -123,29 +156,70 @@ pub(super) fn device_row(
             SharedString::from(ui.state.device_name(&node.asset_id).to_owned()),
             detail,
         ))
+        .when(has_columns, |row| {
+            row.children(Measure::MAIN.map(|measure| value_cell(node, measure)))
+        })
         // An offline device already says since when.
         .when(status != DeviceStatus::Offline, |row| {
-            row.child(row_end(seen(ui, node)))
+            row.child(if has_columns {
+                row_end(last_seen(ui, node)).w(px(SEEN_WIDTH)).text_right()
+            } else {
+                row_end(seen(ui, node))
+            })
+        })
+        .when(status == DeviceStatus::Offline && has_columns, |row| {
+            row.child(div().flex_none().w(px(SEEN_WIDTH)))
         })
         .on_click(on_click(cx, move |shell, _, cx| {
             shell.open_device(&asset_id, cx);
         }))
 }
 
-/// Why a device needs a person: its alert when there is one, else its state.
-fn problem_words(ui: &Ui, node: &NodeSummary) -> String {
-    let status = DeviceStatus::parse(&node.status);
-    match ui.state.open_alert_of(&node.asset_id) {
-        Some(alert) if status == DeviceStatus::Degraded => alert_text(alert),
-        _ => device_state(ui.clock, node),
+/// The latest value, in the colour of the alert rule it breaks.
+fn value_cell(node: &NodeRecord, measure: Measure) -> Div {
+    let value = latest(node, measure).unwrap_or_default();
+    let is_number = value.ends_with('%');
+    let color = match measure.breach(node) {
+        Some(breach) => breach_tone(breach).word(),
+        None if is_number => theme().text,
+        None => theme().text3,
+    };
+    row_end(value)
+        .w(px(VALUE_WIDTH))
+        .text_right()
+        .text_color(solid(color))
+}
+
+/// The state of a device, or that of the worst alert rule it breaks.
+pub(super) fn node_tone(node: &NodeRecord) -> Tone {
+    let tone = device_tone(DeviceStatus::parse(&node.status));
+    let breaches = || node.breaches.iter().map(breach_tone);
+    match tone {
+        Tone::Bad => Tone::Bad,
+        _ if breaches().any(|tone| tone == Tone::Bad) => Tone::Bad,
+        _ if !node.breaches.is_empty() => Tone::Warn,
+        tone => tone,
     }
+}
+
+/// Why a device needs a person: its alert or the alert rules it breaks, else its state.
+pub(super) fn device_words(ui: &Ui, node: &NodeRecord) -> String {
+    let status = DeviceStatus::parse(&node.status);
+    let mut words: Vec<String> = Vec::new();
+    match ui.state.open_alert_of(&node.asset_id) {
+        Some(alert) if status == DeviceStatus::Degraded => words.push(alert_text(alert)),
+        _ if status == DeviceStatus::Online && !node.breaches.is_empty() => {}
+        _ => words.push(device_state(ui.clock, node)),
+    }
+    words.extend(node.breaches.iter().map(|breach| breach_words(ui, breach)));
+    words.join(", ")
 }
 
 fn details(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Div {
     let state = ui.state;
     let id = node.asset_id.as_str();
     let name = state.device_name(id).to_owned();
-    let tone = device_tone(DeviceStatus::parse(&node.status));
+    let tone = node_tone(node);
     let target = Target::new(id, name.clone());
     let logs_of = target.clone();
     let terminal_on = target.clone();
@@ -155,6 +229,8 @@ fn details(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Div {
         .iter()
         // Every device sends heartbeats. It is not a feature.
         .filter(|name| !name.eq_ignore_ascii_case("heartbeat"))
+        // "process.stop" is a detail of another feature.
+        .filter(|name| !name.contains('.'))
         .map(|name| match name.as_str() {
             "exec" => chip("Commands"),
             name => chip(title_case(&name.replace(['_', '-'], " "))),
@@ -162,7 +238,7 @@ fn details(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Div {
         .collect();
     detail_panel(name.clone(), close_panel(cx))
         .debug_selector(|| "device-detail".to_owned())
-        .child(state_word(tone, problem_words(ui, node)).whitespace_normal())
+        .child(state_word(tone, device_words(ui, node)).whitespace_normal())
         .children(silenced(ui, id).map(|words| div().text_meta().child(words)))
         .child(
             div()
@@ -171,6 +247,7 @@ fn details(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Div {
                 .flex_wrap()
                 .items_center()
                 .gap(px(8.0))
+                .children(details_button(ui, node, cx))
                 .when(has_terminal, |buttons| {
                     let button = small(secondary_button("device-terminal", "Terminal"));
                     buttons.child(button.on_click(on_click(cx, move |shell, window, cx| {
@@ -197,6 +274,10 @@ fn details(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Div {
                 .when(node.last_seen_unix > 0, |rows| {
                     rows.child(key_value("Last seen", moment(ui, node.last_seen_unix)))
                 })
+                .children(Measure::MAIN.into_iter().filter_map(|measure| {
+                    let value = latest(node, measure)?;
+                    Some(key_value(measure.label(), value))
+                }))
                 .when(!node.platform.trim().is_empty(), |rows| {
                     rows.child(key_value("Platform", platform_label(&node.platform)))
                 })
@@ -218,6 +299,17 @@ fn details(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Div {
                     ))
                 }),
         )
+}
+
+/// Opens the large view, for a person who may see what is in it.
+fn details_button(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Option<Stateful<Div>> {
+    let asset_id = node.asset_id.clone();
+    (!ui.state.device_parts(node).is_empty()).then(|| {
+        small(secondary_button("device-open", "Details"))
+            .on_click(on_click(cx, move |shell, _, cx| {
+                shell.open_device_view(&asset_id, cx)
+            }))
+    })
 }
 
 /// Only an agent that is connected and offers it can restart or shut down its device.
