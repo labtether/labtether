@@ -181,7 +181,7 @@ async fn a_bad_download_changes_nothing() {
         assert!(Record::read(&device.layout).is_none(), "{name}");
         // The next start of the agent clears what is left.
         assert_eq!(look(&device.layout), Start::Settled(None), "{name}");
-        assert_eq!(device.leftovers(), [PathBuf::new(); 0], "{name}");
+        assert_eq!(device.leftovers(), Vec::<PathBuf>::new(), "{name}");
     }
 
     // Signed, but it does not start on this device, or it is another version.
@@ -213,7 +213,7 @@ async fn a_new_agent_that_connects_stays() {
     assert_eq!(device.guard(), Decision::Nothing);
     assert_eq!(device.runs(), NEW);
     assert_eq!(device.settled(), outcome);
-    assert_eq!(device.leftovers(), [PathBuf::new(); 0]);
+    assert_eq!(device.leftovers(), Vec::<PathBuf>::new());
 }
 
 /// Risk: a new agent that stops before it can say anything takes the device away for good.
@@ -233,7 +233,7 @@ async fn an_agent_that_keeps_stopping_is_replaced_by_the_earlier_one() {
         "It stopped 3 times before it connected to the Hub."
     );
     assert_eq!(device.guard(), Decision::Nothing);
-    assert_eq!(device.leftovers(), [PathBuf::new(); 0]);
+    assert_eq!(device.leftovers(), Vec::<PathBuf>::new());
 }
 
 /// Risk: a new agent that runs but never reaches the Hub stays, and nobody hears why.
@@ -288,7 +288,7 @@ async fn a_power_loss_after_any_step_leaves_a_working_agent() {
     fs::write(device.layout.new_program(), program(NEW)).unwrap();
     assert_eq!(device.guard(), Decision::Nothing);
     assert_eq!(look(&device.layout), Start::Settled(None));
-    assert_eq!(device.leftovers(), [PathBuf::new(); 0]);
+    assert_eq!(device.leftovers(), Vec::<PathBuf>::new());
 }
 
 /// Risk: a person installs another agent during an update, and the update puts an older one
@@ -338,7 +338,7 @@ async fn a_folder_that_others_can_change_is_refused() {
         .await
         .unwrap_err();
     assert!(err.starts_with("Other accounts can change"), "{err}");
-    assert_eq!(device.leftovers(), [PathBuf::new(); 0]);
+    assert_eq!(device.leftovers(), Vec::<PathBuf>::new());
 }
 
 /// Risk: a person turned updates off on the device, with a typing error or in the words of
