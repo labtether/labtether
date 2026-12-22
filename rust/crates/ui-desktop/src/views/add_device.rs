@@ -59,7 +59,7 @@ fn install(ui: &Ui, form: &AddDevice, token: &IssuedToken, cx: &Context<DesktopS
                 .flex_row()
                 .items_center()
                 .gap(px(8.0))
-                .child(meaning(words).flex_1())
+                .child(meaning(words).flex_1().min_w(px(0.0)))
                 .child(small(quiet_button("token-apart", other)).on_click(on_click(
                     cx,
                     |shell, _, cx| {
