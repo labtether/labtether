@@ -5,7 +5,7 @@ use gpui::{
     div, prelude::FluentBuilder, px, relative,
 };
 use labtether_ui_kit::{
-    Icon, TextStyles, Tone, icon_button, list_row, secondary_button, sheet, small, solid, theme,
+    Icon, Tone, icon_button, list_row, secondary_button, sheet, small, solid, theme,
 };
 use labtether_ui_state::files::{FileTransfer, TransferState, TransferWay};
 

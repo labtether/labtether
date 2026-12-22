@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use axum::Json;
 use axum::body::{Body, to_bytes};
-use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use data_encoding::BASE64;
 use labtether_protocol::{FileAnswer, FileRequest, MAX_FILE_PART_BYTES};
@@ -54,11 +54,6 @@ struct Checksum {
     sha256: String,
 }
 
-#[derive(Debug, Deserialize)]
-pub(super) struct At {
-    offset: u64,
-}
-
 type Which = Path<(String, String)>;
 
 pub(super) async fn open_download(
@@ -99,16 +94,26 @@ pub(super) async fn open_upload(
     state.open(&transfer, request).await
 }
 
+/// Where a part starts, from the address that asked for it.
+fn offset(uri: &Uri) -> Result<u64, ApiError> {
+    let pairs = uri.query().unwrap_or_default().split('&');
+    pairs
+        .filter_map(|pair| pair.strip_prefix("offset="))
+        .find_map(|value| value.parse().ok())
+        .ok_or_else(|| ApiError::bad_request("The start of this part is missing."))
+}
+
 pub(super) async fn download_part(
     State(state): State<FilesApiState>,
     Path((asset_id, id)): Which,
-    Query(at): Query<At>,
+    uri: Uri,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     state.check(&headers)?;
+    let offset = offset(&uri)?;
     let transfer = state.transfer(Way::Download, &asset_id, &id)?;
     let mut progress = transfer.begin()?;
-    if at.offset != progress.position {
+    if offset != progress.position {
         return Err(state.fail(&transfer, out_of_order()));
     }
     let left = progress.size - progress.position;
@@ -117,7 +122,7 @@ pub(super) async fn download_part(
         .step_by(MAX_FILE_PART_BYTES)
         .map(|from| FileRequest::Read {
             transfer: transfer.id.clone(),
-            offset: at.offset + from as u64,
+            offset: offset + from as u64,
             length: MAX_FILE_PART_BYTES.min(wanted - from),
         });
     let mut bytes = Vec::with_capacity(wanted);
@@ -149,11 +154,12 @@ pub(super) async fn download_part(
 pub(super) async fn upload_part(
     State(state): State<FilesApiState>,
     Path((asset_id, id)): Which,
-    Query(at): Query<At>,
+    uri: Uri,
     headers: HeaderMap,
     body: Body,
 ) -> Result<StatusCode, ApiError> {
     state.check(&headers)?;
+    let start = offset(&uri)?;
     let transfer = state.transfer(Way::Upload, &asset_id, &id)?;
     let mut progress = transfer.begin()?;
     let body = tokio::time::timeout(PART_LIMIT, to_bytes(body, MAX_PART_BYTES)).await;
@@ -168,21 +174,19 @@ pub(super) async fn upload_part(
             return Err(state.fail(&transfer, ApiError::gateway_timeout(message)));
         }
     };
-    let after = at.offset.saturating_add(part.len() as u64);
-    if at.offset != progress.position || part.is_empty() || after > progress.size {
+    let after = start.saturating_add(part.len() as u64);
+    if start != progress.position || part.is_empty() || after > progress.size {
         return Err(state.fail(&transfer, out_of_order()));
     }
-    let requests = part
-        .chunks(MAX_FILE_PART_BYTES)
-        .scan(at.offset, |next, chunk| {
-            let offset = *next;
-            *next += chunk.len() as u64;
-            Some(FileRequest::Write {
-                transfer: transfer.id.clone(),
-                offset,
-                data: BASE64.encode(chunk),
-            })
-        });
+    let requests = part.chunks(MAX_FILE_PART_BYTES).scan(start, |next, chunk| {
+        let offset = *next;
+        *next += chunk.len() as u64;
+        Some(FileRequest::Write {
+            transfer: transfer.id.clone(),
+            offset,
+            data: BASE64.encode(chunk),
+        })
+    });
     let written = state.pipeline(&transfer, requests, |answer| answer == FileAnswer::Done);
     if let Err(err) = written.await {
         return Err(state.fail(&transfer, err));
