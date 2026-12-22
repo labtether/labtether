@@ -336,6 +336,11 @@ cmd_seal_archives() {
     fi
     tar -C "${dir}" -czf "sealed-candidate/${name}-${VERSION}.tar.gz" .
   done
+  # What agents download when they update themselves, with its signature.
+  cp dist/agent/labtether-agent-rs-* dist/agent/agent-manifest.json sealed-candidate/
+  if [[ "${SIGN:-false}" == "true" ]]; then
+    cp dist/agent/agent-manifest.json.sig sealed-candidate/
+  fi
   repo="$(echo "${REPO_LOWER}" | tr '[:upper:]' '[:lower:]')"
   LABTETHER_RUST_ROOT="${PWD}/rust" xtask seal-candidate \
     --artifacts-dir sealed-candidate \

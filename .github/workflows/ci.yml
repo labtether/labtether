@@ -40,7 +40,7 @@ jobs:
         with:
           path: ~/.cache/labtether/cloc-2.10.pl
           key: cloc-2.10-${{ steps.cloc.outputs.sha256 }}
-      - name: Check line limit and personal details
+      - name: Check line limit, release key script and personal details
         run: |
           set -euo pipefail
           cloc_path="${XDG_CACHE_HOME:-${HOME}/.cache}/labtether/cloc-2.10.pl"
@@ -48,6 +48,7 @@ jobs:
           [[ -f "${cloc_path}" ]] && cloc_args=(--cloc "${cloc_path}")
           python3 scripts/ci/check-line-limit.py "${cloc_args[@]}"
           LABTETHER_CLOC="${cloc_path}" python3 -m unittest scripts/ci/test_line_limit.py
+          python3 scripts/release/test_new_agent_key.py
           python3 scripts/ci/check-private-info.py
       - name: Save cloc 2.10
         if: github.event_name != 'pull_request' && steps.cloc-cache.outputs.cache-hit != 'true'
