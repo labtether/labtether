@@ -12,9 +12,11 @@ pub mod hub_records;
 mod optional_time;
 pub mod people;
 pub mod raw_http;
+pub mod sso;
+pub mod two_factor;
 pub mod v3_mutations;
 
-pub use diagnose::TransportFailure;
+pub use diagnose::{TransportFailure, tls_error};
 pub use raw_http::{RawHttpHeader, RawHttpResponse};
 
 use http::header::{AUTHORIZATION, CONTENT_TYPE, ETAG, IF_NONE_MATCH};

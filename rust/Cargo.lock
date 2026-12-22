@@ -3659,6 +3659,8 @@ dependencies = [
 name = "labtether-client-core"
 version = "3.0.0-alpha.1"
 dependencies = [
+ "aws-lc-rs",
+ "data-encoding",
  "http",
  "http-body-util",
  "hyper",
@@ -3845,6 +3847,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite 0.30.0",
+ "url",
 ]
 
 [[package]]
@@ -3883,11 +3886,13 @@ dependencies = [
 name = "labtether-ui-desktop"
 version = "3.0.0-alpha.1"
 dependencies = [
+ "data-encoding",
  "futures-util",
  "gpui",
  "http",
  "jiff",
  "labtether-client-core",
+ "labtether-hub-core",
  "labtether-hub-db",
  "labtether-hub-server",
  "labtether-pq-crypto",
@@ -3918,6 +3923,7 @@ name = "labtether-ui-state"
 version = "3.0.0-alpha.1"
 dependencies = [
  "labtether-client-core",
+ "qrcodegen",
 ]
 
 [[package]]
@@ -5333,6 +5339,12 @@ checksum = "7f6d64c71eb498fe9eae14ce4ec935c555749aef511cca85b5568910d6e48001"
 dependencies = [
  "bytemuck",
 ]
+
+[[package]]
+name = "qrcodegen"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
 
 [[package]]
 name = "quick-error"

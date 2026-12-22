@@ -44,3 +44,12 @@ mod pg_removal;
 
 #[path = "suite/pg_old_targets.rs"]
 mod pg_old_targets;
+
+#[path = "suite/people.rs"]
+mod people;
+
+#[path = "suite/fake_provider.rs"]
+mod fake_provider;
+
+#[path = "suite/pg_sign_in.rs"]
+mod pg_sign_in;

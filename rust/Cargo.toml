@@ -120,6 +120,7 @@ libc = "0.2.191"
 log = "0.4.35"
 png = "0.18.1"
 portable-pty = "0.9.0"
+qrcodegen = "1.8.0"
 rpassword = "7.5.5"
 rustix = { version = "1.1.6", default-features = false, features = ["event", "std", "fs", "net", "param", "process", "thread"] }
 rustls = { version = "0.23.49", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }

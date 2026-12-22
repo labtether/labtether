@@ -44,6 +44,9 @@ fn needed_v1(method: &Method, segments: &[&str]) -> Need {
 fn needed_v2(method: &Method, segments: &[&str]) -> Need {
     match segments {
         ["auth", "login"]
+        | ["auth", "login", "2fa"]
+        | ["auth", "providers"]
+        | ["auth", "oidc", "start" | "callback"]
         | ["agents", "ws"]
         | ["agents", "heartbeat"]
         | ["enrollment", "enroll"] => Need::Public,
@@ -51,6 +54,8 @@ fn needed_v2(method: &Method, segments: &[&str]) -> Need {
         ["backup", ..] => Need::Admin,
         // A limited key must not make a stronger key or account.
         ["users" | "api-keys", ..] if *method != Method::GET => Need::Admin,
+        // Decides who becomes an admin.
+        ["settings", "oidc", ..] => Need::Admin,
         ["mcp"] => scope("hub", "write"),
         ["health", ..] => scope("hub", "read"),
         ["nodes"] => scope("assets", "read"),
