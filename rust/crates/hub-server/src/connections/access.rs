@@ -165,10 +165,10 @@ impl Access {
 
     /// The word for the credential of this kind of server.
     pub(super) const fn credential(&self) -> &'static str {
-        if self.kind.has_token_id() {
-            "token"
-        } else {
-            "API key"
+        match self.kind {
+            ConnectionKind::Truenas => "API key",
+            ConnectionKind::Portainer => "access token",
+            _ => "token",
         }
     }
 

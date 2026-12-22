@@ -1,5 +1,6 @@
 //! Finds out why no secure connection to a server came about, and which certificate it shows.
 
+use std::io::ErrorKind;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -92,6 +93,15 @@ async fn shake_hands(access: &Access, config: ClientConfig) -> Handshake {
     let connector = TlsConnector::from(Arc::new(config));
     match timeout(STEP_TIMEOUT, connector.connect(name, stream)).await {
         Ok(Ok(_)) => Handshake::Done,
+        // It took the connection and closed it without a word.
+        Ok(Err(err))
+            if matches!(
+                err.kind(),
+                ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset | ErrorKind::BrokenPipe
+            ) =>
+        {
+            Handshake::Silent
+        }
         Ok(Err(err)) => {
             let inner = err.into_inner();
             let reason = inner.and_then(|inner| inner.downcast::<TlsError>().ok());

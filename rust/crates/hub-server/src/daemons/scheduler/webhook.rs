@@ -21,6 +21,9 @@ use crate::http_util::{PqHttpClient, build_pq_https_client};
 /// Replay-resistant HMAC-SHA256 signature header (`t=<unix>,v1=<hex>`).
 pub const SIGNATURE_HEADER: &str = "x-labtether-signature";
 
+/// What a person reads for an address that the outbound rules do not allow.
+pub(crate) const REFUSED_ADDRESS: &str = "LabTether does not send to this address.";
+
 const MAX_RESPONSE_DRAIN_BYTES: usize = 64 * 1024;
 
 type PreparedRequest = (Uri, Option<String>, Request<Full<Bytes>>);
@@ -207,7 +210,7 @@ fn prepare_request(
     payload: &[u8],
     timestamp_unix: i64,
 ) -> Result<PreparedRequest, String> {
-    let normalized = validate_webhook_url(url, policy).map_err(|err| err.to_string())?;
+    let normalized = validate_webhook_url(url, policy).map_err(|_| REFUSED_ADDRESS.to_owned())?;
     let uri: Uri = normalized
         .parse()
         .map_err(|_| "invalid webhook uri".to_owned())?;
@@ -262,7 +265,7 @@ async fn validate_resolved_target(uri: &Uri, allow_private: bool) -> Result<(), 
 
 /// Without encryption, a webhook may only go to the person's own network.
 fn validate_ip(ip: IpAddr, allow_private: bool, encrypted: bool) -> Result<(), String> {
-    validate_resolved_ip(ip, allow_private).map_err(|err| err.to_string())?;
+    validate_resolved_ip(ip, allow_private).map_err(|_| REFUSED_ADDRESS.to_owned())?;
     if !encrypted && validate_resolved_ip(ip, false).is_ok() {
         return Err("Use https for an address outside your network.".to_owned());
     }

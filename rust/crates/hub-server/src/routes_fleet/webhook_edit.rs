@@ -5,11 +5,13 @@ use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
+use labtether_hub_core::automation::{WebhookPolicy, validate_webhook_url};
 use labtether_hub_db::unix_now;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::access;
+use crate::daemons::scheduler::REFUSED_ADDRESS;
 use crate::edits::{
     Editable, Versioned, changed, changes, finish, not_saved, optional, renamed, required,
 };
@@ -165,7 +167,12 @@ fn read_name(name: &str) -> Result<String, ApiError> {
 }
 
 fn read_url(url: &str) -> Result<String, ApiError> {
-    validate_http_url(url).map_err(|why| ApiError::bad_request(why).at("url"))
+    let refuse = |why: String| ApiError::bad_request(why).at("url");
+    let url = validate_http_url(url).map_err(refuse)?;
+    // The same rules are checked again each time a webhook is sent.
+    validate_webhook_url(&url, WebhookPolicy::allow_private_http())
+        .map_err(|_| refuse(REFUSED_ADDRESS.to_owned()))?;
+    Ok(url)
 }
 
 fn read_events(events: &[String]) -> Result<Vec<String>, ApiError> {

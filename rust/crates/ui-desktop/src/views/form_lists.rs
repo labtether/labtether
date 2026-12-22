@@ -100,8 +100,14 @@ impl View<'_, '_> {
                           range: Range<usize>,
                           _: &mut Window,
                           cx: &mut Context<DesktopShell>| {
-            let rows = range.filter_map(|at| choice_row(shell, slot, choices.get(at)?, cx));
-            rows.collect::<Vec<_>>()
+            // A row alone is only as wide as its words.
+            range
+                .map(|at| {
+                    let choice = choices.get(at);
+                    let row = choice.and_then(|choice| choice_row(shell, slot, choice, cx));
+                    div().w_full().children(row)
+                })
+                .collect::<Vec<_>>()
         };
         let rows = uniform_list("form-list", count, self.cx.processor(build))
             .h(px(LIST_HEIGHT.min(ROW_HEIGHT * count as f32)))

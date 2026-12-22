@@ -145,7 +145,7 @@ impl Role {
 
     pub const fn meaning(self) -> &'static str {
         match self {
-            Self::Viewer => "Sees everything except users, keys and the audit log.",
+            Self::Viewer => "Sees devices, alerts and logs. Changes nothing.",
             Self::Operator => "Also restarts devices and runs actions and schedules.",
             Self::Admin => "Also manages users, keys, tokens, Docker hosts and connections.",
         }

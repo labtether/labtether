@@ -90,6 +90,9 @@ fn a_schedule_that_someone_else_changed_keeps_both_changes(cx: &mut TestAppConte
     click(cx, "schedule-menu-s1");
     click(cx, "schedule-menu-s1-edit");
     click(cx, "form-targets");
+    // The whole row can be clicked, not only its words.
+    let row = cx.debug_bounds("choice-node-pve01").expect("a row");
+    assert!(row.size.width > gpui::px(400.0), "{row:?}");
     click(cx, "choice-node-pve01");
     cx.simulate_keystrokes("escape");
     click(cx, "form-submit");
