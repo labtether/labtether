@@ -218,6 +218,9 @@ fn run_record(
             }
             UpdateTargetState::Succeeded => (StepState::Updated, target.summary.clone()),
             UpdateTargetState::Failed => (StepState::Failed, target.summary.clone()),
+            UpdateTargetState::Skipped if run::was_busy(target) => {
+                (StepState::Failed, target.summary.clone())
+            }
             UpdateTargetState::Skipped => (
                 StepState::Skipped,
                 format!("{name} was not updated, because the update stopped before it."),

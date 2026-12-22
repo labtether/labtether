@@ -345,25 +345,25 @@ async fn a_stopped_update_stays_stopped() {
     );
 }
 
-/// Risk: one device that is always busy ends the automatic updates of all the others.
+/// Risk: one device that is always busy ends the updates of all the others, or the Hub asks it
+/// again every minute.
 #[tokio::test]
 async fn a_busy_device_does_not_hold_up_the_others() {
     let hub = Hub::new(None).await;
     hub.busy_device("nas01").await;
     hub.device("nas02", "on", true).await;
+    hub.device("nas03", "on", true).await;
+    hub.updates.releases().check().await.unwrap();
     hub.updates.update_by_itself().await.unwrap();
     let run = hub.finished().await;
-    let expected = "nas01 could not update its agent: It was still busy after 30 minutes.";
+    let states: Vec<StepState> = run.devices.iter().map(|device| device.state).collect();
+    let expected = [StepState::Failed, StepState::Updated, StepState::Updated];
+    assert_eq!(states, expected, "{run:?}");
+    let expected = "nas01 could not update its agent: It did not finish its work in time.";
     assert_eq!(run.devices[0].message, expected);
     let seen = hub.updates.overview().await.unwrap();
     assert_eq!(seen.automatic_stopped, None);
 
-    sleep(NEXT_SECOND).await;
-    hub.updates.update_by_itself().await.unwrap();
-    let run = hub.finished().await;
-    let order: Vec<&str> = run.devices.iter().map(|d| d.asset_id.as_str()).collect();
-    assert_eq!(order, ["nas02", "nas01"]);
-    assert_eq!(run.devices[0].state, StepState::Updated);
     sleep(NEXT_SECOND).await;
     hub.updates.update_by_itself().await.unwrap();
     assert_eq!(hub.finished().await.plan_id, run.plan_id);

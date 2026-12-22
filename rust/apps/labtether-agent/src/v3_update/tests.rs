@@ -3,7 +3,7 @@ use std::sync::mpsc;
 use labtether_agent_core::v3_loop::{V3CommandExecutor, V3StackService};
 use labtether_protocol::{StackRefusal, StackReply, StackRequest};
 
-use super::quiet::{Next, next};
+use super::quiet::{Next, next, work_limit};
 use super::*;
 
 /// Risk: a Hub asks for more than a version: a path, an older version, or an automatic update
@@ -96,6 +96,8 @@ fn a_restarting_agent_takes_no_new_command() {
 #[test]
 fn work_is_never_cut_off_and_open_terminals_only_after_a_while() {
     let minutes = |count: u64| Duration::from_secs(count * 60);
+    let limit = work_limit(&Environment::default());
+    let next = |is_busy, sessions, waited| next(is_busy, sessions, waited, limit);
     assert_eq!(next(false, 0, minutes(0)), Next::Restart);
     assert_eq!(next(false, 2, minutes(4)), Next::Wait(Waits::Sessions));
     assert_eq!(next(false, 2, minutes(5)), Next::Restart);

@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use labtether_agent_config::Environment;
 use labtether_agent_core::v3_loop::{
     FileReplies, V3CommandExecutor, V3FileService, V3StackService,
 };
@@ -21,8 +22,9 @@ use super::Shared;
 
 pub(super) const RESTARTS: &str = "The agent restarts for an update. Try again in a minute.";
 const SESSIONS_STAY: Duration = Duration::from_secs(5 * 60);
-/// Longer than the longest Compose run and the longest package update.
-const GIVE_UP_AFTER: Duration = Duration::from_secs(30 * 60);
+const BUSY_VARIABLE: &str = "LABTETHER_UPDATE_BUSY_SECS";
+/// Longer than the longest Compose run and the longest package update. The Hub waits as long.
+const LONGEST_WORK_SECS: u64 = 30 * 60;
 const LOOK_EVERY: Duration = Duration::from_millis(100);
 
 /// What an update waits for.
@@ -49,8 +51,18 @@ pub(super) enum Next {
     GiveUp,
 }
 
-pub(super) fn next(is_busy: bool, sessions: usize, waited: Duration) -> Next {
-    if is_busy && waited >= GIVE_UP_AFTER {
+/// How long an update waits for work before it gives up.
+pub(super) fn work_limit(env: &Environment) -> Duration {
+    let seconds = env.get(BUSY_VARIABLE).and_then(|raw| raw.parse().ok());
+    Duration::from_secs(
+        seconds
+            .unwrap_or(LONGEST_WORK_SECS)
+            .clamp(10, LONGEST_WORK_SECS),
+    )
+}
+
+pub(super) fn next(is_busy: bool, sessions: usize, waited: Duration, limit: Duration) -> Next {
+    if is_busy && waited >= limit {
         Next::GiveUp
     } else if is_busy {
         Next::Wait(Waits::Work)
@@ -68,7 +80,7 @@ impl Shared {
         &self,
         device: &impl V3CommandExecutor,
     ) -> Result<usize, String> {
-        let start = Instant::now();
+        let (start, limit) = (Instant::now(), work_limit(&self.env));
         let files = device.files();
         let is_busy = || {
             self.working.load(Ordering::SeqCst) > 0
@@ -79,7 +91,7 @@ impl Shared {
             if self.stopping.load(Ordering::SeqCst) {
                 break Ok(sessions);
             }
-            match next(is_busy(), sessions, start.elapsed()) {
+            match next(is_busy(), sessions, start.elapsed(), limit) {
                 Next::Restart => {
                     self.restarting.store(true, Ordering::SeqCst);
                     // Something can have begun since the look above.

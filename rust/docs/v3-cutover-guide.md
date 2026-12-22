@@ -233,7 +233,7 @@ The agent accepts only programs that [LabTether signed](../../docs/agent-release
 
 Before the agent restarts, it lets the device finish its work:
 
-- It never cuts off a command, a package update, a Compose run or a file on its way. After 30 minutes without a pause there is no update, and the agent stays as it is. The Hub tries again after an hour when automatic updates are on.
+- It never cuts off a command, a package update, a Compose run or a file on its way. After 30 minutes without a pause (`LABTETHER_UPDATE_BUSY_SECS`) there is no update, and the agent stays as it is. The Hub goes on with the other devices, and tries this one again after an hour when automatic updates are on.
 - It waits up to 5 minutes for open terminals and Remote View, then closes them. The result names how many.
 - The Hub shows what an update waits for.
 
