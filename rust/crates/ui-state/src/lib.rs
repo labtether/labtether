@@ -330,6 +330,44 @@ impl DesktopState {
         self.rights.as_ref().is_none_or(|me| me.may_save(kind))
     }
 
+    /// [`Rights::may_open`]. Every page while the Hub has not said who this is.
+    fn may_open(&self, page: Page) -> bool {
+        self.rights.as_ref().is_none_or(|me| me.may_open(page))
+    }
+
+    /// The pages that the menus lead to.
+    pub fn open_pages(&self) -> Vec<Page> {
+        let mut pages = Page::ALL.to_vec();
+        pages.retain(|&page| self.may_open(page));
+        pages
+    }
+
+    /// The sidebar: headings with their pages. A heading without pages is left out.
+    pub fn menu(&self) -> Vec<(Option<&'static str>, Vec<Page>)> {
+        Page::GROUPS
+            .iter()
+            .map(|group| {
+                let mut pages = group.pages.to_vec();
+                pages.retain(|&page| self.may_open(page));
+                (group.title, pages)
+            })
+            .filter(|(_, pages)| !pages.is_empty())
+            .collect()
+    }
+
+    pub fn palette_event(&mut self, event: PaletteUiEvent) -> Option<PaletteTarget> {
+        let pages = self.open_pages();
+        self.palette.apply_event(event, &pages, &self.nodes)
+    }
+
+    /// Looks up the entries of the palette again, after the devices or the rights changed.
+    pub fn refresh_palette(&mut self) {
+        if self.palette.open {
+            let pages = self.open_pages();
+            self.palette.refresh(&pages, &self.nodes);
+        }
+    }
+
     pub fn is_full_admin(&self) -> bool {
         self.rights.as_ref().is_none_or(Rights::is_full_admin)
     }

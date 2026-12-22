@@ -5,7 +5,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, transparent_black,
 };
 use labtether_ui_kit::{Icon, TextStyles, Tone, focus_ring, icon, solid, status_dot, theme};
-use labtether_ui_state::{Page, PageGroup, hub_name};
+use labtether_ui_state::{Page, hub_name};
 
 use super::Ui;
 use super::parts::connection_words;
@@ -42,17 +42,27 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
                 .pb(px(12.0))
                 .overflow_y_scroll()
                 .restrict_scroll_to_axis()
-                .children(Page::GROUPS.iter().map(|group| page_group(group, ui, cx))),
+                .children(
+                    ui.state
+                        .menu()
+                        .into_iter()
+                        .map(|(title, pages)| page_group(title, pages, ui, cx)),
+                ),
         )
         .child(hub_footer(ui, cx))
 }
 
-fn page_group(group: &PageGroup, ui: &Ui, cx: &Context<DesktopShell>) -> Div {
+fn page_group(
+    title: Option<&'static str>,
+    pages: Vec<Page>,
+    ui: &Ui,
+    cx: &Context<DesktopShell>,
+) -> Div {
     div()
         .flex()
         .flex_col()
         .flex_none()
-        .children(group.title.map(|title| {
+        .children(title.map(|title| {
             div()
                 .px(px(10.0))
                 .pt(px(12.0))
@@ -60,7 +70,7 @@ fn page_group(group: &PageGroup, ui: &Ui, cx: &Context<DesktopShell>) -> Div {
                 .text_micro()
                 .child(title)
         }))
-        .children(group.pages.iter().map(|&page| nav_item(page, ui, cx)))
+        .children(pages.into_iter().map(|page| nav_item(page, ui, cx)))
 }
 
 fn nav_item(page: Page, ui: &Ui, cx: &Context<DesktopShell>) -> Stateful<Div> {
