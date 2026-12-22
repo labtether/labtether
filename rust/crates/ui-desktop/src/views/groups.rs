@@ -7,7 +7,7 @@ use gpui::{
 use labtether_ui_kit::{DARK_PALETTE, action_button, metric_cell, status_badge, to_gpui_rgb};
 use labtether_ui_state::{GroupItem, InfraState, InfraUiEvent};
 
-use crate::views::format_unix_timestamp;
+use crate::views::{detail_pane_id, format_unix_timestamp, split_page, split_panes};
 
 pub(crate) fn render<V: 'static>(
     state: &InfraState,
@@ -16,11 +16,7 @@ pub(crate) fn render<V: 'static>(
 ) -> Div {
     let palette = DARK_PALETTE;
 
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .gap(px(16.0))
+    split_page()
         .child(
             div()
                 .text_xl()
@@ -44,15 +40,12 @@ pub(crate) fn render<V: 'static>(
                     state.maintenance_member_count().to_string(),
                 )),
         )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_1()
-                .gap(px(16.0))
-                .child(render_groups_list(state, cx, on_event))
-                .child(render_detail(state.selected_group(), cx, on_event)),
-        )
+        .child(split_panes(
+            "groups-list",
+            render_groups_list(state, cx, on_event),
+            detail_pane_id("groups", state.selected_group_id.as_deref()),
+            render_detail(state.selected_group(), cx, on_event),
+        ))
 }
 
 fn render_groups_list<V: 'static>(

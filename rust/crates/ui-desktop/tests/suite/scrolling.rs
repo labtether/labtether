@@ -1,0 +1,113 @@
+//! Pages, panes and the sidebar scroll in a window too short for their content.
+
+use gpui::{
+    Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
+};
+use labtether_client_core::NodeSummary;
+use labtether_ui_desktop::DesktopShell;
+use labtether_ui_state::{ContainerItem, DesktopState, Page};
+
+const WINDOW_HEIGHT: f32 = 700.0;
+
+fn state_with_long_lists() -> DesktopState {
+    let mut state = DesktopState::default();
+    state.mark_connected();
+    state.set_nodes(
+        (0..60)
+            .map(|i| NodeSummary {
+                asset_id: format!("node-{i:02}"),
+                name: format!("node{i:02}"),
+                status: "online".to_owned(),
+                platform: "linux".to_owned(),
+                capabilities: Vec::new(),
+                last_seen_unix: 1_797_781_735,
+            })
+            .collect(),
+    );
+    state.infra.set_containers(
+        (0..60)
+            .map(|i| ContainerItem {
+                id: format!("ctr-{i:02}"),
+                name: format!("app{i:02}"),
+                host_id: "node-00".to_owned(),
+                host_name: "node00".to_owned(),
+                image: "app:1".to_owned(),
+                status: "running".to_owned(),
+                ports: Vec::new(),
+                uptime_secs: 60,
+            })
+            .collect(),
+    );
+    state
+}
+
+fn bottom_of(cx: &mut VisualTestContext, selector: &'static str) -> f32 {
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("no bounds for `{selector}`"));
+    f32::from(bounds.bottom())
+}
+
+fn click(cx: &mut VisualTestContext, selector: &'static str) {
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("no bounds for `{selector}`"));
+    cx.simulate_click(bounds.center(), Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn scroll_down(cx: &mut VisualTestContext, x: f32, y: f32) {
+    let position = point(px(x), px(y));
+    cx.simulate_mouse_move(position, None, Modifiers::none());
+    cx.simulate_event(ScrollEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(0.0), px(-20_000.0))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+}
+
+/// Risk: rows past the bottom of the window cannot be read or clicked, or scrolling a list
+/// carries the header, the page title or the detail panel out of view.
+#[gpui::test]
+fn long_pages_scroll_to_their_last_row(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_window, _cx| DesktopShell::new(state_with_long_lists()));
+    cx.simulate_resize(size(px(1_000.0), px(WINDOW_HEIGHT)));
+    cx.run_until_parked();
+
+    click(cx, "nav-devices");
+    let header = bottom_of(cx, "header-bar");
+    let detail = bottom_of(cx, "device-detail");
+    assert!(detail <= WINDOW_HEIGHT);
+    assert!(bottom_of(cx, "device-row-node-59") > WINDOW_HEIGHT);
+    scroll_down(cx, 400.0, 400.0);
+    assert!(bottom_of(cx, "device-row-node-59") <= WINDOW_HEIGHT);
+    click(cx, "device-row-node-59");
+    view.read_with(cx, |shell, _| {
+        assert_eq!(shell.state().selected_asset_id.as_deref(), Some("node-59"));
+    });
+    assert_eq!(bottom_of(cx, "header-bar"), header);
+    assert_eq!(bottom_of(cx, "device-detail"), detail);
+
+    click(cx, "nav-containers");
+    assert!(bottom_of(cx, "container-restart-ctr-59") > WINDOW_HEIGHT);
+    scroll_down(cx, 600.0, 400.0);
+    assert!(bottom_of(cx, "container-restart-ctr-59") <= WINDOW_HEIGHT);
+    assert_eq!(bottom_of(cx, "header-bar"), header);
+}
+
+/// Risk: in a short window the last pages in the sidebar and the Quick Jump button are cut off.
+#[gpui::test]
+fn sidebar_scrolls_and_keeps_quick_jump_in_view(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_window, _cx| DesktopShell::new(DesktopState::default()));
+    cx.simulate_resize(size(px(1_000.0), px(400.0)));
+    cx.run_until_parked();
+
+    assert!(bottom_of(cx, "open-command-palette") <= 400.0);
+    assert!(bottom_of(cx, "nav-settings") > 400.0);
+    scroll_down(cx, 100.0, 200.0);
+    click(cx, "nav-settings");
+    view.read_with(cx, |shell, _| {
+        assert_eq!(shell.state().active_page, Page::Settings);
+    });
+}

@@ -292,6 +292,7 @@ cmd_smoke_docker_prep() {
 cmd_smoke_desktop() {
   local clean_ver mac_dir win_dir
   clean_ver="${VERSION#v}"
+  "${SCRIPT_DIR}/apt-install-missing.sh" libxkbcommon0 libxkbcommon-x11-0
   chmod +x dist/rust-linux-amd64/labtether-desktop dist/rust-linux-arm64/labtether-desktop
   xtask smoke-desktop --binary dist/rust-linux-amd64/labtether-desktop \
     --bundle-dir dist/rust-linux-amd64 --platform linux --expected-version "${VERSION}" --exec-version

@@ -8,7 +8,10 @@ use labtether_ui_kit::{DARK_PALETTE, status_badge, to_gpui_rgb};
 use labtether_ui_state::{DesktopState, NodeSummary};
 
 use crate::DesktopShell;
-use crate::views::{format_unix_timestamp, node_status_color, node_status_label};
+use crate::views::{
+    detail_pane_id, format_unix_timestamp, node_status_color, node_status_label, split_page,
+    split_panes,
+};
 
 pub(crate) fn render(state: &DesktopState, cx: &Context<DesktopShell>) -> Div {
     let palette = DARK_PALETTE;
@@ -89,11 +92,7 @@ pub(crate) fn render(state: &DesktopState, cx: &Context<DesktopShell>) -> Div {
         }));
     }
 
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .gap(px(16.0))
+    split_page()
         .child(
             div()
                 .text_xl()
@@ -101,20 +100,18 @@ pub(crate) fn render(state: &DesktopState, cx: &Context<DesktopShell>) -> Div {
                 .text_color(to_gpui_rgb(palette.text_primary))
                 .child("Devices"),
         )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_1()
-                .gap(px(16.0))
-                .child(list_column)
-                .child(render_detail(state.selected_node())),
-        )
+        .child(split_panes(
+            "devices-list",
+            list_column,
+            detail_pane_id("devices", selected_id),
+            render_detail(state.selected_node()),
+        ))
 }
 
 fn render_detail(selected: Option<&NodeSummary>) -> Div {
     let palette = DARK_PALETTE;
     let panel = div()
+        .debug_selector(|| "device-detail".to_owned())
         .flex()
         .flex_col()
         .w(px(320.0))

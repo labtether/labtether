@@ -22,6 +22,9 @@ const WINDOWS_CHECK_CRATES: &[&str] = &[
     "labtether-ui-desktop",
     "labtether-desktop",
 ];
+/// Without `x11` and `wayland` the Linux app opens no window. Without `font-kit` the macOS app
+/// draws no text. Neither is on by default, and the build and headless tests pass without them.
+const DESKTOP_PLATFORM_FEATURES: &[&str] = &["font-kit", "wayland", "x11"];
 const MAX_TEST_BINARIES: usize = 2;
 const POSTGRES_CHECK_CRATES: &[&str] = &[
     "labtether-hub-db",
@@ -59,6 +62,8 @@ pub struct DependencyInfo {
     pub name: String,
     pub source: Option<String>,
     pub path: Option<String>,
+    #[serde(default)]
+    pub features: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -274,6 +279,14 @@ impl WorkspaceGraph {
                         dep.source
                     ));
                 }
+                if dep.name == "gpui_platform" {
+                    for feature in DESKTOP_PLATFORM_FEATURES {
+                        if !dep.features.iter().any(|f| f == feature) {
+                            errors
+                                .push(format!("{name}: gpui_platform needs the {feature} feature"));
+                        }
+                    }
+                }
                 if dep.name == "ring" {
                     errors.push(format!(
                         "{name}: direct dependency on ring is forbidden; use labtether-pq-crypto / aws-lc-rs for post-quantum TLS"
@@ -346,13 +359,17 @@ fn normalize_path(raw: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{CargoMetadata, DependencyInfo, PackageInfo, TargetInfo, WorkspaceGraph};
+    use super::{
+        CargoMetadata, DESKTOP_PLATFORM_FEATURES, DependencyInfo, PackageInfo, TargetInfo,
+        WorkspaceGraph,
+    };
 
     fn dep(name: &str, path: Option<&str>) -> DependencyInfo {
         DependencyInfo {
             name: name.to_owned(),
             source: path.is_none().then(|| "registry".to_owned()),
             path: path.map(str::to_owned),
+            features: vec![],
         }
     }
 
@@ -446,7 +463,8 @@ mod tests {
     }
 
     /// Risk: accidental `gpui` import in `ui-state`, IO deps in `protocol`, or proliferating
-    /// integration test binaries break build isolation and link speed.
+    /// integration test binaries break build isolation and link speed. A dropped
+    /// `gpui_platform` feature ships a desktop app with no window or no text.
     #[test]
     fn invariants_catch_forbidden_dependencies_and_excess_test_binaries() {
         let graph = sample_graph();
@@ -468,13 +486,13 @@ mod tests {
                     edition: "2024".to_owned(),
                     manifest_path: "/repo/rust/crates/ui-state/Cargo.toml".to_owned(),
                     publish: Some(vec![]),
-                    dependencies: vec![dep("gpui", None)],
+                    dependencies: vec![dep("gpui", None), dep("gpui_platform", None)],
                     targets: vec![],
                 },
             ],
         });
         let errs = bad.verify_invariants();
-        assert_eq!(errs.len(), 3);
+        assert_eq!(errs.len(), 3 + DESKTOP_PLATFORM_FEATURES.len());
         assert!(errs.iter().any(|e| e.contains("integration test binaries")));
     }
 }

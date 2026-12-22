@@ -24,8 +24,8 @@ pub(crate) mod users;
 pub(crate) mod webhooks;
 
 use gpui::{
-    ClickEvent, Context, Div, FontWeight, InteractiveElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
+    ClickEvent, Context, Div, ElementId, FontWeight, InteractiveElement, ParentElement,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, div, px,
 };
 use labtether_ui_kit::{DARK_PALETTE, Rgb, action_button, nav_button, status_badge, to_gpui_rgb};
 use labtether_ui_state::{ConnectionState, DesktopState, Page, PaletteUiEvent};
@@ -56,6 +56,57 @@ pub(crate) fn page_nav_id(page: Page) -> &'static str {
     }
 }
 
+/// Shortest a list and detail page gets before the whole page scrolls instead of its two panes.
+const SPLIT_PAGE_MIN_HEIGHT: f32 = 560.0;
+
+/// Scrolling area below the header. The id is per page, so a page does not open at the
+/// scroll position of the page before it.
+pub(crate) fn scroll_page(page: Page, view: Div) -> Stateful<Div> {
+    div()
+        .id(("page-body", page as usize))
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h(px(0.0))
+        .overflow_y_scroll()
+        .child(view)
+}
+
+/// Page root for a list beside a detail panel. It fills the window height so that the list
+/// and the panel scroll on their own and the panel stays in view.
+pub(crate) fn split_page() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .h_full()
+        .min_h(px(SPLIT_PAGE_MIN_HEIGHT))
+        .gap(px(16.0))
+}
+
+/// The two panes of a [`split_page`]. Change an id when its content is replaced, such as
+/// when another row is selected, to start that pane at the top again.
+pub(crate) fn split_panes(
+    list_id: impl Into<ElementId>,
+    list: Div,
+    detail_id: impl Into<ElementId>,
+    detail: Div,
+) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .flex_1()
+        .min_h(px(0.0))
+        .gap(px(16.0))
+        .child(list.id(list_id).flex_1().min_w(px(0.0)).overflow_y_scroll())
+        .child(detail.id(detail_id).flex_none().overflow_y_scroll())
+}
+
+/// Detail pane id for the selected item.
+pub(crate) fn detail_pane_id(kind: &str, selected: Option<&str>) -> SharedString {
+    SharedString::from(format!("{kind}-detail-{}", selected.unwrap_or_default()))
+}
+
 pub(crate) fn render_sidebar(state: &DesktopState, cx: &Context<DesktopShell>) -> Div {
     let palette = DARK_PALETTE;
     let status = connection_status_label(&state.connection);
@@ -64,7 +115,7 @@ pub(crate) fn render_sidebar(state: &DesktopState, cx: &Context<DesktopShell>) -
     div()
         .flex()
         .flex_col()
-        .justify_between()
+        .flex_none()
         .w(px(210.0))
         .p(px(12.0))
         .gap(px(8.0))
@@ -73,8 +124,12 @@ pub(crate) fn render_sidebar(state: &DesktopState, cx: &Context<DesktopShell>) -
         .border_color(to_gpui_rgb(palette.border))
         .child(
             div()
+                .id("sidebar-pages")
                 .flex()
                 .flex_col()
+                .flex_1()
+                .min_h(px(0.0))
+                .overflow_y_scroll()
                 .gap(px(2.0))
                 .child(
                     div()
@@ -98,6 +153,7 @@ pub(crate) fn render_sidebar(state: &DesktopState, cx: &Context<DesktopShell>) -
             div()
                 .flex()
                 .flex_col()
+                .flex_none()
                 .gap(px(8.0))
                 .px(px(4.0))
                 .child(
@@ -115,6 +171,7 @@ pub(crate) fn render_error_banner(message: &str, cx: &Context<DesktopShell>) -> 
     let palette = DARK_PALETTE;
     div()
         .flex()
+        .flex_none()
         .flex_row()
         .items_center()
         .justify_between()

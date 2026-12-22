@@ -7,7 +7,7 @@ use gpui::{
 use labtether_ui_kit::{DARK_PALETTE, action_button, metric_cell, status_badge, to_gpui_rgb};
 use labtether_ui_state::{InfraState, InfraUiEvent, TopologyEdgeItem, TopologyNodeItem};
 
-use crate::views::{node_status_color, node_status_label};
+use crate::views::{detail_pane_id, node_status_color, node_status_label, split_page, split_panes};
 
 pub(crate) fn render<V: 'static>(
     state: &InfraState,
@@ -17,11 +17,7 @@ pub(crate) fn render<V: 'static>(
     let palette = DARK_PALETTE;
     let counts = state.topology_status_counts();
 
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .gap(px(16.0))
+    split_page()
         .child(
             div()
                 .text_xl()
@@ -41,23 +37,17 @@ pub(crate) fn render<V: 'static>(
                 .child(metric_cell("Offline", counts.offline.to_string()))
                 .child(metric_cell("Links", state.topology_edges.len().to_string())),
         )
-        .child(
+        .child(split_panes(
+            "topology-list",
             div()
                 .flex()
-                .flex_row()
-                .flex_1()
+                .flex_col()
                 .gap(px(16.0))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .gap(px(16.0))
-                        .child(render_nodes_list(state, cx, on_event))
-                        .child(render_edges_list(state)),
-                )
-                .child(render_detail(state, cx, on_event)),
-        )
+                .child(render_nodes_list(state, cx, on_event))
+                .child(render_edges_list(state)),
+            detail_pane_id("topology", state.selected_topology_node_id.as_deref()),
+            render_detail(state, cx, on_event),
+        ))
 }
 
 fn render_nodes_list<V: 'static>(
