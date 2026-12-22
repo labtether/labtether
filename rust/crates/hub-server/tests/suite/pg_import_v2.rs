@@ -173,7 +173,7 @@ async fn a_2_0_hub_moves_with_its_people_devices_and_history() {
     for (path, count, text) in [
         ("/api/v2/groups", 2, "Rack"),
         ("/api/v2/edges", 1, "depends_on"),
-        ("/api/v2/services", 1, "https://192.0.2.20/wiki"),
+        ("/api/v2/web-services", 1, "Wiki"),
         ("/api/v2/synthetic-checks", 1, "Wiki answers"),
         ("/api/v2/alerts/rules", 2, "Rack CPU (Big NAS)"),
         ("/api/v2/alerts/silences", 1, "Rebuild"),
@@ -187,6 +187,11 @@ async fn a_2_0_hub_moves_with_its_people_devices_and_history() {
         let extra = usize::from(path.ends_with("rules") && PostgresStore::has_table("connections"));
         assert_eq!(list(&answer).len(), count + extra, "{path}: {answer}");
     }
+    // What the Services page shows and opens.
+    let service = &list(&get(&hub, "/api/v2/web-services").await)[0];
+    assert_eq!(service["url"], "https://192.0.2.20/wiki", "{service}");
+    assert_eq!(service["category"], "Productivity", "{service}");
+    assert_eq!(service["host_asset_id"], "web01", "{service}");
 
     let access = hub.state.access();
     let taken = access.admit("shared", "nas01").await;
