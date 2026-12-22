@@ -1,4 +1,5 @@
-//! The key that encrypts saved credentials, such as the client keys of Docker hosts.
+//! The key that encrypts saved credentials, such as the client keys of Docker hosts
+//! and the secrets of webhooks.
 //!
 //! `LABTETHER_ENCRYPTION_KEY` wins. Without it the Hub makes a key on its first start and
 //! keeps it in its data folder. An existing key file is never written to, and no key is
@@ -23,16 +24,13 @@ pub async fn prepare(
     state: &AppState,
     get: &impl Fn(&str) -> Option<String>,
 ) -> Result<(), String> {
-    let saved = match state.pg_repos() {
-        Some(pg) => pg.secrets.list_secret_metadata().await,
-        None => Ok(Vec::new()),
-    };
+    let saved = state.has_encrypted_credentials().await;
     let saved = saved.map_err(|err| format!("failed to look for saved credentials: {err}"))?;
-    let (key, note) = find_or_make(get, !saved.is_empty());
+    let (key, note) = find_or_make(get, saved);
     if let Some(note) = note {
         eprintln!("labtether-hub: {note}");
     }
-    state.connectors().set_data_key(key);
+    state.key().set(key);
     Ok(())
 }
 
@@ -83,7 +81,7 @@ fn find_or_make(
             Err(err) => (
                 DataKey::Missing,
                 Some(format!(
-                    "No encryption key: {} cannot be written: {err}. Docker hosts with a client key cannot be added.",
+                    "No encryption key: {} cannot be written: {err}. Docker hosts with a client key and webhooks with a secret cannot be added.",
                     path.display()
                 )),
             ),

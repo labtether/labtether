@@ -14,7 +14,7 @@ use crate::access;
 use crate::http_util::finish_or_continue;
 
 use super::models::{ActionRunRecord, ActionStep, SavedActionRecord};
-use super::{ApiError, FleetApiState, FleetData, require_bearer};
+use super::{ApiError, FleetApiState, require_bearer};
 
 pub(super) const SUCCEEDED: &str = "succeeded";
 pub(super) const FAILED: &str = "failed";
@@ -40,47 +40,7 @@ impl StepsDone {
     }
 }
 
-/// Finds a group by id or name.
-fn group_members(data: &FleetData, target: &str) -> Option<(String, Vec<String>)> {
-    let by_id = data.groups.get(target);
-    let group = by_id.or_else(|| {
-        data.groups
-            .values()
-            .find(|group| group.name.eq_ignore_ascii_case(target))
-    })?;
-    Some((group.name.clone(), group.asset_ids.clone()))
-}
-
 impl FleetApiState {
-    /// Turns a device id, device name or group into device ids.
-    pub(super) async fn expand_target(&self, target: &str) -> Result<Vec<String>, ApiError> {
-        if let Some(device) = self.devices.find(target).await {
-            return Ok(vec![device.asset_id]);
-        }
-        match self.read(|data| group_members(data, target.trim())) {
-            Some((name, members)) if members.is_empty() => {
-                Err(ApiError::conflict(format!("{name} has no devices.")))
-            }
-            Some((_, members)) => Ok(members),
-            None => Ok(vec![target.trim().to_owned()]),
-        }
-    }
-
-    pub(super) async fn expand_targets(
-        &self,
-        targets: impl IntoIterator<Item = &str>,
-    ) -> Result<Vec<String>, ApiError> {
-        let mut devices: Vec<String> = Vec::new();
-        for target in targets {
-            for id in self.expand_target(target).await? {
-                if !devices.contains(&id) {
-                    devices.push(id);
-                }
-            }
-        }
-        Ok(devices)
-    }
-
     /// Refuses when a maintenance window that `blocks` covers one of the devices.
     pub(super) fn check_maintenance(
         &self,
@@ -102,6 +62,11 @@ impl FleetApiState {
             ))),
             None => Ok(()),
         }
+    }
+
+    /// Refuses when a maintenance window blocks updates on one of the devices.
+    pub(crate) fn check_updates_allowed(&self, devices: &[String]) -> Result<(), ApiError> {
+        self.check_maintenance(devices, |window| window.block_updates)
     }
 
     /// Runs `steps` in order and stops at the first failure.

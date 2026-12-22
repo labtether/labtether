@@ -1,13 +1,30 @@
 //! The key that encrypts secrets before they go into the database.
 
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 
 use data_encoding::BASE64;
 use labtether_hub_core::secrets::secret_aad;
 use labtether_pq_crypto::SealKey;
 
 pub const VARIABLE: &str = "LABTETHER_ENCRYPTION_KEY";
+/// Marks an encrypted value in a text column that older versions filled unencrypted.
+const SEALED_TEXT: &str = "sealed:v1:";
+
+/// The Hub's key, shared by everything that keeps secrets in the database.
+#[derive(Debug, Clone, Default)]
+pub struct KeySlot(Arc<RwLock<DataKey>>);
+
+impl KeySlot {
+    pub fn get(&self) -> DataKey {
+        let key = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        key.clone()
+    }
+
+    pub fn set(&self, key: DataKey) {
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = key;
+    }
+}
 
 /// 32 random bytes in base64, as in LabTether 2.x.
 #[derive(Clone, Default)]
@@ -48,7 +65,7 @@ impl DataKey {
             Self::Ready(key) => key,
             Self::Missing => {
                 return Err(format!(
-                    "This Hub has no encryption key, so it cannot keep a client key. Set {VARIABLE} to the old key, or to the output of \"openssl rand -base64 32\" if there was none, and restart the Hub."
+                    "This Hub has no encryption key, so it cannot keep a client key or a webhook secret. Set {VARIABLE} to the old key, or to the output of \"openssl rand -base64 32\" if there was none, and restart the Hub."
                 ));
             }
             Self::Invalid => {
@@ -69,6 +86,23 @@ impl DataKey {
         let place = secret_aad(scope, name, 1).ok()?;
         String::from_utf8(key.open(place.as_bytes(), sealed).ok()?).ok()
     }
+
+    /// Encrypts `secret` like [`Self::seal`], for a text column.
+    pub fn seal_text(&self, scope: &str, name: &str, secret: &str) -> Result<String, String> {
+        let sealed = self.seal(scope, name, secret)?;
+        Ok(format!("{SEALED_TEXT}{}", BASE64.encode(&sealed)))
+    }
+
+    /// Opens what [`Self::seal_text`] returned.
+    pub fn open_text(&self, scope: &str, name: &str, stored: &str) -> Option<String> {
+        let sealed = stored.strip_prefix(SEALED_TEXT)?;
+        self.open(scope, name, &BASE64.decode(sealed.as_bytes()).ok()?)
+    }
+}
+
+/// Whether a text column holds an encrypted value, and not one from an older version.
+pub fn is_sealed_text(stored: &str) -> bool {
+    stored.starts_with(SEALED_TEXT)
 }
 
 #[cfg(test)]

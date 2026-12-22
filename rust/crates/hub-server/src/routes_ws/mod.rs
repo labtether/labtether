@@ -6,6 +6,7 @@ mod agent_session;
 mod tests;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket, WebSocketUpgrade, close_code};
 use axum::extract::{FromRequestParts, Path, Request, State};
@@ -17,6 +18,7 @@ use labtether_hub_core::{HubEngine, TokenRegistry};
 use labtether_hub_db::HubStore;
 use tokio::sync::broadcast;
 
+use crate::access::Standing;
 use crate::agent_access::AgentAccess;
 use crate::http_util::{ApiError, ErrorBody, extract_bearer};
 use crate::sign_in_limit::Client;
@@ -29,6 +31,9 @@ use crate::ws_broker::{
 const MAX_CONTROL_FRAME_BYTES: usize = 16 * 1024;
 const OVERSIZED_TERMINAL_REASON: &str = "terminal payload exceeds maximum chunk size";
 const INPUT_QUEUE_FULL_REASON: &str = "terminal input queue is full";
+const ACCESS_ENDED_REASON: &str = "Your access ended. Sign in again.";
+/// How often a quiet socket checks that its caller still has access.
+const ACCESS_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 
 /// Shared state backing [`ws_router`].
 #[derive(Clone)]
@@ -155,9 +160,10 @@ async fn events_ws(State(state): State<WsApiState>, req: Request) -> Response {
     };
     // Subscribe before completing the upgrade so events emitted during handshake are kept.
     let event_rx = state.events.subscribe();
+    let standing = parts.extensions.remove::<Standing>();
     ws.max_message_size(MAX_CONTROL_FRAME_BYTES)
         .max_frame_size(MAX_CONTROL_FRAME_BYTES)
-        .on_upgrade(move |socket| handle_events_socket(socket, event_rx))
+        .on_upgrade(move |socket| handle_events_socket(socket, event_rx, standing))
 }
 
 async fn terminal_ws(
@@ -180,17 +186,42 @@ async fn terminal_ws(
         Err(rejection) => return rejection.into_response(),
     };
     let terminals = Arc::clone(&state.terminals);
+    let standing = parts.extensions.remove::<Standing>();
     // Keep the transport cap above MAX_TERMINAL_CHUNK_BYTES so oversized chunks
     // receive an explicit RFC 6455 close code 1009.
     ws.max_message_size(MAX_WS_FRAME_BYTES)
         .max_frame_size(MAX_WS_FRAME_BYTES)
-        .on_upgrade(move |socket| handle_terminal_socket(socket, session_id, terminals, output_rx))
+        .on_upgrade(move |socket| {
+            handle_terminal_socket(socket, session_id, terminals, output_rx, standing)
+        })
 }
 
-async fn handle_events_socket(mut socket: WebSocket, mut event_rx: broadcast::Receiver<HubEvent>) {
+/// Closes the socket when its caller was disabled, signed out or lost the access it needs.
+async fn access_ended(socket: &mut WebSocket, standing: Option<&Standing>) -> bool {
+    if standing.is_none_or(Standing::holds) {
+        return false;
+    }
+    let _ = send_close(socket, close_code::POLICY, ACCESS_ENDED_REASON).await;
+    true
+}
+
+async fn handle_events_socket(
+    mut socket: WebSocket,
+    mut event_rx: broadcast::Receiver<HubEvent>,
+    standing: Option<Standing>,
+) {
+    let mut recheck = tokio::time::interval(ACCESS_CHECK_INTERVAL);
     loop {
         tokio::select! {
+            _ = recheck.tick() => {
+                if access_ended(&mut socket, standing.as_ref()).await {
+                    break;
+                }
+            }
             received = event_rx.recv() => {
+                if access_ended(&mut socket, standing.as_ref()).await {
+                    break;
+                }
                 match received {
                     Ok(event) => {
                         let Ok(payload) = serde_json::to_string(&event) else {
@@ -227,10 +258,20 @@ async fn handle_terminal_socket(
     session_id: String,
     terminals: Arc<TerminalSessionBroker>,
     mut output_rx: broadcast::Receiver<TerminalEvent>,
+    standing: Option<Standing>,
 ) {
+    let mut recheck = tokio::time::interval(ACCESS_CHECK_INTERVAL);
     loop {
         tokio::select! {
+            _ = recheck.tick() => {
+                if access_ended(&mut socket, standing.as_ref()).await {
+                    break;
+                }
+            }
             received = output_rx.recv() => {
+                if access_ended(&mut socket, standing.as_ref()).await {
+                    break;
+                }
                 match received {
                     Ok(event) => {
                         let is_closed = matches!(event, TerminalEvent::Closed { .. });
@@ -253,6 +294,9 @@ async fn handle_terminal_socket(
                 }
             }
             incoming = socket.recv() => {
+                if access_ended(&mut socket, standing.as_ref()).await {
+                    break;
+                }
                 match incoming {
                     Some(Ok(Message::Text(text))) => {
                         if !forward_terminal_input(&mut socket, &terminals, &session_id, text.as_str().as_bytes()).await {

@@ -19,8 +19,9 @@ use crate::accounts::Accounts;
 use crate::agent_access::AgentAccess;
 use crate::audit_log::AuditLog;
 use crate::daemons::collector::CollectorSupervisor;
-use crate::data_key::DataKey;
+use crate::data_key::{KeySlot, is_sealed_text};
 use crate::devices::Devices;
+use crate::restore_hold::RestoreHold;
 use crate::sign_in_limit::SignInLimit;
 use crate::topology_edges::TopologyEdges;
 use crate::ws_broker::{
@@ -62,6 +63,8 @@ pub struct AppState {
     audit: AuditLog,
     devices: Devices,
     edges: TopologyEdges,
+    key: KeySlot,
+    restore_hold: RestoreHold,
     applied_migrations: Arc<BTreeMap<u32, String>>,
 }
 
@@ -166,7 +169,9 @@ impl AppState {
             pg.clone(),
             audit.clone(),
             limit.clone(),
-        );
+        )
+        .with_groups(Arc::clone(&groups));
+        let (key, restore_hold) = (KeySlot::default(), RestoreHold::default());
         let devices = Devices::new(Arc::clone(&agents), Arc::clone(&store));
         let edges = TopologyEdges::new(pg.clone());
 
@@ -174,7 +179,8 @@ impl AppState {
             FleetApiState::with_store_and_tokens(Some(Arc::clone(&store)), Arc::clone(&api_tokens))
                 .with_pg(pg.clone())
                 .with_live_managers(Arc::clone(&groups), Arc::clone(&schedules))
-                .with_devices(devices.clone(), audit.clone(), edges.clone());
+                .with_devices(devices.clone(), audit.clone(), edges.clone())
+                .with_key_and_hold(key.clone(), restore_hold.clone());
         let admin = AdminApiState::new(Arc::clone(&store), api_token).with_tokens_and_pg(
             Arc::clone(&api_tokens),
             pg.clone(),
@@ -188,13 +194,14 @@ impl AppState {
         let connectors = ConnectorsApiState::with_tokens(Arc::clone(&api_tokens))
             .with_pg(pg.clone())
             .with_audit(audit.clone())
-            .with_docker_hosts(collector.clone(), DataKey::default());
+            .with_docker_hosts(collector.clone(), key.clone());
         let realtime = RealtimeApiState::new(
             Arc::clone(&api_tokens),
             Arc::clone(&agents),
             Arc::clone(&terminals),
             tickets,
-        );
+        )
+        .with_audit(audit.clone());
         let ops_control = OpsControlState::new(
             Arc::clone(&api_tokens),
             Arc::new(RwLock::new(PowerController::default())),
@@ -204,7 +211,8 @@ impl AppState {
             Arc::clone(&agents),
         )
         .with_pg(pg.clone())
-        .with_devices_and_audit(devices.clone(), audit.clone());
+        .with_devices_and_audit(devices.clone(), audit.clone())
+        .with_fleet(fleet.clone());
         let v2_compat = V2CompatState::with_tokens_and_tls_posture(
             Arc::clone(&api_tokens),
             tls_enabled,
@@ -222,7 +230,9 @@ impl AppState {
             Arc::clone(&store),
         )
         .with_access_and_engine(access.clone(), Arc::clone(&engine));
-        let mcp = McpState::new(Arc::clone(&store), api_token).with_tokens(Arc::clone(&api_tokens));
+        let mcp = McpState::new(Arc::clone(&store), api_token)
+            .with_tokens(Arc::clone(&api_tokens))
+            .with_audit(audit.clone());
         let parity = ParityApiState::new(
             Arc::clone(&api_tokens),
             Arc::clone(&store),
@@ -263,6 +273,8 @@ impl AppState {
             audit,
             devices,
             edges,
+            key,
+            restore_hold,
             applied_migrations: Arc::new(applied_migrations),
         }
     }
@@ -389,6 +401,31 @@ impl AppState {
 
     pub(crate) fn devices(&self) -> &Devices {
         &self.devices
+    }
+
+    /// The key that encrypts saved credentials. Set it before the Hub loads its database.
+    pub fn key(&self) -> &KeySlot {
+        &self.key
+    }
+
+    /// Whether the database holds something that only the Hub's own key opens.
+    pub async fn has_encrypted_credentials(&self) -> Result<bool, String> {
+        let Some(pg) = &self.pg else {
+            return Ok(false);
+        };
+        let secrets = pg.secrets.list_secret_metadata().await;
+        if !secrets.map_err(|err| err.to_string())?.is_empty() {
+            return Ok(true);
+        }
+        let webhooks = pg.automation.list_webhooks().await;
+        let webhooks = webhooks.map_err(|err| err.to_string())?;
+        Ok(webhooks
+            .iter()
+            .any(|w| is_sealed_text(&w.secret_ciphertext)))
+    }
+
+    pub fn restore_hold(&self) -> &RestoreHold {
+        &self.restore_hold
     }
 
     pub fn applied_migrations(&self) -> &BTreeMap<u32, String> {

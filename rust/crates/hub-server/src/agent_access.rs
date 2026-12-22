@@ -4,6 +4,7 @@
 use std::sync::{Arc, PoisonError, RwLock};
 
 use labtether_hub_core::TokenRegistry;
+use labtether_hub_core::groups::GroupManager;
 use labtether_hub_core::secrets::{
     DeviceAdmission, DeviceCredentialRecord, EnrollmentManager, OwnAccess, SecretsError,
 };
@@ -36,6 +37,7 @@ impl Refusal {
     fn into_error(self) -> ApiError {
         let error = match self.code {
             "not_saved" => ApiError::unavailable(self.message),
+            "name_in_use" => ApiError::conflict(self.message),
             _ => ApiError::unauthorized_msg(self.message),
         };
         error.with_code(self.code)
@@ -58,6 +60,7 @@ pub struct AgentAccess {
     pg: Option<Arc<PgHubRepos>>,
     audit: AuditLog,
     limit: SignInLimit,
+    groups: Option<Arc<RwLock<GroupManager>>>,
     /// Keeps memory and database in step when two connections join at once.
     changes: Arc<Mutex<()>>,
 }
@@ -78,8 +81,15 @@ impl AgentAccess {
             pg,
             audit,
             limit,
+            groups: None,
             changes: Arc::default(),
         }
+    }
+
+    /// Refuses new devices that use the id or name of a group.
+    pub fn with_groups(mut self, groups: Arc<RwLock<GroupManager>>) -> Self {
+        self.groups = Some(groups);
+        self
     }
 
     /// Access with the shared agent token only.
@@ -130,6 +140,38 @@ impl AgentAccess {
         Some(Refusal { code, message })
     }
 
+    /// Commands go to groups by name. A new device must not take such a name, or commands
+    /// for the group would go to that device. Devices the Hub already has are left alone.
+    pub async fn name_refusal(&self, asset_id: &str, name: &str) -> Option<Refusal> {
+        let groups = self.groups.as_ref()?;
+        let device = canonical_enrollment_asset_id(asset_id);
+        let name = name.trim();
+        let taken = {
+            let groups = groups.read().unwrap_or_else(PoisonError::into_inner);
+            let mut groups = groups.list_groups().into_iter();
+            groups.find(|group| {
+                [&group.id, &group.name].into_iter().any(|used| {
+                    used.eq_ignore_ascii_case(name) || canonical_enrollment_asset_id(used) == device
+                })
+            })?
+        };
+        let assets = match &self.store {
+            Some(store) => store.list_assets().await,
+            None => return None,
+        };
+        match assets {
+            Ok(assets) if assets.iter().any(|asset| asset.asset_id == device) => None,
+            Ok(_) => Some(Refusal {
+                code: "name_in_use",
+                message: format!(
+                    "A group is called {}. Give this device another name, then connect it again.",
+                    taken.name
+                ),
+            }),
+            Err(_) => Some(Refusal::not_saved()),
+        }
+    }
+
     /// Whether `secret` could admit a device. Checked before the device says who it is.
     pub fn knows(&self, secret: &str) -> bool {
         self.shared.verify(secret).is_ok()
@@ -145,6 +187,12 @@ impl AgentAccess {
         asset_id: &str,
     ) -> Result<Option<DeviceSecret>, Refusal> {
         if let Some(refusal) = self.shared_refusal(secret, asset_id) {
+            return Err(refusal);
+        }
+        // Only a device with a valid secret may learn that a group has this name.
+        if self.knows(secret)
+            && let Some(refusal) = self.name_refusal(asset_id, "").await
+        {
             return Err(refusal);
         }
         if self.shared.verify(secret).is_ok() {
@@ -180,12 +228,19 @@ impl AgentAccess {
 
     /// Admits a device that has the shared token or its own credential already. The HTTP
     /// heartbeat has no way to hand a credential out, so it takes no enrollment tokens.
-    pub async fn admit_known(&self, secret: &str, asset_id: &str) -> Result<(), ApiError> {
+    pub async fn admit_known(
+        &self,
+        secret: &str,
+        asset_id: &str,
+        name: &str,
+    ) -> Result<(), ApiError> {
         if self.shared.verify(secret).is_err() && !is_credential(secret) {
             return Err(ApiError::unauthorized());
         }
         let admitted = self.admit(secret, asset_id).await;
-        admitted.map(drop).map_err(Refusal::into_error)
+        admitted.map_err(Refusal::into_error)?;
+        let refusal = self.name_refusal(asset_id, name).await;
+        refusal.map_or(Ok(()), |refusal| Err(refusal.into_error()))
     }
 
     fn with_enrollment<T>(&self, look: impl FnOnce(&EnrollmentManager) -> T) -> T {

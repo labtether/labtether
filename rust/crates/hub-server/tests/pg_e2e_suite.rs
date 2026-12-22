@@ -23,3 +23,9 @@ mod fake_docker;
 
 #[path = "suite/pg_docker_hosts.rs"]
 mod pg_docker_hosts;
+
+#[path = "suite/pg_restore_route.rs"]
+mod pg_restore_route;
+
+#[path = "suite/pg_webhook_secrets.rs"]
+mod pg_webhook_secrets;

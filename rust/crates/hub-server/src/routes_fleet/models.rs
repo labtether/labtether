@@ -270,4 +270,6 @@ pub struct BackupRestoreResponse {
     pub restored: bool,
     pub assets: usize,
     pub alerts: usize,
+    /// The Hub takes no more requests until it is restarted.
+    pub restart_required: bool,
 }

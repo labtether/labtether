@@ -6,7 +6,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use labtether_hub_db::{HubStore, MemoryStore, StoredAsset};
+use labtether_hub_db::{HubStore, MemoryStore, StoreError, StoredAsset};
 use labtether_protocol::{CommandRequestData, canonical_enrollment_asset_id};
 use serde_json::Value;
 
@@ -85,21 +85,26 @@ impl Devices {
             .any(|agent| agent.asset_id == asset_id)
     }
 
-    /// Finds a device by id or by name.
-    pub async fn find(&self, target: &str) -> Option<StoredAsset> {
-        let canonical = canonical_enrollment_asset_id(target);
-        let wanted = target.trim();
-        let assets = self.store.list_assets().await.ok()?;
-        let by_id = assets
-            .iter()
-            .find(|asset| asset.asset_id == canonical || asset.asset_id == wanted);
-        by_id
-            .or_else(|| {
-                assets
-                    .iter()
-                    .find(|asset| asset.name.eq_ignore_ascii_case(wanted))
-            })
-            .cloned()
+    pub async fn list(&self) -> Result<Vec<StoredAsset>, StoreError> {
+        self.store.list_assets().await
+    }
+
+    /// Finds a device by id. Devices choose their own names, so a name is not enough to
+    /// send a command to one.
+    pub async fn find(&self, asset_id: &str) -> Option<StoredAsset> {
+        let canonical = canonical_enrollment_asset_id(asset_id);
+        let wanted = asset_id.trim();
+        let assets = self.list().await.ok()?;
+        assets
+            .into_iter()
+            .find(|asset| asset.asset_id == canonical || asset.asset_id == wanted)
+    }
+
+    /// Closes the connection of every agent.
+    pub(crate) fn disconnect_all(&self) {
+        for agent in self.agents.list_connected_agents() {
+            self.agents.unregister_session(&agent.asset_id);
+        }
     }
 
     /// Runs `command` on a device. `doing` completes "nas01 could not …".
@@ -251,7 +256,9 @@ mod tests {
     async fn only_ok_counts_as_done() {
         let command = "sysop.service.restart:nginx";
         let ok = device_answering("ok", "{}").await;
-        assert!(ok.run("nas01", "restart nginx", command).await.is_ok());
+        assert!(ok.run("node-01", "restart nginx", command).await.is_ok());
+        let by_name = ok.run("nas01", "restart nginx", command).await;
+        assert!(by_name.is_err(), "any device can call itself nas01");
 
         let refused = device_answering("rejected", "command is not allowed").await;
         let err = refused.run("node-01", "restart nginx", command).await;

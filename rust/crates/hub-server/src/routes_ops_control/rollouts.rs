@@ -63,6 +63,10 @@ pub(super) async fn create_rollout(
     if let Some(pg) = &state.pg {
         super::pg_sync::persist_rollout_plan(pg, &plan).await?;
     }
+    let audit = &state.audit;
+    audit
+        .record("rollout.create", &plan.plan_id, "succeeded", &plan.name)
+        .await;
     Ok((StatusCode::CREATED, Json(plan)))
 }
 
@@ -160,6 +164,10 @@ pub(super) async fn advance_rollout(
     if let Some(pg) = &state.pg {
         super::pg_sync::persist_rollout_plan(pg, &updated).await?;
     }
+    let audit = &state.audit;
+    audit
+        .record("rollout.advance", plan_key, "succeeded", &updated.name)
+        .await;
     Ok(Json(updated))
 }
 
@@ -177,6 +185,8 @@ async fn update_stage(
             _ => "None of the next devices is connected.".to_owned(),
         }));
     }
+    state.fleet.check_updates_allowed(&assets)?;
+    let names = assets.join(", ");
     {
         let mut updates = write_lock(&state.updates);
         for asset_id in &assets {
@@ -189,6 +199,10 @@ async fn update_stage(
     let ops = state.clone();
     let actor = access::actor();
     let work = async move {
+        let audit = &ops.audit;
+        audit
+            .record_for(&actor, "rollout.advance", &plan_id, "started", &names)
+            .await;
         let mut running = JoinSet::new();
         for asset_id in assets {
             let devices = ops.devices.clone();

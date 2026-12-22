@@ -539,6 +539,7 @@ async fn backup_export_restore_round_trip_and_unavailable_without_store() {
             restored: true,
             assets: 1,
             alerts: 1,
+            restart_required: false,
         }
     );
     assert_eq!(store.list_assets().await.unwrap(), vec![nas]);

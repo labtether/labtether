@@ -19,6 +19,8 @@ use labtether_hub_core::TokenRegistry;
 use labtether_protocol::CommandRequestData;
 use serde::{Deserialize, Serialize};
 
+use crate::access;
+use crate::audit_log::AuditLog;
 pub use crate::http_util::ErrorBody;
 use crate::http_util::{ApiError, no_store_json, read_json_body};
 
@@ -34,6 +36,8 @@ pub const MAX_COMMAND_TIMEOUT_SECS: u64 = 30;
 
 const MAX_REQUEST_BYTES: usize = 64 * 1024;
 const MAX_COMMAND_BYTES: usize = 4_096;
+/// Longest name of a program copied into the audit log.
+const MAX_AUDITED_CHARS: usize = 200;
 const MAX_ID_BYTES: usize = 128;
 const MAX_ISSUED_FOR_BYTES: usize = 256;
 const TERMINAL_STATUS_OK: &str = "ok";
@@ -45,6 +49,7 @@ pub struct RealtimeApiState {
     agents: Arc<AgentBroker>,
     terminals: Arc<TerminalSessionBroker>,
     tickets: Arc<RemoteViewTicketStore>,
+    audit: AuditLog,
 }
 
 impl Default for RealtimeApiState {
@@ -54,6 +59,7 @@ impl Default for RealtimeApiState {
             agents: Arc::new(AgentBroker::default()),
             terminals: Arc::new(TerminalSessionBroker::default()),
             tickets: Arc::new(RemoteViewTicketStore::default()),
+            audit: AuditLog::default(),
         }
     }
 }
@@ -71,7 +77,14 @@ impl RealtimeApiState {
             agents,
             terminals,
             tickets,
+            audit: AuditLog::default(),
         }
+    }
+
+    /// Writes commands to the Hub's shared audit log.
+    pub fn with_audit(mut self, audit: AuditLog) -> Self {
+        self.audit = audit;
+        self
     }
 
     /// Builds fresh in-memory brokers allowing `api_token` when non-empty.
@@ -217,12 +230,40 @@ async fn dispatch_command(
     let mut req: CommandRequestData = read_json_body(body, MAX_REQUEST_BYTES).await?;
     validate_command_request(&mut req)?;
     let timeout = Duration::from_secs(req.timeout as u64);
-    let reply = state
-        .agents
-        .dispatch_command(&asset_id, req, timeout)
+    let (command, actor) = (audited_command(&req.command), access::actor());
+    // A client that goes away must not keep the command out of the audit log.
+    let work = tokio::spawn(async move {
+        let answer = state.agents.dispatch_command(&asset_id, req, timeout).await;
+        let outcome = match &answer {
+            Ok(reply) if reply.status == "ok" => "succeeded",
+            Ok(reply) if reply.status == "rejected" => "refused",
+            Ok(_) => "failed",
+            Err(BrokerError::CommandTimeout { .. }) => "no answer",
+            Err(_) => "not sent",
+        };
+        let audit = &state.audit;
+        audit
+            .record_for(&actor, "device.command", &asset_id, outcome, &command)
+            .await;
+        answer
+    });
+    let answer = work
         .await
-        .map_err(map_broker_error)?;
-    Ok(Json(reply))
+        .map_err(|_| ApiError::internal("The Hub could not run this command."))?;
+    answer.map(Json).map_err(map_broker_error)
+}
+
+/// The program that a command starts, without variables and arguments, which can hold
+/// passwords. The agent's own commands have their arguments after a colon.
+fn audited_command(command: &str) -> String {
+    let mut words = command.split_whitespace();
+    let program = words.find(|word| !word.contains('=')).unwrap_or_default();
+    let program = match program.split_once(':') {
+        Some((name, _)) if name.starts_with("sysop.") => name,
+        _ => program,
+    };
+    let printable = program.chars().filter(|c| !c.is_control());
+    printable.take(MAX_AUDITED_CHARS).collect()
 }
 
 async fn issue_ticket(

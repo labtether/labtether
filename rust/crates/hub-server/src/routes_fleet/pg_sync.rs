@@ -3,12 +3,10 @@
 use std::collections::BTreeSet;
 use std::sync::{PoisonError, RwLock};
 
-use labtether_client_core::hub_records::{UpdateTargetResult, WebhookDelivery};
+use labtether_client_core::hub_records::UpdateTargetResult;
 use labtether_hub_core::automation::{ScheduleManager, ScheduleSpec, ScheduledTask};
 use labtether_hub_core::groups::{GroupManager, GroupProfile, MaintenanceWindow};
-use labtether_hub_db::pg_automation::{
-    PgSavedActionRow, PgScheduleRow, PgWebhookDeliveryRow, PgWebhookRow,
-};
+use labtether_hub_db::pg_automation::{PgSavedActionRow, PgScheduleRow};
 use labtether_hub_db::pg_groups::{PgAssetGroupRow, PgMaintenanceWindowRow};
 use labtether_hub_db::pg_telemetry_ops::{
     PgServiceCatalogRow, PgUpdatePlanProgress, PgUpdatePlanRow,
@@ -17,17 +15,19 @@ use labtether_hub_db::unix_now;
 use serde_json::{Value, json};
 
 use crate::access;
+use crate::data_key::DataKey;
 use crate::http_util::ApiError;
 use crate::pg_backing::PgHubRepos;
 
-use super::FleetData;
 use super::models::{
     ActionStep, GroupRecord, MaintenanceWindowRecord, SavedActionRecord, ScheduleRecord,
-    ServiceRecord, UpdatePlanRecord, WebhookRecord,
+    ServiceRecord, UpdatePlanRecord,
 };
+use super::{FleetData, pg_webhooks};
 
 pub(super) async fn hydrate_fleet_data(
     pg: &PgHubRepos,
+    key: &DataKey,
     data: &mut FleetData,
 ) -> Result<(), String> {
     let groups = pg
@@ -169,38 +169,7 @@ pub(super) async fn hydrate_fleet_data(
         })
         .collect();
 
-    let webhooks = pg
-        .automation
-        .list_webhooks()
-        .await
-        .map_err(|e| format!("hydrate webhooks: {e}"))?;
-    let deliveries = pg
-        .automation
-        .list_last_webhook_deliveries()
-        .await
-        .map_err(|e| format!("hydrate webhook deliveries: {e}"))?;
-    data.webhook_secrets = webhooks
-        .iter()
-        .map(|w| (w.id.clone(), w.secret_ciphertext.clone()))
-        .collect();
-    data.webhooks = webhooks
-        .into_iter()
-        .map(|w| WebhookRecord {
-            last_triggered_unix: w.last_triggered_unix,
-            last_delivery: deliveries
-                .iter()
-                .find(|delivery| delivery.webhook_id == w.id)
-                .map(last_delivery),
-            id: w.id,
-            name: w.name,
-            url: w.url,
-            events: w.events,
-            has_secret: !w.secret_ciphertext.is_empty(),
-            enabled: w.enabled,
-            created_by: w.created_by,
-            created_unix: w.created_unix,
-        })
-        .collect();
+    pg_webhooks::hydrate_webhooks(pg, key, data).await?;
 
     let plans = pg
         .telemetry_ops
@@ -225,18 +194,8 @@ pub(super) async fn hydrate_fleet_data(
 }
 
 /// PostgreSQL stores "nothing yet" as an empty text.
-fn known(text: String) -> Option<String> {
+pub(super) fn known(text: String) -> Option<String> {
     (!text.is_empty()).then_some(text)
-}
-
-fn last_delivery(row: &PgWebhookDeliveryRow) -> WebhookDelivery {
-    WebhookDelivery {
-        ok: row.status == "delivered",
-        http_status: row.http_status.and_then(|code| u16::try_from(code).ok()),
-        error: known(row.last_error.clone()),
-        event: row.event_type.clone(),
-        sent_unix: row.updated_unix,
-    }
 }
 
 fn update_plan(plan: PgUpdatePlanRow, saved: Option<&PgUpdatePlanProgress>) -> UpdatePlanRecord {
@@ -449,30 +408,6 @@ pub(super) async fn persist_schedule(
         })
         .await
         .map_err(|e| ApiError::internal(format!("persist schedule: {e}")))
-}
-
-pub(super) async fn persist_webhook(
-    pg: &PgHubRepos,
-    record: &WebhookRecord,
-    secret: &str,
-) -> Result<(), ApiError> {
-    pg.automation
-        .upsert_webhook(&PgWebhookRow {
-            id: record.id.clone(),
-            name: record.name.clone(),
-            url: record.url.clone(),
-            secret_ciphertext: secret.to_owned(),
-            events: record.events.clone(),
-            allow_private: true,
-            enabled: record.enabled,
-            max_attempts: 5,
-            created_by: record.created_by.clone(),
-            created_unix: record.created_unix,
-            updated_unix: record.created_unix,
-            last_triggered_unix: None,
-        })
-        .await
-        .map_err(|e| ApiError::internal(format!("persist webhook: {e}")))
 }
 
 pub(super) async fn persist_update_plan(

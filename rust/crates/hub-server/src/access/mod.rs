@@ -18,11 +18,14 @@ use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use data_encoding::HEXLOWER;
 use labtether_hub_core::TokenRegistry;
-use labtether_hub_core::auth::{AuthMethod, AuthService, Principal, Role, is_api_key_format};
+use labtether_hub_core::auth::{
+    AuthMethod, AuthService, Principal, Role, is_api_key_format, scope_allows,
+};
 use labtether_hub_db::unix_now;
 
-use crate::http_util::extract_bearer;
+use crate::http_util::{ApiError, extract_bearer};
 use crate::pg_backing::PgHubRepos;
+use crate::restore_hold::RestoreHold;
 use crate::routes_auth::AuthKind;
 use routes::{Need, needed};
 
@@ -67,6 +70,35 @@ impl Caller {
             scopes: principal.scopes,
         }
     }
+
+    fn may(&self, scope: &str) -> bool {
+        match self.kind {
+            AuthKind::ApiToken => true,
+            AuthKind::Session => self.role.has_scope(scope),
+            AuthKind::ApiKey => self.role.has_scope(scope) && scope_allows(&self.scopes, scope),
+        }
+    }
+}
+
+/// Lets an open WebSocket check that its caller still has the access it began with.
+#[derive(Clone)]
+pub(crate) struct Standing {
+    gate: AccessGate,
+    token: Arc<str>,
+    need: Need,
+}
+
+impl Standing {
+    pub(crate) fn holds(&self) -> bool {
+        if self.gate.hold.refusal().is_some() {
+            return false;
+        }
+        match self.gate.identify(&self.token) {
+            Some((_, Some(principal))) => allowed(&self.need, &principal),
+            Some((_, None)) => true,
+            None => false,
+        }
+    }
 }
 
 tokio::task_local! {
@@ -76,6 +108,18 @@ tokio::task_local! {
 /// Returns the caller of the request being handled, when it came through the check.
 pub fn current() -> Option<Caller> {
     CALLER.try_with(Clone::clone).ok()
+}
+
+/// Refuses the caller of this request when it lacks `scope`, for a request that does more
+/// than its route says. Only the check in front knows callers; a router on its own passes.
+pub(crate) fn require(scope: &str) -> Result<(), ApiError> {
+    match current() {
+        Some(caller) if !caller.may(scope) => {
+            let message = missing(caller.kind, caller.role, scope);
+            Err(ApiError::forbidden(message).with_no_store())
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Returns the caller's name for lists and the audit log.
@@ -90,6 +134,7 @@ pub(crate) struct AccessGate {
     pg: Option<Arc<PgHubRepos>>,
     inside: HeaderValue,
     last_used: Arc<Mutex<HashMap<String, i64>>>,
+    hold: RestoreHold,
 }
 
 impl AccessGate {
@@ -97,6 +142,7 @@ impl AccessGate {
         api_tokens: Arc<TokenRegistry>,
         auth: Arc<RwLock<AuthService>>,
         pg: Option<Arc<PgHubRepos>>,
+        hold: RestoreHold,
     ) -> Self {
         let mut bytes = [0_u8; 32];
         rand::fill(&mut bytes).expect("system random generator");
@@ -111,6 +157,7 @@ impl AccessGate {
             pg,
             inside: header,
             last_used: Arc::default(),
+            hold,
         }
     }
 
@@ -154,6 +201,11 @@ impl AccessGate {
 }
 
 async fn check(State(gate): State<AccessGate>, mut request: Request, next: Next) -> Response {
+    if let Some(refusal) = gate.hold.refusal()
+        && !matches!(request.uri().path(), "/" | "/healthz")
+    {
+        return refusal.into_response();
+    }
     let need = needed(request.method(), request.uri().path());
     if need == Need::Public {
         return next.run(request).await;
@@ -170,6 +222,14 @@ async fn check(State(gate): State<AccessGate>, mut request: Request, next: Next)
     }
     if let Some(key_id) = &caller.key_id {
         gate.save_last_use(key_id);
+    }
+    if request.headers().contains_key(header::UPGRADE)
+        && let Some(token) = extract_bearer(request.headers()).map(Arc::from)
+    {
+        let gate = gate.clone();
+        request
+            .extensions_mut()
+            .insert(Standing { gate, token, need });
     }
     // Sign-out needs the real token.
     if !request.uri().path().starts_with("/api/v2/auth/") {
@@ -191,16 +251,24 @@ fn allowed(need: &Need, principal: &Principal) -> bool {
     }
 }
 
-fn refused(need: &Need, principal: &Principal) -> Response {
-    let message = match (principal.auth_method, need) {
-        (AuthMethod::ApiKey, Need::Scope(scope)) if principal.role.has_scope(scope) => {
+/// Says what a caller lacks. `scope` is empty when no scope would help.
+fn missing(kind: AuthKind, role: Role, scope: &str) -> String {
+    match kind {
+        AuthKind::Session => "Your account is not allowed to do this. Ask an admin.".to_owned(),
+        _ if !scope.is_empty() && role.has_scope(scope) => {
             format!("This API key does not have the scope {scope}.")
         }
-        (AuthMethod::ApiKey, _) => "This API key is not allowed to do this.".to_owned(),
-        (AuthMethod::Session, _) => {
-            "Your account is not allowed to do this. Ask an admin.".to_owned()
-        }
+        _ => "This API key is not allowed to do this.".to_owned(),
+    }
+}
+
+fn refused(need: &Need, principal: &Principal) -> Response {
+    let kind = Caller::from_principal(principal.clone()).kind;
+    let scope: &str = match need {
+        Need::Scope(scope) => scope,
+        _ => "",
     };
+    let message = missing(kind, principal.role, scope);
     let body = serde_json::json!({"error": message, "message": message});
     (
         StatusCode::FORBIDDEN,

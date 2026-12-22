@@ -13,6 +13,7 @@ pub mod http_util;
 pub mod mcp;
 mod not_modified;
 pub mod pg_backing;
+mod restore_hold;
 pub mod routes_admin;
 pub mod routes_auth;
 pub mod routes_connectors;
@@ -43,6 +44,7 @@ pub use healthcheck::{
 };
 pub use mcp::{McpState, mcp_router};
 pub use pg_backing::{PgDomainSummary, PgHubRepos};
+pub use restore_hold::RestoreHold;
 pub use routes_admin::{AdminApiState, admin_router};
 pub use routes_auth::{AuthApiState, auth_router};
 pub use routes_connectors::{ConnectorsApiState, connectors_router};
@@ -94,6 +96,7 @@ pub fn router(state: AppState) -> Router {
         state.api_tokens().clone(),
         state.auth().auth().clone(),
         state.pg_repos().cloned(),
+        state.restore_hold().clone(),
     );
     let routes = Router::new()
         .route("/", get(routes_core::identity))

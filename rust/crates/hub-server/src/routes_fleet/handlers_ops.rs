@@ -1,14 +1,16 @@
 //! Fleet API handlers for saved actions, update plans, and Hub backup export/restore.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use axum::Json;
 use axum::body::{Body, to_bytes};
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
-use labtether_hub_db::{HubSnapshot, StoreError, unix_now};
+use labtether_hub_db::{HubSnapshot, HubStore, StoreError, unix_now};
 
 use crate::access;
+use crate::restore_hold::Restoring;
 
 use super::models::{
     ActionStep, BackupRestoreResponse, CreateSavedActionRequest, CreateUpdatePlanRequest,
@@ -59,6 +61,13 @@ pub(super) async fn create_action(
             command: require_trimmed(&step.command, "step command", MAX_COMMAND_LEN)
                 .map_err(ApiError::bad_request)?,
         });
+    }
+
+    access::require("shell:run")?;
+    let targets = steps.iter().map(|step| step.target.clone()).collect();
+    let targets = state.saved_targets(targets).await?;
+    for (step, target) in steps.iter_mut().zip(targets) {
+        step.target = target;
     }
 
     let step_count = steps.len() as u32;
@@ -135,6 +144,7 @@ pub(super) async fn create_update_plan(
     if targets.is_empty() {
         return Err(ApiError::bad_request("at least one target is required"));
     }
+    let targets = state.saved_targets(targets).await?;
     if req.scopes.is_empty() || req.scopes.len() > MAX_PLAN_SCOPES {
         return Err(ApiError::bad_request(format!(
             "scopes must contain between 1 and {MAX_PLAN_SCOPES} entries"
@@ -208,20 +218,47 @@ pub(super) async fn restore_backup(
         .map_err(|_| ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "backup payload too large"))?;
     let snapshot = HubSnapshot::from_json_slice(&bytes)
         .map_err(|err| ApiError::bad_request(err.to_string()))?;
-    let assets = snapshot.assets.len();
-    let alerts = snapshot.alerts.len();
-    store
-        .restore_snapshot(snapshot)
-        .await
-        .map_err(|err| match err {
+    let restoring = state.restore_hold.begin()?;
+    let (store, actor) = (Arc::clone(store), access::actor());
+    // It must not stop halfway when the client goes away.
+    let work = tokio::spawn(async move { state.restore(store, snapshot, restoring, &actor).await });
+    work.await
+        .unwrap_or_else(|_| Err(ApiError::internal("The Hub could not restore this backup.")))
+        .map(Json)
+}
+
+impl FleetApiState {
+    /// Replaces the database. What the Hub keeps in memory is then out of date, so with
+    /// PostgreSQL the Hub writes nothing more and takes no requests until it is restarted.
+    async fn restore(
+        &self,
+        store: Arc<dyn HubStore>,
+        snapshot: HubSnapshot,
+        restoring: Restoring,
+        actor: &str,
+    ) -> Result<BackupRestoreResponse, ApiError> {
+        let answer = BackupRestoreResponse {
+            restored: true,
+            assets: snapshot.assets.len(),
+            alerts: snapshot.alerts.len(),
+            restart_required: self.pg.is_some(),
+        };
+        let restored = store.restore_snapshot(snapshot).await;
+        restored.map_err(|err| match err {
             StoreError::InvalidSnapshot(_) => ApiError::bad_request(err.to_string()),
             other => ApiError::internal(other.to_string()),
         })?;
-    let audit = &state.audit;
-    audit.record("backup.restore", "hub", "succeeded", "").await;
-    Ok(Json(BackupRestoreResponse {
-        restored: true,
-        assets,
-        alerts,
-    }))
+        let audit = &self.audit;
+        audit
+            .record_for(actor, "backup.restore", "hub", "succeeded", "")
+            .await;
+        if let Some(pg) = &self.pg {
+            restoring.done();
+            eprintln!("labtether-hub: A backup was restored. Restart the Hub to use it.");
+            self.devices.disconnect_all();
+            // Work that began before the restore cannot save its result any more.
+            pg.pool().close().await;
+        }
+        Ok(answer)
+    }
 }

@@ -20,7 +20,7 @@ use super::errors::ApiError;
 use super::{ConnectorsApiState, MAX_REQUEST_BYTES, read_json_body, require_bearer};
 use crate::access;
 use crate::daemons::collector::{CollectorSupervisor, ConnectorTarget};
-use crate::data_key::DataKey;
+use crate::data_key::KeySlot;
 
 /// Longest wait for one answer when a host is checked or asked for its containers.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
@@ -36,7 +36,7 @@ struct SavedHost {
 #[derive(Clone, Default)]
 pub(super) struct DockerHosts {
     collector: Option<CollectorSupervisor>,
-    key: Arc<RwLock<DataKey>>,
+    key: KeySlot,
     saved: Arc<RwLock<BTreeMap<String, SavedHost>>>,
     /// Hosts are added and removed one at a time.
     changes: Arc<AsyncMutex<()>>,
@@ -57,11 +57,6 @@ impl DockerHosts {
     fn put(&self, host: SavedHost) {
         let mut saved = self.saved.write().unwrap_or_else(PoisonError::into_inner);
         saved.insert(host.row.id.clone(), host);
-    }
-
-    fn key(&self) -> DataKey {
-        let key = self.key.read().unwrap_or_else(PoisonError::into_inner);
-        key.clone()
     }
 }
 
@@ -105,19 +100,11 @@ impl Access {
 
 impl ConnectorsApiState {
     /// Keeps the hosts in step with the workers that ask them every minute.
-    pub fn with_docker_hosts(mut self, collector: CollectorSupervisor, key: DataKey) -> Self {
+    /// The client keys of the hosts are encrypted with `key`.
+    pub fn with_docker_hosts(mut self, collector: CollectorSupervisor, key: KeySlot) -> Self {
         self.hosts.collector = Some(collector);
-        self.set_data_key(key);
+        self.hosts.key = key;
         self
-    }
-
-    /// Replaces the key for the client keys of Docker hosts.
-    pub fn set_data_key(&self, key: DataKey) {
-        *self
-            .hosts
-            .key
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = key;
     }
 
     /// Connects the saved hosts again after a start.
@@ -148,7 +135,7 @@ impl ConnectorsApiState {
                 let sealed = pg.secrets.get_secret(DOCKER_HOST_SCOPE, &row.id).await;
                 let sealed = sealed.map_err(|err| format!("hydrate Docker hosts: {err}"))?;
                 let key_pem = sealed.and_then(|sealed| {
-                    let key = self.hosts.key();
+                    let key = self.hosts.key.get();
                     key.open(DOCKER_HOST_SCOPE, &row.id, &sealed.ciphertext)
                 });
                 let Some(key_pem) = key_pem else {
@@ -206,7 +193,7 @@ impl ConnectorsApiState {
         }
         let id = free_id(&name, &known);
         let sealed = access.identity.as_ref().map(|identity| {
-            let key = self.hosts.key();
+            let key = self.hosts.key.get();
             key.seal(DOCKER_HOST_SCOPE, &id, &identity.key_pem)
         });
         let sealed = sealed.transpose().map_err(ApiError::conflict)?;

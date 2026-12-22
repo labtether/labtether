@@ -17,13 +17,13 @@ use crate::http_calls::call;
 const HUB_TOKEN: &str = "hub-api-token";
 const SHARED: &str = "shared-agent-token";
 
-struct Agent {
-    socket: WebSocketStream<TcpStream>,
+pub struct Agent {
+    pub socket: WebSocketStream<TcpStream>,
 }
 
 impl Agent {
     /// Connects and registers. `Err` is the status of a refused upgrade.
-    async fn connect(hub: &TestHub, secret: &str, asset_id: &str) -> Result<Self, StatusCode> {
+    pub async fn connect(hub: &TestHub, secret: &str, asset_id: &str) -> Result<Self, StatusCode> {
         let url = format!("ws://{}/api/v2/agents/ws", hub.addr);
         let mut request = url.into_client_request().expect("request");
         let bearer = format!("Bearer {secret}").parse().expect("header");
@@ -41,7 +41,7 @@ impl Agent {
     }
 
     /// Returns the next frame, or `None` when the Hub closed the connection.
-    async fn next(&mut self) -> Option<Value> {
+    pub async fn next(&mut self) -> Option<Value> {
         loop {
             let next = tokio::time::timeout(Duration::from_secs(5), self.socket.next());
             match next.await.expect("the Hub answers in time")? {
@@ -76,7 +76,7 @@ async fn join(hub: &TestHub, token: &str, asset_id: &str) -> String {
 }
 
 /// Connects with a credential and keeps the connection.
-async fn come_back(hub: &TestHub, credential: &str, asset_id: &str) -> Agent {
+pub async fn come_back(hub: &TestHub, credential: &str, asset_id: &str) -> Agent {
     let mut agent = Agent::connect(hub, credential, asset_id)
         .await
         .expect("credential is known");

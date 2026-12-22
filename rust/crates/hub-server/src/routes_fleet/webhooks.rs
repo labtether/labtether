@@ -20,9 +20,12 @@ use crate::http_util::{finish_or_continue, random_id};
 use super::models::{CreateWebhookRequest, MAX_NAME_LEN, MAX_SECRET_LEN, WebhookRecord};
 use super::runs::{FAILED, SUCCEEDED};
 use super::validation::{normalize_events, require_trimmed, validate_http_url};
-use super::{ApiError, FleetApiState, MAX_REQUEST_BYTES, pg_sync, read_json_body, require_bearer};
+use super::{
+    ApiError, FleetApiState, MAX_REQUEST_BYTES, pg_webhooks, read_json_body, require_bearer,
+};
 
 const NOT_FOUND: &str = "This webhook no longer exists.";
+pub(super) const SECRET_UNREADABLE: &str = "The secret of this webhook cannot be read, because the Hub's encryption key is missing or has changed. Put the old key back and restart the Hub, or delete the webhook and add it again.";
 const TEST_EVENT: &str = "webhook.test";
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 /// Waits before each try of an event.
@@ -70,11 +73,12 @@ pub(super) async fn create_webhook(
         last_delivery: None,
     };
     if let Some(pg) = &state.pg {
-        pg_sync::persist_webhook(pg, &record, &req.secret).await?;
+        pg_webhooks::persist_webhook(pg, &record, &state.key.get(), &req.secret).await?;
     }
     state.write(|data| {
         data.webhooks.push(record.clone());
-        data.webhook_secrets.insert(record.id.clone(), req.secret);
+        data.webhook_secrets
+            .insert(record.id.clone(), Some(req.secret));
     });
     let audit = &state.audit;
     audit
@@ -276,9 +280,16 @@ impl FleetApiState {
             .map_err(|err| ApiError::internal(err.clone()))?;
         let secret = self.read(|data| data.webhook_secrets.get(&webhook.id).cloned());
         let now = unix_now();
-        let outcome = dispatcher
-            .deliver_json(&webhook.url, &secret.unwrap_or_default(), body, now)
-            .await;
+        let outcome = match secret {
+            // Never send without the signature that the other side checks.
+            Some(None) => DeliveryOutcome::not_sent(SECRET_UNREADABLE),
+            secret => {
+                let secret = secret.flatten().unwrap_or_default();
+                dispatcher
+                    .deliver_json(&webhook.url, &secret, body, now)
+                    .await
+            }
+        };
         let delivery = WebhookDelivery {
             ok: outcome.delivered,
             http_status: outcome.status_code,

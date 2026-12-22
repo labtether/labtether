@@ -187,6 +187,14 @@ async fn handle_client_frame(
         BrokerFrame::Heartbeat { mut data } => {
             // Always bind inbound heartbeats to the registered session asset ID.
             data.asset_id = session.asset_id.clone();
+            let refusal = state.access.name_refusal(&session.asset_id, &data.name);
+            if let Some(refusal) = refusal.await {
+                if let Some(outbound_tx) = outbound_weak.upgrade() {
+                    let _ = outbound_tx.try_send(refusal.into_frame());
+                }
+                state.agents.unregister_session(&session.asset_id);
+                return;
+            }
             let stored = stored_asset_from_heartbeat(session, &data);
             let alert = match state.engine.record_device(stored, &data).await {
                 Ok(alert) => alert,

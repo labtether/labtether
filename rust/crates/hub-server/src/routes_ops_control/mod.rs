@@ -31,6 +31,7 @@ use crate::devices::Devices;
 use crate::http_util;
 pub(super) use crate::http_util::{ApiError, read_json_body, read_optional_json_body};
 use crate::pg_backing::PgHubRepos;
+use crate::routes_fleet::FleetApiState;
 use crate::ws_broker::AgentBroker;
 
 use handlers::{list_files, list_settings, update_setting};
@@ -58,6 +59,8 @@ pub struct OpsControlState {
     agents: Arc<AgentBroker>,
     devices: Devices,
     audit: AuditLog,
+    /// Knows the maintenance windows that block updates.
+    fleet: FleetApiState,
     pg: Option<Arc<PgHubRepos>>,
 }
 
@@ -93,6 +96,7 @@ impl OpsControlState {
             devices: Devices::new(Arc::clone(&agents), Arc::new(MemoryStore::new())),
             agents,
             audit: AuditLog::default(),
+            fleet: FleetApiState::default(),
             pg: None,
         }
     }
@@ -101,6 +105,12 @@ impl OpsControlState {
     pub fn with_devices_and_audit(mut self, devices: Devices, audit: AuditLog) -> Self {
         self.devices = devices;
         self.audit = audit;
+        self
+    }
+
+    /// Keeps updates off devices whose maintenance window blocks them.
+    pub fn with_fleet(mut self, fleet: FleetApiState) -> Self {
+        self.fleet = fleet;
         self
     }
 

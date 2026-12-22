@@ -167,7 +167,7 @@ pub(super) async fn execute_update_plan(
     }
     let targets = plan.targets.iter().map(String::as_str);
     let devices = state.expand_targets(targets).await?;
-    state.check_maintenance(&devices, |window| window.block_updates)?;
+    state.check_updates_allowed(&devices)?;
     if devices.is_empty() {
         return Err(ApiError::conflict("This update plan has no devices."));
     }

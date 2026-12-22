@@ -19,7 +19,7 @@ const HOSTS: &str = "/api/v2/connectors/docker";
 async fn start(pg: &Arc<PostgresStore>, data_key: u8) -> TestHub {
     let state = AppState::with_postgres(Arc::clone(pg), HUB_TOKEN, "shared", false, false);
     let data_key = data_encoding::BASE64.encode(&[data_key; 32]);
-    state.connectors().set_data_key(DataKey::parse(&data_key));
+    state.key().set(DataKey::parse(&data_key));
     state.hydrate_from_postgres().await.expect("load");
     TestHub::start_with_state(state).await
 }

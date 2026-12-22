@@ -21,6 +21,15 @@ mod accounts_and_keys;
 #[path = "suite/device_enrollment.rs"]
 mod device_enrollment;
 
+#[path = "suite/group_targets.rs"]
+mod group_targets;
+
+#[path = "suite/access_removal.rs"]
+mod access_removal;
+
+#[path = "suite/run_scopes.rs"]
+mod run_scopes;
+
 #[path = "suite/fake_docker.rs"]
 mod fake_docker;
 

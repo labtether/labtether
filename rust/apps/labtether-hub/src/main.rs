@@ -185,7 +185,7 @@ async fn main() {
             .spawn(Duration::from_secs(60), daemon_shutdown_rx.clone()),
     );
 
-    // Spawn cleanly-cancellable maintenance loops (sessions, retention, webhook retries).
+    // Spawn cleanly-cancellable maintenance loops (sessions, retention).
     let maintenance = MaintenanceDaemon::new(
         MaintenanceConfig::default(),
         Arc::clone(state.auth().auth()),
@@ -193,10 +193,16 @@ async fn main() {
         Arc::clone(state.telemetry()),
         Arc::clone(state.synthetics()),
         Arc::clone(state.ops_control().settings()),
-        Arc::clone(state.jobs()),
         state.pg_repos().cloned(),
     );
     daemon_handles.push(maintenance.spawn(daemon_shutdown_rx));
+
+    // After a restored backup nothing may save what the Hub still has in memory.
+    let (restore_hold, workers) = (state.restore_hold().clone(), daemon_shutdown_tx.clone());
+    tokio::spawn(async move {
+        restore_hold.restored().await;
+        let _ = workers.send(true);
+    });
 
     let app = router(state);
     let server_result = if let Some(tls) = tls_material {

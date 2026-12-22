@@ -5,9 +5,11 @@ mod handlers_infra;
 mod handlers_ops;
 mod models;
 mod pg_sync;
+mod pg_webhooks;
 mod plan_actions;
 mod runs;
 mod schedules;
+mod targets;
 mod validation;
 mod webhooks;
 
@@ -24,14 +26,16 @@ use labtether_hub_core::TokenRegistry;
 use labtether_hub_core::automation::ScheduleManager;
 use labtether_hub_core::groups::GroupManager;
 use labtether_hub_db::HubStore;
-use tokio::sync::RwLock as AsyncRwLock;
+use tokio::sync::{Mutex as AsyncMutex, RwLock as AsyncRwLock};
 
 use crate::audit_log::AuditLog;
 use crate::daemons::scheduler::WebhookDispatcher;
+use crate::data_key::KeySlot;
 use crate::devices::Devices;
 use crate::http_util;
 pub use crate::http_util::ErrorBody;
 use crate::pg_backing::PgHubRepos;
+use crate::restore_hold::RestoreHold;
 use crate::routes_admin::highest_suffix;
 use crate::topology_edges::TopologyEdges;
 
@@ -77,8 +81,8 @@ pub(super) struct FleetData {
     pub(super) actions: BTreeMap<String, SavedActionRecord>,
     pub(super) schedules: Vec<ScheduleRecord>,
     pub(super) webhooks: Vec<WebhookRecord>,
-    /// Signing secrets by webhook id.
-    pub(super) webhook_secrets: BTreeMap<String, String>,
+    /// Signing secrets by webhook id. `None` is one that the Hub's key does not open.
+    pub(super) webhook_secrets: BTreeMap<String, Option<String>>,
     pub(super) update_plans: Vec<UpdatePlanRecord>,
 }
 
@@ -113,6 +117,11 @@ pub struct FleetApiState {
     pub(super) devices: Devices,
     pub(super) audit: AuditLog,
     pub(super) edges: TopologyEdges,
+    /// Groups are made one at a time, so two cannot get the same name.
+    pub(super) new_groups: Arc<AsyncMutex<()>>,
+    restore_hold: RestoreHold,
+    /// Encrypts the signing secrets of webhooks in the database.
+    pub(super) key: KeySlot,
     /// Schedules that are running now.
     pub(super) running: Arc<Mutex<BTreeSet<String>>>,
     pub(super) dispatcher: Arc<OnceLock<Result<WebhookDispatcher, String>>>,
@@ -160,6 +169,13 @@ impl FleetApiState {
         self.devices = devices;
         self.audit = audit;
         self.edges = edges;
+        self
+    }
+
+    /// Encrypts webhook secrets with `key`, and tells `hold` when a backup is restored.
+    pub fn with_key_and_hold(mut self, key: KeySlot, hold: RestoreHold) -> Self {
+        self.key = key;
+        self.restore_hold = hold;
         self
     }
 
@@ -211,7 +227,7 @@ impl FleetApiState {
             return Ok(());
         };
         let mut loaded = FleetData::default();
-        pg_sync::hydrate_fleet_data(pg, &mut loaded).await?;
+        pg_sync::hydrate_fleet_data(pg, &self.key.get(), &mut loaded).await?;
         if let Some(live) = &self.live_groups {
             pg_sync::fill_live_groups(live, &loaded);
         }

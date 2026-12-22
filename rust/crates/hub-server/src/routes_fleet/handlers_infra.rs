@@ -54,6 +54,8 @@ pub(super) async fn create_group(
     )
     .map_err(ApiError::bad_request)?;
 
+    let _one_at_a_time = state.new_groups.lock().await;
+    let (id, asset_ids) = state.new_group(&name, asset_ids).await?;
     let slug = slugify_ascii(&name);
     let node_count = asset_ids.len() as u32;
     let created_unix = unix_now();
@@ -62,7 +64,6 @@ pub(super) async fn create_group(
             .data
             .write()
             .map_err(|_| ApiError::internal("fleet state lock failed"))?;
-        let id = guard.next_prefixed_id("grp");
         let record = GroupRecord {
             id: id.clone(),
             name,

@@ -35,6 +35,11 @@ pub struct DeliveryOutcome {
 }
 
 impl DeliveryOutcome {
+    /// The Hub had a reason not to send it.
+    pub(crate) fn not_sent(reason: &str) -> Self {
+        Self::failed(None, None, reason)
+    }
+
     fn failed(status_code: Option<u16>, signature: Option<String>, msg: impl Into<String>) -> Self {
         Self {
             delivered: false,

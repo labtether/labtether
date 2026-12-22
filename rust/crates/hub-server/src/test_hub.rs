@@ -3,6 +3,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use data_encoding::BASE64;
 use labtether_hub_db::{HubStore, MemoryStore, PostgresStore};
 use labtether_pq_crypto::pq_server_config;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
@@ -10,6 +11,7 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio_rustls::TlsAcceptor;
 
+use crate::data_key::DataKey;
 use crate::{AppState, router, tls};
 
 /// Ephemeral in-process Hub server for real HTTP/protocol integration tests with zero mocks.
@@ -40,6 +42,8 @@ impl TestHub {
         agent_token: &str,
     ) -> Self {
         let state = AppState::with_postgres(pg, api_token, agent_token, false, false);
+        // Every start with the same database needs the same key.
+        state.key().set(DataKey::parse(&BASE64.encode(&[7; 32])));
         state
             .hydrate_from_postgres()
             .await

@@ -155,8 +155,7 @@ async fn client_certificate_is_used_and_its_key_stays_in_the_hub() {
     assert_eq!(status, StatusCode::CONFLICT, "no data key: {answer}");
 
     let data_key = data_encoding::BASE64.encode(&[7; 32]);
-    let connectors = hub.state.connectors();
-    connectors.set_data_key(DataKey::parse(&data_key));
+    hub.state.key().set(DataKey::parse(&data_key));
     let (status, added) = post(&hub, HOSTS, new).await;
     assert_eq!(status, StatusCode::CREATED, "{added}");
     assert_eq!(added["tls"], true);

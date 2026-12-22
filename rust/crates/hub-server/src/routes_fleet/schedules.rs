@@ -68,6 +68,16 @@ pub(super) async fn create_schedule(
     if command.is_empty() && action_id.is_none() {
         return Err(ApiError::bad_request("command or action_id is required"));
     }
+    // Saving a schedule must not be a way to run what the caller may not run directly.
+    if !command.is_empty() {
+        access::require("shell:run")?;
+    }
+    if action_id.is_some() {
+        access::require("actions:run")?;
+    }
+    if req.enabled {
+        access::require("schedules:run")?;
+    }
     if let Some(id) = &action_id
         && !state.read(|data| data.actions.contains_key(id))
     {
@@ -86,6 +96,7 @@ pub(super) async fn create_schedule(
             "at least one target is required when action_id is omitted",
         ));
     }
+    let targets = state.saved_targets(targets).await?;
 
     let record = ScheduleRecord {
         id: state.write(|data| data.next_prefixed_id("sch")),
@@ -161,6 +172,9 @@ async fn set_enabled(
     enabled: bool,
 ) -> Result<Json<ScheduleRecord>, ApiError> {
     require_bearer(state, headers)?;
+    if enabled {
+        access::require("schedules:run")?;
+    }
     let record = state
         .change_schedule(id, |record| record.enabled = enabled)
         .ok_or_else(|| ApiError::not_found(NOT_FOUND))?;
