@@ -16,7 +16,7 @@ use labtether_hub_db::{MemoryStore, PostgresStore};
 use labtether_hub_server::daemons::alert_evaluator::{AlertEvaluatorConfig, AlertEvaluatorDaemon};
 use labtether_hub_server::daemons::maintenance::{MaintenanceConfig, MaintenanceDaemon};
 use labtether_hub_server::{
-    AppState, parse_healthcheck_args, router, run_healthcheck, serve_pq_tls,
+    AppState, known_as, parse_healthcheck_args, router, run_healthcheck, serve_pq_tls,
 };
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -207,6 +207,7 @@ async fn main() {
     });
 
     let app = web::PAGES.in_front_of(router(state));
+    let app = known_as(app, non_empty_env("LABTETHER_EXTERNAL_URL").as_deref());
     let server_result = if let Some(tls) = tls_material {
         eprintln!(
             "labtether-hub: listening on https://{addr} (PQ TLS 1.3, strict_pq={})",

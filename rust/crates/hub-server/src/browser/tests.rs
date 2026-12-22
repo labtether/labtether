@@ -1,11 +1,12 @@
 use std::net::SocketAddr;
 
+use axum::Router;
 use labtether_client_core::{HubClient, RawHttpHeader, RawHttpResponse};
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::{ClientRequestBuilder, Error as WsError};
 
-use super::{WebApp, WebFile};
+use super::{WebApp, WebFile, known_as};
 use crate::TestHub;
 
 const HUB_TOKEN: &str = "hub-token";
@@ -55,8 +56,10 @@ async fn hub_with_admin() -> TestHub {
 
 /// Signs in as the page does, and returns the cookie as the browser sends it back.
 async fn sign_in(hub: &TestHub) -> String {
+    let own = format!("http://{}", hub.addr);
     let from_page = [
         ("x-labtether-browser", "1"),
+        ("origin", own.as_str()),
         ("sec-fetch-site", "same-origin"),
     ];
     let who = json!({"username": "demo", "password": PASSWORD});
@@ -86,8 +89,10 @@ async fn sign_in(hub: &TestHub) -> String {
 async fn a_browser_gets_a_cookie_and_a_program_gets_a_token() {
     let hub = hub_with_admin().await;
     let cookie = sign_in(&hub).await;
+    let own = format!("http://{}", hub.addr);
     let page = [
         ("cookie", cookie.as_str()),
+        ("origin", own.as_str()),
         ("sec-fetch-site", "same-origin"),
     ];
     assert_eq!(
@@ -150,6 +155,12 @@ async fn another_website_cannot_use_the_session() {
         vec![("sec-fetch-site", "none".to_owned())],
         vec![("origin", "https://example.com".to_owned())],
         vec![("origin", "null".to_owned())],
+        vec![("origin", format!("https://{}", hub.addr))],
+        vec![
+            ("origin", own.clone()),
+            ("sec-fetch-site", "cross-site".to_owned()),
+        ],
+        vec![("sec-fetch-site", "same-origin".to_owned())],
         vec![],
     ] {
         assert_eq!(group(elsewhere, "Refused").await, 403);
@@ -204,27 +215,52 @@ async fn a_websocket_with_the_cookie_needs_the_origin_of_the_hub() {
 }
 
 /// Risk: a browser sends the password without encryption, because the Hub runs without TLS and
-/// a person opened it by its name.
+/// a person opened it by its name. A header that anybody can write must not hide that, and a
+/// proxy that handles HTTPS must still work.
 #[tokio::test]
-async fn signing_in_with_a_browser_needs_https() {
+async fn without_tls_only_this_computer_or_the_known_proxy_signs_in() {
     let hub = hub_with_admin().await;
-    let sign_in = |more: Vec<(&'static str, &'static str)>| {
-        let address = hub.addr;
-        async move {
-            let mut headers = vec![
-                ("host", "hub.example.test"),
-                ("x-labtether-browser", "1"),
-                ("sec-fetch-site", "same-origin"),
-            ];
-            headers.extend(more);
-            let who = json!({"username": "demo", "password": PASSWORD});
-            send(address, "POST", "/api/v2/auth/login", &headers, Some(who))
-                .await
-                .status
-        }
+    let proxied = known_as(
+        crate::router(hub.state.clone()),
+        Some("https://Hub.example.test:443/"),
+    );
+    let behind_proxy = serve(proxied).await;
+    let sign_in = |address: SocketAddr, host: &'static str, origin: &'static str| async move {
+        let headers = [
+            ("host", host),
+            ("origin", origin),
+            ("x-labtether-browser", "1"),
+            ("x-forwarded-proto", "https"),
+            ("x-forwarded-host", "hub.example.test"),
+        ];
+        let who = json!({"username": "demo", "password": PASSWORD});
+        send(address, "POST", "/api/v2/auth/login", &headers, Some(who))
+            .await
+            .status
     };
-    assert_eq!(sign_in(vec![]).await, 400);
-    assert_eq!(sign_in(vec![("x-forwarded-proto", "https")]).await, 200);
+    let (name, plain) = ("hub.example.test", "http://hub.example.test");
+    let encrypted = "https://hub.example.test";
+    assert_eq!(sign_in(hub.addr, name, plain).await, 400);
+    assert_eq!(sign_in(hub.addr, name, encrypted).await, 403);
+    let own_name = "localhost:8080";
+    assert_eq!(
+        sign_in(hub.addr, own_name, "http://localhost:8080").await,
+        200
+    );
+
+    assert_eq!(sign_in(behind_proxy, own_name, encrypted).await, 200);
+    assert_eq!(sign_in(behind_proxy, name, plain).await, 400);
+    assert_eq!(
+        sign_in(behind_proxy, name, "https://example.com").await,
+        403
+    );
+}
+
+async fn serve(app: Router) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    address
 }
 
 /// Risk: programs that ask what runs at the address get HTML instead of the answer they know,
@@ -245,10 +281,7 @@ async fn a_browser_gets_the_pages_and_a_program_the_api() {
     ];
     let hub = TestHub::start(HUB_TOKEN, "agent-token").await;
     let pages = WebApp { files: &FILES };
-    let app = pages.in_front_of(crate::router(hub.state.clone()));
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(listener, app).await });
+    let address = serve(pages.in_front_of(crate::router(hub.state.clone()))).await;
 
     let browser = [
         ("accept", "text/html,*/*;q=0.8"),

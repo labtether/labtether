@@ -9,5 +9,6 @@ mod session;
 mod tests;
 mod web_app;
 
-pub(crate) use session::with_cookie_sessions;
+pub use session::known_as;
+pub(crate) use session::{OverTls, with_cookie_sessions};
 pub use web_app::{WebApp, WebFile};

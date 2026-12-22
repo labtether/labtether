@@ -2,8 +2,9 @@
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
-use axum::extract::{Request, State};
-use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
+use axum::extract::Request;
+use axum::http::uri::Scheme;
+use axum::http::{Extensions, HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use labtether_hub_db::unix_now;
@@ -18,19 +19,47 @@ const ATTRIBUTES: &str = "Path=/; Secure; HttpOnly; SameSite=Strict";
 /// does not hold the token.
 const FROM_BROWSER: HeaderName = HeaderName::from_static("x-labtether-browser");
 const FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
-const FORWARDED_PROTO: HeaderName = HeaderName::from_static("x-forwarded-proto");
-const FORWARDED_HOST: HeaderName = HeaderName::from_static("x-forwarded-host");
 const SIGN_IN_ROUTES: &str = "/api/v2/auth/";
 const SIGN_OUT: &str = "/api/v2/auth/logout";
 const MAX_SIGN_IN_ANSWER: usize = 64 * 1024;
 
-/// Lets a browser use every route with its session cookie. `tls` says whether the Hub itself
-/// listens with HTTPS.
-pub(crate) fn with_cookie_sessions(routes: Router, tls: bool) -> Router {
-    routes.layer(axum::middleware::from_fn_with_state(tls, answer))
+/// Marks a request that came over the Hub's own TLS. Only the server puts it there.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct OverTls;
+
+/// The address in the browser when a proxy handles HTTPS, such as `https://hub.example.com`.
+#[derive(Debug, Clone)]
+struct ExternalOrigin(String);
+
+/// Tells the Hub the address that `LABTETHER_EXTERNAL_URL` gives it. Behind a proxy that handles
+/// HTTPS this is how the Hub knows its own pages: headers such as `X-Forwarded-Proto` are not
+/// read, because anybody can write them.
+pub fn known_as(app: Router, external_url: Option<&str>) -> Router {
+    match external_url.and_then(https_origin) {
+        Some(origin) => app.layer(axum::Extension(ExternalOrigin(origin))),
+        None => app,
+    }
 }
 
-async fn answer(State(tls): State<bool>, mut request: Request, next: Next) -> Response {
+/// The origin of an `https` address, written as a browser writes it.
+fn https_origin(url: &str) -> Option<String> {
+    let url: Uri = url.trim().parse().ok()?;
+    if url.scheme() != Some(&Scheme::HTTPS) {
+        return None;
+    }
+    let host = url.host()?.to_ascii_lowercase();
+    Some(match url.port_u16() {
+        None | Some(443) => format!("https://{host}"),
+        Some(port) => format!("https://{host}:{port}"),
+    })
+}
+
+/// Lets a browser use every route with its session cookie.
+pub(crate) fn with_cookie_sessions(routes: Router) -> Router {
+    routes.layer(axum::middleware::from_fn(answer))
+}
+
+async fn answer(mut request: Request, next: Next) -> Response {
     let headers = request.headers();
     let from_browser = headers.contains_key(&FROM_BROWSER);
     let session = if headers.contains_key(header::AUTHORIZATION) {
@@ -41,24 +70,26 @@ async fn answer(State(tls): State<bool>, mut request: Request, next: Next) -> Re
     if session.is_none() && !from_browser {
         return next.run(request).await;
     }
-    let secure = is_secure(headers, tls);
     let changes = !matches!(*request.method(), Method::GET | Method::HEAD)
         || headers.contains_key(header::UPGRADE);
-    if !is_from_this_hub(headers, changes, secure) {
-        return ApiError::forbidden(
-            "Another website sent this request. The Hub did not carry it out.",
-        )
-        .with_code("cross_site")
-        .with_no_store()
-        .into_response();
+    let refused = match sender(headers, request.extensions(), changes) {
+        Sender::ThisHub => None,
+        Sender::NotEncrypted => Some(ApiError::bad_request(
+            "Open the Hub with https:// to sign in with a browser.",
+        )),
+        Sender::Unknown => Some(
+            ApiError::forbidden(
+                "This request did not come from a page of this Hub. Behind a proxy, set \
+                 LABTETHER_EXTERNAL_URL to the address in the browser.",
+            )
+            .with_code("cross_site"),
+        ),
+    };
+    if let Some(refused) = refused {
+        return refused.with_no_store().into_response();
     }
     let path = request.uri().path().to_owned();
     let signs_in = from_browser && changes && path.starts_with(SIGN_IN_ROUTES);
-    if signs_in && !secure && !is_this_computer(headers) {
-        return ApiError::bad_request("Open the Hub with https:// to sign in with a browser.")
-            .with_no_store()
-            .into_response();
-    }
     let ends = session.is_some() && path == SIGN_OUT;
     if let Some(bearer) = session {
         request.headers_mut().insert(header::AUTHORIZATION, bearer);
@@ -88,50 +119,67 @@ fn session_of(headers: &HeaderMap) -> Option<HeaderValue> {
     Some(bearer)
 }
 
-/// Whether a page of this Hub sent the request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sender {
+    ThisHub,
+    /// A page of this Hub that the browser got without encryption from another computer.
+    NotEncrypted,
+    /// Another website, or a page that the Hub cannot tell from one.
+    Unknown,
+}
+
+/// Who sent a request with the session cookie, or one that asks for it.
 ///
 /// `Sec-Fetch-Site` and `Origin` come from the browser, and no page can change them. A browser
-/// that does not send the first one still sends `Origin` with every change and every WebSocket.
-fn is_from_this_hub(headers: &HeaderMap, changes: bool, secure: bool) -> bool {
-    match headers.get(&FETCH_SITE).map(HeaderValue::as_bytes) {
-        Some(b"same-origin") => true,
+/// sends `Origin` with every change and every WebSocket, so those need the right one.
+fn sender(headers: &HeaderMap, extensions: &Extensions, changes: bool) -> Sender {
+    let site = headers.get(&FETCH_SITE).map(HeaderValue::as_bytes);
+    let allowed = match site {
+        None | Some(b"same-origin") => true,
         // A person typed the address, which only ever reads.
         Some(b"none") => !changes,
         Some(_) => false,
-        None => match headers.get(header::ORIGIN) {
-            Some(origin) => is_own_origin(origin, headers, secure),
-            None => !changes,
-        },
-    }
-}
-
-/// A proxy may put its own name into `Host` and the one a person typed into `X-Forwarded-Host`.
-/// A page of another website cannot send either.
-fn is_own_origin(origin: &HeaderValue, headers: &HeaderMap, secure: bool) -> bool {
-    let Some((scheme, address)) = origin.to_str().ok().and_then(|o| o.split_once("://")) else {
-        return false;
     };
-    if secure && scheme != "https" {
-        return false;
+    if !allowed {
+        return Sender::Unknown;
     }
-    [&header::HOST, &FORWARDED_HOST]
-        .into_iter()
-        .filter_map(|name| headers.get(name)?.to_str().ok())
-        .any(|host| host.trim().eq_ignore_ascii_case(address))
-}
-
-fn is_secure(headers: &HeaderMap, tls: bool) -> bool {
-    let forwarded = headers.get(&FORWARDED_PROTO).map(HeaderValue::as_bytes);
-    tls || forwarded == Some(b"https")
-}
-
-/// Browsers treat the computer they run on like HTTPS.
-fn is_this_computer(headers: &HeaderMap) -> bool {
+    let external = extensions.get::<ExternalOrigin>();
     let host = headers
         .get(header::HOST)
-        .and_then(|host| host.to_str().ok());
-    let name = host.map(|host| host.rsplit_once(':').map_or(host, |(name, _)| name));
-    matches!(name, Some("localhost" | "127.0.0.1" | "[::1]"))
+        .and_then(|host| host.to_str().ok())
+        .unwrap_or_default();
+    let over_tls = extensions.get::<OverTls>().is_some();
+    let encrypted = over_tls || is_this_computer(host);
+    match headers.get(header::ORIGIN) {
+        Some(origin) => {
+            let origin = origin.as_bytes();
+            let scheme = if over_tls { "https" } else { "http" };
+            let own = format!("{scheme}://{host}");
+            if external.is_some_and(|external| origin == external.0.as_bytes()) {
+                Sender::ThisHub
+            } else if host.is_empty() || !origin.eq_ignore_ascii_case(own.as_bytes()) {
+                Sender::Unknown
+            } else if encrypted {
+                Sender::ThisHub
+            } else {
+                Sender::NotEncrypted
+            }
+        }
+        None if changes => Sender::Unknown,
+        // A read has no `Origin`. The proxy may have changed the name of the host.
+        None if encrypted || external.is_some() => Sender::ThisHub,
+        None => Sender::NotEncrypted,
+    }
+}
+
+/// Whether the browser runs on the computer of the Hub, going by the name that it asked for. The
+/// address of the sender does not say so: a proxy on the same computer has a local one, too.
+fn is_this_computer(host: &str) -> bool {
+    let name = match host.rsplit_once(':') {
+        Some((name, port)) if port.bytes().all(|digit| digit.is_ascii_digit()) => name,
+        _ => host,
+    };
+    matches!(name, "localhost" | "127.0.0.1" | "[::1]")
 }
 
 /// Moves the token of a new session out of the answer and into the cookie.

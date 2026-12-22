@@ -126,7 +126,7 @@ docker build -f rust/deploy/Dockerfile.agent -t labtether-agent-rs:local rust
 | --- | --- |
 | nothing (`LABTETHER_TLS_MODE=auto`) | Makes its own CA and certificate and keeps them in the `hub-data` volume. The certificate names `localhost` and the host in `LABTETHER_EXTERNAL_URL`. |
 | `LABTETHER_TLS_CERT` and `LABTETHER_TLS_KEY` | Uses your certificate. These win over `LABTETHER_TLS_MODE`. |
-| `LABTETHER_TLS_MODE=disabled` | Serves plain HTTP. Only for a proxy on the same machine that handles HTTPS. |
+| `LABTETHER_TLS_MODE=disabled` | Serves plain HTTP. Only for a proxy on the same machine that handles HTTPS. Set `LABTETHER_EXTERNAL_URL` to the `https://` address of the proxy, or nobody can sign in with a browser. |
 
 To use your own certificate, copy `hub.crt`, `hub.key` and `ca.crt` into the `hub-certs` volume, readable by user `65532`, and add this to `.env`:
 
@@ -145,7 +145,7 @@ The Hub serves its CA at `/api/v1/ca.crt` and prints the SHA-256 fingerprint in 
 - The published port was 8080 and is now 8443. If your `.env` has no `LABTETHER_PORT`, add `LABTETHER_PORT=8080` to keep the old one. Agents and apps that use the old address need this.
 - The compose file now uses the published image instead of building it. `LABTETHER_HUB_IMAGE` selects another one.
 - Your own certificates in `hub-certs` keep working with the same `.env`.
-- Without `LABTETHER_TLS_CERT` the Hub used plain HTTP and now makes its own certificates. Behind a proxy that handles HTTPS, set `LABTETHER_TLS_MODE=disabled`.
+- Without `LABTETHER_TLS_CERT` the Hub used plain HTTP and now makes its own certificates. Behind a proxy that handles HTTPS, set `LABTETHER_TLS_MODE=disabled` and `LABTETHER_EXTERNAL_URL` to the `https://` address of the proxy.
 - With `LABTETHER_TLS_MODE=auto` the Hub makes its server certificate once more, because Python 3.13 and newer, and so Home Assistant, refuse the old one. The CA, its fingerprint and the server's key stay the same.
 - Schedules, actions and update plans that name a device now hold its ID. A name that matches no device, or several, gets the ending `(unknown device)` and receives no commands. Make those again with the device you want.
 - `LABTETHER_ADMIN_PASSWORD` creates an account only when the Hub has none. It never changes an existing password.

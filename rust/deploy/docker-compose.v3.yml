@@ -16,7 +16,8 @@
 #   LABTETHER_TLS_CERT=/etc/labtether/certs/hub.crt
 #   LABTETHER_TLS_KEY=/etc/labtether/certs/hub.key
 #   LABTETHER_HEALTHCHECK_CA=/etc/labtether/certs/ca.crt
-# Behind a proxy that handles HTTPS: LABTETHER_TLS_MODE=disabled
+# Behind a proxy that handles HTTPS: LABTETHER_TLS_MODE=disabled, and
+# LABTETHER_EXTERNAL_URL=https:// with the address of the proxy
 #
 # Updating from v3.0.0-alpha.1: the default port was 8080 and is now 8443. If
 # your .env has no LABTETHER_PORT, add LABTETHER_PORT=8080 to keep the old one.
