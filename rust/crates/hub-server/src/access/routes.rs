@@ -99,6 +99,10 @@ fn needed_v2(method: &Method, segments: &[&str]) -> Need {
         ["connectors", "docker", _, "containers", _, "environment"] | ["stacks", _, _, "file"] => {
             scope("docker-admin", "read")
         }
+        // Its variables, folders and networks, and what it wrote.
+        ["connectors", "docker", _, "containers", _] if *method != Method::DELETE => {
+            Need::Inside("docker:read".to_owned())
+        }
         ["connectors", "docker", _, "containers", _, "logs"] => {
             Need::Inside("docker:read".to_owned())
         }

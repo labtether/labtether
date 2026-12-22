@@ -12,7 +12,7 @@ use labtether_ui_kit::{
 use labtether_ui_state::docker::{ContainerKey, DockerAction, DockerVerb, DockerView, StackKey};
 use labtether_ui_state::{ContainerAction, ContainerItem, ContainerStatus, HubAction, Target};
 
-use super::size_words;
+use super::{image_name, size_words};
 use crate::DesktopShell;
 use crate::views::Ui;
 use crate::views::parts::{
@@ -26,6 +26,7 @@ pub(in crate::views) fn details(ui: &Ui, cx: &Context<DesktopShell>) -> Option<D
     let container = infra.containers.iter().find(|item| key.names(item))?;
     let detail = infra.docker.detail.as_ref();
     let known = detail.and_then(|detail| detail.as_ref().ok());
+    let known = known.filter(|_| ui.state.can_look_inside("docker:read"));
     let tone = container_tone(container.status);
     let state = match container.detail.as_str() {
         "" => container.status.label(),
@@ -42,11 +43,18 @@ pub(in crate::views) fn details(ui: &Ui, cx: &Context<DesktopShell>) -> Option<D
         &container.host_name,
         cx,
     );
+    // The one that the container was made with, also when that name went to a newer image.
+    let image = known.map_or(&container.image, |detail| &detail.image);
     let mut rows = vec![
-        key_value("Image", container.image.clone()),
+        key_value("Image", image_name(image).to_owned()),
         key_value("Host", host),
     ];
+    rows.extend(usage(ui, container));
     match detail {
+        // The Hub does not tell this person how the container is set up.
+        _ if !ui.state.can_look_inside("docker:read") => {
+            rows.extend(lines("Ports", container.ports.clone()));
+        }
         None => rows.push(key_value("Details", "Loading")),
         Some(Err(reason)) => rows.push(key_value("Details", reason.clone())),
         Some(Ok(detail)) => rows.extend(facts(ui, container, detail, cx)),
@@ -119,6 +127,18 @@ pub(super) fn row_of_buttons() -> Div {
     div().flex().flex_row().flex_wrap().gap(px(8.0))
 }
 
+fn usage(ui: &Ui, container: &ContainerItem) -> Vec<Div> {
+    let is_running = container.status == ContainerStatus::Running;
+    let usage = ui.state.infra.docker.usage;
+    let Some(usage) = usage.filter(|it| is_running && it.running) else {
+        return Vec::new();
+    };
+    vec![
+        key_value("CPU", cpu_words(usage)),
+        key_value("Memory", memory_words(usage)),
+    ]
+}
+
 fn facts(
     ui: &Ui,
     container: &ContainerItem,
@@ -127,16 +147,6 @@ fn facts(
 ) -> Vec<Div> {
     let mut rows = Vec::new();
     let is_running = container.status == ContainerStatus::Running;
-    if let Some(usage) = ui
-        .state
-        .infra
-        .docker
-        .usage
-        .filter(|it| is_running && it.running)
-    {
-        rows.push(key_value("CPU", cpu_words(usage)));
-        rows.push(key_value("Memory", memory_words(usage)));
-    }
     let health = match detail.health.as_str() {
         "healthy" => Some((Tone::Ok, "Healthy")),
         "unhealthy" => Some((Tone::Bad, "Unhealthy")),
@@ -179,13 +189,15 @@ fn facts(
         ("Networks", networks.collect()),
         ("Mounts", mounts.collect()),
     ] {
-        if !lines.is_empty() {
-            let lines = lines.into_iter().map(|line| div().child(line));
-            let lines = div().flex().flex_col().gap(px(4.0)).children(lines);
-            rows.push(key_value(label, lines));
-        }
+        rows.extend(self::lines(label, lines));
     }
     rows
+}
+
+fn lines(label: &'static str, lines: Vec<String>) -> Option<Div> {
+    let shown = lines.iter().map(|line| div().child(line.clone()));
+    let shown = div().flex().flex_col().gap(px(4.0)).children(shown);
+    (!lines.is_empty()).then(|| key_value(label, shown))
 }
 
 fn cpu_words(usage: UsageRecord) -> String {

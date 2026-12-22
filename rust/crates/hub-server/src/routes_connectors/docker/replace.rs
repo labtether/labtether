@@ -10,7 +10,6 @@ use labtether_client_core::containers::ContainerChange;
 use labtether_connector_docker::{
     ConnectorError, ContainerAction, ContainerDetails, DockerClient, Recreation, plain_reason,
 };
-use serde_json::Value;
 use tokio::time::sleep;
 
 use super::super::{ConnectorsApiState, require_bearer};
@@ -168,8 +167,18 @@ async fn replace(
     change: &Change,
 ) -> Result<Outcome, ApiError> {
     let image = newer_image(old).map_err(ApiError::conflict)?;
-    pull(client, host, &image, change).await?;
     let find = |err: ConnectorError| refusal(host, &format!("find {image}"), &err);
+    // Docker drops the image of a running container when a build takes over its name. Then
+    // nothing tells which settings the image made, and they would stay as they were for good.
+    let before = client.image(&old.image_id).await.map_err(find)?;
+    let before = before.ok_or_else(|| {
+        let name = &old.name;
+        ApiError::conflict(format!(
+            "{host} no longer has the image that {name} was made from. Without it, the settings \
+             of {name} cannot be carried over. Remove it and run it again."
+        ))
+    })?;
+    pull(client, host, &image, change).await?;
     let newest = client.image(&image.to_string()).await.map_err(find)?;
     let newest = newest.ok_or_else(|| {
         ApiError::bad_gateway(format!("{host} pulled {image} but does not have it."))
@@ -177,9 +186,6 @@ async fn replace(
     if newest.id == old.image_id {
         return Ok(Outcome::AlreadyNewest);
     }
-    // Without the old image, everything counts as set by the person.
-    let before = client.image(&old.image_id).await.map_err(find)?;
-    let before = before.map_or(Value::Null, |before| before.config);
     let state = &old.state;
     let swap = Swap {
         client,
@@ -188,7 +194,7 @@ async fn replace(
         aside: random_id(&format!("{}-old", old.name)),
         was_running: state.running || state.restarting || state.paused,
     };
-    let again = old.on_new_image(&old.image, &before);
+    let again = old.on_new_image(&old.image, &before.config);
     swap.run(&again, change).await?;
     Ok(Outcome::Updated)
 }

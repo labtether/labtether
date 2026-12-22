@@ -115,6 +115,7 @@ impl DesktopShell {
         DockerWatch {
             is_open: true,
             container,
+            looks_inside: self.state.can_look_inside("docker:read"),
             stacks: stacks || !docker.followed_stacks.is_empty(),
             images: docker.view == DockerView::Images,
             output,

@@ -74,6 +74,10 @@ pub struct StackText {
     pub text: String,
     /// The stack may take the place of one with the same name.
     pub replace: bool,
+    /// Which text this one was made from. The Hub refuses it with the code `changed` when the
+    /// stack has another one by now. Without a version it takes the place of any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 impl fmt::Debug for StackText {

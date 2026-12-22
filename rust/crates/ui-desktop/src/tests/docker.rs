@@ -1,8 +1,8 @@
 //! The Containers page: a container and its log, and the forms.
 
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
 use labtether_client_core::containers::{ContainerDetailRecord, LogLineRecord};
-use labtether_client_core::stacks::{StackAnswer, StackDevice, StackList};
+use labtether_client_core::stacks::{StackAnswer, StackDevice, StackList, StackRecord, StackText};
 use labtether_ui_state::docker::{DockerRequest, LogState};
 use labtether_ui_state::{
     ContainerHostItem, ContainerItem, ContainerStatus, DesktopState, Dialog, HubFailure, Rights,
@@ -143,6 +143,51 @@ fn a_refused_stack_keeps_its_text_and_shows_why(cx: &mut TestAppContext) {
     assert!(matches!(again, DockerRequest::CheckStack { text, .. } if text.text.len() > 20));
 }
 
+/// Risk: a person takes back what somebody else changed in a stack without knowing it, or loses
+/// what they typed.
+#[gpui::test]
+fn a_stack_that_changed_meanwhile_is_replaced_only_on_purpose(cx: &mut TestAppContext) {
+    let (view, hub, answers, cx) = mount(state(), cx);
+    let stack = StackRecord {
+        name: "web".to_owned(),
+        device_id: Some("node-nas01".to_owned()),
+        managed: true,
+        ..StackRecord::default()
+    };
+    view.update_in(cx, |shell, window, cx| shell.edit_stack(&stack, window, cx));
+    let id = view.read_with(cx, |shell, _| match &shell.state().dialog {
+        Some(Dialog::Docker(open)) => open.id,
+        other => panic!("no form: {other:?}"),
+    });
+    let text = |text: &str, version: &str| {
+        let text = StackText {
+            text: text.to_owned(),
+            replace: true,
+            version: Some(version.to_owned()),
+        };
+        DockerUpdate::StackText(id, Ok(text))
+    };
+    say(&answers, text("one", "v1"), cx);
+    let deploy = |cx: &mut VisualTestContext| {
+        click(cx, "form-submit");
+        let (id, request) = sent(&hub);
+        let DockerRequest::DeployStack { text, .. } = request else {
+            panic!("sent {request:?}");
+        };
+        let refused = Err(HubFailure::RecordChanged);
+        say(&answers, DockerUpdate::Submitted(id, refused), cx);
+        (text.text, text.version)
+    };
+    let typed = |text: &str, version: Option<&str>| (text.to_owned(), version.map(str::to_owned));
+    assert_eq!(deploy(cx), typed("one", Some("v1")));
+    assert!(form_error(&view, cx).is_some());
+    // Pressed again after reading that, it takes the place of any text.
+    assert_eq!(deploy(cx), typed("one", None));
+    click(cx, "form-load");
+    say(&answers, text("two", "v2"), cx);
+    assert_eq!(deploy(cx), typed("two", Some("v2")));
+}
+
 /// Risk: under heavy output the rows on screen no longer belong to the lines, lines of a log
 /// that was closed show up in the next one, or paused output goes on.
 #[gpui::test]
@@ -207,6 +252,18 @@ fn the_log_on_screen_belongs_to_its_container(cx: &mut TestAppContext) {
     assert_eq!(rows(&view, cx), (0, None));
     say(&answers, lines(second, 0, 3), cx);
     assert_eq!(rows(&view, cx).0, 3);
+}
+
+/// Risk: in a small window the panel takes the room of the names, and the list says nothing.
+#[gpui::test]
+fn names_stay_on_screen_beside_the_panel(cx: &mut TestAppContext) {
+    let (_view, _hub, _answers, cx) = mount(state(), cx);
+    cx.simulate_resize(size(px(1000.0), px(700.0)));
+    click(cx, "nav-containers");
+    click(cx, "container-row-c1");
+    assert!(cx.debug_bounds("container-detail").is_some());
+    let name = cx.debug_bounds("container-name-c1").unwrap();
+    assert!(name.size.width >= px(140.0), "{name:?}");
 }
 
 /// Risk: a person sees buttons that the Hub refuses, such as one that reads passwords.

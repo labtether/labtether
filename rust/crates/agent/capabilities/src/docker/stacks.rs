@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use data_encoding::HEXLOWER;
 use labtether_agent_config::{DockerMode, Settings};
 use labtether_agent_core::v3_loop::V3StackService;
 use labtether_agent_security::CommandPolicy;
@@ -23,6 +24,7 @@ use labtether_protocol::{
     ComposeText, DeviceStack, DeviceStackContainer, MAX_STACK_TEXT_BYTES, StackRefusal, StackReply,
     StackRequest,
 };
+use sha2::{Digest, Sha256};
 
 use super::compose::{self, PROJECT_LABEL, valid_project_name};
 use super::compose_actions::detect_compose_cli;
@@ -214,7 +216,14 @@ impl HubStacks {
         self.compose(name, Some(folder.path()), &["config", "--quiet"], SHORT)
     }
 
-    fn deploy(&self, name: &str, text: &ComposeText, replace: bool) -> Result<Ended, StackReply> {
+    /// `expected` is the version of the text that is replaced. `None` replaces any.
+    fn deploy(
+        &self,
+        name: &str,
+        text: &ComposeText,
+        replace: bool,
+        expected: Option<&str>,
+    ) -> Result<Ended, StackReply> {
         let known = self.known(name)?;
         match known {
             Known::Foreign => return Err(foreign(name)),
@@ -222,13 +231,18 @@ impl HubStacks {
                 let message = format!("A stack named {name} already exists.");
                 return Err(refused(StackRefusal::Exists, message));
             }
+            Known::No if expected.is_some() => return Err(missing(name)),
             Known::Own | Known::No => {}
+        }
+        let before = self.files.read(name);
+        if expected.is_some_and(|it| before.as_deref().map(version_of).as_deref() != Some(it)) {
+            let message = format!("The Compose file of {name} has changed since you opened it.");
+            return Err(refused(StackRefusal::Changed, message));
         }
         let checked = self.check(name, text);
         if !checked.ok {
             return Ok(checked);
         }
-        let before = self.files.read(name);
         let folder = match self.files.write(name, &text.0) {
             Ok(folder) => folder,
             Err(reason) => return Ok(Ended::could_not(reason)),
@@ -271,10 +285,7 @@ impl HubStacks {
     fn act(&self, name: &str, action: &Action) -> Result<Ended, StackReply> {
         let known = self.known(name)?;
         let folder = match known {
-            Known::No => {
-                let message = format!("There is no stack named {name}.");
-                return Err(refused(StackRefusal::NotFound, message));
-            }
+            Known::No => return Err(missing(name)),
             Known::Own => self.files.folder_of(name),
             Known::Foreign => None,
         };
@@ -358,17 +369,16 @@ impl HubStacks {
             StackRequest::List => return self.list(),
             StackRequest::Text { .. } => match self.known(&name)? {
                 Known::Foreign => return Err(foreign(&name)),
-                Known::No => {
-                    let message = format!("There is no stack named {name}.");
-                    return Err(refused(StackRefusal::NotFound, message));
-                }
+                Known::No => return Err(missing(&name)),
                 Known::Own => {
                     let text = self.files.read(&name).ok_or_else(|| {
                         let message = format!("The Compose file of {name} could not be read.");
                         refused(StackRefusal::Failed, message)
                     })?;
-                    let text = ComposeText(text);
-                    StackReply::Text { text }
+                    StackReply::Text {
+                        version: version_of(&text),
+                        text: ComposeText(text),
+                    }
                 }
             },
             StackRequest::Output { .. } => {
@@ -388,9 +398,14 @@ impl HubStacks {
                 let Ended { ok, output } = self.check(&name, text);
                 StackReply::Ran { ok, output }
             }
-            StackRequest::Deploy { text, replace, .. } => {
-                self.change(&name, "deploy", || self.deploy(&name, text, *replace))
-            }
+            StackRequest::Deploy {
+                text,
+                replace,
+                version,
+                ..
+            } => self.change(&name, "deploy", || {
+                self.deploy(&name, text, *replace, version.as_deref())
+            }),
             StackRequest::Start { .. } => {
                 self.change(&name, "start", || self.act(&name, &Action::Start))
             }
@@ -419,6 +434,15 @@ fn foreign(name: &str) -> StackReply {
     let message =
         format!("{name} was not made with LabTether, so its Compose file stays as it is.");
     refused(StackRefusal::Foreign, message)
+}
+
+fn missing(name: &str) -> StackReply {
+    let message = format!("There is no stack named {name}.");
+    refused(StackRefusal::NotFound, message)
+}
+
+fn version_of(text: &str) -> String {
+    HEXLOWER.encode(&Sha256::digest(text))
 }
 
 fn checked_text(text: &ComposeText) -> Result<(), StackReply> {

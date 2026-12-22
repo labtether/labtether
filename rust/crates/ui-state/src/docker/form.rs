@@ -74,6 +74,10 @@ pub struct StackForm {
     pub saved: Option<String>,
     /// The text of a saved stack has not come yet.
     pub is_loading: bool,
+    /// Which text of the saved stack is being changed.
+    pub version: Option<String>,
+    /// The stack got another text meanwhile, and the person knows it.
+    pub is_overtaken: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,6 +149,9 @@ impl DockerForm {
     pub const fn submit_label(&self) -> &'static str {
         match self {
             Self::Container(_) => "Run",
+            Self::Stack(StackForm {
+                is_overtaken: true, ..
+            }) => "Deploy anyway",
             Self::Stack(_) => "Deploy",
             Self::RemoveStack(_) => "Remove",
         }
@@ -198,6 +205,7 @@ impl DockerForm {
                     text: StackText {
                         text,
                         replace: form.saved.is_some(),
+                        version: form.version.clone().filter(|_| !form.is_overtaken),
                     },
                 })
             }

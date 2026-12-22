@@ -91,7 +91,17 @@ impl Device {
             name: name.to_owned(),
             text: ComposeText(text.to_owned()),
             replace,
+            version: None,
         })
+    }
+
+    /// Its text and the version of it.
+    fn read(&self, name: &str) -> (String, String) {
+        let name = name.to_owned();
+        match self.stacks.answer(StackRequest::Text { name }) {
+            StackReply::Text { text, version } => (text.0, version),
+            other => panic!("no text: {other:?}"),
+        }
     }
 
     fn file(&self, name: &str) -> PathBuf {
@@ -175,6 +185,39 @@ fn a_broken_change_brings_the_old_stack_back() {
     let left = std::fs::read_dir(device.folder.path().join("stacks")).unwrap();
     let left: Vec<_> = left.map(|entry| entry.unwrap().file_name()).collect();
     assert_eq!(left, ["web"], "no folder of a check stays");
+}
+
+// Fault: two people edit one stack, and the second one takes back what the first one changed
+// without knowing it, or a stack that was removed meanwhile comes back.
+#[test]
+fn a_text_that_changed_meanwhile_is_not_replaced() {
+    let device = Device::new();
+    let change = |text: &str, version: &str| {
+        device.stacks.answer(StackRequest::Deploy {
+            name: "web".to_owned(),
+            text: ComposeText(text.to_owned()),
+            replace: true,
+            version: Some(version.to_owned()),
+        })
+    };
+    assert!(ran(device.deploy("web", "one", false)).0);
+    let (_, seen) = device.read("web");
+    assert!(ran(change("two", &seen)).0);
+    device.calls();
+    assert_eq!(refusal(change("three", &seen)), StackRefusal::Changed);
+    assert_eq!(device.calls(), Vec::<String>::new());
+    let (text, now) = device.read("web");
+    assert_eq!(text, "two");
+    assert!(ran(change("three", &now)).0);
+
+    let (_, seen) = device.read("web");
+    let remove = StackRequest::Remove {
+        name: "web".to_owned(),
+        volumes: false,
+    };
+    assert!(ran(device.stacks.answer(remove)).0);
+    assert_eq!(refusal(change("four", &seen)), StackRefusal::NotFound);
+    assert!(!device.file("web").exists());
 }
 
 // Fault: a stack that somebody made by hand is overwritten or updated from a file the agent

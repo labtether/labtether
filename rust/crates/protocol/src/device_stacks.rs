@@ -45,6 +45,9 @@ pub enum StackRequest {
         /// Change a stack that this agent made. Without it, a known name is refused.
         #[serde(default)]
         replace: bool,
+        /// The version of the text that the person changed. Without it, any text is replaced.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
     },
     Start {
         name: String,
@@ -71,6 +74,9 @@ pub enum StackReply {
     },
     Text {
         text: ComposeText,
+        /// Another one whenever the text is another one.
+        #[serde(default)]
+        version: String,
     },
     /// Compose ended.
     Ran {
@@ -93,6 +99,8 @@ pub enum StackRefusal {
     Exists,
     /// It was made elsewhere, so its file is not touched.
     Foreign,
+    /// Its text is not the one that the person changed.
+    Changed,
     NotFound,
     /// Something else is being done with it.
     Busy,

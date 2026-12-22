@@ -1,8 +1,8 @@
 //! Containers on all hosts.
 
 use gpui::{
-    Context, Div, IntoElement, ParentElement, SharedString, Stateful, StatefulInteractiveElement,
-    Styled, div, px,
+    Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, div, px,
 };
 use labtether_ui_kit::{
     TextStyles, Tone, clickable, detail_panel, empty_state, primary_button, secondary_button,
@@ -23,6 +23,7 @@ use super::parts::{
 use super::{PageView, Ui, docker};
 use crate::DesktopShell;
 
+const NAME_MIN_WIDTH: f32 = 140.0;
 const PORTS_WIDTH: f32 = 140.0;
 const STATE_WIDTH: f32 = 200.0;
 const MENU_WIDTH: f32 = 28.0;
@@ -56,7 +57,7 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     };
     let page = match infra.containers.shown_count() {
         0 => PageView::new(no_rows(ui, empty, cx)),
-        count => equal_rows("containers", count, Some(headings()), container_row, cx),
+        count => equal_rows("containers", count, Some(headings(ui)), container_row, cx),
     };
     let filters = div().flex().child(
         segments()
@@ -172,7 +173,13 @@ fn add_host(
     form_button(button("add-docker-host", "Add Docker host"), form, cx)
 }
 
-fn headings() -> Div {
+/// The panel needs a third of a small window. The ports are in it too, so their column goes.
+fn has_panel(ui: &Ui) -> bool {
+    let infra = &ui.state.infra;
+    infra.show_container_hosts || infra.docker.selected.is_some()
+}
+
+fn headings(ui: &Ui) -> Div {
     let heading = |label: &'static str| div().flex_none().text_micro().child(label);
     div()
         .flex()
@@ -182,9 +189,9 @@ fn headings() -> Div {
         .px(px(12.0))
         .py(px(8.0))
         .child(div().flex_none().w(px(8.0)))
-        .child(heading("Name").flex_1())
-        .child(heading("Ports").w(px(PORTS_WIDTH)))
-        .child(heading("State").w(px(STATE_WIDTH)))
+        .child(heading("Name").flex_1().min_w(px(NAME_MIN_WIDTH)))
+        .children((!has_panel(ui)).then(|| heading("Ports").w(px(PORTS_WIDTH))))
+        .child(heading("State").w(px(STATE_WIDTH)).flex_shrink_1())
         .child(div().flex_none().w(px(MENU_WIDTH)))
 }
 
@@ -214,7 +221,7 @@ fn row(ui: &Ui, container: &ContainerItem, cx: &Context<DesktopShell>) -> impl I
                 .flex_1()
                 .min_w(px(0.0))
                 .truncate()
-                .child(format!("{DOT}{}", container.image)),
+                .child(format!("{DOT}{}", docker::image_name(&container.image))),
         );
     let actions = if container.status == ContainerStatus::Running {
         vec![ContainerAction::Restart, ContainerAction::Stop]
@@ -249,17 +256,26 @@ fn row(ui: &Ui, container: &ContainerItem, cx: &Context<DesktopShell>) -> impl I
         })),
         None => row,
     };
+    let selector = format!("container-name-{id}");
+    let name = two_lines(SharedString::from(container.name.clone()), place)
+        .debug_selector(move || selector);
+    let ports = (!has_panel(ui)).then(|| {
+        div()
+            .flex_none()
+            .w(px(PORTS_WIDTH))
+            .text_meta()
+            .truncate()
+            .child(container.ports.join(", "))
+    });
     row.child(row_dot(tone))
-        .child(two_lines(SharedString::from(container.name.clone()), place))
+        .child(name.min_w(px(NAME_MIN_WIDTH)))
+        .children(ports)
         .child(
-            div()
-                .flex_none()
-                .w(px(PORTS_WIDTH))
-                .text_meta()
-                .truncate()
-                .child(container.ports.join(", ")),
+            state_word(tone, state)
+                .w(px(STATE_WIDTH))
+                .flex_shrink_1()
+                .truncate(),
         )
-        .child(state_word(tone, state).w(px(STATE_WIDTH)).truncate())
         // The same place in every row, so that the columns line up.
         .child(div().flex_none().w(px(MENU_WIDTH)).children(menu))
 }

@@ -113,6 +113,15 @@ fn not_there<T>(
     })
 }
 
+/// Docker names only the ID of an image whose name went to a newer one.
+pub(super) fn image_name(image: &str) -> &str {
+    if image.starts_with("sha256:") {
+        "Image without a name"
+    } else {
+        image
+    }
+}
+
 /// "187 MB". Docker counts images in steps of 1000 and memory in steps of 1024.
 fn size_words(bytes: u64, step: f64) -> String {
     let mut size = bytes as f64;

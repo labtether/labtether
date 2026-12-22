@@ -99,7 +99,7 @@ impl HubStacks {
                 }
                 let mut ended = Ended {
                     ok: finished.status.success() && !finished.timed_out,
-                    output: end_of(output.trim(), KEPT_OUTPUT).to_owned(),
+                    output: end_of(even(&output).trim(), KEPT_OUTPUT).to_owned(),
                 };
                 if finished.timed_out {
                     let minutes = limit.as_secs() / 60;
@@ -114,6 +114,16 @@ impl HubStacks {
 
 fn text_of(path: &Path) -> String {
     path.to_string_lossy().into_owned()
+}
+
+/// Without the single space that Compose puts before the lines of its progress. Deeper lines
+/// are indented on purpose and stay.
+fn even(text: &str) -> String {
+    let lines = text.lines().map(|line| match line.strip_prefix(' ') {
+        Some(rest) if !rest.starts_with(' ') => rest,
+        _ => line,
+    });
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 /// The last `most` bytes, from the start of a line where there is one.

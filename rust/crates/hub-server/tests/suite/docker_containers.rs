@@ -10,6 +10,7 @@ use crate::access_removal::{CLOSE_WAIT, open, read_to_close};
 use crate::fake_docker::FakeDocker;
 use crate::fake_engine::Engine;
 use crate::http_calls::call;
+use crate::incidents::person;
 
 const HUB_TOKEN: &str = "hub-api-token";
 const HOST: &str = "/api/v2/connectors/docker/docker01";
@@ -141,6 +142,24 @@ async fn an_update_goes_back_when_the_new_container_stops() {
     assert_eq!(now[0].body["Env"], json!(["TOKEN=s3cret"]));
 }
 
+/// Risk: the old image is gone, so its command and variables count as set by the person. The new
+/// container then runs the old command on the new image, and the Hub says that it was updated.
+#[tokio::test]
+async fn an_update_does_not_guess_the_settings_of_a_lost_image() {
+    let engine = Engine::default();
+    let (hub, _docker) = hub_with(&engine).await;
+    let app = engine.add_running("app", "app:1", json!({}));
+    engine.build("app:1");
+    let path = format!("{HOST}/containers/{app}/update");
+    let (status, refused) = post(&hub, HUB_TOKEN, &path, Value::Null).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    let reason = refused["error"].as_str().unwrap_or_default();
+    assert!(reason.starts_with("docker01 no longer has the image that app was made from"));
+    let all = engine.containers();
+    assert_eq!((all.len(), all[0].id.as_str()), (1, app.as_str()));
+    assert!(all[0].running);
+}
+
 /// Risk: somebody who may only start and stop containers takes over the host with a mount, or
 /// reads the passwords of a container.
 #[tokio::test]
@@ -172,6 +191,36 @@ async fn changing_what_a_container_is_needs_its_own_right() {
     let (status, _) = call(&hub, &key, Method::DELETE, &one, None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert!(engine.containers().is_empty());
+}
+
+/// Risk: a viewer reads passwords in the log, the variables or the Compose file of a container,
+/// or an operator reads the values, which only an admin may.
+#[tokio::test]
+async fn a_viewer_sees_that_a_container_runs_and_not_what_is_in_it() {
+    let engine = Engine::default();
+    let (hub, _docker) = hub_with(&engine).await;
+    let id = engine.add_running("web", "web:1", json!({}));
+    let one = format!("{HOST}/containers/{id}");
+    let stack = "/api/v2/stacks/nas01/web";
+    let paths = [
+        "/api/v2/containers".to_owned(),
+        "/api/v2/stacks".to_owned(),
+        format!("{one}/usage"),
+        one.clone(),
+        format!("{one}/logs?tail=100"),
+        format!("{stack}/output"),
+        format!("{one}/environment"),
+        format!("{stack}/file"),
+    ];
+    // How many of these each role may ask for, from the start of the list.
+    for (role, open) in [("viewer", 3), ("operator", 6), ("admin", 8)] {
+        let token = person(&hub, role, role).await;
+        for (at, path) in paths.iter().enumerate() {
+            let (status, answer) = call(&hub, &token, Method::GET, path, None).await;
+            let refused = status == StatusCode::FORBIDDEN;
+            assert_eq!(refused, at >= open, "{role} {path}: {status} {answer}");
+        }
+    }
 }
 
 /// Risk: the log of a container does not arrive, or goes on after the access of its reader
