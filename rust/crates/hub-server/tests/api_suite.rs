@@ -21,6 +21,9 @@ mod accounts_and_keys;
 #[path = "suite/device_enrollment.rs"]
 mod device_enrollment;
 
+#[path = "suite/sign_in_limit.rs"]
+mod sign_in_limit;
+
 #[path = "suite/http.rs"]
 mod http_calls;
 

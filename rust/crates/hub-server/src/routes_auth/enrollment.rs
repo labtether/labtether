@@ -16,6 +16,7 @@ use super::{
     MAX_REQUEST_BYTES, auth_err, pg_sync, require_admin, sha256_hex,
 };
 use crate::http_util::{ApiError, no_store_json, read_json_body};
+use crate::sign_in_limit::Client;
 
 pub(super) async fn create_enrollment_token(
     State(state): State<AuthApiState>,
@@ -148,33 +149,37 @@ pub(super) async fn revoke_enrollment_token(
 
 pub(super) async fn enroll_agent(
     State(state): State<AuthApiState>,
+    client: Client,
     body: Body,
 ) -> Result<Response, ApiError> {
     let req: EnrollAgentRequest = read_json_body(body, MAX_REQUEST_BYTES)
         .await
         .map_err(ApiError::with_no_store)?;
+    state.limit.token(client)?;
     let now = unix_now();
     let not_before = req.not_before_unix.unwrap_or(now);
     let not_after = req
         .not_after_unix
         .unwrap_or_else(|| now.saturating_add(DEFAULT_CERT_TTL_SECS));
-    let cert = {
+    let redeemed = {
         let guard = state
             .enrollment
             .write()
             .map_err(|_| auth_err(ApiError::internal("enrollment state unavailable")))?;
-        guard
-            .redeem_token(
-                &req.enrollment_token,
-                &req.asset_id,
-                &req.fingerprint_sha256,
-                &req.subject,
-                not_before,
-                not_after,
-                now,
-            )
-            .map_err(map_secrets_error)?
+        guard.redeem_token(
+            &req.enrollment_token,
+            &req.asset_id,
+            &req.fingerprint_sha256,
+            &req.subject,
+            not_before,
+            not_after,
+            now,
+        )
     };
+    if matches!(redeemed, Err(SecretsError::InvalidToken)) {
+        state.limit.wrong_token(client, &req.enrollment_token).await;
+    }
+    let cert = redeemed.map_err(map_secrets_error)?;
     if let Some(pg) = &state.pg {
         let token_hash = sha256_hex(&req.enrollment_token);
         pg.secrets

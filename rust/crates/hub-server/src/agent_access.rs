@@ -13,7 +13,9 @@ use labtether_protocol::canonical_enrollment_asset_id;
 use tokio::sync::Mutex;
 
 use crate::audit_log::AuditLog;
+use crate::http_util::ApiError;
 use crate::pg_backing::PgHubRepos;
+use crate::sign_in_limit::{Client, SignInLimit};
 use crate::ws_broker::{BrokerFrame, DeviceSecret};
 
 /// Why a device was turned away.
@@ -29,6 +31,14 @@ impl Refusal {
             code: "not_saved",
             message: "The Hub could not save this device. Try again.".to_owned(),
         }
+    }
+
+    fn into_error(self) -> ApiError {
+        let error = match self.code {
+            "not_saved" => ApiError::unavailable(self.message),
+            _ => ApiError::unauthorized_msg(self.message),
+        };
+        error.with_code(self.code)
     }
 
     pub fn into_frame(self) -> BrokerFrame {
@@ -47,6 +57,7 @@ pub struct AgentAccess {
     store: Option<Arc<dyn HubStore>>,
     pg: Option<Arc<PgHubRepos>>,
     audit: AuditLog,
+    limit: SignInLimit,
     /// Keeps memory and database in step when two connections join at once.
     changes: Arc<Mutex<()>>,
 }
@@ -58,6 +69,7 @@ impl AgentAccess {
         store: Arc<dyn HubStore>,
         pg: Option<Arc<PgHubRepos>>,
         audit: AuditLog,
+        limit: SignInLimit,
     ) -> Self {
         Self {
             shared,
@@ -65,6 +77,7 @@ impl AgentAccess {
             store: Some(store),
             pg,
             audit,
+            limit,
             changes: Arc::default(),
         }
     }
@@ -75,6 +88,33 @@ impl AgentAccess {
             shared,
             ..Self::default()
         }
+    }
+
+    /// Refuses a secret that admits no device, and a client that tried too many of them.
+    pub async fn check(&self, secret: &str, client: Client) -> Result<(), ApiError> {
+        // The Hub makes these itself, so they cannot be guessed. A device that has one
+        // comes back even while another client behind its address has to wait.
+        let known_device = is_credential(secret) && self.knows(secret);
+        if known_device {
+            return Ok(());
+        }
+        self.limit.token(client)?;
+        if self.knows(secret) {
+            return Ok(());
+        }
+        self.limit.wrong_token(client, secret).await;
+        Err(ApiError::unauthorized())
+    }
+
+    /// Whether the secret still admits a device that was admitted a moment ago.
+    pub fn still_admits(&self, secret: &str, asset_id: &str) -> bool {
+        self.knows(secret) && !self.shared_after_revoke(secret, asset_id)
+    }
+
+    /// The shared token cannot bring back a device whose own access was revoked.
+    fn shared_after_revoke(&self, secret: &str, asset_id: &str) -> bool {
+        self.shared.verify(secret).is_ok()
+            && self.with_enrollment(|manager| manager.is_revoked(asset_id))
     }
 
     /// Whether `secret` could admit a device. Checked before the device says who it is.
@@ -91,6 +131,14 @@ impl AgentAccess {
         secret: &str,
         asset_id: &str,
     ) -> Result<Option<DeviceSecret>, Refusal> {
+        if self.shared_after_revoke(secret, asset_id) {
+            return Err(Refusal {
+                code: "enroll_again",
+                message: format!(
+                    "Access for {asset_id} was revoked. Enroll it again with a new token."
+                ),
+            });
+        }
         if self.shared.verify(secret).is_ok() {
             return Ok(None);
         }
@@ -124,9 +172,12 @@ impl AgentAccess {
 
     /// Admits a device that has the shared token or its own credential already. The HTTP
     /// heartbeat has no way to hand a credential out, so it takes no enrollment tokens.
-    pub async fn admit_known(&self, secret: &str, asset_id: &str) -> bool {
-        let joins = self.shared.verify(secret).is_err() && !is_credential(secret);
-        !joins && self.admit(secret, asset_id).await.is_ok()
+    pub async fn admit_known(&self, secret: &str, asset_id: &str) -> Result<(), ApiError> {
+        if self.shared.verify(secret).is_err() && !is_credential(secret) {
+            return Err(ApiError::unauthorized());
+        }
+        let admitted = self.admit(secret, asset_id).await;
+        admitted.map(drop).map_err(Refusal::into_error)
     }
 
     fn with_enrollment<T>(&self, look: impl FnOnce(&EnrollmentManager) -> T) -> T {

@@ -47,7 +47,8 @@ impl TestHub {
         Self::start_with_state(state).await
     }
 
-    async fn start_with_state(state: AppState) -> Self {
+    /// Starts a Hub from state that a test prepared itself.
+    pub async fn start_with_state(state: AppState) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind ephemeral loopback port");
@@ -55,6 +56,7 @@ impl TestHub {
         let app = router(state.clone());
         let (tx, rx) = oneshot::channel();
         tokio::spawn(async move {
+            let app = app.into_make_service_with_connect_info::<SocketAddr>();
             let _ = axum::serve(listener, app)
                 .with_graceful_shutdown(async {
                     let _ = rx.await;

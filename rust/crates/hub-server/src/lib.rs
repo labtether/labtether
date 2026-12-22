@@ -22,6 +22,7 @@ pub mod routes_parity;
 pub mod routes_realtime;
 pub mod routes_v2_compat;
 pub mod routes_ws;
+pub mod sign_in_limit;
 mod startup;
 mod test_hub;
 pub mod tls;

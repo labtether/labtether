@@ -5,8 +5,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
+use axum::extract::ConnectInfo;
+use hyper::Request;
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
+use hyper::service::{Service, service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
 use labtether_pq_crypto::pq_server_config;
@@ -157,7 +160,7 @@ pub(crate) async fn serve_pq_tls_with_acceptor_and_limits<F>(
             res = listener.accept() => res,
         };
 
-        let (tcp_stream, _peer_addr) = match accepted {
+        let (tcp_stream, peer) = match accepted {
             Ok(pair) => {
                 accept_backoff = ACCEPT_BACKOFF_INITIAL;
                 pair
@@ -176,7 +179,11 @@ pub(crate) async fn serve_pq_tls_with_acceptor_and_limits<F>(
 
         let _ = tcp_stream.set_nodelay(true);
         let acceptor = acceptor.clone();
-        let service = TowerToHyperService::new(app.clone().into_service::<Incoming>());
+        let routes = TowerToHyperService::new(app.clone().into_service::<Incoming>());
+        let service = service_fn(move |mut request: Request<Incoming>| {
+            request.extensions_mut().insert(ConnectInfo(peer));
+            routes.call(request)
+        });
         let mut conn_shutdown = shutdown_rx.clone();
         let conn_guard = close_rx.clone();
 

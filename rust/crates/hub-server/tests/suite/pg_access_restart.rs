@@ -102,6 +102,10 @@ async fn access_and_its_removal_survive_a_restart() {
     drop(hub);
 
     let hub = start(&pg).await;
-    assert!(!hub.state.access().knows(&credential.0));
+    let access = hub.state.access();
+    assert!(!access.knows(&credential.0));
+    let shared = access.admit("shared", "nas01").await;
+    assert_eq!(shared.expect_err("revoked").code, "enroll_again");
+    assert_eq!(access.admit("shared", "nas02").await, Ok(None));
     db.cleanup().await;
 }

@@ -30,6 +30,7 @@ use crate::accounts::Accounts;
 use crate::audit_log::AuditLog;
 use crate::http_util::{ApiError, no_store_json, read_json_body};
 use crate::pg_backing::PgHubRepos;
+use crate::sign_in_limit::{Client, SignInLimit};
 use crate::ws_broker::AgentBroker;
 use enrollment::{
     create_enrollment_token, enroll_agent, list_certs, list_enrollment_tokens, revoke_cert,
@@ -60,6 +61,7 @@ pub struct AuthApiState {
     pg: Option<Arc<PgHubRepos>>,
     accounts: Accounts,
     agents: Option<Arc<AgentBroker>>,
+    limit: SignInLimit,
 }
 
 impl Default for AuthApiState {
@@ -95,6 +97,7 @@ impl AuthApiState {
             enrollment,
             pg: None,
             agents: None,
+            limit: SignInLimit::default(),
         }
     }
 
@@ -107,6 +110,12 @@ impl AuthApiState {
     ) -> Self {
         self.accounts = accounts;
         self.agents = Some(agents);
+        self
+    }
+
+    /// Shares the limit on wrong passwords and tokens with the agent routes.
+    pub fn with_limit(mut self, limit: SignInLimit) -> Self {
+        self.limit = limit;
         self
     }
 
@@ -190,12 +199,17 @@ pub fn auth_router(state: AuthApiState) -> Router {
         .with_state(state)
 }
 
-async fn login(State(state): State<AuthApiState>, body: Body) -> Result<Response, ApiError> {
+async fn login(
+    State(state): State<AuthApiState>,
+    client: Client,
+    body: Body,
+) -> Result<Response, ApiError> {
     let req: LoginRequest = read_json_body(body, MAX_REQUEST_BYTES)
         .await
         .map_err(ApiError::with_no_store)?;
     let auth = Arc::clone(&state.auth);
     let username = req.username.trim().to_ascii_lowercase();
+    let tried = state.limit.password(client, &username)?;
     let result =
         tokio::task::spawn_blocking(move || -> Result<(LoginResponse, String, i64), ApiError> {
             let guard = auth
@@ -229,14 +243,11 @@ async fn login(State(state): State<AuthApiState>, body: Body) -> Result<Response
     let (outcome, token_hash, created_unix) = match result {
         Ok(done) => done,
         Err(refused) => {
-            let audit = state.accounts.audit();
-            let name: String = username.chars().take(64).collect();
-            audit
-                .record_for("unknown", "auth.login", &name, "denied", "")
-                .await;
+            state.limit.wrong_password(tried, &username).await;
             return Err(refused);
         }
     };
+    tried.right();
     let audit = state.accounts.audit();
     audit
         .record_for(&outcome.username, "auth.login", "", "allowed", "")

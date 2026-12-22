@@ -66,7 +66,7 @@ pub(super) async fn handle_agent_socket(socket: WebSocket, state: WsApiState, to
     );
 
     // The token may have been revoked between the check above and the registration.
-    if !state.access.knows(&token) {
+    if !state.access.still_admits(&token, &session.asset_id) {
         guard.shutdown().await;
         return;
     }

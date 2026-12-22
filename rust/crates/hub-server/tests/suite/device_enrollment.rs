@@ -163,9 +163,22 @@ async fn revoked_device_is_disconnected_and_can_only_join_again_with_a_new_token
     let back = Agent::connect(&hub, &credential, "nas01").await;
     assert_eq!(back.err(), Some(StatusCode::UNAUTHORIZED));
 
+    // The token that all devices share does not bring it back, however it writes its name.
+    for name in ["nas01", "NAS01"] {
+        assert_eq!(refusal_code(&hub, SHARED, name).await, "enroll_again");
+    }
+    let heartbeat = json!({"asset_id": "nas01", "type": "server", "name": "nas01",
+        "source": "agent", "status": "online", "platform": "linux", "capabilities": []});
+    let path = "/api/v2/agents/heartbeat";
+    let (status, refused) = call(&hub, SHARED, Method::POST, path, Some(heartbeat)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(refused["code"], "enroll_again");
+    come_back(&hub, SHARED, "nas02").await;
+
     let token = new_token(&hub, json!({"label": "nas01"})).await;
     let credential = join(&hub, &token, "nas01").await;
     come_back(&hub, &credential, "nas01").await;
+    come_back(&hub, SHARED, "nas01").await;
 }
 
 /// Risk: the agent chooses its own id, so any valid token could take over a known device.

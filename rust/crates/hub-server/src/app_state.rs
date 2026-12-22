@@ -20,6 +20,7 @@ use crate::agent_access::AgentAccess;
 use crate::audit_log::AuditLog;
 use crate::daemons::collector::CollectorSupervisor;
 use crate::devices::Devices;
+use crate::sign_in_limit::SignInLimit;
 use crate::topology_edges::TopologyEdges;
 use crate::ws_broker::{
     AgentBroker, RealtimeEventBus, RemoteViewTicketStore, TerminalSessionBroker,
@@ -156,12 +157,14 @@ impl AppState {
         let auth_service = Arc::new(RwLock::new(AuthService::new()));
         let enrollment = Arc::new(RwLock::new(EnrollmentManager::new()));
         let accounts = Accounts::new(Arc::clone(&auth_service), pg.clone(), audit.clone());
+        let limit = SignInLimit::new(audit.clone());
         let access = AgentAccess::new(
             Arc::clone(&agent_tokens),
             Arc::clone(&enrollment),
             Arc::clone(&store),
             pg.clone(),
             audit.clone(),
+            limit.clone(),
         );
         let devices = Devices::new(Arc::clone(&agents), Arc::clone(&store));
         let edges = TopologyEdges::new(pg.clone());
@@ -179,7 +182,8 @@ impl AppState {
         );
         let auth = AuthApiState::with_components(Arc::clone(&api_tokens), auth_service, enrollment)
             .with_pg(pg.clone())
-            .with_accounts_and_agents(accounts.clone(), Arc::clone(&agents));
+            .with_accounts_and_agents(accounts.clone(), Arc::clone(&agents))
+            .with_limit(limit);
         let connectors = ConnectorsApiState::with_tokens(Arc::clone(&api_tokens))
             .with_pg(pg.clone())
             .with_audit(audit.clone());
