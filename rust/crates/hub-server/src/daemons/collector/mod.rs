@@ -15,7 +15,7 @@ use labtether_connector_proxmox::ProxmoxConfig;
 use labtether_hub_core::telemetry::{
     MetricPoint, SyntheticCheck, SyntheticKind, SyntheticRegistry, SyntheticResult, TelemetryStore,
 };
-use labtether_hub_db::{HubStore, StoreError, unix_now};
+use labtether_hub_db::{HubStore, NEVER_SEEN, StoreError, StoredAsset, unix_now};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::sync::{Semaphore, watch};
@@ -338,12 +338,10 @@ impl CollectorSupervisor {
             if !read_lock(&self.targets).contains_key(&status.id) {
                 continue;
             }
-            for asset in assets {
-                if let Err(err) = self.store.upsert_asset(asset).await {
-                    detail = poll::sanitize_error(&err.to_string(), &[]);
-                    status.ok = false;
-                    status.last_error = Some(detail.clone());
-                }
+            if let Err(err) = self.save_assets(assets).await {
+                detail = poll::sanitize_error(&err.to_string(), &[]);
+                status.ok = false;
+                status.last_error = Some(detail.clone());
             }
             self.record_results(&status, metrics, &detail);
             write_lock(&self.statuses).insert(status.id.clone(), status.clone());
@@ -351,6 +349,24 @@ impl CollectorSupervisor {
         }
         results.sort_by(|a, b| a.id.cmp(&b.id));
         results
+    }
+
+    /// Stores what a connector reported. A device that is not online now keeps the time
+    /// it was last online, which only the store knows after a restart.
+    async fn save_assets(&self, mut assets: Vec<StoredAsset>) -> Result<(), StoreError> {
+        if assets.iter().any(|a| a.last_seen_unix == NEVER_SEEN) {
+            let known = self.store.list_assets().await?;
+            for asset in assets.iter_mut().filter(|a| a.last_seen_unix == NEVER_SEEN) {
+                if let Some(before) = known.iter().find(|a| a.asset_id == asset.asset_id) {
+                    asset.last_seen_unix = before.last_seen_unix;
+                }
+            }
+        }
+        let mut result = Ok(());
+        for asset in assets {
+            result = result.and(self.store.upsert_asset(asset).await);
+        }
+        result
     }
 
     /// Spawns a periodic collector loop that exits when `shutdown` becomes `true`.

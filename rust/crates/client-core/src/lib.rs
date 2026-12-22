@@ -9,6 +9,7 @@ pub mod fleet_calls;
 pub mod fleet_records;
 pub mod hub_calls;
 pub mod hub_records;
+mod optional_time;
 pub mod people;
 pub mod raw_http;
 pub mod v3_mutations;
@@ -88,6 +89,8 @@ pub struct NodeSummary {
     pub status: String,
     pub platform: String,
     pub capabilities: Vec<String>,
+    /// When the device was last online. `0` when it never was; the Hub sends `null` then.
+    #[serde(default, with = "optional_time")]
     pub last_seen_unix: i64,
 }
 

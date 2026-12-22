@@ -31,6 +31,9 @@ pub enum StoreError {
     Database(#[from] sqlx::Error),
 }
 
+/// `last_seen_unix` of a device that was never online.
+pub const NEVER_SEEN: i64 = 0;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredAsset {
     pub asset_id: String,
@@ -38,6 +41,7 @@ pub struct StoredAsset {
     pub status: String,
     pub platform: String,
     pub capabilities: Vec<String>,
+    /// When the device was last online, or [`NEVER_SEEN`].
     pub last_seen_unix: i64,
     /// What the device is, for example `host`. `None` until something reports it.
     #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]

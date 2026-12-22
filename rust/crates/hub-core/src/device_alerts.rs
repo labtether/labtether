@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, RwLock};
 
-use labtether_hub_db::{HubStore, StoreError, StoredAlert, StoredAsset};
+use labtether_hub_db::{HubStore, NEVER_SEEN, StoreError, StoredAlert, StoredAsset};
 
 use crate::alerting::AlertingEngine;
 use crate::groups::GroupManager;
@@ -89,6 +89,9 @@ pub fn status_summary(status: &str) -> String {
 
 /// Alert text for a device or connector that stopped answering `age_secs` ago.
 pub fn offline_summary(asset: &StoredAsset, age_secs: i64) -> String {
+    if asset.last_seen_unix == NEVER_SEEN {
+        return "Offline".to_owned();
+    }
     let minutes = (age_secs.max(60) + 30) / 60;
     let unit = if minutes == 1 { "minute" } else { "minutes" };
     let what = if asset.asset_id.contains(':') {

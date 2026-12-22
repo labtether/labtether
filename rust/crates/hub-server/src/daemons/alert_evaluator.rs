@@ -379,6 +379,18 @@ mod tests {
         assert_eq!(r2.marked_offline, 0);
     }
 
+    /// Risk: a device that was never online gets an alert with an invented duration.
+    #[tokio::test]
+    async fn a_device_that_was_never_online_gets_no_duration() {
+        let mut env = setup(90);
+        seed(&env.store, "proxmox:pve:node:pve02", "pve02", "offline", 0).await;
+        env.daemon.evaluate_once(&[], 1_000).await.unwrap();
+        let id = "proxmox:pve:node:pve02";
+        check_alert(&mut env.rx, id, true, false, "Offline");
+        let alert = env.store.get_alert(id).await.unwrap().unwrap();
+        assert_eq!(alert.summary, "Offline");
+    }
+
     /// Risk: active maintenance windows fail to suppress offline and metric alerts,
     /// or continue suppressing after the window ends.
     #[tokio::test]
