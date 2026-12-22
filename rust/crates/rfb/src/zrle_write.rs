@@ -144,7 +144,7 @@ fn write_packed(pixels: &[u32], width: usize, bits: usize, palette: &[u32], out:
         let (mut byte, mut used) = (0_u8, 0);
         for pixel in row {
             let index = palette.iter().position(|colour| colour == pixel);
-            byte = byte << bits | index.unwrap_or(0) as u8;
+            byte = (byte << bits) | index.unwrap_or(0) as u8;
             used += bits;
             if used == 8 {
                 out.push(byte);

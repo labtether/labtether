@@ -74,7 +74,7 @@ impl Pair {
     }
 
     /// Whether the viewer sees what is on the device.
-    fn is_equal(&mut self) -> bool {
+    fn is_equal(&self) -> bool {
         let whole = self.canvas.whole();
         let mut on_device = Vec::new();
         self.canvas.read(whole, &mut on_device);
@@ -205,7 +205,7 @@ fn the_pointer_is_in_the_picture_of_a_person_who_watches() {
         y: 198,
         width: 2,
         height: 4,
-        pixels: [[0, 0, 255, 255], [0; 4]].repeat(4).concat(),
+        pixels: [[0_u8, 0, 255, 255], [0; 4]].repeat(4).concat(),
     };
     for x in [-1, 63, 299] {
         pair.canvas.set_overlay(Some(pointer(x)));

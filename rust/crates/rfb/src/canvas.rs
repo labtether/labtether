@@ -91,13 +91,15 @@ impl Canvas {
     /// The parts of `area` to read from the device again. They count as read.
     pub fn take_stale(&mut self, area: Rect) -> Vec<Rect> {
         let columns = self.width.div_ceil(BLOCK);
-        take(&mut self.stale, columns, self.clip(area), self.whole())
+        let (part, whole) = (self.clip(area), self.whole());
+        take(&mut self.stale, columns, part, whole)
     }
 
     /// The parts of `area` that the viewer does not have. They count as sent.
     pub(crate) fn take_changed(&mut self, area: Rect) -> Vec<Rect> {
         let columns = self.width.div_ceil(BLOCK);
-        take(&mut self.changed, columns, self.clip(area), self.whole())
+        let (part, whole) = (self.clip(area), self.whole());
+        take(&mut self.changed, columns, part, whole)
     }
 
     /// Takes over `rect` from `source`, which has `stride` bytes for each row. Only blocks with
@@ -203,7 +205,7 @@ impl Overlay {
                 let at = &mut out[(y * i64::from(rect.width) + x) as usize];
                 let [under_b, under_g, under_r, _] = at.to_le_bytes();
                 let mix = |over: u8, under: u8| {
-                    let left = u32::from(255 - cover) * u32::from(under) / 255;
+                    let left = u32::from(255 - *cover) * u32::from(under) / 255;
                     (u32::from(over) + left).min(255) as u8
                 };
                 *at = colour(mix(*b, under_b), mix(*g, under_g), mix(*r, under_r));
