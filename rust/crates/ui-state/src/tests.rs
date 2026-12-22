@@ -106,3 +106,37 @@ fn the_sidebar_holds_every_page_once() {
     assert_eq!(listed.len(), Page::ALL.len());
     assert!(Page::ALL.iter().all(|page| listed.contains(page)));
 }
+
+/// Risk: a person disables their own account or the last admin, and nobody can manage the Hub.
+#[test]
+fn nobody_can_lock_themselves_or_everyone_out() {
+    let user = |id: &str, role: &str, disabled| UserItem {
+        id: id.to_owned(),
+        username: id.to_owned(),
+        role: role.to_owned(),
+        disabled,
+        ..UserItem::default()
+    };
+    let disable = |id: &str| HubAction::SetUserEnabled(Target::new(id, id), false);
+    let mut state = DesktopState::default();
+    let users = |bob_disabled| {
+        vec![
+            user("alice", "admin", false),
+            user("bob", "admin", bob_disabled),
+            user("carol", "viewer", false),
+        ]
+    };
+    state.admin.set_users(users(false));
+    assert!(state.allows(&disable("alice")));
+    state.admin.set_users(users(true));
+    assert!(!state.allows(&disable("alice")) && state.allows(&disable("carol")));
+
+    state.admin.set_users(users(false));
+    state.rights = Some(Rights {
+        user_id: "alice".to_owned(),
+        role: "admin".to_owned(),
+        kind: SignInKind::Person,
+        scopes: vec!["*".to_owned()],
+    });
+    assert!(!state.allows(&disable("alice")) && state.allows(&disable("bob")));
+}

@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use labtether_client_core::NodeSummary;
+use labtether_client_core::hub_records::NodeRecord;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Relation {
@@ -112,7 +112,7 @@ impl Topology {
     }
 
     /// Every device once, each one below the device it runs on.
-    pub fn tree(&self, nodes: &[NodeSummary]) -> Vec<TreeRow> {
+    pub fn tree(&self, nodes: &[NodeRecord]) -> Vec<TreeRow> {
         let places: HashMap<&str, usize> = nodes
             .iter()
             .enumerate()
@@ -184,6 +184,7 @@ impl Topology {
 #[cfg(test)]
 mod tests {
     use labtether_client_core::NodeSummary;
+    use labtether_client_core::hub_records::NodeRecord;
 
     use super::{Relation, Topology, TopologyEdge};
 
@@ -220,7 +221,7 @@ mod tests {
     /// devices claim to run on each other.
     #[test]
     fn the_tree_holds_every_device_once() {
-        let nodes: Vec<NodeSummary> = ["a", "b", "docker01", "lost", "pve01"]
+        let nodes: Vec<NodeRecord> = ["a", "b", "docker01", "lost", "pve01"]
             .map(|id| NodeSummary {
                 asset_id: id.to_owned(),
                 name: id.to_owned(),
@@ -229,6 +230,7 @@ mod tests {
                 capabilities: Vec::new(),
                 last_seen_unix: 0,
             })
+            .map(NodeRecord::from)
             .into();
         let topology = Topology::new(vec![
             edge("docker01", Relation::HostedOn, "pve01"),

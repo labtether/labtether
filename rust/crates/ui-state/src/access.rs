@@ -1,11 +1,10 @@
-//! Pure GPUI-free state models for Terminal, Files, Remote View, and Logs.
+//! Pure GPUI-free state models for Terminal, Files and Remote View.
 
 use std::collections::VecDeque;
 
-use crate::rows::{RowFilter, Rows};
+use crate::logs::LogStreamState;
 
 pub const DEFAULT_TERMINAL_MAX_LINES: usize = 2_000;
-pub const DEFAULT_LOG_MAX_ROWS: usize = 10_000;
 
 fn push_bounded<T>(buf: &mut VecDeque<T>, max: usize, item: T) -> bool {
     if max == 0 {
@@ -326,139 +325,6 @@ impl RemoteViewState {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct LogRow {
-    pub id: String,
-    pub asset_id: String,
-    pub asset_name: String,
-    pub source: String,
-    pub level: String,
-    pub message: String,
-    pub recorded_unix: i64,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum LogLevelFilter {
-    #[default]
-    All,
-    Warn,
-    Error,
-}
-
-impl LogLevelFilter {
-    pub const ALL: [LogLevelFilter; 3] = [Self::All, Self::Warn, Self::Error];
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::All => "All",
-            Self::Warn => "Warnings and errors",
-            Self::Error => "Errors",
-        }
-    }
-
-    /// Returns true when `level` meets the filter threshold (`Warn` includes warn and error).
-    pub fn matches(self, level: &str) -> bool {
-        let n = level.trim().to_ascii_lowercase();
-        let err = matches!(n.as_str(), "error" | "err" | "fatal" | "critical" | "crit");
-        match self {
-            Self::All => true,
-            Self::Warn => err || matches!(n.as_str(), "warn" | "warning"),
-            Self::Error => err,
-        }
-    }
-}
-
-/// What the Logs page shows.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct LogFilter {
-    pub level: LogLevelFilter,
-    /// Text that a row must hold in its device, source or message.
-    pub query: String,
-}
-
-impl LogFilter {
-    pub fn is_active(&self) -> bool {
-        self.level != LogLevelFilter::All || !self.query.trim().is_empty()
-    }
-}
-
-impl RowFilter<LogRow> for LogFilter {
-    fn shows(&self, row: &LogRow) -> bool {
-        let query = self.query.trim();
-        self.level.matches(&row.level)
-            && (query.is_empty()
-                || [&row.asset_name, &row.source, &row.message]
-                    .into_iter()
-                    .any(|text| contains_ignoring_case(text, query)))
-    }
-}
-
-/// Whether `text` holds `needle`, no matter the case.
-pub(crate) fn contains_ignoring_case(text: &str, needle: &str) -> bool {
-    if needle.is_ascii() {
-        // The usual case, without a copy of every line.
-        let (text, needle) = (text.as_bytes(), needle.as_bytes());
-        return needle.is_empty()
-            || text
-                .windows(needle.len())
-                .any(|part| part.eq_ignore_ascii_case(needle));
-    }
-    text.to_lowercase().contains(&needle.to_lowercase())
-}
-
-/// Log lines, newest first.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LogStreamState {
-    rows: Rows<LogRow, LogFilter>,
-    max_rows: usize,
-    /// When a person stopped the list from moving.
-    pub paused_unix: Option<i64>,
-}
-
-impl Default for LogStreamState {
-    fn default() -> Self {
-        Self::new(DEFAULT_LOG_MAX_ROWS)
-    }
-}
-
-impl LogStreamState {
-    pub fn new(max_rows: usize) -> Self {
-        Self {
-            rows: Rows::default(),
-            max_rows,
-            paused_unix: None,
-        }
-    }
-
-    pub const fn is_paused(&self) -> bool {
-        self.paused_unix.is_some()
-    }
-
-    pub const fn rows(&self) -> &Rows<LogRow, LogFilter> {
-        &self.rows
-    }
-
-    /// Replaces the lines, unless a person paused them. Keeps the newest when there are too many.
-    pub fn set_rows(&mut self, mut rows: Vec<LogRow>) {
-        if self.is_paused() {
-            return;
-        }
-        rows.sort_by_key(|row| std::cmp::Reverse(row.recorded_unix));
-        rows.truncate(self.max_rows);
-        self.rows.set_items(rows);
-    }
-
-    pub fn set_level(&mut self, level: LogLevelFilter) {
-        let query = self.rows.filter().query.clone();
-        self.rows.set_filter(LogFilter { level, query });
-    }
-
-    pub fn set_query(&mut self, query: impl Into<String>) {
-        let (level, query) = (self.rows.filter().level, query.into());
-        self.rows.set_filter(LogFilter { level, query });
-    }
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AccessState {
     pub terminal: TerminalBuffer,
     pub files: FileBrowserState,
@@ -514,39 +380,6 @@ mod tests {
         f.set_entries(vec![fe("dir", "/srv/data/dir", true)]);
         assert!(f.selected_path.is_none() && f.navigate_parent() && f.current_path == "/srv");
         assert!(f.navigate_parent() && f.current_path == "/" && !f.navigate_parent());
-    }
-
-    /// Risk: the warning filter drops errors, a paused list moves, or the lines grow without end.
-    #[test]
-    fn logs_filter_pause_and_bound() {
-        let line = |id: &str, level: &str, unix: i64| LogRow {
-            id: id.into(),
-            level: level.into(),
-            message: format!("Message {id}"),
-            recorded_unix: unix,
-            ..Default::default()
-        };
-        fn ids(logs: &LogStreamState) -> Vec<&str> {
-            logs.rows().shown().map(|row| row.id.as_str()).collect()
-        }
-        let mut logs = LogStreamState::new(3);
-        logs.set_rows(vec![
-            line("1", "info", 1),
-            line("2", "warn", 2),
-            line("3", "error", 3),
-            line("4", "info", 4),
-        ]);
-        assert_eq!(ids(&logs), ["4", "3", "2"]);
-        logs.set_level(LogLevelFilter::Warn);
-        assert_eq!(ids(&logs), ["3", "2"]);
-        logs.set_level(LogLevelFilter::Error);
-        assert_eq!(ids(&logs), ["3"]);
-        logs.set_level(LogLevelFilter::All);
-        logs.set_query(" MESSAGE 2 ");
-        assert_eq!(ids(&logs), ["2"]);
-        logs.paused_unix = Some(1);
-        logs.set_rows(vec![line("5", "error", 5)]);
-        assert_eq!(logs.rows().len(), 3);
     }
 
     /// Risk: stale remote consoles stay active after their device is gone.

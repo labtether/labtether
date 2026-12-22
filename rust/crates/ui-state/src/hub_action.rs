@@ -1,7 +1,7 @@
 //! Everything a person can ask the Hub to change, with the words that go with it.
 //!
-//! The desktop app decides in one place (`hub_calls`) which of these it can send. The rest
-//! stay hidden.
+//! `Rights` says who may do which of these, and `hub_calls` in the desktop app sends them. What
+//! needs more than one click is a form, in [`crate::forms`].
 
 use std::fmt;
 
@@ -42,13 +42,35 @@ impl fmt::Display for Target {
     }
 }
 
+/// What a window on a group does while it is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupWindowKind {
+    /// No alerts.
+    Silence,
+    /// No alerts, actions, schedules or updates.
+    Maintenance,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HubAction {
     AcknowledgeAlert(Target),
     Power(Target, PowerAction),
-    Container(Target, ContainerAction),
+    Container {
+        target: Target,
+        /// The Docker host it runs on.
+        connector_id: String,
+        action: ContainerAction,
+    },
     RunAction(Target),
-    SetMaintenance(Target, bool),
+    EndGroupWindow {
+        group: Target,
+        window_id: String,
+        kind: GroupWindowKind,
+    },
+    EndSilence {
+        device: Target,
+        silence_id: String,
+    },
     SetWebhookEnabled(Target, bool),
     TestWebhook(Target),
     SetScheduleEnabled(Target, bool),
@@ -56,6 +78,11 @@ pub enum HubAction {
     SetUserEnabled(Target, bool),
     RevokeApiKey(Target),
     RevokeEnrollmentToken(Target),
+    RevokeDeviceAccess(Target),
+    TestDockerHost(Target),
+    RemoveDockerHost(Target),
+    /// Ends the session of the person who uses the app.
+    SignOut(Target),
 }
 
 /// The question asked before an action that a stray click must not start.
@@ -73,18 +100,28 @@ impl HubAction {
             Self::Power(_, PowerAction::Restart) => "Restart",
             Self::Power(_, PowerAction::ShutDown) => "Shut down",
             Self::Power(_, PowerAction::Wake) => "Wake",
-            Self::Container(_, ContainerAction::Start) => "Start",
-            Self::Container(_, ContainerAction::Stop) => "Stop",
-            Self::Container(_, ContainerAction::Restart) => "Restart",
+            Self::Container { action, .. } => match action {
+                ContainerAction::Start => "Start",
+                ContainerAction::Stop => "Stop",
+                ContainerAction::Restart => "Restart",
+            },
             Self::RunAction(_) | Self::RunSchedule(_) => "Run",
-            Self::SetMaintenance(_, true) => "Start maintenance",
-            Self::SetMaintenance(_, false) => "End maintenance",
+            Self::EndSilence { .. }
+            | Self::EndGroupWindow {
+                kind: GroupWindowKind::Silence,
+                ..
+            } => "End silence",
+            Self::EndGroupWindow { .. } => "End maintenance",
             Self::SetWebhookEnabled(_, true) | Self::SetScheduleEnabled(_, true) => "Turn on",
             Self::SetWebhookEnabled(_, false) | Self::SetScheduleEnabled(_, false) => "Turn off",
             Self::TestWebhook(_) => "Send test",
             Self::SetUserEnabled(_, true) => "Enable",
             Self::SetUserEnabled(_, false) => "Disable",
             Self::RevokeApiKey(_) | Self::RevokeEnrollmentToken(_) => "Revoke",
+            Self::RevokeDeviceAccess(_) => "Revoke access",
+            Self::TestDockerHost(_) => "Test",
+            Self::RemoveDockerHost(_) => "Remove",
+            Self::SignOut(_) => "Sign out",
         }
     }
 
@@ -92,7 +129,18 @@ impl HubAction {
     pub const fn busy_label(&self) -> &'static str {
         match self {
             Self::AcknowledgeAlert(_) => "Acknowledging",
-            Self::RevokeApiKey(_) | Self::RevokeEnrollmentToken(_) => "Revoking",
+            Self::RevokeApiKey(_)
+            | Self::RevokeEnrollmentToken(_)
+            | Self::RevokeDeviceAccess(_) => "Revoking",
+            Self::Container { action, .. } => match action {
+                ContainerAction::Start => "Starting",
+                ContainerAction::Stop => "Stopping",
+                ContainerAction::Restart => "Restarting",
+            },
+            Self::RunAction(_) | Self::RunSchedule(_) => "Running",
+            Self::TestDockerHost(_) => "Testing",
+            Self::RemoveDockerHost(_) => "Removing",
+            Self::SignOut(_) => "Signing out",
             _ => "Sending",
         }
     }
@@ -102,10 +150,15 @@ impl HubAction {
         matches!(
             self,
             Self::Power(_, PowerAction::Restart | PowerAction::ShutDown)
-                | Self::Container(_, ContainerAction::Stop | ContainerAction::Restart)
+                | Self::Container {
+                    action: ContainerAction::Stop | ContainerAction::Restart,
+                    ..
+                }
                 | Self::SetUserEnabled(_, false)
                 | Self::RevokeApiKey(_)
                 | Self::RevokeEnrollmentToken(_)
+                | Self::RevokeDeviceAccess(_)
+                | Self::RemoveDockerHost(_)
         )
     }
 
@@ -114,12 +167,24 @@ impl HubAction {
         let body = match self {
             Self::RevokeApiKey(_) => Some("Anything using this key stops working."),
             Self::RevokeEnrollmentToken(_) => Some("New devices cannot use this token."),
-            Self::SetUserEnabled(_, false) => Some("They are signed out and cannot sign in."),
+            Self::RevokeDeviceAccess(_) => {
+                Some("The device is disconnected now. It needs a new token to connect again.")
+            }
+            Self::RemoveDockerHost(_) => {
+                Some("Its containers leave the list. Nothing changes on the host.")
+            }
+            Self::SetUserEnabled(_, false) => {
+                Some("They are signed out, cannot sign in, and their API keys stop working.")
+            }
             _ => None,
         };
         let asks = self.is_danger() || matches!(self, Self::RunAction(_) | Self::RunSchedule(_));
+        let target = self.target();
         asks.then(|| Confirmation {
-            title: format!("{} {}?", self.label(), self.target()),
+            title: match self {
+                Self::RevokeDeviceAccess(_) => format!("Revoke access of {target}?"),
+                _ => format!("{} {target}?", self.label()),
+            },
             body,
         })
     }
@@ -130,15 +195,23 @@ impl HubAction {
         match self {
             Self::AcknowledgeAlert(_) => format!("Acknowledged {target}."),
             Self::RevokeApiKey(_) | Self::RevokeEnrollmentToken(_) => format!("Revoked {target}."),
-            Self::Power(..) | Self::Container(..) => {
-                format!("{} sent to {target}.", self.label())
-            }
-            Self::RunAction(_) | Self::RunSchedule(_) => format!("Started {target}."),
-            Self::TestWebhook(_) => format!("Test sent to {target}."),
-            Self::SetMaintenance(_, on) => {
-                let word = if *on { "started" } else { "ended" };
-                format!("Maintenance {word} on {target}.")
-            }
+            Self::RevokeDeviceAccess(_) => format!("Revoked access of {target}."),
+            Self::Power(_, PowerAction::Restart) => format!("{target} is restarting."),
+            Self::Power(_, PowerAction::ShutDown) => format!("{target} is shutting down."),
+            Self::Power(_, PowerAction::Wake) => format!("Wake-on-LAN sent to {target}."),
+            Self::Container { action, .. } => match action {
+                ContainerAction::Start => format!("Started {target}."),
+                ContainerAction::Stop => format!("Stopped {target}."),
+                ContainerAction::Restart => format!("Restarted {target}."),
+            },
+            Self::RunAction(_) | Self::RunSchedule(_) => format!("Ran {target}."),
+            Self::TestWebhook(_) => format!("{target} took the test."),
+            Self::EndSilence { .. }
+            | Self::EndGroupWindow {
+                kind: GroupWindowKind::Silence,
+                ..
+            } => format!("Alerts for {target} are on again."),
+            Self::EndGroupWindow { .. } => format!("Maintenance ended on {target}."),
             Self::SetWebhookEnabled(_, on) | Self::SetScheduleEnabled(_, on) => {
                 let word = if *on { "on" } else { "off" };
                 format!("{target} is {word}.")
@@ -147,6 +220,9 @@ impl HubAction {
                 let word = if *on { "enabled" } else { "disabled" };
                 format!("{target} is {word}.")
             }
+            Self::TestDockerHost(_) => format!("{target} answered."),
+            Self::RemoveDockerHost(_) => format!("Removed {target}."),
+            Self::SignOut(_) => "Signed out.".to_owned(),
         }
     }
 
@@ -154,15 +230,20 @@ impl HubAction {
     pub fn failed_message(&self) -> String {
         let target = self.target();
         match self {
-            Self::TestWebhook(_) => format!("Could not send a test to {target}."),
-            Self::SetMaintenance(_, on) => {
-                let word = if *on { "start" } else { "end" };
-                format!("Could not {word} maintenance on {target}.")
-            }
+            Self::Power(_, PowerAction::Wake) => format!("Could not wake {target}."),
+            Self::TestWebhook(_) => format!("The test to {target} failed."),
+            Self::RevokeDeviceAccess(_) => format!("Could not revoke access of {target}."),
+            Self::EndSilence { .. }
+            | Self::EndGroupWindow {
+                kind: GroupWindowKind::Silence,
+                ..
+            } => format!("Could not end the silence of {target}."),
+            Self::EndGroupWindow { .. } => format!("Could not end maintenance on {target}."),
             Self::SetWebhookEnabled(_, on) | Self::SetScheduleEnabled(_, on) => {
                 let word = if *on { "on" } else { "off" };
                 format!("Could not turn {target} {word}.")
             }
+            Self::SignOut(_) => "Could not sign out.".to_owned(),
             _ => format!("Could not {} {target}.", self.label().to_lowercase()),
         }
     }
@@ -171,16 +252,21 @@ impl HubAction {
         match self {
             Self::AcknowledgeAlert(target)
             | Self::Power(target, _)
-            | Self::Container(target, _)
+            | Self::Container { target, .. }
             | Self::RunAction(target)
-            | Self::SetMaintenance(target, _)
+            | Self::EndGroupWindow { group: target, .. }
+            | Self::EndSilence { device: target, .. }
             | Self::SetWebhookEnabled(target, _)
             | Self::TestWebhook(target)
             | Self::SetScheduleEnabled(target, _)
             | Self::RunSchedule(target)
             | Self::SetUserEnabled(target, _)
             | Self::RevokeApiKey(target)
-            | Self::RevokeEnrollmentToken(target) => target,
+            | Self::RevokeEnrollmentToken(target)
+            | Self::RevokeDeviceAccess(target)
+            | Self::TestDockerHost(target)
+            | Self::RemoveDockerHost(target)
+            | Self::SignOut(target) => target,
         }
     }
 }
@@ -193,14 +279,21 @@ mod tests {
     #[test]
     fn everything_that_interrupts_a_person_asks_first_and_names_the_target() {
         let nas = || Target::new("n1", "nas01");
+        let container = |action| HubAction::Container {
+            target: nas(),
+            connector_id: "docker01".to_owned(),
+            action,
+        };
         for action in [
             HubAction::Power(nas(), PowerAction::Restart),
             HubAction::Power(nas(), PowerAction::ShutDown),
-            HubAction::Container(nas(), ContainerAction::Stop),
-            HubAction::Container(nas(), ContainerAction::Restart),
+            container(ContainerAction::Stop),
+            container(ContainerAction::Restart),
             HubAction::RunAction(nas()),
             HubAction::RevokeApiKey(nas()),
             HubAction::RevokeEnrollmentToken(nas()),
+            HubAction::RevokeDeviceAccess(nas()),
+            HubAction::RemoveDockerHost(nas()),
             HubAction::SetUserEnabled(nas(), false),
         ] {
             let asked = action.confirmation().expect("asks first");

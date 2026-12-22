@@ -1,8 +1,10 @@
 //! Users, keys, encryption status and the audit log.
 
+use std::collections::BTreeSet;
+
 use crate::rows::{RowFilter, Rows};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UserItem {
     pub id: String,
     pub username: String,
@@ -10,9 +12,18 @@ pub struct UserItem {
     /// How the person signs in, such as "local".
     pub sign_in: String,
     pub created_unix: Option<i64>,
+    pub disabled: bool,
+    /// The account has no password, so nobody can sign in with it.
+    pub no_password: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl UserItem {
+    fn is_working_admin(&self) -> bool {
+        self.role == "admin" && !self.disabled && !self.no_password
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ApiKeyItem {
     pub id: String,
     pub name: String,
@@ -20,6 +31,8 @@ pub struct ApiKeyItem {
     pub created_unix: Option<i64>,
     pub expires_unix: Option<i64>,
     pub revoked: bool,
+    pub last_used_unix: Option<i64>,
+    pub scopes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,9 +135,21 @@ pub struct AdminUiState {
     /// `None` until the Hub has answered.
     pub security_posture: Option<SecurityPosture>,
     pub audit_logs: Rows<AuditLogItem, AuditFilter>,
+    /// SHA-256 of the CA that the Hub made for itself.
+    pub ca_fingerprint: Option<String>,
+    /// Whether anybody has an account on the Hub. Only the Hub's API token gets to know.
+    pub account_exists: Option<bool>,
+    /// IDs of the devices with access of their own, which can be revoked.
+    pub devices_with_access: BTreeSet<String>,
 }
 
 impl AdminUiState {
+    /// Whether nobody else could manage the Hub without this user.
+    pub fn is_last_admin(&self, user_id: &str) -> bool {
+        let others = self.users.iter().filter(|user| user.id != user_id);
+        !others.into_iter().any(UserItem::is_working_admin)
+    }
+
     pub fn set_users(&mut self, mut users: Vec<UserItem>) {
         users.sort_by(|a, b| (&a.username, &a.id).cmp(&(&b.username, &b.id)));
         self.users = users;

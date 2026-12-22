@@ -41,11 +41,12 @@ impl DeviceStatus {
 }
 
 /// State of a service or a health check. The order puts problems first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum HealthStatus {
     Down,
     Degraded,
     /// No result yet.
+    #[default]
     Unknown,
     Up,
     /// Turned off by a person.
@@ -70,7 +71,7 @@ impl HealthStatus {
         match self {
             Self::Down => "Down",
             Self::Degraded => "Degraded",
-            Self::Unknown => "Not checked yet",
+            Self::Unknown => "Not checked",
             Self::Up => "Up",
             Self::Off => "Off",
         }
@@ -82,12 +83,13 @@ impl HealthStatus {
 }
 
 /// State of a container. The order puts the ones that may need a person first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ContainerStatus {
     Restarting,
     Paused,
     Running,
     Stopped,
+    #[default]
     Unknown,
 }
 

@@ -1,7 +1,7 @@
 //! Pure GPUI-free state machine for the desktop command palette.
 
 use crate::status::{DeviceStatus, platform_label};
-use crate::{NodeSummary, Page};
+use crate::{NodeRecord, Page};
 
 /// How many devices the palette lists. Typing one more letter is faster than reading further.
 const MAX_DEVICES: usize = 50;
@@ -63,7 +63,7 @@ impl CommandPaletteState {
     }
 
     /// Looks up the entries again, after typing or when the devices changed.
-    pub fn refresh(&mut self, pages: &[Page], nodes: &[NodeSummary]) {
+    pub fn refresh(&mut self, pages: &[Page], nodes: &[NodeRecord]) {
         if self.open {
             self.entries = find_entries(&self.query, pages, nodes);
             let last = self.entries.len().saturating_sub(1);
@@ -81,7 +81,7 @@ impl CommandPaletteState {
         &mut self,
         event: PaletteUiEvent,
         pages: &[Page],
-        nodes: &[NodeSummary],
+        nodes: &[NodeRecord],
     ) -> Option<PaletteTarget> {
         match event {
             PaletteUiEvent::Open => {
@@ -106,7 +106,7 @@ impl CommandPaletteState {
     }
 }
 
-fn find_entries(query: &str, pages: &[Page], nodes: &[NodeSummary]) -> Vec<PaletteEntry> {
+fn find_entries(query: &str, pages: &[Page], nodes: &[NodeRecord]) -> Vec<PaletteEntry> {
     let query: Vec<char> = query.trim().chars().flat_map(char::to_lowercase).collect();
     let devices = nodes.iter().filter(|node| !node.asset_id.trim().is_empty());
     if query.is_empty() {
@@ -134,7 +134,7 @@ fn find_entries(query: &str, pages: &[Page], nodes: &[NodeSummary]) -> Vec<Palet
 /// A match, before it is written out.
 enum Found<'a> {
     Page(Page),
-    Device(&'a NodeSummary),
+    Device(&'a NodeRecord),
 }
 
 impl Found<'_> {
@@ -164,7 +164,7 @@ fn page_entry(page: Page) -> PaletteEntry {
     }
 }
 
-fn device_entry(node: &NodeSummary) -> PaletteEntry {
+fn device_entry(node: &NodeRecord) -> PaletteEntry {
     let asset_id = node.asset_id.trim();
     let name = node.name.trim();
     let label = if name.is_empty() {
@@ -188,7 +188,7 @@ fn device_entry(node: &NodeSummary) -> PaletteEntry {
     }
 }
 
-fn match_device(query: &[char], node: &NodeSummary) -> Option<(u8, u8, usize, usize)> {
+fn match_device(query: &[char], node: &NodeRecord) -> Option<(u8, u8, usize, usize)> {
     let fields = [
         (0_u8, node.name.as_str()),
         (1_u8, node.asset_id.as_str()),
@@ -240,9 +240,9 @@ fn subsequence_span(needle: &[char], haystack: &[char]) -> Option<(usize, usize)
 #[cfg(test)]
 mod tests {
     use super::{CommandPaletteState, PaletteEntry, PaletteTarget, PaletteUiEvent};
-    use crate::{NodeSummary, Page};
+    use crate::{NodeRecord, NodeSummary, Page};
 
-    fn node(asset_id: &str, name: &str, status: &str, platform: &str) -> NodeSummary {
+    fn node(asset_id: &str, name: &str, status: &str, platform: &str) -> NodeRecord {
         NodeSummary {
             asset_id: asset_id.to_owned(),
             name: name.to_owned(),
@@ -251,10 +251,11 @@ mod tests {
             capabilities: Vec::new(),
             last_seen_unix: 1,
         }
+        .into()
     }
 
     /// Problems first, as `DesktopState` keeps them.
-    fn sample_nodes() -> Vec<NodeSummary> {
+    fn sample_nodes() -> Vec<NodeRecord> {
         vec![
             node("asset-mac-01", "build-mac-01", "offline", "macos"),
             node("asset-web-02", "web-host-02", "degraded", "linux"),

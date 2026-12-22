@@ -2,6 +2,8 @@
 //!
 //! Times and results are `None` when the Hub does not send them. Pages then leave them out.
 
+use std::collections::HashMap;
+
 use crate::status::HealthStatus;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,7 +37,40 @@ impl RunStatus {
     }
 }
 
+/// One step of a run, on one device.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunStep {
+    pub name: String,
+    pub target: String,
+    /// `None` for a step that did not run.
+    pub status: Option<RunStatus>,
+    /// What the device printed.
+    pub output: String,
+    pub error: Option<String>,
+}
+
+/// How the last run that was started in this app went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunReport {
+    pub status: RunStatus,
+    pub at_unix: i64,
+    pub steps: Vec<RunStep>,
+}
+
+impl RunReport {
+    /// Why it failed: the reason of the first step that did.
+    pub fn failure(&self) -> Option<String> {
+        let step = self
+            .steps
+            .iter()
+            .find(|step| step.status == Some(RunStatus::Failed))?;
+        step.error
+            .clone()
+            .or_else(|| Some(format!("{} failed on {}.", step.name, step.target)))
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ActionItem {
     pub id: String,
     pub name: String,
@@ -44,9 +79,10 @@ pub struct ActionItem {
     pub targets: Vec<String>,
     pub last_run_unix: Option<i64>,
     pub last_run_status: Option<RunStatus>,
+    pub last_error: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ScheduleItem {
     pub id: String,
     pub name: String,
@@ -58,9 +94,18 @@ pub struct ScheduleItem {
     pub next_run_unix: Option<i64>,
     pub last_run_unix: Option<i64>,
     pub last_run_status: Option<RunStatus>,
+    pub last_error: Option<String>,
 }
 
+/// The last time a webhook was sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeliveryItem {
+    pub ok: bool,
+    pub error: Option<String>,
+    pub sent_unix: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WebhookItem {
     pub id: String,
     pub name: String,
@@ -68,15 +113,18 @@ pub struct WebhookItem {
     pub url: String,
     pub events: Vec<String>,
     pub enabled: bool,
+    pub last_delivery: Option<DeliveryItem>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HealthCheckItem {
     pub id: String,
     pub name: String,
     pub target: String,
     pub status: HealthStatus,
     pub last_checked_unix: Option<i64>,
+    pub latency_ms: Option<i64>,
+    pub last_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -85,6 +133,10 @@ pub struct AutomationUiState {
     pub webhooks: Vec<WebhookItem>,
     pub schedules: Vec<ScheduleItem>,
     pub health_checks: Vec<HealthCheckItem>,
+    pub selected_action_id: Option<String>,
+    pub selected_schedule_id: Option<String>,
+    /// Runs started in this app, by the ID of the action or schedule.
+    pub reports: HashMap<String, RunReport>,
 }
 
 impl AutomationUiState {

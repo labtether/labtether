@@ -1,5 +1,6 @@
 //! Services, containers, groups and the relations between devices.
 
+use crate::hub_action::GroupWindowKind;
 use crate::rows::{RowFilter, Rows};
 use crate::status::{ContainerStatus, HealthStatus};
 use crate::topology::{Topology, TreeRow};
@@ -16,7 +17,7 @@ pub struct ServiceItem {
     pub url: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ContainerItem {
     pub id: String,
     pub name: String,
@@ -27,6 +28,38 @@ pub struct ContainerItem {
     /// Docker's own words, such as "Up 10 days".
     pub detail: String,
     pub ports: Vec<String>,
+    /// The Docker host that can start, stop and restart it. `None` when the Hub cannot.
+    pub controlled_by: Option<String>,
+}
+
+/// A Docker host, or a Portainer server, that the Hub asks for containers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ContainerHostItem {
+    pub id: String,
+    pub name: String,
+    /// `None` for a host that was not added in LabTether, such as a Portainer server.
+    pub address: Option<String>,
+    /// `None` until the Hub has asked it.
+    pub reachable: Option<bool>,
+    pub container_count: Option<usize>,
+    pub error: Option<String>,
+}
+
+/// A time in which alerts of a group are silenced, or in which nothing runs on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupWindow {
+    pub id: String,
+    pub kind: GroupWindowKind,
+    pub start_unix: i64,
+    pub end_unix: i64,
+}
+
+/// Alerts of a device are silenced until `ends_unix`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SilenceItem {
+    pub id: String,
+    pub asset_id: String,
+    pub ends_unix: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -35,8 +68,18 @@ pub struct GroupItem {
     pub name: String,
     pub description: String,
     pub member_ids: Vec<String>,
-    /// End of the maintenance window that is open now.
-    pub maintenance_until_unix: Option<i64>,
+    pub windows: Vec<GroupWindow>,
+}
+
+impl GroupItem {
+    /// The window that is open now. Of several, the one that ends last.
+    pub fn open_window(&self, kind: GroupWindowKind, now_unix: i64) -> Option<&GroupWindow> {
+        self.windows
+            .iter()
+            .filter(|window| window.kind == kind)
+            .filter(|window| window.start_unix <= now_unix && now_unix < window.end_unix)
+            .max_by_key(|window| window.end_unix)
+    }
 }
 
 /// Which rows a list shows.
@@ -69,6 +112,10 @@ pub struct InfraState {
     pub services: Rows<ServiceItem, ListFilter>,
     pub selected_service_id: Option<String>,
     pub containers: Rows<ContainerItem, ListFilter>,
+    pub container_hosts: Vec<ContainerHostItem>,
+    /// Whether the Containers page shows its hosts beside the list.
+    pub show_container_hosts: bool,
+    pub silences: Vec<SilenceItem>,
     pub groups: Vec<GroupItem>,
     pub selected_group_id: Option<String>,
 }
@@ -100,6 +147,19 @@ impl InfraState {
             (a.status, &a.name, &a.host_name, &a.id).cmp(&(b.status, &b.name, &b.host_name, &b.id))
         });
         self.containers.set_items(containers);
+    }
+
+    pub fn set_container_hosts(&mut self, mut hosts: Vec<ContainerHostItem>) {
+        hosts.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+        self.container_hosts = hosts;
+    }
+
+    /// The silence of a device that lasts longest.
+    pub fn silence_of(&self, asset_id: &str, now_unix: i64) -> Option<&SilenceItem> {
+        self.silences
+            .iter()
+            .filter(|silence| silence.asset_id == asset_id && silence.ends_unix > now_unix)
+            .max_by_key(|silence| silence.ends_unix)
     }
 
     /// The devices of the Topology page, each one below the device it runs on.
@@ -140,6 +200,27 @@ fn keep_if_listed(slot: &mut Option<String>, listed: impl Fn(&str) -> bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Risk: a group claims to be silenced after the window has ended, or before it starts.
+    #[test]
+    fn only_an_open_window_counts() {
+        let window = |start_unix, end_unix| GroupWindow {
+            id: format!("w{end_unix}"),
+            kind: GroupWindowKind::Silence,
+            start_unix,
+            end_unix,
+        };
+        let group = GroupItem {
+            windows: vec![window(10, 20), window(12, 30), window(40, 50)],
+            ..GroupItem::default()
+        };
+        let until = |now| {
+            let open = group.open_window(GroupWindowKind::Silence, now);
+            open.map(|window| window.end_unix)
+        };
+        assert_eq!([until(9), until(15), until(30)], [None, Some(30), None]);
+        assert_eq!(group.open_window(GroupWindowKind::Maintenance, 15), None);
+    }
 
     fn service(id: &str, name: &str, status: HealthStatus) -> ServiceItem {
         ServiceItem {
