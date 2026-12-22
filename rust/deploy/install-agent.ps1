@@ -4,7 +4,7 @@ Installs the LabTether agent on Windows and connects it to a Hub.
 
 .DESCRIPTION
 Run it in PowerShell as an administrator. The agent runs as the scheduled task
-"LabTetherAgent" from the next start of Windows on, and right away. To update,
+"LabTetherAgent" from the next start of Windows on, and right away. To update by hand,
 run the script again with -HubUrl.
 
 .PARAMETER HubUrl
@@ -61,6 +61,8 @@ $AccessFiles = @("agent.env", "agent-token", "ca.crt", "device-credential.json")
 $LogFile = "$ConfigDir\agent.log"
 $BinaryName = "labtether-agent-rs.exe"
 $DestBinary = "$InstallDir\$BinaryName"
+# The files of an update that the agent did itself.
+$UpdateDir = "$InstallDir\.labtether-update"
 $LogCommand = "Get-Content -Tail 50 '$LogFile'"
 $System = "S-1-5-18"
 $Administrators = "S-1-5-32-544"
@@ -264,8 +266,11 @@ function Restore-OldAccess {
 }
 
 function Register-AgentTask {
-    # Each start begins a new log.
-    $command = "/d /s /c `"`"$DestBinary`" > `"$LogFile`" 2>&1`""
+    # Each start of the task begins a new log. The agent starts again when it stops. While an
+    # update is open, the earlier program decides before each start which one that is.
+    $previous = "$UpdateDir\previous.exe"
+    $start = "((if exist `"$previous`" `"$previous`" start-guard) & `"$DestBinary`" & ping -n 6 127.0.0.1 >nul)"
+    $command = "/d /q /s /c `"set `"LABTETHER_SERVICE=task`" & (for /l %i in (1,0,2) do $start) > `"$LogFile`" 2>&1`""
     $task = @{
         TaskName  = $TaskName
         Action    = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -Argument $command
@@ -299,8 +304,8 @@ if ($Uninstall) {
     }
     Assert-Administrator
     Remove-AgentTask
-    foreach ($path in @($DestBinary, $StatusFile)) {
-        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
+    foreach ($path in @($DestBinary, $StatusFile, $UpdateDir)) {
+        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
     }
     Write-Output "The agent is removed. Its settings are still in $ConfigDir."
     return
@@ -315,14 +320,15 @@ if (-not $DownloadUrl) { $DownloadUrl = "https://github.com/labtether/labtether/
 $DownloadUrl = $DownloadUrl.TrimEnd("/")
 Assert-Url $DownloadUrl "-DownloadUrl"
 if ($env:PROCESSOR_ARCHITECTURE -ne "AMD64") { throw "There is no agent for Windows on $env:PROCESSOR_ARCHITECTURE." }
-$archive = "rust-windows-xwin-amd64-$Version.tar.gz"
+# The same file that an agent downloads when it updates itself.
+$program = "labtether-agent-rs-$($Version.Substring(1))-windows-amd64.exe"
 if ($CaCertPath -and $CaFingerprint) { throw "Use -CaCertPath or -CaFingerprint, not both." }
 if ($CaCertPath -and (Get-Content -LiteralPath $CaCertPath -Raw) -notmatch '-----BEGIN CERTIFICATE-----') {
     throw "$CaCertPath is not a PEM certificate."
 }
 
 if ($DryRun) {
-    Write-Output "Would download $DownloadUrl/$archive, install it as $DestBinary and connect it to $HubUrl."
+    Write-Output "Would download $DownloadUrl/$program, install it as $DestBinary and connect it to $HubUrl."
     return
 }
 
@@ -344,14 +350,12 @@ $switching = $false
 try {
     Set-AdminOnlyAccess $tmpDir
     Invoke-WebRequest -Uri "$DownloadUrl/SHA256SUMS" -OutFile "$tmpDir\SHA256SUMS" -UseBasicParsing
-    Invoke-WebRequest -Uri "$DownloadUrl/$archive" -OutFile "$tmpDir\$archive" -UseBasicParsing
-    $expected = Get-ExpectedHash "$tmpDir\SHA256SUMS" $archive
-    if ((Get-FileHash -LiteralPath "$tmpDir\$archive" -Algorithm SHA256).Hash -ne $expected) {
-        throw "The checksum of $archive does not match. Nothing was installed."
+    Invoke-WebRequest -Uri "$DownloadUrl/$program" -OutFile "$tmpDir\$program" -UseBasicParsing
+    $expected = Get-ExpectedHash "$tmpDir\SHA256SUMS" $program
+    if ((Get-FileHash -LiteralPath "$tmpDir\$program" -Algorithm SHA256).Hash -ne $expected) {
+        throw "The checksum of $program does not match. Nothing was installed."
     }
-    & "$env:SystemRoot\System32\tar.exe" -xzf "$tmpDir\$archive" -C $tmpDir "./$BinaryName"
-    if ($LASTEXITCODE -ne 0) { throw "$archive does not contain the agent." }
-    $newBinary = "$tmpDir\$BinaryName"
+    $newBinary = "$tmpDir\$program"
     & $newBinary help status | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Agent $Version is too old for this script. Give a newer -Version." }
 
@@ -392,6 +396,8 @@ try {
     Write-EnvFile $hasCa
 
     if (Test-Path -LiteralPath $StatusFile) { Remove-Item -LiteralPath $StatusFile -Force }
+    # An update that was still open is over: its earlier program must not come back.
+    if (Test-Path -LiteralPath $UpdateDir) { Remove-Item -LiteralPath $UpdateDir -Recurse -Force }
     Copy-Item -LiteralPath $newBinary -Destination $DestBinary -Force
     Register-AgentTask
 

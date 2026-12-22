@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use labtether_client_core::agent_updates::AgentUpdates;
 use labtether_client_core::connections::ConnectionRecord;
 use labtether_client_core::sso::SsoSettings;
 use labtether_client_core::two_factor::{SessionSummary, TwoFactorStatus};
@@ -156,6 +157,8 @@ pub struct AdminUiState {
     /// The person's own sign-ins.
     pub sessions: Vec<SessionSummary>,
     pub single_sign_on: Option<SsoSettings>,
+    /// `None` until the Hub has answered.
+    pub agent_updates: Option<AgentUpdates>,
 }
 
 impl AdminUiState {

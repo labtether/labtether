@@ -5,12 +5,14 @@
 
 mod actions;
 mod add_device;
+mod agent_updates;
 mod alert_rules;
 mod alerts;
 mod audit_connections;
 mod audit_log;
 mod audit_records;
 mod audit_sign_in;
+mod audit_updates;
 mod audit_words;
 mod channel_form;
 mod channels;

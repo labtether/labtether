@@ -89,9 +89,14 @@ pub fn find_or_make(
     }
 }
 
+/// Where the Hub keeps files of its own.
+pub(crate) fn data_folder(get: &impl Fn(&str) -> Option<String>) -> PathBuf {
+    let folder = non_empty_env_with(get, "LABTETHER_DATA_DIR");
+    folder.unwrap_or_else(|| "/data".into()).into()
+}
+
 fn key_path(get: &impl Fn(&str) -> Option<String>) -> PathBuf {
-    let folder = non_empty_env_with(get, "LABTETHER_DATA_DIR").unwrap_or_else(|| "/data".into());
-    Path::new(&folder).join(FILE_NAME)
+    data_folder(get).join(FILE_NAME)
 }
 
 fn read(path: &Path) -> io::Result<DataKey> {

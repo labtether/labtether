@@ -1,4 +1,5 @@
-//! Settings: the Hub, its connections to other servers, where alerts go, and the shortcuts.
+//! Settings: the Hub, its connections to other servers, where alerts go, the agent updates and
+//! the shortcuts.
 
 use gpui::{Context, Div, ParentElement, StatefulInteractiveElement, Styled, div, px};
 use labtether_ui_kit::{
@@ -10,10 +11,12 @@ use labtether_ui_state::{HubAction, Target, hub_name};
 
 use super::parts::{connection_words, hub_button, not_set_up, on_click};
 use super::security::encryption_words;
-use super::{PageView, Ui, channels};
+use super::{PageView, Ui, agent_updates, channels};
 use crate::DesktopShell;
 
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
+    let updates = ui.state.admin.agent_updates.as_ref();
+    let hub_version = updates.map(|updates| updates.hub_version.clone());
     PageView::new(
         div()
             .flex()
@@ -23,10 +26,13 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
             .child(section(section_title("Hub connection"), hub(ui, cx)))
             .children(super::connections::list(ui, cx))
             .children(channels::sections(ui, cx))
+            .children(agent_updates::settings_section(ui, cx))
             .child(section(section_title("Keyboard shortcuts"), shortcuts()))
             .child(section(
                 section_title("About"),
-                facts().child(key_value("App version", ui.version.to_owned())),
+                facts()
+                    .children(hub_version.map(|version| key_value("Hub version", version)))
+                    .child(key_value("App version", ui.version.to_owned())),
             )),
     )
 }

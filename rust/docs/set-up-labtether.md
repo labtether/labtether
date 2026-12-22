@@ -178,5 +178,6 @@ The agent's log:
 - [Two-factor sign-in and single sign-on](sign-in.md)
 - [Get alerts by email, ntfy, Gotify, Slack or on an iPhone](v3-cutover-guide.md#notifications)
 - [Use your own certificates, a proxy or the CLI, back up, and update](v3-cutover-guide.md)
+- [Update agents](v3-cutover-guide.md#updates)
 - Remove an agent: run the installer with `--uninstall` (`-Uninstall` on Windows).
 - Stop the Hub: `docker compose down`. With `-v` this also deletes the database, the certificates and the encryption key.

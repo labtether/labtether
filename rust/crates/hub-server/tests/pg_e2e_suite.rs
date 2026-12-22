@@ -75,3 +75,6 @@ mod pg_sign_in;
 
 #[path = "suite/pg_notifications.rs"]
 mod pg_notifications;
+
+#[path = "suite/pg_rollouts.rs"]
+mod pg_rollouts;

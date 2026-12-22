@@ -28,6 +28,7 @@ use tokio_tungstenite::tungstenite::{self, Message as WsMessage};
 use crate::net::{Endpoint, HubStream};
 use crate::v3_loop::Secret;
 
+pub mod download;
 mod remote_view;
 
 pub use remote_view::open_remote_view_socket;

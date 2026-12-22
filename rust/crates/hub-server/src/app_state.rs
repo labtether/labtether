@@ -17,11 +17,12 @@ use tokio::sync::RwLock as AsyncRwLock;
 
 use crate::accounts::Accounts;
 use crate::agent_access::AgentAccess;
+use crate::agent_updates::{AgentUpdateState, Parts as UpdateParts};
 use crate::audit_log::AuditLog;
 use crate::daemons::collector::CollectorSupervisor;
 use crate::data_key::{KeySlot, is_sealed_text};
 use crate::devices::Devices;
-use crate::notifications::{Notifications, Parts};
+use crate::notifications::{Notifications, Parts as NotificationParts};
 use crate::restore_hold::RestoreHold;
 use crate::sign_in_limit::SignInLimit;
 use crate::topology_edges::TopologyEdges;
@@ -60,6 +61,7 @@ pub struct AppState {
     mcp: McpState,
     parity: ParityApiState,
     notifications: Notifications,
+    agent_updates: AgentUpdateState,
     events: RealtimeEventBus,
     access: AgentAccess,
     accounts: Accounts,
@@ -265,7 +267,7 @@ impl AppState {
             strict_pq,
         )
         .with_audit(audit.clone());
-        let notifications = Notifications::new(Parts {
+        let notifications = Notifications::new(NotificationParts {
             pg: pg.clone(),
             key: key.clone(),
             audit: audit.clone(),
@@ -277,6 +279,15 @@ impl AppState {
             relay: parity.push_relay().cloned(),
         });
         let parity = parity.with_notifications(notifications.clone());
+        let agent_updates = AgentUpdateState::new(UpdateParts {
+            api_tokens: Arc::clone(&api_tokens),
+            access: access.clone(),
+            devices: devices.clone(),
+            engine: Arc::clone(&engine),
+            audit: audit.clone(),
+            fleet: fleet.clone(),
+            ops: ops_control.clone(),
+        });
 
         Self {
             api_tokens,
@@ -305,6 +316,7 @@ impl AppState {
             mcp,
             parity,
             notifications,
+            agent_updates,
             events,
             access,
             accounts,
@@ -437,6 +449,10 @@ impl AppState {
 
     pub fn notifications(&self) -> &Notifications {
         &self.notifications
+    }
+
+    pub fn agent_updates(&self) -> &AgentUpdateState {
+        &self.agent_updates
     }
 
     pub fn events(&self) -> &RealtimeEventBus {

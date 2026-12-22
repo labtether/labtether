@@ -126,6 +126,13 @@ pub(crate) async fn send(
             }
             done => done?,
         },
+        HubAction::UpdateAgents { asset_ids, .. } => {
+            client.update_agents(asset_ids).await.map(drop)?;
+        }
+        HubAction::CheckAgentRelease(_) => client.check_agent_release().await.map(drop)?,
+        HubAction::SetAutomaticAgentUpdates(_, on) => {
+            client.set_automatic_agent_updates(*on).await?;
+        }
         HubAction::SignOut(_) => client.sign_out().await?,
         HubAction::Device(action) => {
             let answer = match action {

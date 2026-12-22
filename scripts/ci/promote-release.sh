@@ -66,6 +66,11 @@ cmd_verify_seal() {
       --ref "${REF_NAME}" \
       --rc-conclusion "${RC_CONCLUSION}" \
       "${extra[@]}"
+    # Agents refuse a release without this signature, so it is checked before anything is public.
+    if [[ "$(jq -r .signed ../sealed-candidate/candidate-manifest.json)" == "true" ]]; then
+      cargo run --locked -p labtether-release-trust --features signing \
+        --bin labtether-release-key -- check --folder ../sealed-candidate --version "${VERSION}"
+    fi
   )
   docker_repo="$(jq -r '.dockerImages[0].repository // ""' sealed-candidate/candidate-manifest.json)"
   docker_digest="$(jq -r '.dockerImages[0].digest // ""' sealed-candidate/candidate-manifest.json)"

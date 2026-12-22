@@ -24,6 +24,7 @@ fi
   "AGENTS.md" \
   "CONTRIBUTING.md" \
   "docs/SECURITY.md" \
+  "docs/agent-release-signing.md" \
   "docs/internal/OPERATIONS.md" \
   "rust/README.md" \
   "rust/docs/**/*.md"

@@ -6,8 +6,11 @@ mod handlers;
 mod models;
 mod pg_sync;
 mod power;
+pub(crate) mod rollout_store;
 mod rollouts;
 
+#[cfg(test)]
+mod rollout_tests;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]
@@ -40,6 +43,7 @@ pub use models::{
     RolloutTargetOutcome, SettingEntry, UpdateSettingRequest,
 };
 use power::{list_power_requests, submit_power_action};
+pub(crate) use rollouts::{AGENT_SCOPE, is_for_agents};
 use rollouts::{advance_rollout, create_rollout, list_rollouts};
 
 pub(super) const MAINTENANCE_BLOCK_MESSAGE: &str =

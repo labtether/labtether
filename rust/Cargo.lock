@@ -3841,8 +3841,10 @@ dependencies = [
  "labtether-agent-platform",
  "labtether-agent-screen",
  "labtether-agent-security",
+ "labtether-agent-update",
  "labtether-agent-windows-sys",
  "labtether-protocol",
+ "labtether-release-trust",
  "log",
  "rustix 1.1.6",
  "serde",
@@ -3884,6 +3886,21 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "labtether-agent-update"
+version = "3.0.0-alpha.1"
+dependencies = [
+ "data-encoding",
+ "labtether-agent-core",
+ "labtether-release-trust",
+ "log",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
 ]
 
 [[package]]
@@ -4115,12 +4132,14 @@ dependencies = [
  "labtether-mobile-ffi",
  "labtether-pq-crypto",
  "labtether-protocol",
+ "labtether-release-trust",
  "labtether-rfb",
  "rcgen",
  "rustls",
  "rustls-pki-types",
  "serde",
  "serde_json",
+ "sha2",
  "sqlx",
  "thiserror 2.0.21",
  "tokio",
@@ -4159,6 +4178,20 @@ version = "2.0.1"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "labtether-release-trust"
+version = "3.0.0-alpha.1"
+dependencies = [
+ "aws-lc-rs",
+ "data-encoding",
+ "labtether-release-trust",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

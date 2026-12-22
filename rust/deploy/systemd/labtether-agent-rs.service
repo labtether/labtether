@@ -13,6 +13,9 @@ StateDirectoryMode=0700
 ConfigurationDirectory=labtether
 ConfigurationDirectoryMode=0700
 EnvironmentFile=-/etc/labtether/agent.env
+Environment=LABTETHER_SERVICE=systemd
+# While an update is open, the earlier program decides which one starts.
+ExecStartPre=-/bin/sh -c '[ ! -x /usr/local/bin/.labtether-update/previous ] || exec /usr/local/bin/.labtether-update/previous start-guard'
 ExecStart=/usr/local/bin/labtether-agent-rs
 Restart=always
 RestartSec=5s

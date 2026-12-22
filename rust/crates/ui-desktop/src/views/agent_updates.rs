@@ -1,0 +1,146 @@
+//! The versions of the agents: a part of Settings, and a line in the panel of a device.
+
+use gpui::{Context, Div, ParentElement, Styled, div, px};
+use labtether_ui_kit::{
+    ButtonKind, TextStyles, Tone, key_value, note, section, section_title, sheet, solid,
+};
+use labtether_ui_state::agent_updates::{
+    AgentState, agent_of, agent_state, by_version, run_words, update_all, update_one,
+    updated_elsewhere,
+};
+use labtether_ui_state::{AgentUpdates, HubAction, Target};
+
+use super::Ui;
+use super::parts::{DOT, hub_button, moment};
+use crate::DesktopShell;
+
+/// "Agent updates" in Settings, once the Hub has answered.
+pub(super) fn settings_section(ui: &Ui, cx: &Context<DesktopShell>) -> Option<Div> {
+    let updates = ui.state.admin.agent_updates.as_ref()?;
+    let update = update_all(updates)
+        .and_then(|action| hub_button(ui, "update-agents", action, ButtonKind::Primary, cx));
+    let facts = sheet()
+        .px(px(16.0))
+        .py(px(10.0))
+        .child(key_value("Release", release(ui, updates, cx)))
+        .child(key_value("Automatic", automatic(ui, updates, cx)))
+        .children(run_words(updates).map(|words| {
+            let running = updates.run.as_ref().is_some_and(|run| run.is_running());
+            let label = if running { "Now" } else { "Last update" };
+            let ended = updates.run.as_ref().and_then(|run| run.finished_unix);
+            let when = ended.map(|unix| format!("{DOT}{}", moment(ui, unix)));
+            let summary = format!("{}{}", words.summary, when.unwrap_or_default());
+            let problems = words.problems.into_iter().map(problem);
+            key_value(label, lines().child(summary).children(problems))
+        }))
+        .children(
+            by_version(updates)
+                .into_iter()
+                .map(|group| key_value(group.label, group.devices)),
+        );
+    let elsewhere = updated_elsewhere(updates);
+    let facts = facts.children((!elsewhere.is_empty()).then(|| {
+        let groups = elsewhere.into_iter();
+        key_value(
+            "Not from here",
+            lines().children(groups.map(|group| {
+                lines()
+                    .child(group.devices)
+                    .child(div().text_meta().child(group.label))
+            })),
+        )
+    }));
+    let facts = if updates.devices.is_empty() {
+        facts.child(note("No agent has checked in since the Hub started.").px(px(0.0)))
+    } else {
+        facts
+    };
+    Some(section(
+        section_title("Agent updates").children(update),
+        facts,
+    ))
+}
+
+fn lines() -> Div {
+    div().flex().flex_col().gap(px(4.0)).whitespace_normal()
+}
+
+fn problem(text: String) -> Div {
+    div().text_color(solid(Tone::Bad.word())).child(text)
+}
+
+fn with_button(words: Div, button: Option<impl gpui::IntoElement>) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_start()
+        .gap(px(8.0))
+        .child(words.flex_1().min_w(px(0.0)))
+        .children(button.map(|button| div().mt(px(-4.0)).child(button)))
+}
+
+fn release(ui: &Ui, updates: &AgentUpdates, cx: &Context<DesktopShell>) -> Div {
+    let release = &updates.release;
+    let words = match &release.problem {
+        _ if release.checking => lines().child("Checking"),
+        _ if release.ready => lines().child(release.version.clone()),
+        Some(text) => {
+            let checked = release.checked_unix.map(|unix| moment(ui, unix));
+            let checked = checked.map(|when| div().text_meta().child(format!("Checked {when}")));
+            lines()
+                .child(format!("{} is not here", release.version))
+                .child(div().text_meta().child(text.clone()))
+                .children(checked)
+        }
+        None => lines().child("Not checked yet"),
+    };
+    let check = HubAction::CheckAgentRelease(Target::new("agent-release", "the agent release"));
+    let check = (!release.ready && !release.checking)
+        .then(|| hub_button(ui, "check-agent-release", check, ButtonKind::Secondary, cx));
+    with_button(words, check.flatten())
+}
+
+fn automatic(ui: &Ui, updates: &AgentUpdates, cx: &Context<DesktopShell>) -> Div {
+    let words = lines()
+        .child(if updates.automatic { "On" } else { "Off" })
+        .children(updates.automatic_stopped.clone().map(problem));
+    let target = Target::new("agent-automatic", "Automatic updates");
+    let change = HubAction::SetAutomaticAgentUpdates(target, !updates.automatic);
+    let button = hub_button(ui, "agent-automatic", change, ButtonKind::Secondary, cx);
+    with_button(words, button)
+}
+
+/// The version and what can be done about it, for the panel of a device.
+pub(super) fn device_rows(ui: &Ui, asset_id: &str, cx: &Context<DesktopShell>) -> Vec<Div> {
+    let Some(updates) = &ui.state.admin.agent_updates else {
+        return Vec::new();
+    };
+    let Some(device) = agent_of(updates, asset_id) else {
+        return Vec::new();
+    };
+    let newer = format!("{} is available", updates.release.version);
+    let detail = match agent_state(updates, device) {
+        AgentState::Current => None,
+        AgentState::Available => Some(newer),
+        AgentState::Waiting => Some(format!("Waiting for {}", updates.release.version)),
+        AgentState::Updating => Some(format!("Updating to {}", updates.release.version)),
+        AgentState::Blocked(why) => Some(format!("{newer}. {why}")),
+    };
+    let words = lines()
+        .child(device.version.clone())
+        .children(detail.map(|text| div().text_meta().child(text)));
+    let button = update_one(updates, device).and_then(|action| {
+        hub_button(ui, "device-update-agent", action, ButtonKind::Secondary, cx)
+    });
+    let mut rows = vec![key_value("Agent", with_button(words, button))];
+    rows.extend(device.last.as_ref().map(|last| {
+        let text = format!("{}{DOT}{}", last.message, moment(ui, last.at_unix));
+        let text = if last.ok {
+            div().child(text)
+        } else {
+            problem(text)
+        };
+        key_value("Last update", text.whitespace_normal())
+    }));
+    rows
+}

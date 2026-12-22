@@ -188,7 +188,7 @@ Mail needs STARTTLS or TLS when the server asks for a password. For a server wit
 
 ## Agent
 
-`install-agent.sh` and `install-agent.ps1` download a release, check it against `SHA256SUMS`, trust the Hub's CA by its fingerprint and start the agent. Run them with `--help` (`Get-Help` on Windows) for all options, and again to update.
+`install-agent.sh` and `install-agent.ps1` download a release, check it against `SHA256SUMS`, trust the Hub's CA by its fingerprint and start the agent. Run them with `--help` (`Get-Help` on Windows) for all options.
 
 The agent reads `/etc/labtether/agent.env` (`C:\ProgramData\LabTether\agent.env` on Windows). The process environment wins over the file.
 
@@ -197,6 +197,7 @@ The agent reads `/etc/labtether/agent.env` (`C:\ProgramData\LabTether\agent.env`
 | `LABTETHER_HUB_URL` | The Hub's address |
 | `LABTETHER_AGENT_TOKEN_FILE` | File with the token (`LABTETHER_AGENT_TOKEN` holds the token itself) |
 | `LABTETHER_TLS_CA_FILE` | The Hub's CA certificate |
+| `LABTETHER_UPDATES` | `on` (default), `manual` or `off`; see [Updates](#updates) |
 
 A device joins with an enrollment token, made for one device, or with the Hub's `LABTETHER_AGENT_TOKEN`. After an enrollment token the Hub gives the device its own credential. The agent saves it as `/var/lib/labtether/device-credential.json` (`C:\ProgramData\LabTether\device-credential.json` on Windows), connects with it and then deletes the token file. Keep that file: without it the device needs a new token. When the Hub says the device is already connected, revoke its access there first, then run the installer again.
 
@@ -213,6 +214,32 @@ docker run -d --name labtether-agent --hostname nas01 \
   -e LABTETHER_TLS_CA_FILE=/etc/labtether/ca.crt \
   labtether-agent-rs:local
 ```
+
+### Updates
+
+An agent updates to the version of its Hub. The Hub does it by itself, or a person selects **Update** on the Devices page or in Settings. Automatic updates are turned off for all devices in Settings, and for one device in its `agent.env`:
+
+| `LABTETHER_UPDATES` | What happens |
+| --- | --- |
+| `on` | Updates by hand and automatically |
+| `manual` | Only updates that a person starts |
+| `off` | No updates |
+
+The device's own setting wins over the Hub. Restart the agent after a change.
+
+On the device itself, `sudo labtether-agent-rs update` does the same. With `--allow-older` it also goes back to an older version. The Hub can never do that.
+
+The agent accepts only programs that [LabTether signed](../../docs/agent-release-signing.md). It downloads them from its Hub, so a device needs no internet access. It keeps the earlier program until the new one is connected to the Hub. When that takes longer than 120 seconds (`LABTETHER_UPDATE_WAIT_SECS`), or the new program stops three times, the earlier program comes back and the Hub shows why.
+
+The Hub updates one device first and then the others in steps. It stops when a device fails.
+
+Updated another way:
+
+- Agents in a container: pull the new image.
+- Agents from a package manager: update the package.
+- Agents that an earlier version of the installer set up: run the installer once.
+
+The Hub asks GitHub for the release with its own version when it starts, and then each hour until it finds it. Automatic updates begin two minutes later. `LABTETHER_AGENT_RELEASE_URL` names another folder with the same files, for a Hub without internet access. The Hub itself is not updated this way. Settings shows its version.
 
 ## CLI v3
 

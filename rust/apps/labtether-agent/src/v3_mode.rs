@@ -28,6 +28,7 @@ use crate::v3_actions::HubActions;
 use crate::v3_exec::HostCommandExecutor;
 use crate::v3_metrics::Measurements;
 use crate::v3_status::{self, StatusFile};
+use crate::v3_update::AgentUpdates;
 use crate::v3_url::{V3_AGENT_WS_PATH, resolve_ws_url};
 
 const NO_TOKEN: &str = "No token. Run: labtether-agent-rs settings wizard";
@@ -284,6 +285,7 @@ pub async fn run_v3(
     mut cfg: V3RuntimeConfig,
     actions: HubActions,
     status: StatusFile,
+    updates: AgentUpdates,
     shutdown: watch::Receiver<bool>,
 ) -> ExitCode {
     log::info!(
@@ -295,21 +297,22 @@ pub async fn run_v3(
         cfg.transport.strict_pq,
     );
     cfg.transport.capabilities = actions.capabilities();
+    (cfg.transport.capabilities).extend(updates.capabilities());
     let screen = screen_of(&cfg);
-    let heartbeat = Arc::new(HostHeartbeatProvider::new(
+    let heartbeat = Arc::new(updates.heartbeat(HostHeartbeatProvider::new(
         &cfg.transport,
         cfg.version.clone(),
         screen.clone(),
-    ));
-    let executor = Arc::new(HostCommandExecutor::new(
+    )));
+    let executor = Arc::new(updates.commands(HostCommandExecutor::new(
         cfg.transport.hostname.clone(),
         cfg.version.clone(),
         actions,
         screen.clone(),
-    ));
+    )));
     let looking = screen.map(|screen| tokio::spawn(screen.watch()));
     let (link, events) = mpsc::unbounded_channel();
-    let writer = tokio::spawn(status.follow(events));
+    let writer = tokio::spawn(status.follow(updates.follow(events)));
     let loop_cfg = V3AgentLoopConfig {
         transport: cfg.transport,
         access: cfg.access,

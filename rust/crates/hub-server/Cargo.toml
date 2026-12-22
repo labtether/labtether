@@ -27,14 +27,16 @@ labtether-hub-core.workspace = true
 labtether-hub-db.workspace = true
 labtether-pq-crypto.workspace = true
 labtether-protocol.workspace = true
+labtether-release-trust.workspace = true
 labtether-rfb.workspace = true
 rustls.workspace = true
 rustls-pki-types.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true
 url.workspace = true
@@ -42,6 +44,7 @@ url.workspace = true
 [dev-dependencies]
 labtether-cli-client.workspace = true
 labtether-mobile-ffi.workspace = true
+labtether-release-trust = { workspace = true, features = ["signing"] }
 rcgen.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 

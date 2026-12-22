@@ -4,7 +4,7 @@ use labtether_ui_state::{AuditLogItem, AuditOutcome, DesktopState};
 
 use super::file_words;
 use super::words::event_words;
-use super::{audit_connections, audit_records};
+use super::{audit_connections, audit_records, audit_sign_in, audit_updates};
 
 /// The actor that the Hub writes for its own API token.
 const HUB_TOKEN: &str = "api-token";
@@ -196,35 +196,13 @@ fn words(entry: &AuditLogItem) -> Option<Words> {
             "revoke the access of {}",
             "a device",
         ),
-        "rollout.create" | "update_plan.create" => say(
-            "created the update plan {}",
-            "create the update plan {}",
-            "",
-        ),
-        "rollout.advance" | "update_plan.run" => {
-            say("ran the update plan {}", "run the update plan {}", "")
-        }
-        "update_plan.approve" => say(
-            "approved the update plan {}",
-            "approve the update plan {}",
-            "",
-        ),
-        "update_plan.cancel" => say(
-            "canceled the update plan {}",
-            "cancel the update plan {}",
-            "",
-        ),
-        "update_plan.delete" => say(
-            "deleted the update plan {}",
-            "delete the update plan {}",
-            "",
-        ),
         "backup.restore" => say("restored a backup", "restore a backup", ""),
         "setting.update" => say("changed the setting {}", "change the setting {}", ""),
         event => {
             return audit_records::words(event)
                 .or_else(|| audit_connections::words(event))
-                .or_else(|| audit_sign_in::words(event));
+                .or_else(|| audit_sign_in::words(event))
+                .or_else(|| audit_updates::words(event));
         }
     })
 }
@@ -290,7 +268,8 @@ fn target(state: &DesktopState, entry: &AuditLogItem) -> String {
             audit_records::target(state, entry).unwrap_or_default()
         }
         "setting.update" => id.replace(['.', '_'], " "),
-        "docker.host.added"
+        "agent.update.start"
+        | "docker.host.added"
         | "docker.host.removed"
         | "auth.login"
         | "auth.login.blocked"

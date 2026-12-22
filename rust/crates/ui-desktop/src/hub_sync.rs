@@ -92,6 +92,9 @@ pub fn apply_full_sync_snapshot(state: &mut DesktopState, snapshot: FullSyncSnap
     if let Some(posture) = snapshot.posture.into_new() {
         admin.security_posture = Some(hub_map::posture(posture));
     }
+    if let Some(updates) = snapshot.agent_updates.into_new() {
+        admin.agent_updates = Some(updates);
+    }
     if let Some(status) = snapshot.account_status.into_new() {
         admin.account_exists = Some(status.account_exists);
     }

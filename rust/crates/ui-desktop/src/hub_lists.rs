@@ -2,6 +2,7 @@
 //! it, and what the Hub answered.
 
 use labtether_client_core::admin::{ApiKeySummary, EnrollmentTokenSummary, UserSummary};
+use labtether_client_core::agent_updates::AgentUpdates;
 use labtether_client_core::connections::{ConnectionRecord, StorageVolume};
 use labtether_client_core::docker_hosts::DockerHostRecord;
 use labtether_client_core::endpoints::{
@@ -123,6 +124,7 @@ impl ListSet {
                 List::DeviceAccess,
                 List::Silences,
                 List::Storage,
+                List::AgentUpdates,
             ],
             Page::Topology => &[List::Edges],
             Page::Services => &[List::Services],
@@ -150,6 +152,7 @@ impl ListSet {
                 List::Connections,
                 List::Notifications,
                 List::Groups,
+                List::AgentUpdates,
             ],
             Page::Dashboard | Page::Terminal | Page::Files | Page::RemoteView => &[],
         })
@@ -248,6 +251,7 @@ lists! {
     notifications, Notifications: Notifications = NOTIFICATIONS_PATH, Some(Page::Settings);
     posture, Posture: SecurityPostureDto = "api/v2/security/posture", Some(Page::Security);
     whoami, WhoAmI: WhoAmIResponse = "api/v2/whoami", None;
+    agent_updates, AgentUpdates: AgentUpdates = "api/v2/updates/agent", None;
     account_status, AccountStatus: SetupStatus = "api/v2/auth/setup", None;
     two_factor, TwoFactor: TwoFactorStatus = "api/v2/auth/2fa", Some(Page::Security);
     sessions, Sessions: Vec<SessionSummary> = "api/v2/auth/sessions", Some(Page::Security);

@@ -2,6 +2,7 @@
 
 mod access;
 mod admin_ui;
+pub mod agent_updates;
 mod alert_rules;
 mod automation_ui;
 mod connection;
@@ -54,6 +55,7 @@ pub use infra::{
     ContainerHostItem, ContainerItem, GroupItem, GroupWindow, InfraState, ListFilter, ServiceItem,
     SilenceItem,
 };
+pub use labtether_client_core::agent_updates::AgentUpdates;
 pub use labtether_client_core::connections::{
     ConnectionKind, ConnectionRecord, ConnectionTest, GuestAction, StorageVolume,
 };

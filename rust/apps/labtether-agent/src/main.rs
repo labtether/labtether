@@ -16,6 +16,7 @@ mod v3_metrics;
 mod v3_mode;
 mod v3_setup;
 mod v3_status;
+mod v3_update;
 mod v3_url;
 mod windows_host;
 
@@ -130,6 +131,10 @@ fn main() -> ExitCode {
         println!("labtether-agent-rs {VERSION}");
         return ExitCode::SUCCESS;
     }
+    if v3_update::is_start_guard(&cli_args) {
+        labtether_agent_update::guard::run_as_previous();
+        return ExitCode::SUCCESS;
+    }
     // Runs as the person who is signed in, who cannot read the settings of the agent.
     if cli_args == ["screen"] {
         logger::init(LogLevel::Info);
@@ -142,6 +147,7 @@ fn main() -> ExitCode {
             let strict_pq = !matches!(hub_env.get("LABTETHER_TLS_STRICT_PQ"), Some("false" | "0"));
             return v3_setup::run_trust_hub(&cli_args[1..], strict_pq);
         }
+        Some("update") => return v3_update::run_by_hand(&cli_args[1..]),
         _ => {}
     }
     if let Some(code) = healthcheck::maybe_run(&cli_args, &hub_env) {
@@ -182,8 +188,9 @@ fn main() -> ExitCode {
     }
     let host_name = hostname();
     if cli_args.is_empty() {
+        let updates = v3_update::AgentUpdates::begin(&hub_env, VERSION);
         match v3_mode::v3_config_from(&hub_env, &host_name, VERSION) {
-            Ok(Some(v3_cfg)) => return start_v3_runtime(v3_cfg, &hub_env, &host_name),
+            Ok(Some(v3_cfg)) => return start_v3_runtime(v3_cfg, updates, &hub_env, &host_name),
             Ok(None) => {}
             Err(error) => {
                 eprintln!("labtether-agent-rs: {error}");
@@ -222,7 +229,12 @@ fn build_runtime() -> std::io::Result<tokio::runtime::Runtime> {
         .build()
 }
 
-fn start_v3_runtime(cfg: v3_mode::V3RuntimeConfig, env: &Environment, host_name: &str) -> ExitCode {
+fn start_v3_runtime(
+    cfg: v3_mode::V3RuntimeConfig,
+    updates: v3_update::AgentUpdates,
+    env: &Environment,
+    host_name: &str,
+) -> ExitCode {
     logger::init(cfg.log_level);
     let host = HostFacts {
         hostname: host_name.to_owned(),
@@ -250,22 +262,32 @@ fn start_v3_runtime(cfg: v3_mode::V3RuntimeConfig, env: &Environment, host_name:
             return ExitCode::FAILURE;
         }
     };
-    runtime.block_on(run_v3_daemon(cfg, actions, status))
+    runtime.block_on(run_v3_daemon(cfg, actions, status, updates))
 }
 
 async fn run_v3_daemon(
     cfg: v3_mode::V3RuntimeConfig,
     actions: v3_actions::HubActions,
     status: v3_status::StatusFile,
+    updates: v3_update::AgentUpdates,
 ) -> ExitCode {
     let (shutdown, receiver) = watch::channel(false);
-    let mut task = tokio::spawn(v3_mode::run_v3(cfg, actions, status, receiver));
+    let mut task = tokio::spawn(v3_mode::run_v3(
+        cfg,
+        actions,
+        status,
+        updates.clone(),
+        receiver,
+    ));
     tokio::select! {
         result = &mut task => {
             return result.unwrap_or(ExitCode::FAILURE);
         }
         () = wait_for_signal() => {
             log::info!("stopping v3 agent");
+            let _ = shutdown.send(true);
+        }
+        () = updates.restart_wanted() => {
             let _ = shutdown.send(true);
         }
     }
