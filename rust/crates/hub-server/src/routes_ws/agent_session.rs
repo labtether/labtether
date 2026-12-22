@@ -228,6 +228,13 @@ async fn handle_client_frame(
                 reply,
             );
         }
+        BrokerFrame::FileReply {
+            request_id,
+            answer,
+            more,
+        } => state
+            .agents
+            .file_answer(session.session_id, &request_id, answer, more),
         frame @ (BrokerFrame::TerminalStarted { .. }
         | BrokerFrame::TerminalChunk { .. }
         | BrokerFrame::TerminalClose { .. }) => {
@@ -239,6 +246,7 @@ async fn handle_client_frame(
             send_nonblocking_error(outbound_weak, "session is already registered".to_owned());
         }
         BrokerFrame::Command { .. }
+        | BrokerFrame::FileRequest { .. }
         | BrokerFrame::Registered { .. }
         | BrokerFrame::DeviceCredential { .. }
         | BrokerFrame::TerminalStart { .. }

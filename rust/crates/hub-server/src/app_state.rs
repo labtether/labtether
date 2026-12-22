@@ -26,9 +26,9 @@ use crate::sign_in_limit::SignInLimit;
 use crate::topology_edges::TopologyEdges;
 use crate::ws_broker::{AgentBroker, RealtimeEventBus, TerminalSessionBroker};
 use crate::{
-    AdminApiState, AuthApiState, ConnectorsApiState, FleetApiState, McpState, OpsControlState,
-    ParityApiState, PgDomainSummary, PgHubRepos, RealtimeApiState, RemoteViewState, V2CompatState,
-    WsApiState, apply_builtin_migrations,
+    AdminApiState, AuthApiState, ConnectorsApiState, FilesApiState, FleetApiState, McpState,
+    OpsControlState, ParityApiState, PgDomainSummary, PgHubRepos, RealtimeApiState,
+    RemoteViewState, V2CompatState, WsApiState, apply_builtin_migrations,
 };
 
 #[derive(Clone)]
@@ -52,6 +52,7 @@ pub struct AppState {
     realtime: RealtimeApiState,
     remote_view: RemoteViewState,
     ops_control: OpsControlState,
+    files: FilesApiState,
     v2_compat: V2CompatState,
     ws: WsApiState,
     mcp: McpState,
@@ -214,6 +215,12 @@ impl AppState {
         .with_pg(pg.clone())
         .with_devices_and_audit(devices.clone(), audit.clone())
         .with_fleet(fleet.clone());
+        let files = FilesApiState::new(
+            Arc::clone(&api_tokens),
+            Arc::clone(&agents),
+            devices.clone(),
+            audit.clone(),
+        );
         let v2_compat = V2CompatState::with_tokens_and_tls_posture(
             Arc::clone(&api_tokens),
             tls_enabled,
@@ -265,6 +272,7 @@ impl AppState {
             realtime,
             remote_view,
             ops_control,
+            files,
             v2_compat,
             ws,
             mcp,
@@ -371,6 +379,10 @@ impl AppState {
 
     pub fn ops_control(&self) -> &OpsControlState {
         &self.ops_control
+    }
+
+    pub fn files(&self) -> &FilesApiState {
+        &self.files
     }
 
     pub fn v2_compat(&self) -> &V2CompatState {

@@ -263,6 +263,9 @@ fn rbac_roles_enforce_permission_and_scope_boundaries() {
     assert!(Role::Viewer.has_scope("assets:read"));
     assert!(!Role::Viewer.has_scope("assets:write"));
     assert!(!Role::Viewer.has_scope("users:read"));
+    assert!(!Role::Viewer.has_scope("files:read"));
+    assert!(!Role::Viewer.has_scope("remote-view:read"));
+    assert!(!Role::Viewer.has_scope("terminal:read"));
     assert!(!Role::Viewer.has_scope("credentials:read"));
     assert!(!Role::Viewer.has_scope("*"));
 

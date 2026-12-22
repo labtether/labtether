@@ -65,3 +65,6 @@ mod last_seen;
 
 #[path = "suite/connector_last_seen.rs"]
 mod connector_last_seen;
+
+#[path = "suite/device_files.rs"]
+mod device_files;

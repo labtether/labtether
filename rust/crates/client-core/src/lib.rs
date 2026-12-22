@@ -5,6 +5,7 @@ mod diagnose;
 pub mod docker_hosts;
 pub mod endpoints;
 pub mod enrollment;
+pub mod files;
 pub mod fleet_calls;
 pub mod fleet_records;
 pub mod hub_calls;

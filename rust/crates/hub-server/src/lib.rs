@@ -19,6 +19,7 @@ pub mod routes_admin;
 pub mod routes_auth;
 pub mod routes_connectors;
 mod routes_core;
+pub mod routes_files;
 pub mod routes_fleet;
 pub mod routes_ops_control;
 pub mod routes_parity;
@@ -50,6 +51,7 @@ pub use restore_hold::RestoreHold;
 pub use routes_admin::{AdminApiState, admin_router};
 pub use routes_auth::{AuthApiState, auth_router};
 pub use routes_connectors::{ConnectorsApiState, connectors_router};
+pub use routes_files::{FilesApiState, files_router};
 pub use routes_fleet::{FleetApiState, fleet_router};
 pub use routes_ops_control::{OpsControlState, ops_control_router};
 pub use routes_parity::{ParityApiState, parity_router};
@@ -91,6 +93,7 @@ pub fn router(state: AppState) -> Router {
     let realtime = state.realtime().clone();
     let remote_view = state.remote_view().clone();
     let ops_control = state.ops_control().clone();
+    let files = state.files().clone();
     let v2_compat = state.v2_compat().clone();
     let ws = state.ws().clone();
     let mcp = state.mcp().clone();
@@ -122,6 +125,7 @@ pub fn router(state: AppState) -> Router {
         .merge(realtime_router(realtime))
         .merge(remote_view_router(remote_view))
         .merge(ops_control_router(ops_control))
+        .merge(files_router(files))
         .merge(v2_compat_router(v2_compat))
         .merge(ws_router(ws))
         .merge(mcp_router(mcp))

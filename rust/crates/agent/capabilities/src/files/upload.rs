@@ -2,7 +2,7 @@
 //! Ported from Go's `internal/agentcore/files/upload.go`.
 
 use std::fs::File;
-use std::io::{ErrorKind, Write};
+use std::io::{self, ErrorKind, Write};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -162,7 +162,7 @@ impl FileManager {
         }
         let (tmp_file, tmp_rel_path) = match create_temp_in_root(&target.root, &dir_rel) {
             Ok(pair) => pair,
-            Err(err) => return Err((0, err)),
+            Err(err) => return Err((0, err.to_string())),
         };
         let tmp_path = join_clean(&target.base, &tmp_rel_path);
         self.inner.records.record(&tmp_path);
@@ -303,18 +303,20 @@ impl FileManager {
     }
 }
 
-fn create_temp_in_root(root: &ScopedRoot, dir_rel: &str) -> Result<(File, String), String> {
+pub(super) fn create_temp_in_root(root: &ScopedRoot, dir_rel: &str) -> io::Result<(File, String)> {
     for _ in 0..100 {
-        let hex = fsutil::random_hex_16().map_err(|err| err.to_string())?;
+        let hex = fsutil::random_hex_16()?;
         let name = format!("{UPLOAD_TEMP_PREFIX}{hex}");
         let rel = join_clean(dir_rel, &name);
         match root.open_file_create_excl(&rel, 0o600) {
             Ok(file) => return Ok((file, rel)),
             Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
-            Err(err) => return Err(err.to_string()),
+            Err(err) => return Err(err),
         }
     }
-    Err("could not allocate a unique upload temporary file".to_owned())
+    Err(io::Error::other(
+        "could not allocate a unique upload temporary file",
+    ))
 }
 
 fn owner_error(

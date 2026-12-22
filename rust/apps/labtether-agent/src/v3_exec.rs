@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use labtether_agent_core::remote_view::RemoteView;
-use labtether_agent_core::v3_loop::{V3CommandExecutor, V3Terminals};
+use labtether_agent_core::v3_loop::{V3CommandExecutor, V3FileService, V3Terminals};
 use labtether_agent_core::ws_transport::AgentCommandReply;
 use labtether_protocol::CommandRequestData;
 
@@ -107,6 +107,10 @@ impl V3CommandExecutor for HostCommandExecutor {
 
     fn terminals(&self) -> Option<Arc<dyn V3Terminals>> {
         self.actions.terminals()
+    }
+
+    fn files(&self) -> Option<Arc<dyn V3FileService>> {
+        self.actions.files()
     }
 }
 

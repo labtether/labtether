@@ -13,7 +13,7 @@ use http::{HeaderValue, Uri};
 use labtether_pq_crypto::{
     PqError, is_post_quantum_kx, native_root_cert_store, pq_client_config, root_cert_store_from_pem,
 };
-use labtether_protocol::{CommandRequestData, HeartbeatData};
+use labtether_protocol::{CommandRequestData, FileAnswer, FileRequest, HeartbeatData};
 use rustls::NamedGroup;
 use rustls::pki_types::ServerName;
 use serde::{Deserialize, Serialize};
@@ -209,6 +209,17 @@ pub enum AgentWsFrame {
         session_id: String,
         #[serde(default)]
         reason: String,
+    },
+    FileRequest {
+        request_id: String,
+        request: FileRequest,
+    },
+    FileReply {
+        request_id: String,
+        answer: FileAnswer,
+        /// More answers to the same request follow.
+        #[serde(default)]
+        more: bool,
     },
     Error {
         #[serde(default, skip_serializing_if = "Option::is_none")]

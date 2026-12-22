@@ -219,6 +219,7 @@ impl DesktopShell {
                 self.form_done(id, result, cx);
                 changed = true;
             }
+            HubUpdate::Files(update) => changed = self.files_answered(update, now, cx),
         }
         if changed || self.state.connection != connection {
             cx.notify();
@@ -231,6 +232,7 @@ impl DesktopShell {
             return;
         };
         session.services.request_refresh();
+        self.reload_files();
         if self.state.connection != ConnectionState::Connected {
             self.state.begin_connect();
         }

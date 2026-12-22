@@ -19,10 +19,13 @@ use crate::ws_transport::{
 };
 
 mod access;
+mod files;
 mod terminals;
 
 use access::AfterRefusal;
 pub use access::{DeviceAccess, Secret, set_aside, set_aside_path};
+use files::FileSession;
+pub use files::{FileReplies, V3FileService};
 use terminals::Shells;
 pub use terminals::{V3TerminalLink, V3Terminals};
 
@@ -95,6 +98,11 @@ pub trait V3CommandExecutor: Send + Sync + 'static {
 
     /// The shells of this device, when it offers a terminal.
     fn terminals(&self) -> Option<Arc<dyn V3Terminals>> {
+        None
+    }
+
+    /// What reads and changes files for the Hub, on a device that offers them.
+    fn files(&self) -> Option<Arc<dyn V3FileService>> {
         None
     }
 }
@@ -232,6 +240,7 @@ async fn run_session(
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut running: JoinSet<Finished> = JoinSet::new();
     let mut shells = Shells::connect(executor);
+    let (files, mut file_answers) = FileSession::new(executor.files());
 
     loop {
         tokio::select! {
@@ -257,6 +266,9 @@ async fn run_session(
             frame = session.recv_frame() => match frame {
                 Ok(Some(AgentWsFrame::Command { request_id, command })) => {
                     start_command(&mut running, executor, request_id, command);
+                }
+                Ok(Some(AgentWsFrame::FileRequest { request_id, request })) => {
+                    files.handle(request_id, request);
                 }
                 Ok(Some(AgentWsFrame::DeviceCredential { asset_id, credential })) => {
                     match access.save(&asset_id, credential) {
@@ -284,6 +296,12 @@ async fn run_session(
                     return SessionOutcome::Disconnected;
                 }
             },
+            Some(answer) = file_answers.recv() => {
+                if let Err(err) = session.send_frame(&answer).await {
+                    log::warn!("v3 file answer send failed: {err}");
+                    return SessionOutcome::Disconnected;
+                }
+            }
             // Last, so a flood of output never delays the arms above.
             Some(frame) = shells.next(), if shells.is_offered() => {
                 if let Err(err) = session.send_frame(&frame).await {

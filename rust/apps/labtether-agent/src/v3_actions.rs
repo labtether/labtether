@@ -8,13 +8,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use labtether_agent_config::Settings;
-use labtether_agent_core::v3_loop::V3Terminals;
+use labtether_agent_core::v3_loop::{V3FileService, V3Terminals};
 use labtether_agent_core::ws_transport::AgentCommandReply;
 use labtether_agent_core::{Features, RequestContext};
 use labtether_protocol::{
-    MSG_CRON_LIST, MSG_DISK_LIST, MSG_NETWORK_LIST, MSG_PACKAGE_ACTION, MSG_PACKAGE_LIST,
-    MSG_POWER_ACTION, MSG_PROCESS_LIST, MSG_SERVICE_ACTION, MSG_SERVICE_LIST, MSG_USERS_LIST,
-    Message,
+    FILES_CAPABILITY, MSG_CRON_LIST, MSG_DISK_LIST, MSG_NETWORK_LIST, MSG_PACKAGE_ACTION,
+    MSG_PACKAGE_LIST, MSG_POWER_ACTION, MSG_PROCESS_LIST, MSG_SERVICE_ACTION, MSG_SERVICE_LIST,
+    MSG_USERS_LIST, Message,
 };
 use serde_json::{Map, Value, json};
 
@@ -123,6 +123,7 @@ fn is_name(name: &str) -> bool {
 pub struct HubActions {
     features: Features,
     terminals: Option<Arc<dyn V3Terminals>>,
+    files: Option<Arc<dyn V3FileService>>,
     asset_id: String,
     next_id: AtomicU64,
 }
@@ -136,6 +137,7 @@ impl HubActions {
         let features = labtether_agent_capabilities::hub_commands(settings, commands);
         Self {
             terminals: labtether_agent_capabilities::hub_terminals(commands),
+            files: labtether_agent_capabilities::hub_files(settings),
             ..Self::with_features(features, asset_id)
         }
     }
@@ -144,6 +146,7 @@ impl HubActions {
         Self {
             features,
             terminals: None,
+            files: None,
             asset_id,
             next_id: AtomicU64::new(1),
         }
@@ -170,8 +173,13 @@ impl HubActions {
                     .map(|(_, word)| word),
             )
             .chain(self.terminals.is_some().then_some("terminal"))
+            .chain(self.files.is_some().then_some(FILES_CAPABILITY))
             .map(str::to_owned)
             .collect()
+    }
+
+    pub fn files(&self) -> Option<Arc<dyn V3FileService>> {
+        self.files.clone()
     }
 
     /// Answers a `sysop.*` command; `None` when `command` is something else.

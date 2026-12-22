@@ -9,11 +9,13 @@
 //! - `connect` sets up the Hub, and `store` remembers it.
 //! - `remote_view` shows the screen of a device.
 //! - `terminal` is a shell on a device, from the socket to the cells on screen.
+//! - `files` is what a person does on the Files page, and `live_files` asks the Hub for it.
 //! - `form_dialog` runs the forms, and `hub_calls` sends every change.
 
 mod answers;
 mod clock;
 mod connect;
+mod files;
 mod form_dialog;
 mod hub_calls;
 mod hub_lists;
@@ -24,6 +26,7 @@ pub mod keybindings;
 mod launch;
 mod live;
 mod live_events;
+mod live_files;
 mod live_sync;
 mod remote_view;
 pub mod services;
@@ -50,6 +53,7 @@ pub use hub_lists::{FullSyncSnapshot, ListAnswer};
 use inputs::Inputs;
 pub use launch::{Environment, Startup};
 pub use live::{ActionAnswer, DEFAULT_POLL_INTERVAL, HubUpdate, LiveHubConfig};
+pub use live_files::{FileCommand, FileUpdate, NotTransferred};
 use remote_view::RemoteScreen;
 pub use services::{LivePlatformServices, LogQuery, PlatformServices, Watch};
 use session::{Candidate, HubSession, NextDialog};
@@ -171,6 +175,9 @@ impl DesktopShell {
 
     pub(crate) fn select_page(&mut self, page: Page, cx: &mut Context<Self>) {
         self.state.select_page(page);
+        if page == Page::Files {
+            self.reload_files();
+        }
         cx.notify();
     }
 
@@ -266,7 +273,7 @@ impl DesktopShell {
     ) {
         let first = match dialog {
             // Enter must not carry out something a person has not read yet.
-            Dialog::Confirm(_) => &self.cancel_focus,
+            Dialog::Confirm(_) | Dialog::File(_) => &self.cancel_focus,
             Dialog::Connection | Dialog::Form(_) => &self.dialog_focus,
         };
         window.focus(first, cx);
@@ -305,6 +312,7 @@ impl DesktopShell {
         let infra = &mut self.state.infra;
         match self.state.active_page {
             Page::Devices => self.state.selected_asset_id = None,
+            Page::Files => self.state.access.files.choose(None),
             Page::Topology => infra.selected_topology_node_id = None,
             Page::Services => infra.selected_service_id = None,
             Page::Groups => infra.selected_group_id = None,
@@ -338,6 +346,7 @@ impl DesktopShell {
     fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let input = match self.state.active_page {
             Page::Devices => &self.inputs.devices_filter,
+            Page::Files => &self.inputs.files_filter,
             Page::Logs => &self.inputs.logs_filter,
             _ => return,
         };

@@ -14,8 +14,8 @@ const ADMIN_AREAS: [&str; 6] = [
     "audit",
 ];
 
-/// An area that a viewer cannot open: a screen can show passwords and private work.
-const OPERATOR_AREAS: [&str; 1] = ["remote-view"];
+/// What is inside a device, which a viewer cannot open.
+const OPERATOR_AREAS: [&str; 3] = ["files", "remote-view", "terminal"];
 
 /// How the app signed in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,7 +119,7 @@ mod tests {
     fn controls_follow_the_role_and_the_scopes_of_a_key() {
         let viewer = rights(SignInKind::Person, "viewer", &["*"]);
         assert!(viewer.can("docker:read") && !viewer.can("docker:write"));
-        assert!(!viewer.can("users:read") && !viewer.can("remote-view:read"));
+        assert!(!viewer.can("users:read") && !viewer.can("files:read"));
         let operator = rights(SignInKind::Person, "operator", &["*"]);
         assert!(operator.can("docker:write") && operator.can("schedules:run"));
         assert!(!operator.can("credentials:write") && !operator.is_full_admin());

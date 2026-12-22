@@ -172,18 +172,19 @@ fn details(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Div {
                 .items_center()
                 .gap(px(8.0))
                 .when(has_terminal, |buttons| {
-                    let button = small(secondary_button("device-terminal", "Open terminal"));
+                    let button = small(secondary_button("device-terminal", "Terminal"));
                     buttons.child(button.on_click(on_click(cx, move |shell, window, cx| {
                         shell.open_terminal(terminal_on.clone(), window, cx)
                     })))
                 })
+                .children(super::files::open_button(ui, node, cx))
+                .children(remote_view::button(ui, node, target.clone(), cx))
                 .child(
                     small(secondary_button("device-logs", "Logs"))
                         .on_click(on_click(cx, move |shell, _, cx| {
                             shell.open_logs_of(logs_of.clone(), cx)
                         })),
                 )
-                .children(remote_view::button(ui, node, target.clone(), cx))
                 .children(power_button(ui, node, target.clone(), cx))
                 .child(div().flex_1())
                 .children(device_menu(ui, node, target, cx)),

@@ -7,6 +7,7 @@ use labtether_ui_state::{HubAction, LogLevelFilter, Page};
 use tokio::sync::mpsc;
 
 use crate::live::{HubUpdate, LiveHubConfig, LiveHubWorker};
+use crate::live_files::FileCommand;
 use crate::terminal::TerminalRequest;
 
 /// What is on screen. The Hub is asked often for that, and seldom for the rest.
@@ -42,6 +43,12 @@ pub trait PlatformServices: Send + Sync {
 
     /// Opens a shell on a device. It ends with its tab, or when this connection ends.
     fn open_terminal(&self, _request: TerminalRequest) {}
+
+    /// Asks for something on the Files page. The answers arrive as [`HubUpdate::Files`]. A
+    /// stand-in without files does nothing.
+    fn files(&self, command: FileCommand) {
+        let _ = command;
+    }
 }
 
 /// Talks to a Hub over post-quantum HTTPS.
@@ -80,5 +87,9 @@ impl PlatformServices for LivePlatformServices {
 
     fn open_terminal(&self, request: TerminalRequest) {
         self.worker.open_terminal(request);
+    }
+
+    fn files(&self, command: FileCommand) {
+        self.worker.files(command);
     }
 }

@@ -39,8 +39,9 @@ const ADMIN_ONLY_CATEGORIES: &[&str] = &[
     "audit",
 ];
 
-/// A screen can show passwords and private work, so even watching it needs more than a viewer.
-const OPERATOR_CATEGORIES: &[&str] = &["remote-view"];
+/// What is inside a device. A viewer sees how devices are doing, but neither their files nor
+/// their screens, not even to read.
+const OPERATOR_CATEGORIES: &[&str] = &["files", "remote-view", "terminal"];
 
 const KNOWN_SCOPE_CATEGORIES: &[&str] = &[
     "assets",

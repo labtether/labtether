@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 use labtether_agent_platform::gotime;
-use labtether_agent_platform::scoped_fs::ScopedRoot;
+use labtether_agent_platform::scoped_fs::{FileStat, ScopedRoot};
 use labtether_protocol::{FileEntry, FileSearchData, FileSearchResultData};
 
 use super::FileManager;
@@ -51,48 +51,93 @@ impl FileManager {
             };
         }
 
-        let mut state = SearchState {
-            root: &target.root,
-            base: &target.base,
+        let search = NameSearch {
             pattern,
+            ignore_case: false,
+            show_hidden: true,
             max_results,
-            deadline: Instant::now() + SEARCH_TIMEOUT,
-            matches: Vec::new(),
-            truncated: false,
         };
-
-        // Match Go's `fs.WalkDir`: walk if the starting path is a directory,
-        // and silently skip inaccessible entries.
-        if let Ok(info) = target.root.stat(&target.rel)
-            && info.is_dir()
-        {
-            state.walk_dir(&target.rel, true);
-        }
-
-        if Instant::now() >= state.deadline {
-            state.truncated = true;
-        }
-
+        let (found, truncated) = search_names(&target.root, &target.rel, &search);
         FileSearchResultData {
             request_id: req.request_id,
-            matches: state.matches,
+            matches: found
+                .into_iter()
+                .map(|found| FileEntry {
+                    path: join_clean(&target.base, &found.rel),
+                    name: found.name,
+                    size: found.info.size,
+                    mode: found.info.go_mode_string(),
+                    mod_time: gotime::rfc3339(found.info.mtime_sec, 0),
+                    is_dir: found.info.is_dir(),
+                })
+                .collect(),
             error: String::new(),
-            truncated: state.truncated,
+            truncated,
         }
     }
 }
 
+/// Which names a search finds. `pattern` is valid for [`validate_glob`], and in small letters
+/// when the search ignores the case.
+pub(super) struct NameSearch<'a> {
+    pub pattern: &'a str,
+    pub ignore_case: bool,
+    pub show_hidden: bool,
+    pub max_results: usize,
+}
+
+/// A file or folder whose name matches.
+pub(super) struct Found {
+    /// Below the root that was searched in.
+    pub rel: String,
+    pub name: String,
+    pub info: FileStat,
+}
+
+/// Walks the folder `rel` and returns what matches, and whether it stopped early. Folders that
+/// cannot be read are skipped.
+pub(super) fn search_names(
+    root: &ScopedRoot,
+    rel: &str,
+    search: &NameSearch<'_>,
+) -> (Vec<Found>, bool) {
+    let mut state = SearchState {
+        root,
+        search,
+        deadline: Instant::now() + SEARCH_TIMEOUT,
+        matches: Vec::new(),
+        truncated: false,
+    };
+    // Match Go's `fs.WalkDir`: walk if the starting path is a directory.
+    if let Ok(info) = root.stat(rel)
+        && info.is_dir()
+    {
+        state.walk_dir(rel, true);
+    }
+    if Instant::now() >= state.deadline {
+        state.truncated = true;
+    }
+    (state.matches, state.truncated)
+}
+
 struct SearchState<'a> {
     root: &'a ScopedRoot,
-    base: &'a str,
-    pattern: &'a str,
-    max_results: usize,
+    search: &'a NameSearch<'a>,
     deadline: Instant,
-    matches: Vec<FileEntry>,
+    matches: Vec<Found>,
     truncated: bool,
 }
 
 impl SearchState<'_> {
+    fn is_match(&self, name: &str) -> bool {
+        let pattern = self.search.pattern;
+        if self.search.ignore_case {
+            glob_match(pattern, &name.to_lowercase()).unwrap_or(false)
+        } else {
+            glob_match(pattern, name).unwrap_or(false)
+        }
+    }
+
     fn walk_dir(&mut self, dir_rel: &str, is_root: bool) {
         if Instant::now() >= self.deadline {
             self.truncated = true;
@@ -133,17 +178,17 @@ impl SearchState<'_> {
             if is_dir && SKIP_DIRS.contains(&entry.name.as_str()) {
                 continue;
             }
+            if !self.search.show_hidden && entry.name.starts_with('.') {
+                continue;
+            }
             let child_rel = join_clean(dir_rel, &entry.name);
-            if glob_match(self.pattern, &entry.name).unwrap_or(false) {
-                self.matches.push(FileEntry {
+            if self.is_match(&entry.name) {
+                self.matches.push(Found {
+                    rel: child_rel.clone(),
                     name: entry.name.clone(),
-                    path: join_clean(self.base, &child_rel),
-                    size: info.size,
-                    mode: info.go_mode_string(),
-                    mod_time: gotime::rfc3339(info.mtime_sec, 0),
-                    is_dir,
+                    info,
                 });
-                if self.matches.len() >= self.max_results {
+                if self.matches.len() >= self.search.max_results {
                     self.truncated = true;
                     return;
                 }
