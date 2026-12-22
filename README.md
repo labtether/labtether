@@ -15,8 +15,8 @@
 </div>
 
 LabTether brings Proxmox, TrueNAS, Docker, Home Assistant, and host metrics into
-one self-hosted Rust hub with a native GPUI desktop app, CLI, cross-platform
-agents, and a companion iOS app. Every connection uses TLS 1.3 with hybrid
+one self-hosted Rust hub that you use in a browser or in a native GPUI desktop
+app, with a CLI, cross-platform agents, and a companion iOS app. Every connection uses TLS 1.3 with hybrid
 post-quantum key exchange (`X25519MLKEM768`) and `AES-256-GCM` encryption at rest.
 
 ## What is in this repo
@@ -28,6 +28,8 @@ post-quantum key exchange (`X25519MLKEM768`) and `AES-256-GCM` encryption at res
   covering Dashboard, Devices, Topology, Services, Containers, Terminal, Files,
   Remote View, Logs, Alerts, Actions, Webhooks, Schedules, Groups, Health,
   Users, Security, Audit Log, and Settings.
+- **Browser (`rust/apps/labtether-web`):** The same app compiled to WebAssembly.
+  The Hub serves it from its own address.
 - **Agents (`rust/apps/labtether-agent`):** Native Linux, macOS, and Windows
   agents connecting over strict post-quantum WSS.
 - **CLI (`rust/apps/labtether-cli`):** Terminal client for hub health, nodes,
@@ -42,7 +44,7 @@ post-quantum key exchange (`X25519MLKEM768`) and `AES-256-GCM` encryption at res
 
 [Set up LabTether](rust/docs/set-up-labtether.md) goes from an empty folder to
 the first connected device in six steps: get the compose file, write the
-settings, start the Hub, connect the desktop app, add a device, check it.
+settings, start the Hub, open it in a browser, add a device, check it.
 
 You need a Linux machine with Docker and the Compose plugin for the Hub. The Hub
 makes its own certificates and listens on port 8443.

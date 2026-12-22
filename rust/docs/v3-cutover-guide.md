@@ -25,7 +25,7 @@ Rust + GPUI workspace (`rust/Cargo.toml`, edition `2024`, `channel = "stable"`, 
 | Hub backend | `crates/hub-db`, `crates/hub-core`, `crates/hub-server` |
 | Connectors | `crates/connectors/{proxmox,docker,storage,integrations}` |
 | GPUI UI | `crates/ui-state`, `crates/ui-kit`, `crates/ui-desktop` |
-| Binaries and tooling | `apps/{labtether-agent,labtether-cli,labtether-hub,labtether-desktop}`, `xtask` |
+| Binaries and tooling | `apps/{labtether-agent,labtether-cli,labtether-hub,labtether-desktop,labtether-web}`, `xtask` |
 
 Encryption requirements:
 

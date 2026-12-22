@@ -6,6 +6,7 @@
 
 ARG HUB_BINARY_STAGE=builder
 
+# First the app for the browser, as WebAssembly, then the Hub with it inside.
 FROM rust:slim-trixie AS builder
 
 ARG TARGETARCH
@@ -19,7 +20,8 @@ RUN apt-get update \
         pkg-config \
     && rm -rf /var/lib/apt/lists/* \
     && rustup update stable \
-    && rustup default stable
+    && rustup default stable \
+    && rustup target add wasm32-unknown-unknown
 
 WORKDIR /src
 
@@ -32,6 +34,8 @@ COPY xtask xtask
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,id=labtether-hub-target-${TARGETARCH},target=/src/target,sharing=locked \
+    cargo +stable run --locked -p xtask --features web -- build-web --out-dir /src/web-pages \
+    && LABTETHER_WEB_DIR=/src/web-pages \
     CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-fuse-ld=mold" \
     CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-fuse-ld=mold" \
     cargo +stable build --locked --release -p labtether-hub-rs \

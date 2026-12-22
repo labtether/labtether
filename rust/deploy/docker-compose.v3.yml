@@ -2,9 +2,9 @@
 #
 # Put these in a .env file beside this one:
 #   POSTGRES_PASSWORD=       letters and numbers only
-#   LABTETHER_API_TOKEN=     full access to the Hub, for the desktop app and CLI
+#   LABTETHER_API_TOKEN=     full access to the Hub, for the CLI and the first account
 #   LABTETHER_AGENT_TOKEN=   devices connect with it
-#   LABTETHER_EXTERNAL_URL=  the address other devices use, https://192.0.2.10:8443
+#   LABTETHER_EXTERNAL_URL=  open it in a browser, https://192.0.2.10:8443
 #   LABTETHER_BIND_HOST=0.0.0.0
 #     Only this machine can reach the Hub until you set LABTETHER_BIND_HOST=0.0.0.0.
 # Optional:

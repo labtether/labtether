@@ -5,7 +5,7 @@ Six steps, from an empty folder to the first connected device.
 You need:
 
 - A Linux machine that stays on, with Docker and the Compose plugin.
-- A Linux, macOS or Windows computer for the desktop app.
+- A computer with a current browser.
 - A device to add. It can be the same Linux machine.
 
 The examples use `192.0.2.10` for the machine that runs the Hub. Use its real address in your network.
@@ -39,10 +39,10 @@ EOF
 
 | Setting | What it is for |
 | --- | --- |
-| `LABTETHER_EXTERNAL_URL` | The address apps and devices use. The Hub's certificate is made for it. |
+| `LABTETHER_EXTERNAL_URL` | The address browsers, apps and devices use. The Hub's certificate is made for it. |
 | `LABTETHER_BIND_HOST` | `0.0.0.0` lets other machines connect. Without it only this machine can. |
-| `LABTETHER_ADMIN_PASSWORD` | Creates the account `admin` on the first start. At least 12 characters. |
-| `LABTETHER_API_TOKEN` | Full access to the Hub, for the desktop app and the CLI. |
+| `LABTETHER_ADMIN_PASSWORD` | The password of the account `admin`, which the first start creates. At least 12 characters. |
+| `LABTETHER_API_TOKEN` | Full access to the Hub, for the CLI and other programs. It also makes the first account. |
 | `LABTETHER_AGENT_TOKEN` | Devices connect with it. |
 | `POSTGRES_PASSWORD` | The database password. Letters and numbers only. |
 
@@ -60,26 +60,41 @@ When the Hub is ready, its log ends with its address and the fingerprint of its 
 ```text
 labtether-hub: Hub address: https://192.0.2.10:8443
 labtether-hub: CA fingerprint (SHA-256): 2cf2 4dba 5fb0 a30e 26e8 3b2a c5b9 e29e 1b16 1e5c 1fa7 425e 7304 3362 938b 9824
-labtether-hub: Open LabTether on your computer and enter this address.
+labtether-hub: Open this address in a browser, or enter it in the desktop app.
 ```
 
 Apps and devices compare the fingerprint with the Hub they reach. Copy it from your own log.
 
 If a firewall is on, allow TCP port 8443.
 
-## 4. Connect the desktop app
+## 4. Open LabTether in a browser
 
-Copy the CA certificate out of the Hub, then move `ca.crt` to your computer:
+Open the Hub address from the log, `https://192.0.2.10:8443`, and sign in with the name `admin` and `LABTETHER_ADMIN_PASSWORD` from `.env`. Without that setting the page asks for `LABTETHER_API_TOKEN` and makes the first account.
+
+The Hub makes its own certificate, so a browser warns until it trusts the Hub's CA. Copy the CA certificate out of the Hub, move `ca.crt` to your computer and add it there:
 
 ```bash
 docker compose cp labtether-hub-rs:/var/lib/labtether/certs/ca.crt ca.crt
 ```
 
-Download the desktop app from the [release page](https://github.com/labtether/labtether/releases) and open it. Enter:
+| Where | How |
+| --- | --- |
+| Windows | `certutil -addstore -user Root ca.crt` |
+| macOS | `security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db ca.crt` |
+| Chrome on Linux | Settings, Privacy and security, Security, Manage certificates |
+| Firefox | Settings, Privacy & Security, View Certificates, Authorities, Import |
+
+Then open the address again. If you go past the warning instead, the connection is encrypted, but the browser does not check that it is your Hub that answers.
+
+The Hub accepts only connections with post-quantum key exchange (`X25519MLKEM768`). These browsers have it: Chrome and Edge from version 131, Firefox from 132, Safari on macOS 26 and iOS 26. An older one shows its own page about a failed secure connection. Update it to sign in.
+
+## Desktop app
+
+The desktop app does the same as the browser and keeps the Hub's certificate itself. Download it from the [release page](https://github.com/labtether/labtether/releases), open it and enter:
 
 - the Hub address from the log
-- `LABTETHER_API_TOKEN` from `.env`
-- the CA certificate `ca.crt`
+- your name and password, or `LABTETHER_API_TOKEN` from `.env`
+- the CA certificate `ca.crt`, under "Certificate and encryption"
 
 ## 5. Add a device
 
