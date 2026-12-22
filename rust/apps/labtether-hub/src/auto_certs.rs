@@ -1,8 +1,8 @@
 //! The certificates the Hub makes for itself with `LABTETHER_TLS_MODE=auto`.
 //!
 //! An ECDSA P-256 CA and a server certificate under `${LABTETHER_DATA_DIR:-/data}/certs`.
-//! The server certificate is made again when `LABTETHER_EXTERNAL_URL` changes, and `ca.crt`
-//! is copied into `LABTETHER_CA_SHARE_DIR` with mode `0600`.
+//! The server certificate is made again when `LABTETHER_EXTERNAL_URL` changes, unless another
+//! CA signed it. `ca.crt` is copied into `LABTETHER_CA_SHARE_DIR` with mode `0600`.
 
 use std::fs;
 use std::net::IpAddr;
@@ -15,6 +15,8 @@ use rcgen::{
 };
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 use url::Url;
+use x509_parser::certificate::X509Certificate;
+use x509_parser::extensions::GeneralName;
 use x509_parser::oid_registry::OID_X509_EXT_AUTHORITY_KEY_IDENTIFIER;
 use x509_parser::parse_x509_certificate;
 
@@ -38,20 +40,22 @@ fn write_file_mode(path: &Path, contents: &[u8], mode: u32) -> Result<(), String
     Ok(())
 }
 
+fn external_host(external_url: Option<&str>) -> Option<String> {
+    let parsed = Url::parse(external_url?).ok()?;
+    let host = parsed.host_str()?.trim_matches(['[', ']']);
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+}
+
 fn collect_sans(external_url: Option<&str>) -> Vec<String> {
     let mut sans = vec![
         "localhost".to_owned(),
         "127.0.0.1".to_owned(),
         "::1".to_owned(),
     ];
-    if let Some(raw) = external_url
-        && let Ok(parsed) = Url::parse(raw)
-        && let Some(host) = parsed.host_str()
+    if let Some(host) = external_host(external_url)
+        && !sans.contains(&host)
     {
-        let normalized = host.trim_matches(['[', ']']).to_ascii_lowercase();
-        if !normalized.is_empty() && !sans.iter().any(|s| s == &normalized) {
-            sans.push(normalized);
-        }
+        sans.push(host);
     }
     sans
 }
@@ -128,24 +132,35 @@ fn sign_leaf(
     Ok(cert.pem())
 }
 
-/// Whether the Hub's CA issued this server certificate without naming the CA's key, as Hubs
-/// up to v3.0.0-alpha.1 did. A certificate from anybody else is not the Hub's to replace.
-fn lacks_authority_key_id(server_cert: &Path, ca_cert_pem: &str) -> bool {
-    let first = |pem: &[u8]| load_pem_certs(pem).ok()?.into_iter().next();
-    let server = fs::read(server_cert).ok().and_then(|pem| first(&pem));
-    let (Some(server), Some(ca)) = (server, first(ca_cert_pem.as_bytes())) else {
-        return false;
-    };
-    let (Ok((_, server)), Ok((_, ca))) =
-        (parse_x509_certificate(&server), parse_x509_certificate(&ca))
-    else {
-        return false;
-    };
+/// Whether the Hub's CA signed this server certificate. Another one is not the Hub's to replace.
+fn is_signed_by(server: &X509Certificate<'_>, ca: &X509Certificate<'_>) -> bool {
     server.issuer().as_raw() == ca.subject().as_raw()
-        && server
-            .extensions()
-            .iter()
-            .all(|item| item.oid != OID_X509_EXT_AUTHORITY_KEY_IDENTIFIER)
+        && server.verify_signature(Some(ca.public_key())).is_ok()
+}
+
+/// Hubs up to v3.0.0-alpha.1 made certificates that do not name the CA's key.
+fn lacks_authority_key_id(server: &X509Certificate<'_>) -> bool {
+    let mut extensions = server.extensions().iter();
+    extensions.all(|item| item.oid != OID_X509_EXT_AUTHORITY_KEY_IDENTIFIER)
+}
+
+fn is_valid_for(server: &X509Certificate<'_>, host: &str) -> bool {
+    let Ok(Some(names)) = server.subject_alternative_name() else {
+        return false;
+    };
+    let address = host.parse::<IpAddr>().ok().map(|ip| match ip {
+        IpAddr::V4(ip) => ip.octets().to_vec(),
+        IpAddr::V6(ip) => ip.octets().to_vec(),
+    });
+    let parent = host.split_once('.').map(|(_, parent)| parent);
+    names.value.general_names.iter().any(|name| match name {
+        GeneralName::IPAddress(bytes) => address.as_deref() == Some(*bytes),
+        GeneralName::DNSName(name) => match name.strip_prefix("*.") {
+            Some(rest) => parent.is_some_and(|parent| parent.eq_ignore_ascii_case(rest)),
+            None => name.eq_ignore_ascii_case(host),
+        },
+        _ => false,
+    })
 }
 
 /// Loads the CA and the server certificate of the Hub, and makes what is missing. The CA and
@@ -180,11 +195,31 @@ pub fn ensure_auto_certs(
     let sans = collect_sans(external_url);
     let sans_marker = sans.join("\n");
     let existing_marker = fs::read_to_string(&sans_marker_path).unwrap_or_default();
-    if !server_cert_path.is_file()
+    let mut make = !server_cert_path.is_file()
         || !server_key_path.is_file()
-        || existing_marker.trim() != sans_marker
-        || lacks_authority_key_id(&server_cert_path, &ca_cert_pem)
+        || existing_marker.trim() != sans_marker;
+    let first = |pem: &[u8]| load_pem_certs(pem).ok()?.into_iter().next();
+    let server_der = fs::read(&server_cert_path).ok().and_then(|pem| first(&pem));
+    if let (Some(server_der), Some(ca_der)) = (server_der, first(ca_cert_pem.as_bytes()))
+        && let Ok((_, server)) = parse_x509_certificate(&server_der)
+        && let Ok((_, ca)) = parse_x509_certificate(&ca_der)
     {
+        if is_signed_by(&server, &ca) {
+            make = make || lacks_authority_key_id(&server);
+        } else {
+            make = false;
+            if let Some(host) = external_host(external_url)
+                && !is_valid_for(&server, &host)
+            {
+                eprintln!(
+                    "labtether-hub: the certificate '{}' does not name '{host}', the host in \
+                     LABTETHER_EXTERNAL_URL",
+                    server_cert_path.display()
+                );
+            }
+        }
+    }
+    if make {
         let saved_key = fs::read_to_string(&server_key_path).ok();
         let leaf_key = match saved_key.and_then(|pem| KeyPair::from_pem(&pem).ok()) {
             Some(key) => key,
@@ -314,7 +349,11 @@ mod tests {
         let own = sign_leaf(&params, &key, &other_ca, &other_key).expect("sign");
         fs::write(old.join("server.crt"), &own).expect("own certificate");
         ensure_auto_certs(&old, URL, None).expect("own");
+        ensure_auto_certs(&old, Some("https://hub-b.invalid:8443"), None).expect("new address");
         assert_eq!(read("server.crt"), own.as_bytes());
+        let der = load_pem_certs(own.as_bytes()).expect("pem").remove(0);
+        let (_, own) = parse_x509_certificate(&der).expect("own certificate");
+        assert!(is_valid_for(&own, "192.0.2.10") && !is_valid_for(&own, "hub-b.invalid"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

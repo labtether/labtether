@@ -171,7 +171,7 @@ wasm-bindgen-futures = "0.4.80"
 web-sys = "0.3.107"
 web-time = "1.1.0"
 windows-sys = "0.61.2"
-x509-parser = { version = "0.18.1", default-features = false }
+x509-parser = { version = "0.18.1", default-features = false, features = ["verify-aws"] }
 
 # Test-only dependencies.
 rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "pem", "aws_lc_rs"] }
