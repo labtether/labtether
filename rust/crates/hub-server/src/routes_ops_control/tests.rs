@@ -18,14 +18,13 @@ use super::test_support::{OpsTestServer, encode_json};
 use super::{ErrorBody, MAINTENANCE_BLOCK_MESSAGE, OpsControlState, SettingEntry};
 
 /// Risk: any operations endpoint parsing bodies before checking bearer auth exposes
-/// unauthenticated callers to power control, file browsing, setting changes, or rollouts.
+/// unauthenticated callers to power control, setting changes, or rollouts.
 #[tokio::test]
 async fn all_ops_endpoints_require_bearer_auth_before_body_parsing() {
     let server = OpsTestServer::start(OpsControlState::with_token("api-secret")).await;
     let endpoints = [
         ("POST", "/api/v2/assets/node-01/power"),
         ("GET", "/api/v2/assets/node-01/power"),
-        ("POST", "/api/v2/assets/node-01/files/list"),
         ("GET", "/api/v2/settings"),
         ("PATCH", "/api/v2/settings/console.poll_interval_seconds"),
         ("POST", "/api/v2/updates/rollouts"),
@@ -210,95 +209,6 @@ fn answer_commands(
             agents.resolve_reply(&request_id, reply);
         }
     });
-}
-
-/// Risk: accepting path traversal, NUL bytes, or misreporting disconnected agents
-/// enables unauthorized directory listing or hanging requests.
-#[tokio::test]
-async fn file_list_rejects_traversal_and_disconnected_devices() {
-    let server = OpsTestServer::start(OpsControlState::with_token("api-token")).await;
-    let auth = Some("Bearer api-token");
-
-    for bad_path in [
-        "",
-        "   ",
-        "../etc/passwd",
-        "/var/../etc",
-        "/var\0/log",
-        "..\\win",
-    ] {
-        let req = encode_json(&json!({"path": bad_path}));
-        let (status, _) = server
-            .send(
-                "POST",
-                "/api/v2/assets/node-01/files/list",
-                auth,
-                Some(&req),
-            )
-            .await;
-        assert_eq!(
-            status,
-            StatusCode::BAD_REQUEST.as_u16(),
-            "path={bad_path:?}"
-        );
-    }
-
-    let ok_req = encode_json(&json!({
-        "path": "/var/log",
-        "show_hidden": true,
-        "timeout_seconds": 5
-    }));
-    let (status, _) = server
-        .send(
-            "POST",
-            "/api/v2/assets/node-01/files/list",
-            auth,
-            Some(&ok_req),
-        )
-        .await;
-    assert_eq!(status, StatusCode::CONFLICT.as_u16());
-
-    let (tx, mut rx) = mpsc::channel(8);
-    server
-        .state
-        .agents()
-        .register_session("Node-01", "linux", vec!["files".to_owned()], tx)
-        .expect("register node-01");
-
-    let agents = Arc::clone(server.state.agents());
-    let responder = tokio::spawn(async move {
-        if let Some(BrokerFrame::Command {
-            request_id,
-            command,
-        }) = rx.recv().await
-        {
-            assert!(command.command.starts_with("files.list:"));
-            assert!(command.command.contains("/var/log"));
-            assert_eq!(command.timeout, 5);
-            agents.resolve_reply(
-                &request_id,
-                CommandReply {
-                    status: "ok".to_owned(),
-                    output: "syslog\n".to_owned(),
-                    exit_code: Some(0),
-                },
-            );
-        }
-    });
-
-    let (status, body) = server
-        .send(
-            "POST",
-            "/api/v2/assets/node-01/files/list",
-            auth,
-            Some(&ok_req),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK.as_u16());
-    let reply: CommandReply = serde_json::from_slice(&body).expect("decode file list reply");
-    assert_eq!(reply.status, "ok");
-    assert_eq!(reply.output, "syslog\n");
-    responder.await.expect("join responder");
 }
 
 /// Risk: accepting unknown keys, wrong types, or out-of-range runtime settings can

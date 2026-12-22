@@ -4,35 +4,49 @@
 //! - `session` keeps the state in step with the Hub and sends what a person asks for, and
 //!   `answers` says how it went.
 //! - `live`, `live_sync` and `live_events` talk to the Hub on a thread of their own.
-//! - `hub_lists` names the lists of the Hub, and `hub_map` turns them into rows.
+//! - `device_page` opens the view of one device, and `device_watch` asks for its open part.
+//! - `hub_lists` names the lists of the Hub, and `hub_map` and `hub_records` turn them
+//!   into rows.
 //! - `launch` opens the window first and then finds the Hub.
 //! - `connect` sets up the Hub, and `store` remembers it.
-//! - `form_dialog` runs the forms, and `hub_calls` sends every change.
+//! - `remote_view` shows the screen of a device.
+//! - `terminal` is a shell on a device, from the socket to the cells on screen.
+//! - `files` is what a person does on the Files page, and `live_files` asks the Hub for it.
+//! - `form_dialog` and `record_dialog` run the forms, and `hub_calls` sends every change.
 
 mod answers;
 mod clock;
 mod connect;
+mod connection_form;
+mod device_page;
+mod device_watch;
+mod files;
 mod form_dialog;
 mod hub_calls;
 mod hub_lists;
 mod hub_map;
+mod hub_records;
 pub mod hub_sync;
 mod inputs;
 pub mod keybindings;
 mod launch;
 mod live;
 mod live_events;
+mod live_files;
 mod live_sync;
+mod record_dialog;
+mod remote_view;
 pub mod services;
 mod session;
 mod store;
+mod terminal;
 mod views;
 
 use std::sync::Arc;
 
 use gpui::{
-    ClipboardItem, Context, FocusHandle, ScrollHandle, SharedString, Subscription, Task, Window,
-    WindowAppearance,
+    ClipboardItem, Context, Entity, FocusHandle, ScrollHandle, SharedString, Subscription, Task,
+    Window, WindowAppearance,
 };
 use labtether_ui_kit::{ui_font, use_light_theme};
 use labtether_ui_state::{
@@ -46,9 +60,13 @@ pub use hub_lists::{FullSyncSnapshot, ListAnswer};
 use inputs::Inputs;
 pub use launch::{Environment, Startup};
 pub use live::{ActionAnswer, DEFAULT_POLL_INTERVAL, HubUpdate, LiveHubConfig};
+pub use live_files::{FileCommand, FileUpdate, NotTransferred};
+use remote_view::RemoteScreen;
 pub use services::{LivePlatformServices, LogQuery, PlatformServices, Watch};
 use session::{Candidate, HubSession, NextDialog};
 pub use store::{HubStore, SavedHub};
+pub use terminal::TerminalRequest;
+use terminal::Terminals;
 use views::long_list::LongList;
 
 pub struct DesktopShell {
@@ -68,6 +86,9 @@ pub struct DesktopShell {
     palette_scroll: ScrollHandle,
     logs_list: LongList,
     audit_list: LongList,
+    remote: Entity<RemoteScreen>,
+    terminals: Terminals,
+    service_log_list: LongList,
     /// The Hub on screen.
     session: Option<HubSession>,
     /// How `session` was set up, so that editing the connection can keep the token.
@@ -87,16 +108,19 @@ impl DesktopShell {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let mut subscriptions = vec![
-            cx.on_focus_lost(window, |shell, window, cx| {
-                window.focus(&shell.focus, cx);
+            cx.on_focus_lost(window, |_, window, cx| {
+                // Later, because the window is still being drawn here.
+                cx.defer_in(window, Self::focus_page);
             }),
             cx.observe_window_appearance(window, |_, window, cx| {
                 follow_system_theme(window);
                 cx.notify();
             }),
+            Self::return_to_terminal(&focus, window, cx),
         ];
         follow_system_theme(window);
         let inputs = Inputs::new(&state, &mut subscriptions, cx);
+        let remote = Self::new_remote_screen(&mut subscriptions, window, cx);
         Self {
             state,
             inputs,
@@ -111,6 +135,9 @@ impl DesktopShell {
             palette_scroll: ScrollHandle::new(),
             logs_list: LongList::new(),
             audit_list: LongList::new(),
+            remote,
+            terminals: Terminals::default(),
+            service_log_list: LongList::new(),
             session: None,
             session_config: None,
             candidate: None,
@@ -157,6 +184,12 @@ impl DesktopShell {
 
     pub(crate) fn select_page(&mut self, page: Page, cx: &mut Context<Self>) {
         self.state.select_page(page);
+        // The page itself is asked for, not the device that was open on it.
+        match page {
+            Page::Files => self.reload_files(),
+            Page::Devices => self.state.device_view = None,
+            _ => {}
+        }
         cx.notify();
     }
 
@@ -171,6 +204,7 @@ impl DesktopShell {
     /// Opens a device on the Devices page. Every device name in the app leads here.
     pub(crate) fn open_device(&mut self, asset_id: &str, cx: &mut Context<Self>) {
         self.state.select_page(Page::Devices);
+        self.state.device_view = None;
         self.state.select_node(Some(asset_id.to_owned()));
         cx.notify();
     }
@@ -252,7 +286,7 @@ impl DesktopShell {
     ) {
         let first = match dialog {
             // Enter must not carry out something a person has not read yet.
-            Dialog::Confirm(_) => &self.cancel_focus,
+            Dialog::Confirm(_) | Dialog::File(_) => &self.cancel_focus,
             Dialog::Connection | Dialog::Form(_) => &self.dialog_focus,
         };
         window.focus(first, cx);
@@ -279,7 +313,9 @@ impl DesktopShell {
         if self.state.palette.open {
             self.palette_event(PaletteUiEvent::Close, window, cx);
         } else if self.state.dialog.is_some() {
-            self.close_dialog(window, cx);
+            if !self.close_form_list(window, cx) {
+                self.close_dialog(window, cx);
+            }
         } else {
             self.close_panel(cx);
             window.focus(&self.focus, cx);
@@ -290,13 +326,18 @@ impl DesktopShell {
     pub(crate) fn close_panel(&mut self, cx: &mut Context<Self>) {
         let infra = &mut self.state.infra;
         match self.state.active_page {
+            Page::Devices if self.state.device_view.is_some() => self.close_device_view(cx),
             Page::Devices => self.state.selected_asset_id = None,
+            Page::Files => self.state.access.files.choose(None),
             Page::Topology => infra.selected_topology_node_id = None,
             Page::Services => infra.selected_service_id = None,
             Page::Groups => infra.selected_group_id = None,
             Page::Containers => infra.show_container_hosts = false,
+            Page::Alerts => self.state.automation.show_alert_rules = false,
             Page::Actions => self.state.automation.selected_action_id = None,
             Page::Schedules => self.state.automation.selected_schedule_id = None,
+            // Escape does not close a screen that is open.
+            Page::RemoteView if !self.remote.read(cx).is_open() => self.leave_screen(cx),
             _ => {}
         }
         cx.notify();
@@ -321,7 +362,9 @@ impl DesktopShell {
 
     fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let input = match self.state.active_page {
+            Page::Devices if self.state.open_view().is_some() => &self.inputs.device_part_filter,
             Page::Devices => &self.inputs.devices_filter,
+            Page::Files => &self.inputs.files_filter,
             Page::Logs => &self.inputs.logs_filter,
             _ => return,
         };

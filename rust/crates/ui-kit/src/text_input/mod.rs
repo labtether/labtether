@@ -88,6 +88,20 @@ impl TextInput {
         self
     }
 
+    /// Gives the field another name and example, for a form in which a choice changes them.
+    pub fn rename(
+        &mut self,
+        label: &'static str,
+        placeholder: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.label.as_ref() != label || self.placeholder.as_ref() != placeholder {
+            self.label = label.into();
+            self.placeholder = placeholder.into();
+            cx.notify();
+        }
+    }
+
     /// Shows dots instead of the text and keeps the text out of the clipboard.
     pub fn masked(mut self) -> Self {
         self.masked = true;

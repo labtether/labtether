@@ -6,6 +6,7 @@
 //! cannot escape the configured root scope (`home` or `full`).
 
 mod copy;
+pub(crate) mod hub;
 mod read;
 mod records;
 mod scope;

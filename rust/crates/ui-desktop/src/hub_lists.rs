@@ -2,17 +2,20 @@
 //! it, and what the Hub answered.
 
 use labtether_client_core::admin::{ApiKeySummary, EnrollmentTokenSummary, UserSummary};
+use labtether_client_core::connections::{ConnectionRecord, StorageVolume};
 use labtether_client_core::docker_hosts::DockerHostRecord;
 use labtether_client_core::endpoints::{
-    AlertSilenceSummary, AuditEventSummary, LogEntrySummary, ServiceSummary, WhoAmIResponse,
-    audit_events_path, logs_path,
+    AlertSilenceSummary, AuditEventSummary, LogEntrySummary, WhoAmIResponse, audit_events_path,
+    logs_path,
 };
 use labtether_client_core::enrollment::DeviceCredentialSummary;
 use labtether_client_core::fleet_records::{ActionRecord, GroupRecord, ScheduleRecord};
 use labtether_client_core::hub_calls::SetupStatus;
 use labtether_client_core::hub_records::{
-    ContainerHostRecord, ContainerRecord, EdgeRecord, HealthCheckRecord, WebhookRecord,
+    ContainerHostRecord, ContainerRecord, EdgeRecord, HealthCheckRecord, WebServiceRecord,
+    WebhookRecord,
 };
+use labtether_client_core::record_edits::AlertRuleRecord;
 use labtether_client_core::v3_mutations::SecurityPostureDto;
 use labtether_client_core::{ClientError, HubClient};
 use labtether_ui_state::{LogLevelFilter, Page};
@@ -116,21 +119,22 @@ impl ListSet {
                 List::Services,
                 List::DeviceAccess,
                 List::Silences,
+                List::Storage,
             ],
             Page::Topology => &[List::Edges],
             Page::Services => &[List::Services],
             Page::Containers => &[List::Containers, List::ContainerHosts, List::DockerHosts],
             Page::Logs => &[List::Logs],
-            Page::Alerts => &[List::Silences],
-            Page::Actions => &[List::Actions],
+            Page::Alerts => &[List::Silences, List::AlertRules],
+            Page::Actions => &[List::Actions, List::Groups],
             Page::Webhooks => &[List::Webhooks],
-            Page::Schedules => &[List::Schedules],
+            Page::Schedules => &[List::Schedules, List::Actions, List::Groups],
             Page::Groups => &[List::Groups],
             Page::Health => &[List::HealthChecks],
             Page::Users => &[List::Users, List::AccountStatus],
             Page::Security => &[List::ApiKeys, List::EnrollmentTokens, List::Posture],
             Page::AuditLog => &[List::Audit],
-            Page::Settings => &[List::WhoAmI, List::Posture],
+            Page::Settings => &[List::WhoAmI, List::Posture, List::Connections],
             Page::Dashboard | Page::Terminal | Page::Files | Page::RemoteView => &[],
         })
     }
@@ -205,10 +209,12 @@ macro_rules! lists {
 lists! {
     groups, Groups: Vec<GroupRecord> = "api/v2/groups", Some(Page::Groups);
     edges, Edges: Vec<EdgeRecord> = "api/v2/edges", Some(Page::Topology);
-    services, Services: Vec<ServiceSummary> = "api/v2/web-services", Some(Page::Services);
+    services, Services: Vec<WebServiceRecord> = "api/v2/web-services", Some(Page::Services);
     containers, Containers: Vec<ContainerRecord> = "api/v2/containers", Some(Page::Containers);
     container_hosts, ContainerHosts: Vec<ContainerHostRecord> = "api/v2/containers/hosts", None;
     docker_hosts, DockerHosts: Vec<DockerHostRecord> = "api/v2/connectors/docker", None;
+    connections, Connections: Vec<ConnectionRecord> = "api/v2/connections", None;
+    storage, Storage: Vec<StorageVolume> = "api/v2/storage", None;
     actions, Actions: Vec<ActionRecord> = "api/v2/actions", Some(Page::Actions);
     schedules, Schedules: Vec<ScheduleRecord> = "api/v2/schedules", Some(Page::Schedules);
     webhooks, Webhooks: Vec<WebhookRecord> = "api/v2/webhooks", Some(Page::Webhooks);
@@ -222,6 +228,7 @@ lists! {
         "api/v2/enrollment/tokens", Some(Page::Security);
     device_access, DeviceAccess: Vec<DeviceCredentialSummary> = "api/v2/enrollment/devices", None;
     silences, Silences: Vec<AlertSilenceSummary> = "api/v2/alerts/silences", None;
+    alert_rules, AlertRules: Vec<AlertRuleRecord> = "api/v2/alerts/rules", None;
     posture, Posture: SecurityPostureDto = "api/v2/security/posture", Some(Page::Security);
     whoami, WhoAmI: WhoAmIResponse = "api/v2/whoami", None;
     account_status, AccountStatus: SetupStatus = "api/v2/auth/setup", None;
@@ -243,7 +250,11 @@ impl ListTags {
                 self.whoami = None;
             }
         }
-        if news.actions.as_new().is_some() && news.schedules.as_new().is_none() {
+        let new_groups = news.groups.as_new().is_some();
+        if new_groups && news.actions.as_new().is_none() {
+            self.actions = None;
+        }
+        if (new_groups || news.actions.as_new().is_some()) && news.schedules.as_new().is_none() {
             self.schedules = None;
         }
     }

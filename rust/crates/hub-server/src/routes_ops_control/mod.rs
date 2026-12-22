@@ -1,5 +1,5 @@
 //! Authenticated operations control plane sub-router for power management
-//! (with maintenance-window guardrails), agent file listing, runtime settings,
+//! (with maintenance-window guardrails), runtime settings,
 //! and staged update rollouts.
 
 mod handlers;
@@ -34,10 +34,10 @@ use crate::pg_backing::PgHubRepos;
 use crate::routes_fleet::FleetApiState;
 use crate::ws_broker::AgentBroker;
 
-use handlers::{list_files, list_settings, update_setting};
+use handlers::{list_settings, update_setting};
 pub use models::{
-    AdvanceRolloutRequest, CreateRolloutRequest, ErrorBody, FileListRequest, PowerActionInput,
-    PowerActionRequest, RolloutTargetOutcome, SettingEntry, UpdateSettingRequest,
+    AdvanceRolloutRequest, CreateRolloutRequest, ErrorBody, PowerActionInput, PowerActionRequest,
+    RolloutTargetOutcome, SettingEntry, UpdateSettingRequest,
 };
 use power::{list_power_requests, submit_power_action};
 use rollouts::{advance_rollout, create_rollout, list_rollouts};
@@ -180,7 +180,6 @@ pub fn ops_control_router(state: OpsControlState) -> Router {
             "/api/v2/assets/{asset_id}/power",
             get(list_power_requests).post(submit_power_action),
         )
-        .route("/api/v2/assets/{asset_id}/files/list", post(list_files))
         .route("/api/v2/settings", get(list_settings))
         .route("/api/v2/settings/{key}", patch(update_setting))
         .route(

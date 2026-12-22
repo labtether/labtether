@@ -18,7 +18,7 @@ use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
 use labtether_pq_crypto::{native_root_cert_store, pq_client_config, root_cert_store_from_pem};
-use rustls::RootCertStore;
+use rustls::{ClientConfig, RootCertStore};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use thiserror::Error;
@@ -29,7 +29,7 @@ pub use docker::{DockerClient, validate_container_id};
 pub use models::{
     ContainerAction, ContainerPort, DockerContainer, DockerContainerConfig, DockerContainerInspect,
     DockerContainerState, DockerImage, DockerVersion, PortainerEndpoint, PortainerStack,
-    PortainerStackGitConfig,
+    PortainerStackGitConfig, PortainerStatus,
 };
 pub use portainer::PortainerClient;
 
@@ -135,12 +135,16 @@ pub(crate) fn build_http_client_with_roots(
     if let Some(identity) = identity {
         access::use_identity(&mut tls_config, identity)?;
     }
+    Ok(client_with(tls_config))
+}
+
+pub(crate) fn client_with(tls_config: ClientConfig) -> HttpClient {
     let connector = HttpsConnectorBuilder::new()
         .with_tls_config(tls_config)
         .https_or_http()
         .enable_http1()
         .build();
-    Ok(Client::builder(TokioExecutor::new()).build(connector))
+    Client::builder(TokioExecutor::new()).build(connector)
 }
 
 pub(crate) fn join_url(base: &Url, relative_path: &str) -> Result<Url, ConnectorError> {

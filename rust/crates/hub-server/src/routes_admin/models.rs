@@ -112,6 +112,9 @@ pub struct AlertRule {
     #[serde(default)]
     pub comparator: String,
     pub threshold: f64,
+    /// How long the limit must be passed before an alert opens.
+    #[serde(default)]
+    pub for_secs: u64,
     #[serde(default)]
     pub severity: String,
     #[serde(default)]

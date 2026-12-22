@@ -3,10 +3,12 @@
 use std::sync::Arc;
 
 use labtether_ui_state::forms::FormRequest;
-use labtether_ui_state::{HubAction, LogLevelFilter, Page};
+use labtether_ui_state::{DeviceQuery, HubAction, LogLevelFilter, Page};
 use tokio::sync::mpsc;
 
 use crate::live::{HubUpdate, LiveHubConfig, LiveHubWorker};
+use crate::live_files::FileCommand;
+use crate::terminal::TerminalRequest;
 
 /// What is on screen. The Hub is asked often for that, and seldom for the rest.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,6 +18,8 @@ pub struct Watch {
     pub logs: Option<LogQuery>,
     /// The app shows a command for a new device and waits for it.
     pub adding_device: bool,
+    /// The part of a device that is open.
+    pub device: Option<DeviceQuery>,
 }
 
 /// Which log lines the Hub sends.
@@ -38,6 +42,15 @@ pub trait PlatformServices: Send + Sync {
 
     /// Says what is on screen now.
     fn watch(&self, watch: Watch);
+
+    /// Opens a shell on a device. It ends with its tab, or when this connection ends.
+    fn open_terminal(&self, _request: TerminalRequest) {}
+
+    /// Asks for something on the Files page. The answers arrive as [`HubUpdate::Files`]. A
+    /// stand-in without files does nothing.
+    fn files(&self, command: FileCommand) {
+        let _ = command;
+    }
 }
 
 /// Talks to a Hub over post-quantum HTTPS.
@@ -72,5 +85,13 @@ impl PlatformServices for LivePlatformServices {
 
     fn watch(&self, watch: Watch) {
         self.worker.watch(watch);
+    }
+
+    fn open_terminal(&self, request: TerminalRequest) {
+        self.worker.open_terminal(request);
+    }
+
+    fn files(&self, command: FileCommand) {
+        self.worker.files(command);
     }
 }

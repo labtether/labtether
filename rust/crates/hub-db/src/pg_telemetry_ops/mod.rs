@@ -1,5 +1,6 @@
 //! PostgreSQL repositories for telemetry, logs, synthetic checks, audit chain, and operations.
 
+mod device_history;
 mod ops;
 mod telemetry;
 
@@ -8,6 +9,7 @@ use std::fmt;
 use sqlx::PgPool;
 use thiserror::Error;
 
+pub use device_history::PgMetricAverage;
 pub use ops::{
     PgPowerRequestRow, PgRuntimeSettingRow, PgServiceCatalogRow, PgUpdatePlanProgress,
     PgUpdatePlanRow,

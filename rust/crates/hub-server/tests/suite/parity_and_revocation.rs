@@ -420,6 +420,14 @@ async fn parity_routes_cover_ios_and_ha_contracts() {
     )
     .await;
     assert_eq!(st_bad_pid, StatusCode::BAD_REQUEST);
+    let (st_no_name, _) = req_json(
+        Method::POST,
+        &format!("{base}/api/v2/assets/node-docker01/processes/kill"),
+        Some(API_TOKEN),
+        Some(json!({ "pid": 4242 })),
+    )
+    .await;
+    assert_eq!(st_no_name, StatusCode::BAD_REQUEST);
 
     // 7. /api/v2/updates/plans/{id} approve/execute/cancel
     let (st, created_plan) = req_json(

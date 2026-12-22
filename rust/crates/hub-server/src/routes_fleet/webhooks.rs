@@ -1,12 +1,11 @@
-//! Webhooks: add, turn on and off, test, delete, and send events to them.
+//! Webhooks: turn on and off, test, and send events to them.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Json;
-use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::HeaderMap;
 use labtether_client_core::hub_records::WebhookDelivery;
 use labtether_hub_core::automation::WebhookPolicy;
 use labtether_hub_db::pg_automation::PgWebhookDeliveryRow;
@@ -15,16 +14,14 @@ use serde_json::{Value, json};
 
 use crate::access;
 use crate::daemons::scheduler::{DeliveryOutcome, WebhookDispatcher};
+use crate::edits::Versioned;
 use crate::http_util::{finish_or_continue, random_id};
 
-use super::models::{CreateWebhookRequest, MAX_NAME_LEN, MAX_SECRET_LEN, WebhookRecord};
+use super::models::WebhookRecord;
 use super::runs::{FAILED, SUCCEEDED};
-use super::validation::{normalize_events, require_trimmed, validate_http_url};
-use super::{
-    ApiError, FleetApiState, MAX_REQUEST_BYTES, pg_webhooks, read_json_body, require_bearer,
-};
+use super::{ApiError, FleetApiState, require_bearer};
 
-const NOT_FOUND: &str = "This webhook no longer exists.";
+pub(super) const NOT_FOUND: &str = "This webhook no longer exists.";
 pub(super) const SECRET_UNREADABLE: &str = "The secret of this webhook cannot be read, because the Hub's encryption key is missing or has changed. Put the old key back and restart the Hub, or delete the webhook and add it again.";
 const TEST_EVENT: &str = "webhook.test";
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
@@ -35,63 +32,11 @@ const TRIES: [Duration; 3] = [
     Duration::from_secs(30),
 ];
 
-pub(super) async fn list_webhooks(
-    State(state): State<FleetApiState>,
-    headers: HeaderMap,
-) -> Result<Json<Vec<WebhookRecord>>, ApiError> {
-    require_bearer(&state, &headers)?;
-    Ok(Json(state.read(|data| data.webhooks.clone())))
-}
-
-pub(super) async fn create_webhook(
-    State(state): State<FleetApiState>,
-    headers: HeaderMap,
-    body: Body,
-) -> Result<(StatusCode, Json<WebhookRecord>), ApiError> {
-    require_bearer(&state, &headers)?;
-    let req: CreateWebhookRequest = read_json_body(body, MAX_REQUEST_BYTES).await?;
-    let name =
-        require_trimmed(&req.name, "webhook name", MAX_NAME_LEN).map_err(ApiError::bad_request)?;
-    let url = validate_http_url(&req.url).map_err(ApiError::bad_request)?;
-    let events = normalize_events(&req.events).map_err(ApiError::bad_request)?;
-    if req.secret.len() > MAX_SECRET_LEN {
-        return Err(ApiError::bad_request(format!(
-            "secret exceeds {MAX_SECRET_LEN} characters"
-        )));
-    }
-
-    let record = WebhookRecord {
-        id: state.write(|data| data.next_prefixed_id("wh")),
-        name,
-        url,
-        events,
-        has_secret: !req.secret.is_empty(),
-        enabled: req.enabled,
-        created_by: access::actor(),
-        created_unix: unix_now(),
-        last_triggered_unix: None,
-        last_delivery: None,
-    };
-    if let Some(pg) = &state.pg {
-        pg_webhooks::persist_webhook(pg, &record, &state.key.get(), &req.secret).await?;
-    }
-    state.write(|data| {
-        data.webhooks.push(record.clone());
-        data.webhook_secrets
-            .insert(record.id.clone(), Some(req.secret));
-    });
-    let audit = &state.audit;
-    audit
-        .record("webhook.create", &record.id, SUCCEEDED, &record.name)
-        .await;
-    Ok((StatusCode::CREATED, Json(record)))
-}
-
 pub(super) async fn enable_webhook(
     State(state): State<FleetApiState>,
     Path(id): Path<String>,
     headers: HeaderMap,
-) -> Result<Json<WebhookRecord>, ApiError> {
+) -> Result<Json<Versioned<WebhookRecord>>, ApiError> {
     set_enabled(&state, &headers, &id, true).await
 }
 
@@ -99,7 +44,7 @@ pub(super) async fn disable_webhook(
     State(state): State<FleetApiState>,
     Path(id): Path<String>,
     headers: HeaderMap,
-) -> Result<Json<WebhookRecord>, ApiError> {
+) -> Result<Json<Versioned<WebhookRecord>>, ApiError> {
     set_enabled(&state, &headers, &id, false).await
 }
 
@@ -108,7 +53,7 @@ async fn set_enabled(
     headers: &HeaderMap,
     id: &str,
     enabled: bool,
-) -> Result<Json<WebhookRecord>, ApiError> {
+) -> Result<Json<Versioned<WebhookRecord>>, ApiError> {
     require_bearer(state, headers)?;
     let record = state
         .change_webhook(id, |record| record.enabled = enabled)
@@ -126,33 +71,7 @@ async fn set_enabled(
     };
     let audit = &state.audit;
     audit.record(action, id, SUCCEEDED, &record.name).await;
-    Ok(Json(record))
-}
-
-pub(super) async fn delete_webhook(
-    State(state): State<FleetApiState>,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-) -> Result<StatusCode, ApiError> {
-    require_bearer(&state, &headers)?;
-    let record = state
-        .change_webhook(&id, |_| ())
-        .ok_or_else(|| ApiError::not_found(NOT_FOUND))?;
-    if let Some(pg) = &state.pg {
-        pg.automation
-            .delete_webhook(&id)
-            .await
-            .map_err(|err| ApiError::internal(format!("delete webhook: {err}")))?;
-    }
-    state.write(|data| {
-        data.webhooks.retain(|webhook| webhook.id != id);
-        data.webhook_secrets.remove(&id);
-    });
-    let audit = &state.audit;
-    audit
-        .record("webhook.delete", &id, SUCCEEDED, &record.name)
-        .await;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(Json(record.into()))
 }
 
 pub(super) async fn test_webhook(
@@ -209,7 +128,7 @@ fn wants(filters: &[String], event: &str) -> bool {
 }
 
 impl FleetApiState {
-    fn change_webhook(
+    pub(super) fn change_webhook(
         &self,
         id: &str,
         change: impl FnOnce(&mut WebhookRecord),

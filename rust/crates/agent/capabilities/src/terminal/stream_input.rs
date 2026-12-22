@@ -15,7 +15,10 @@ pub const MAX_QUEUED_MESSAGES: usize = 64;
 /// Maximum queued input bytes per session (1 MiB).
 pub const MAX_QUEUED_BYTES: usize = 1024 * 1024;
 /// Reason reported when a session's input backlog overflows.
-pub const ERR_BACKLOG: &str = "session input backlog exceeded; session closed";
+pub const ERR_BACKLOG: &str = "its program did not read what was typed";
+/// Keys that wait are put together up to this size, so typing alone does not
+/// use up [`MAX_QUEUED_MESSAGES`].
+const JOINED_BYTES: usize = 4096;
 
 type FailureHook = Arc<dyn Fn(&str) + Send + Sync>;
 
@@ -103,6 +106,13 @@ impl StreamInputWriter {
             return Err("closed");
         }
         if data.is_empty() {
+            return Ok(());
+        }
+        if let Some(last) = guard.pending.back_mut()
+            && last.len() + data.len() <= JOINED_BYTES
+        {
+            last.extend_from_slice(&data);
+            guard.queued_bytes += data.len();
             return Ok(());
         }
         if guard.pending.len() < MAX_QUEUED_MESSAGES

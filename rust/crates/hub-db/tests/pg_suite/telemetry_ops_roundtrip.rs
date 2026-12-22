@@ -39,6 +39,7 @@ async fn postgres_telemetry_logs_audit_and_ops_round_trip() {
         .expect("seed asset");
 
     verify_metrics(&repo).await;
+    verify_device_history(&repo).await;
     verify_logs(&repo).await;
     verify_synthetics(&repo).await;
     verify_audit_chain(&repo).await;
@@ -94,6 +95,36 @@ async fn verify_metrics(repo: &PgTelemetryOpsRepo) {
         .expect("query remaining metrics");
     assert_eq!(remaining, vec![p3, p2]);
     assert!(p1.id > 0);
+}
+
+/// Risk: a chart mixes devices or steps, or the one-day limit deletes points of other kinds.
+async fn verify_device_history(repo: &PgTelemetryOpsRepo) {
+    let point =
+        |asset: &str, metric: &'static str, value, at| (asset.to_owned(), metric, value, at);
+    repo.insert_metric_points(&[
+        point("nas01", "cpu_percent", 10.0, 1_200),
+        point("nas01", "cpu_percent", 20.0, 1_260),
+        point("nas01", "cpu_percent", 50.0, 1_500),
+        point("nas02", "cpu_percent", 99.0, 1_260),
+        point("nas01", "kept_elsewhere", 1.0, 1_200),
+    ])
+    .await
+    .expect("insert many");
+    let averages = repo
+        .average_metric_points("nas01", &["cpu_percent", "disk_percent"], 1_200, 300)
+        .await
+        .expect("average");
+    let averages: Vec<_> = averages
+        .iter()
+        .map(|row| (row.at_unix, row.value))
+        .collect();
+    assert_eq!(averages, [(1_200, 15.0), (1_500, 50.0)]);
+
+    let pruned = repo.prune_metric_points(&["cpu_percent"], 1_500).await;
+    assert_eq!(pruned.expect("prune"), 3);
+    let kept = repo.query_metric_points("nas01", "kept_elsewhere", 0, 10);
+    assert_eq!(kept.await.expect("query").len(), 1);
+    repo.prune_metrics_before(2_000).await.expect("clean");
 }
 
 async fn verify_logs(repo: &PgTelemetryOpsRepo) {

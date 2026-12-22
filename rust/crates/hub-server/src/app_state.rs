@@ -24,13 +24,11 @@ use crate::devices::Devices;
 use crate::restore_hold::RestoreHold;
 use crate::sign_in_limit::SignInLimit;
 use crate::topology_edges::TopologyEdges;
-use crate::ws_broker::{
-    AgentBroker, RealtimeEventBus, RemoteViewTicketStore, TerminalSessionBroker,
-};
+use crate::ws_broker::{AgentBroker, RealtimeEventBus, TerminalSessionBroker};
 use crate::{
-    AdminApiState, AuthApiState, ConnectorsApiState, FleetApiState, McpState, OpsControlState,
-    ParityApiState, PgDomainSummary, PgHubRepos, RealtimeApiState, V2CompatState, WsApiState,
-    apply_builtin_migrations,
+    AdminApiState, AuthApiState, Connections, ConnectorsApiState, FilesApiState, FleetApiState,
+    McpState, OpsControlState, ParityApiState, PgDomainSummary, PgHubRepos, RealtimeApiState,
+    RemoteViewState, V2CompatState, WsApiState, apply_builtin_migrations,
 };
 
 #[derive(Clone)]
@@ -51,8 +49,11 @@ pub struct AppState {
     admin: AdminApiState,
     auth: AuthApiState,
     connectors: ConnectorsApiState,
+    connections: Connections,
     realtime: RealtimeApiState,
+    remote_view: RemoteViewState,
     ops_control: OpsControlState,
+    files: FilesApiState,
     v2_compat: V2CompatState,
     ws: WsApiState,
     mcp: McpState,
@@ -155,7 +156,6 @@ impl AppState {
         let events = RealtimeEventBus::default();
         let agents = Arc::new(AgentBroker::new(Arc::new(events.clone())));
         let terminals = Arc::new(TerminalSessionBroker::default());
-        let tickets = Arc::new(RemoteViewTicketStore::default());
 
         let audit = AuditLog::new(pg.clone());
         let auth_service = Arc::new(RwLock::new(AuthService::new()));
@@ -173,7 +173,15 @@ impl AppState {
         .with_groups(Arc::clone(&groups));
         let (key, restore_hold) = (KeySlot::default(), RestoreHold::default());
         let devices = Devices::new(Arc::clone(&agents), Arc::clone(&store));
-        let edges = TopologyEdges::new(pg.clone());
+        let edges = TopologyEdges::new(pg.clone()).with_inventory(collector.inventory().clone());
+        let connections = Connections::new(
+            Arc::clone(&api_tokens),
+            pg.clone(),
+            audit.clone(),
+            key.clone(),
+            collector.clone(),
+            Arc::clone(&groups),
+        );
 
         let fleet =
             FleetApiState::with_store_and_tokens(Some(Arc::clone(&store)), Arc::clone(&api_tokens))
@@ -195,14 +203,17 @@ impl AppState {
         let connectors = ConnectorsApiState::with_tokens(Arc::clone(&api_tokens))
             .with_pg(pg.clone())
             .with_audit(audit.clone())
-            .with_docker_hosts(collector.clone(), key.clone());
+            .with_docker_hosts(collector.clone(), key.clone())
+            .with_connections(connections.clone());
         let realtime = RealtimeApiState::new(
             Arc::clone(&api_tokens),
             Arc::clone(&agents),
             Arc::clone(&terminals),
-            tickets,
         )
-        .with_audit(audit.clone());
+        .with_audit(audit.clone())
+        .with_devices(devices.clone());
+        let remote_view =
+            RemoteViewState::new(Arc::clone(&api_tokens), Arc::clone(&agents), audit.clone());
         let ops_control = OpsControlState::new(
             Arc::clone(&api_tokens),
             Arc::new(RwLock::new(PowerController::default())),
@@ -214,6 +225,12 @@ impl AppState {
         .with_pg(pg.clone())
         .with_devices_and_audit(devices.clone(), audit.clone())
         .with_fleet(fleet.clone());
+        let files = FilesApiState::new(
+            Arc::clone(&api_tokens),
+            Arc::clone(&agents),
+            devices.clone(),
+            audit.clone(),
+        );
         let v2_compat = V2CompatState::with_tokens_and_tls_posture(
             Arc::clone(&api_tokens),
             tls_enabled,
@@ -221,7 +238,8 @@ impl AppState {
         )
         .with_pg(pg.clone())
         .with_audit(audit.clone())
-        .with_live_data(connectors.clone(), edges.clone());
+        .with_live_data(connectors.clone(), edges.clone())
+        .with_devices(devices.clone());
         let ws = WsApiState::new(
             Arc::clone(&api_tokens),
             Arc::clone(&agent_tokens),
@@ -262,8 +280,11 @@ impl AppState {
             admin,
             auth,
             connectors,
+            connections,
             realtime,
+            remote_view,
             ops_control,
+            files,
             v2_compat,
             ws,
             mcp,
@@ -291,6 +312,7 @@ impl AppState {
         self.admin.hydrate_from_pg().await?;
         self.auth.hydrate_from_pg().await?;
         self.connectors.hydrate_from_pg().await?;
+        self.connections.hydrate_from_pg().await?;
         self.ops_control.hydrate_from_pg().await?;
         self.v2_compat.hydrate_from_pg().await?;
         pg.load_domain_summary().await
@@ -360,12 +382,24 @@ impl AppState {
         &self.connectors
     }
 
+    pub fn connections(&self) -> &Connections {
+        &self.connections
+    }
+
     pub fn realtime(&self) -> &RealtimeApiState {
         &self.realtime
     }
 
+    pub fn remote_view(&self) -> &RemoteViewState {
+        &self.remote_view
+    }
+
     pub fn ops_control(&self) -> &OpsControlState {
         &self.ops_control
+    }
+
+    pub fn files(&self) -> &FilesApiState {
+        &self.files
     }
 
     pub fn v2_compat(&self) -> &V2CompatState {

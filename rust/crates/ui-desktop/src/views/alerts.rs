@@ -5,14 +5,16 @@ use gpui::{
     StatefulInteractiveElement, Styled, div,
 };
 use labtether_ui_kit::{ButtonKind, Tone, empty_state, segment, segments, tall_row, two_lines};
-use labtether_ui_state::{AlertFilter, AlertSummary, DeviceStatus, HubAction, Target, title_case};
+use labtether_ui_state::{
+    AlertFilter, AlertRecord, AlertSummary, DeviceStatus, HubAction, Target, title_case,
+};
 
 use super::long_list::equal_rows;
 use super::parts::{
     ActionMenu, device_link, device_tone, hub_button, no_rows, on_click, row_dot, row_end,
     silence_item, silenced,
 };
-use super::{PageView, Ui};
+use super::{PageView, Ui, alert_rules};
 use crate::DesktopShell;
 
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
@@ -41,7 +43,7 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
         0 => PageView::new(no_rows(ui, empty, cx)),
         count => equal_rows("alerts", count, None, listed_alert, cx),
     };
-    page.toolbar(
+    let page = page.toolbar(
         div().flex().child(
             segments()
                 .child(choice("open-alerts", "Open", AlertFilter::Open))
@@ -51,7 +53,8 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
                     AlertFilter::WithAcknowledged,
                 )),
         ),
-    )
+    );
+    alert_rules::beside(page, ui, cx)
 }
 
 /// A row of the Alerts page: with a link to the device, and Acknowledge while it is open.
@@ -84,17 +87,19 @@ fn listed_alert(ui: &Ui, index: usize, cx: &Context<DesktopShell>) -> Option<Any
 pub(super) fn alert_row(
     ui: &Ui,
     id: &str,
-    alert: &AlertSummary,
+    alert: &AlertRecord,
     name: Option<AnyElement>,
 ) -> Stateful<Div> {
-    let tone = if alert.acknowledged {
-        Tone::Neutral
-    } else {
-        ui.state
+    let tone = match alert.severity.as_str() {
+        _ if alert.acknowledged => Tone::Neutral,
+        "info" | "warning" => Tone::Warn,
+        "critical" => Tone::Bad,
+        _ => ui
+            .state
             .node(&alert.asset_id)
             .map(|node| device_tone(DeviceStatus::parse(&node.status)))
             .filter(|tone| *tone == Tone::Warn)
-            .unwrap_or(Tone::Bad)
+            .unwrap_or(Tone::Bad),
     };
     let time = ui.clock.short(alert.updated_unix);
     let when = match (alert.updated_unix > 0, alert.acknowledged) {

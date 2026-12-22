@@ -1,13 +1,16 @@
 //! From a filled-in form to the request for the Hub.
 
+use labtether_client_core::connections::{ConnectionDraft, ConnectionTest};
 use labtether_client_core::docker_hosts::{DockerHostTest, NewDockerHost};
 use labtether_client_core::enrollment::{CreatedEnrollmentToken, NewEnrollmentToken};
 use labtether_client_core::fleet_calls::{GroupDraft, NewGroupWindow};
 use labtether_client_core::hub_calls::{CreatedApiKey, FirstAccount, GroupEdit, NewApiKey};
 use labtether_client_core::people::{NewUser, SignedIn};
+use labtether_client_core::record_edits::{RecordDraft, SavedRecord};
 use labtether_client_core::v3_mutations::CreateAlertSilencePayload;
 
 use super::add_device::check_device_address;
+use super::records::Typed;
 use super::{Field, Form, FormError, SilenceSubject};
 use crate::hub_action::{GroupWindowKind, Target};
 use crate::{GroupItem, complete_hub_address};
@@ -32,6 +35,17 @@ pub enum FormRequest {
         name: String,
         edit: GroupEdit,
     },
+    /// Adds a record, or changes the one with `id`.
+    SaveRecord {
+        id: Option<String>,
+        name: String,
+        draft: RecordDraft,
+    },
+    /// Tries a connection without saving it. With `id` it is a change of a saved one.
+    TestConnection {
+        id: Option<String>,
+        draft: ConnectionDraft,
+    },
     SilenceDevice {
         device: Target,
         silence: CreateAlertSilencePayload,
@@ -51,6 +65,8 @@ pub enum FormAnswer {
     EnrollmentToken(CreatedEnrollmentToken),
     ApiKey(CreatedApiKey),
     HostTest(DockerHostTest),
+    ConnectionTest(ConnectionTest),
+    Saved(SavedRecord),
 }
 
 impl Form {
@@ -130,6 +146,7 @@ impl Form {
                     },
                 }
             }
+            Self::Record(form) => return form.request(Typed(&typed)),
             Self::Silence { subject, hours } => silence(subject, hours * HOUR, now_unix),
         })
     }
@@ -215,13 +232,22 @@ impl FormRequest {
     pub fn done_message(&self) -> String {
         match self {
             Self::CreateOwner(owner) => format!("Signed in as {}.", owner.username),
-            Self::CreateEnrollmentToken(_) | Self::CreateApiKey(_) | Self::TestDockerHost(_) => {
-                String::new()
-            }
+            Self::CreateEnrollmentToken(_)
+            | Self::CreateApiKey(_)
+            | Self::TestDockerHost(_)
+            | Self::TestConnection { .. } => String::new(),
             Self::AddUser(user) => format!("Added {}.", user.username),
             Self::AddDockerHost(host) => format!("Added {}.", host.name),
             Self::AddGroup(group) => format!("Created {}.", group.name),
-            Self::ChangeGroup { name, .. } => format!("Saved {name}."),
+            Self::SaveRecord {
+                id: None,
+                name,
+                draft: RecordDraft::Connection(_),
+            } => format!("Added {name}."),
+            Self::SaveRecord { id: None, name, .. } => format!("Created {name}."),
+            Self::ChangeGroup { name, .. } | Self::SaveRecord { name, .. } => {
+                format!("Saved {name}.")
+            }
             Self::OpenGroupWindow { group, window } if window.block_actions => {
                 format!("Maintenance started on {group}.")
             }

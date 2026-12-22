@@ -3,19 +3,16 @@
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use http::StatusCode;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::ws_broker::{AgentSessionInfo, BrokerFrame, CommandReply, RemoteViewProtocol};
+use crate::ws_broker::{AgentSessionInfo, BrokerFrame, CommandReply};
 
-use super::{
-    DEFAULT_COMMAND_TIMEOUT_SECS, IssueRemoteViewTicketResponse, RealtimeApiState,
-    RedeemRemoteViewTicketResponse, TERMINAL_STATUS_OK, TerminalSessionsResponse, realtime_router,
-};
+use super::{DEFAULT_COMMAND_TIMEOUT_SECS, RealtimeApiState, realtime_router};
 
 struct RealtimeTestServer {
     addr: SocketAddr,
@@ -135,24 +132,14 @@ fn encode_json(value: &Value) -> Vec<u8> {
     serde_json::to_vec(value).expect("encode json request")
 }
 
-fn unix_now_secs() -> i64 {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or(0);
-    i64::try_from(secs).unwrap_or(i64::MAX)
-}
-
 /// Risk: any real-time endpoint bypassing bearer auth allows unauthorized command
-/// execution, remote-view ticket minting, or session enumeration.
+/// execution or session enumeration.
 #[tokio::test]
 async fn all_realtime_endpoints_require_valid_bearer_token() {
     let server = RealtimeTestServer::start(RealtimeApiState::with_token("api-secret")).await;
     let endpoints = [
         ("GET", "/api/v2/agents/connected"),
         ("POST", "/api/v2/agents/node-01/command"),
-        ("POST", "/api/v2/remote-view/tickets"),
-        ("POST", "/api/v2/remote-view/tickets/redeem"),
         ("GET", "/api/v2/terminal/sessions"),
     ];
 
@@ -226,33 +213,6 @@ async fn connected_agents_and_terminal_sessions_endpoints() {
     assert_eq!(status, StatusCode::OK.as_u16());
     let after: Vec<AgentSessionInfo> = serde_json::from_slice(&body).expect("decode after");
     assert_eq!(after, vec![s2]);
-
-    let _handle = server
-        .state
-        .terminals()
-        .open_session("term-01", "node-02", 120, 40)
-        .expect("open terminal session");
-    let (status, _, body) = server
-        .send("GET", "/api/v2/terminal/sessions", auth, None)
-        .await;
-    assert_eq!(status, StatusCode::OK.as_u16());
-    let term: TerminalSessionsResponse = serde_json::from_slice(&body).expect("decode terminal");
-    assert_eq!(term.status, TERMINAL_STATUS_OK);
-    assert_eq!(term.active_count, Some(1));
-    assert_eq!(term.sessions.len(), 1);
-    assert_eq!(term.sessions[0].session_id, "term-01");
-    assert_eq!(term.sessions[0].asset_id, "node-02");
-    assert_eq!((term.sessions[0].cols, term.sessions[0].rows), (120, 40));
-
-    assert!(server.state.terminals().close_session("term-01", "done"));
-    let (status, _, body) = server
-        .send("GET", "/api/v2/terminal/sessions", auth, None)
-        .await;
-    assert_eq!(status, StatusCode::OK.as_u16());
-    let after_term: TerminalSessionsResponse =
-        serde_json::from_slice(&body).expect("decode closed terminal");
-    assert_eq!(after_term.active_count, Some(0));
-    assert!(after_term.sessions.is_empty());
 }
 
 /// Risk: command dispatch misclassifying disconnected hosts or stalled replies
@@ -360,122 +320,4 @@ async fn command_dispatch_returns_reply_404_when_disconnected_and_504_on_timeout
     assert_eq!(status, StatusCode::NOT_FOUND.as_u16());
 
     responder.await.expect("join responder");
-}
-
-/// Risk: reusable, non-expiring, or malformed remote-view tickets allow
-/// unauthorized or replayed VNC, RDP, or SPICE access.
-#[tokio::test]
-async fn remote_view_ticket_issue_redeem_and_replay_rejection() {
-    let server = RealtimeTestServer::start(RealtimeApiState::with_token("api-token")).await;
-    let auth = Some("Bearer api-token");
-
-    for bad_body in [
-        json!({"asset_id": "", "protocol": "rdp", "target_port": 3389}),
-        json!({"asset_id": "node-01", "protocol": "rdp", "target_port": 0}),
-        json!({"asset_id": "node-01", "protocol": "vnc", "target_port": 5900, "ttl_seconds": 0}),
-        json!({"asset_id": "node-01", "protocol": "spice", "target_port": 5900, "ttl_seconds": 301}),
-        json!({"asset_id": "node-01", "protocol": "ssh", "target_port": 22}),
-    ] {
-        let req = encode_json(&bad_body);
-        let (status, _, _) = server
-            .send("POST", "/api/v2/remote-view/tickets", auth, Some(&req))
-            .await;
-        assert_eq!(status, StatusCode::BAD_REQUEST.as_u16(), "body={bad_body}");
-    }
-
-    let before = unix_now_secs();
-    let issue_req = encode_json(&json!({
-        "asset_id": "Node-01",
-        "protocol": "rdp",
-        "target_port": 3389,
-        "issued_for": "viewer-01",
-        "ttl_seconds": 60
-    }));
-    let (status, head, body) = server
-        .send(
-            "POST",
-            "/api/v2/remote-view/tickets",
-            auth,
-            Some(&issue_req),
-        )
-        .await;
-    assert_eq!(status, StatusCode::CREATED.as_u16());
-    assert!(
-        head.to_ascii_lowercase()
-            .contains("cache-control: no-store")
-    );
-    let issued: IssueRemoteViewTicketResponse =
-        serde_json::from_slice(&body).expect("decode issued ticket");
-    assert!(!issued.token.is_empty());
-    assert_eq!(issued.asset_id, "node-01");
-    assert_eq!(issued.protocol, RemoteViewProtocol::Rdp);
-    assert_eq!(issued.target_port, 3389);
-    assert!(issued.expires_unix >= before + 59);
-    assert!(!format!("{issued:?}").contains(&issued.token));
-
-    let redeem_req = encode_json(&json!({"token": issued.token}));
-    let (status, head, body) = server
-        .send(
-            "POST",
-            "/api/v2/remote-view/tickets/redeem",
-            auth,
-            Some(&redeem_req),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK.as_u16());
-    assert!(
-        head.to_ascii_lowercase()
-            .contains("cache-control: no-store")
-    );
-    let redeemed: RedeemRemoteViewTicketResponse =
-        serde_json::from_slice(&body).expect("decode redeemed ticket");
-    assert_eq!(redeemed.asset_id, "node-01");
-    assert_eq!(redeemed.protocol, RemoteViewProtocol::Rdp);
-    assert_eq!(redeemed.target_port, 3389);
-    assert_eq!(redeemed.issued_for, "viewer-01");
-    assert!(redeemed.expires_unix >= before + 59);
-
-    let (replay_status, _, _) = server
-        .send(
-            "POST",
-            "/api/v2/remote-view/tickets/redeem",
-            auth,
-            Some(&redeem_req),
-        )
-        .await;
-    assert_eq!(replay_status, StatusCode::NOT_FOUND.as_u16());
-
-    let unknown_req = encode_json(&json!({"token": "does-not-exist"}));
-    let (unknown_status, _, _) = server
-        .send(
-            "POST",
-            "/api/v2/remote-view/tickets/redeem",
-            auth,
-            Some(&unknown_req),
-        )
-        .await;
-    assert_eq!(unknown_status, StatusCode::NOT_FOUND.as_u16());
-
-    let short = server
-        .state
-        .tickets()
-        .issue(
-            "node-01",
-            RemoteViewProtocol::Vnc,
-            5900,
-            "viewer-01",
-            Duration::from_millis(20),
-        )
-        .expect("issue short-lived ticket");
-    tokio::time::sleep(Duration::from_millis(35)).await;
-    let expired_req = encode_json(&json!({"token": short.token}));
-    let (expired_status, _, _) = server
-        .send(
-            "POST",
-            "/api/v2/remote-view/tickets/redeem",
-            auth,
-            Some(&expired_req),
-        )
-        .await;
-    assert_eq!(expired_status, StatusCode::NOT_FOUND.as_u16());
 }

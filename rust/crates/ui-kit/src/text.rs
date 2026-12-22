@@ -6,12 +6,15 @@ use gpui::{App, FontWeight, SharedString, Styled, font, px};
 use crate::color::solid;
 use crate::tokens::theme;
 
+/// The family for commands, paths and terminals.
 #[cfg(target_os = "macos")]
-const MONO_FONT: &str = "Menlo";
+pub const MONO_FONT: &str = "Menlo";
+/// The family for commands, paths and terminals.
 #[cfg(target_os = "windows")]
-const MONO_FONT: &str = "Consolas";
+pub const MONO_FONT: &str = "Consolas";
+/// The family for commands, paths and terminals.
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-const MONO_FONT: &str = "DejaVu Sans Mono";
+pub const MONO_FONT: &str = "DejaVu Sans Mono";
 
 /// The family for all text but code: the one of the system. On Linux, GPUI asks for a font that
 /// few systems have and draws what it finds instead in a single weight. Naming what it found

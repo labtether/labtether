@@ -58,12 +58,16 @@ pub(crate) struct ContainerActionDone {
 
 impl ConnectorsApiState {
     fn docker_hosts(&self) -> Result<Vec<(String, String, DockerClient)>, ApiError> {
-        self.read_registry(|reg| {
+        let mut hosts: Vec<_> = self.read_registry(|reg| {
             reg.docker
                 .iter()
                 .map(|(id, entry)| (id.clone(), entry.name.clone(), entry.client.clone()))
                 .collect()
-        })
+        })?;
+        if let Some(connections) = &self.connections {
+            hosts.extend(connections.docker_environments());
+        }
+        Ok(hosts)
     }
 
     /// Asks every Docker host for its containers at the same time.
@@ -150,11 +154,9 @@ impl ConnectorsApiState {
         label: &str,
         action: ContainerAction,
     ) -> Result<(), ApiError> {
-        let host = self.read_registry(|reg| {
-            let entry = reg.docker.get(connector_id)?;
-            Some((entry.name.clone(), entry.client.clone()))
-        })?;
-        let (host, client) =
+        let mut hosts = self.docker_hosts()?.into_iter();
+        let host = hosts.find(|(id, ..)| id == connector_id);
+        let (_, host, client) =
             host.ok_or_else(|| ApiError::not_found("This Docker host does not exist."))?;
         let result = client
             .with_timeout(ACTION_TIMEOUT)

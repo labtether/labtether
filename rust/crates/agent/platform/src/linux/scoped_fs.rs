@@ -3,7 +3,8 @@
 //!
 //! Every relative path lookup goes through `openat2(2)` with
 //! `RESOLVE_BENEATH`, so neither `..` nor any symlink (absolute or relative)
-//! can escape the opened root directory descriptor. Zero `unsafe` code.
+//! can escape the opened root directory descriptor. A root of `/` uses
+//! `RESOLVE_IN_ROOT` instead, which follows absolute links. Zero `unsafe` code.
 
 use std::collections::VecDeque;
 use std::ffi::{CStr, CString};
@@ -13,8 +14,8 @@ use std::path::Path;
 
 use rustix::fd::{AsFd, BorrowedFd, OwnedFd};
 use rustix::fs::{
-    AtFlags, CWD, FileType, Mode, OFlags, RawDir, ResolveFlags, SeekFrom, Stat, fstat, mkdirat,
-    openat, openat2, renameat, seek, statat, unlinkat,
+    AtFlags, CWD, FileType, Gid, Mode, OFlags, RawDir, RenameFlags, ResolveFlags, SeekFrom, Stat,
+    Uid, chownat, fstat, mkdirat, openat, openat2, renameat, renameat_with, seek, statat, unlinkat,
 };
 use rustix::io::Errno;
 
@@ -29,6 +30,8 @@ pub struct FileStat {
     pub raw_mode: u32,
     pub file_type: FileType,
     pub mtime_sec: i64,
+    pub uid: u32,
+    pub gid: u32,
 }
 
 impl FileStat {
@@ -38,6 +41,8 @@ impl FileStat {
             raw_mode: stat.st_mode,
             file_type: FileType::from_raw_mode(stat.st_mode),
             mtime_sec: stat.st_mtime,
+            uid: stat.st_uid,
+            gid: stat.st_gid,
         }
     }
 
@@ -212,6 +217,7 @@ impl ParentFd<'_> {
 /// beneath it using Linux `openat2(..., RESOLVE_BENEATH)`.
 pub struct ScopedRoot {
     dir: OwnedFd,
+    resolve: ResolveFlags,
 }
 
 impl ScopedRoot {
@@ -224,7 +230,13 @@ impl ScopedRoot {
             Mode::empty(),
         )
         .map_err(io::Error::from)?;
-        Ok(Self { dir })
+        // Everything is beneath `/`: there an absolute link leads to a place on offer.
+        let resolve = if root == Path::new("/") {
+            ResolveFlags::IN_ROOT
+        } else {
+            ResolveFlags::BENEATH
+        };
+        Ok(Self { dir, resolve })
     }
 
     /// Opens an existing file for reading with `O_NONBLOCK` so opening a FIFO
@@ -236,7 +248,7 @@ impl ScopedRoot {
             rel,
             OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
             Mode::empty(),
-            ResolveFlags::BENEATH,
+            self.resolve,
         )
         .map_err(io::Error::from)?;
         Ok(File::from(fd))
@@ -250,7 +262,7 @@ impl ScopedRoot {
             rel,
             OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC,
             Mode::from_bits_truncate(perm & 0o777),
-            ResolveFlags::BENEATH,
+            self.resolve,
         )
         .map_err(io::Error::from)?;
         Ok(File::from(fd))
@@ -264,7 +276,7 @@ impl ScopedRoot {
             rel,
             OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC,
             Mode::from_bits_truncate(perm & 0o777),
-            ResolveFlags::BENEATH,
+            self.resolve,
         )
         .map_err(io::Error::from)?;
         Ok(File::from(fd))
@@ -279,7 +291,7 @@ impl ScopedRoot {
             rel,
             OFlags::WRONLY | OFlags::CREATE | OFlags::TRUNC | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::from_bits_truncate(perm & 0o777),
-            ResolveFlags::BENEATH,
+            self.resolve,
         )
         .map_err(io::Error::from)?;
         Ok(File::from(fd))
@@ -293,7 +305,7 @@ impl ScopedRoot {
             rel,
             OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
             Mode::empty(),
-            ResolveFlags::BENEATH,
+            self.resolve,
         )
         .map_err(io::Error::from)?;
         Ok(ScopedDir::new(fd))
@@ -307,7 +319,7 @@ impl ScopedRoot {
             rel,
             OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::empty(),
-            ResolveFlags::BENEATH,
+            self.resolve,
         )
         .map_err(io::Error::from)?;
         Ok(ScopedDir::new(fd))
@@ -335,7 +347,7 @@ impl ScopedRoot {
             rel,
             OFlags::PATH | OFlags::CLOEXEC,
             Mode::empty(),
-            ResolveFlags::BENEATH,
+            self.resolve,
         )
         .map_err(io::Error::from)?;
         fstat(&fd).map(FileStat::from_stat).map_err(io::Error::from)
@@ -430,12 +442,39 @@ impl ScopedRoot {
         remove_all_at(parent.as_fd(), &c_name)
     }
 
+    /// Gives `rel` to a user and a group. A symlink itself changes hands, not what it names.
+    pub fn give_to(&self, rel: &str, uid: u32, gid: u32) -> io::Result<()> {
+        let (parent, name) = self.open_parent(rel)?;
+        let (uid, gid) = (Uid::from_raw(uid), Gid::from_raw(gid));
+        let flags = AtFlags::SYMLINK_NOFOLLOW;
+        chownat(parent.as_fd(), name, Some(uid), Some(gid), flags).map_err(io::Error::from)
+    }
+
     /// Renames `old_rel` to `new_rel` within this root.
     pub fn rename(&self, old_rel: &str, new_rel: &str) -> io::Result<()> {
         let (old_parent, old_name) = self.open_parent(old_rel)?;
         let (new_parent, new_name) = self.open_parent(new_rel)?;
         renameat(old_parent.as_fd(), old_name, new_parent.as_fd(), new_name)
             .map_err(io::Error::from)
+    }
+
+    /// Renames `old_rel` to `new_rel` unless something has that name already.
+    pub fn rename_new(&self, old_rel: &str, new_rel: &str) -> io::Result<()> {
+        let (old_parent, old_name) = self.open_parent(old_rel)?;
+        let (new_parent, new_name) = self.open_parent(new_rel)?;
+        let (old_dir, new_dir) = (old_parent.as_fd(), new_parent.as_fd());
+        match renameat_with(old_dir, old_name, new_dir, new_name, RenameFlags::NOREPLACE) {
+            // Some file systems do not know the flag.
+            Err(Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP) => {}
+            done => return done.map_err(io::Error::from),
+        }
+        match statat(new_dir, new_name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(_) => Err(io::Error::from(Errno::EXIST)),
+            Err(Errno::NOENT) => {
+                renameat(old_dir, old_name, new_dir, new_name).map_err(io::Error::from)
+            }
+            Err(err) => Err(io::Error::from(err)),
+        }
     }
 
     fn open_parent<'a>(&'a self, rel: &'a str) -> io::Result<(ParentFd<'a>, &'a str)> {
@@ -448,7 +487,7 @@ impl ScopedRoot {
             parent_rel,
             OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
             Mode::empty(),
-            ResolveFlags::BENEATH,
+            self.resolve,
         )
         .map_err(io::Error::from)?;
         Ok((ParentFd::Owned(fd), name))

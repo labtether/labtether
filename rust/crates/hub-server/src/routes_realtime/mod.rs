@@ -1,18 +1,16 @@
 //! Authenticated real-time control plane sub-router for connected agents,
-//! correlated command dispatch, single-use remote-view tickets, and terminal
-//! session status.
+//! correlated command dispatch, and terminal session status.
 
+mod terminals;
 #[cfg(test)]
 mod tests;
 
-use std::fmt;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use labtether_hub_core::TokenRegistry;
@@ -21,12 +19,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::access;
 use crate::audit_log::AuditLog;
+use crate::devices::Devices;
 pub use crate::http_util::ErrorBody;
-use crate::http_util::{ApiError, no_store_json, read_json_body};
+use crate::http_util::{ApiError, read_json_body};
 
 use crate::ws_broker::{
-    AgentBroker, AgentSessionInfo, BrokerError, CommandReply, DEFAULT_TICKET_TTL, MAX_TICKET_TTL,
-    RemoteViewProtocol, RemoteViewTicketStore, TerminalSessionBroker,
+    AgentBroker, AgentSessionInfo, BrokerError, CommandReply, TerminalSessionBroker,
 };
 
 /// Default timeout applied to dispatched agent commands when omitted or zero.
@@ -39,7 +37,6 @@ const MAX_COMMAND_BYTES: usize = 4_096;
 /// Longest name of a program copied into the audit log.
 const MAX_AUDITED_CHARS: usize = 200;
 const MAX_ID_BYTES: usize = 128;
-const MAX_ISSUED_FOR_BYTES: usize = 256;
 const TERMINAL_STATUS_OK: &str = "ok";
 
 /// Shared state backing [`realtime_router`].
@@ -48,8 +45,8 @@ pub struct RealtimeApiState {
     api_tokens: Arc<TokenRegistry>,
     agents: Arc<AgentBroker>,
     terminals: Arc<TerminalSessionBroker>,
-    tickets: Arc<RemoteViewTicketStore>,
     audit: AuditLog,
+    devices: Devices,
 }
 
 impl Default for RealtimeApiState {
@@ -58,8 +55,8 @@ impl Default for RealtimeApiState {
             api_tokens: Arc::new(TokenRegistry::default()),
             agents: Arc::new(AgentBroker::default()),
             terminals: Arc::new(TerminalSessionBroker::default()),
-            tickets: Arc::new(RemoteViewTicketStore::default()),
             audit: AuditLog::default(),
+            devices: Devices::default(),
         }
     }
 }
@@ -70,20 +67,25 @@ impl RealtimeApiState {
         api_tokens: Arc<TokenRegistry>,
         agents: Arc<AgentBroker>,
         terminals: Arc<TerminalSessionBroker>,
-        tickets: Arc<RemoteViewTicketStore>,
     ) -> Self {
         Self {
             api_tokens,
             agents,
             terminals,
-            tickets,
             audit: AuditLog::default(),
+            devices: Devices::default(),
         }
     }
 
     /// Writes commands to the Hub's shared audit log.
     pub fn with_audit(mut self, audit: AuditLog) -> Self {
         self.audit = audit;
+        self
+    }
+
+    /// Knows the Hub's devices, which a terminal is opened on.
+    pub fn with_devices(mut self, devices: Devices) -> Self {
+        self.devices = devices;
         self
     }
 
@@ -115,70 +117,6 @@ impl RealtimeApiState {
     pub fn terminals(&self) -> &Arc<TerminalSessionBroker> {
         &self.terminals
     }
-
-    pub fn tickets(&self) -> &Arc<RemoteViewTicketStore> {
-        &self.tickets
-    }
-}
-
-/// Request body for `POST /api/v2/remote-view/tickets`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct IssueRemoteViewTicketRequest {
-    pub asset_id: String,
-    pub protocol: RemoteViewProtocol,
-    pub target_port: u16,
-    #[serde(default)]
-    pub issued_for: String,
-    #[serde(default)]
-    pub ttl_seconds: Option<u64>,
-}
-
-/// Response returned once when a remote-view ticket is issued.
-/// Its `Debug` output redacts `token`.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct IssueRemoteViewTicketResponse {
-    pub token: String,
-    pub asset_id: String,
-    pub protocol: RemoteViewProtocol,
-    pub target_port: u16,
-    pub expires_unix: i64,
-}
-
-impl fmt::Debug for IssueRemoteViewTicketResponse {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("IssueRemoteViewTicketResponse")
-            .field("token", &"[REDACTED]")
-            .field("asset_id", &self.asset_id)
-            .field("protocol", &self.protocol)
-            .field("target_port", &self.target_port)
-            .field("expires_unix", &self.expires_unix)
-            .finish()
-    }
-}
-
-/// Request body for `POST /api/v2/remote-view/tickets/redeem`.
-/// Its `Debug` output redacts `token`.
-#[derive(Clone, PartialEq, Eq, Deserialize)]
-pub struct RedeemRemoteViewTicketRequest {
-    pub token: String,
-}
-
-impl fmt::Debug for RedeemRemoteViewTicketRequest {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RedeemRemoteViewTicketRequest")
-            .field("token", &"[REDACTED]")
-            .finish()
-    }
-}
-
-/// Authorized session metadata returned when a remote-view ticket is redeemed once.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RedeemRemoteViewTicketResponse {
-    pub asset_id: String,
-    pub protocol: RemoteViewProtocol,
-    pub target_port: u16,
-    pub issued_for: String,
-    pub expires_unix: i64,
 }
 
 /// Summary of an active terminal session.
@@ -191,9 +129,7 @@ pub struct TerminalSessionStatus {
 }
 
 /// Response returned by `GET /api/v2/terminal/sessions`.
-///
-/// `active_count` is `None` until `TerminalSessionBroker` exposes read access
-/// to active sessions, so callers never mistake an unreadable broker for zero.
+/// It holds only the caller's own terminals.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TerminalSessionsResponse {
     pub status: String,
@@ -206,9 +142,10 @@ pub fn realtime_router(state: RealtimeApiState) -> Router {
     Router::new()
         .route("/api/v2/agents/connected", get(list_connected_agents))
         .route("/api/v2/agents/{asset_id}/command", post(dispatch_command))
-        .route("/api/v2/remote-view/tickets", post(issue_ticket))
-        .route("/api/v2/remote-view/tickets/redeem", post(redeem_ticket))
-        .route("/api/v2/terminal/sessions", get(list_terminal_sessions))
+        .route(
+            "/api/v2/terminal/sessions",
+            get(terminals::list).post(terminals::open),
+        )
         .with_state(state)
 }
 
@@ -266,98 +203,6 @@ fn audited_command(command: &str) -> String {
     printable.take(MAX_AUDITED_CHARS).collect()
 }
 
-async fn issue_ticket(
-    State(state): State<RealtimeApiState>,
-    headers: HeaderMap,
-    body: Body,
-) -> Result<Response, ApiError> {
-    require_bearer(&state, &headers)?;
-    let req: IssueRemoteViewTicketRequest = read_json_body(body, MAX_REQUEST_BYTES).await?;
-    if req.issued_for.len() > MAX_ISSUED_FOR_BYTES {
-        return Err(ApiError::bad_request(
-            "issued_for exceeds maximum allowed length",
-        ));
-    }
-    let ttl = match req.ttl_seconds {
-        None => DEFAULT_TICKET_TTL,
-        Some(0) => {
-            return Err(ApiError::bad_request(
-                "ttl_seconds must be greater than zero",
-            ));
-        }
-        Some(secs) => {
-            let duration = Duration::from_secs(secs);
-            if duration > MAX_TICKET_TTL {
-                return Err(ApiError::bad_request(format!(
-                    "ttl_seconds must not exceed {}",
-                    MAX_TICKET_TTL.as_secs()
-                )));
-            }
-            duration
-        }
-    };
-    let issued = state
-        .tickets
-        .issue(
-            req.asset_id,
-            req.protocol,
-            req.target_port,
-            req.issued_for,
-            ttl,
-        )
-        .map_err(map_broker_error)?;
-    let response = IssueRemoteViewTicketResponse {
-        token: issued.token,
-        asset_id: issued.asset_id,
-        protocol: issued.protocol,
-        target_port: issued.target_port,
-        expires_unix: instant_to_unix_secs(issued.expires_at),
-    };
-    Ok(no_store_json(StatusCode::CREATED, response))
-}
-
-async fn redeem_ticket(
-    State(state): State<RealtimeApiState>,
-    headers: HeaderMap,
-    body: Body,
-) -> Result<Response, ApiError> {
-    require_bearer(&state, &headers)?;
-    let req: RedeemRemoteViewTicketRequest = read_json_body(body, MAX_REQUEST_BYTES).await?;
-    let ticket = state.tickets.redeem(&req.token).map_err(map_broker_error)?;
-    let response = RedeemRemoteViewTicketResponse {
-        asset_id: ticket.asset_id,
-        protocol: ticket.protocol,
-        target_port: ticket.target_port,
-        issued_for: ticket.issued_for,
-        expires_unix: instant_to_unix_secs(ticket.expires_at),
-    };
-    Ok(no_store_json(StatusCode::OK, response))
-}
-
-async fn list_terminal_sessions(
-    State(state): State<RealtimeApiState>,
-    headers: HeaderMap,
-) -> Result<Json<TerminalSessionsResponse>, ApiError> {
-    require_bearer(&state, &headers)?;
-    let sessions: Vec<TerminalSessionStatus> = state
-        .terminals
-        .list_sessions()
-        .into_iter()
-        .map(|info| TerminalSessionStatus {
-            session_id: info.session_id,
-            asset_id: info.asset_id,
-            cols: info.size.cols,
-            rows: info.size.rows,
-        })
-        .collect();
-    let active_count = Some(sessions.len());
-    Ok(Json(TerminalSessionsResponse {
-        status: TERMINAL_STATUS_OK.to_owned(),
-        active_count,
-        sessions,
-    }))
-}
-
 fn validate_command_request(req: &mut CommandRequestData) -> Result<(), ApiError> {
     if req.command.trim().is_empty() {
         return Err(ApiError::bad_request("command must not be empty"));
@@ -388,18 +233,6 @@ fn validate_command_request(req: &mut CommandRequestData) -> Result<(), ApiError
     Ok(())
 }
 
-fn instant_to_unix_secs(target: Instant) -> i64 {
-    let remaining = target.saturating_duration_since(Instant::now());
-    let remaining_secs = remaining
-        .as_secs()
-        .saturating_add(u64::from(remaining.subsec_nanos() > 0));
-    let now_unix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or(0);
-    i64::try_from(now_unix.saturating_add(remaining_secs)).unwrap_or(i64::MAX)
-}
-
 fn require_bearer(state: &RealtimeApiState, headers: &HeaderMap) -> Result<(), ApiError> {
     crate::http_util::require_bearer(&state.api_tokens, headers)
 }
@@ -410,23 +243,18 @@ fn map_broker_error(err: BrokerError) -> ApiError {
         | BrokerError::InvalidSessionId
         | BrokerError::InvalidTimeout
         | BrokerError::InvalidTerminalSize
-        | BrokerError::InvalidPayloadEncoding
-        | BrokerError::InvalidTicketTtl
-        | BrokerError::InvalidPort => StatusCode::BAD_REQUEST,
+        | BrokerError::InvalidPayloadEncoding => StatusCode::BAD_REQUEST,
         BrokerError::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
         BrokerError::SessionOwnershipMismatch { .. } => StatusCode::FORBIDDEN,
-        BrokerError::InvalidOrExpiredTicket
-        | BrokerError::AgentNotConnected(_)
+        BrokerError::AgentNotConnected(_)
         | BrokerError::AgentDisconnected(_)
         | BrokerError::SessionNotFound(_) => StatusCode::NOT_FOUND,
         BrokerError::DuplicateRequest(_)
         | BrokerError::DuplicateSession(_)
         | BrokerError::SessionClosed(_) => StatusCode::CONFLICT,
-        BrokerError::TicketStoreFull | BrokerError::QueueFull => StatusCode::SERVICE_UNAVAILABLE,
+        BrokerError::QueueFull => StatusCode::SERVICE_UNAVAILABLE,
         BrokerError::CommandTimeout { .. } => StatusCode::GATEWAY_TIMEOUT,
-        BrokerError::RandomGenerationFailed
-        | BrokerError::WebSocket(_)
-        | BrokerError::Protocol(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        BrokerError::WebSocket(_) | BrokerError::Protocol(_) => StatusCode::INTERNAL_SERVER_ERROR,
     };
     ApiError::new(status, err.to_string())
 }

@@ -20,6 +20,7 @@ use tokio::sync::{RwLock, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{MissedTickBehavior, interval};
 
+pub(crate) use webhook::REFUSED_ADDRESS;
 pub use webhook::{DeliveryOutcome, SIGNATURE_HEADER, WebhookDispatcher, WebhookJobPayload};
 
 const MAX_CLAIMS_PER_TICK: usize = 64;

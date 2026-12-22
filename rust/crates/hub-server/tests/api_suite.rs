@@ -27,20 +27,38 @@ mod group_targets;
 #[path = "suite/group_edit.rs"]
 mod group_edit;
 
+#[path = "suite/record_kinds.rs"]
+mod record_kinds;
+
+#[path = "suite/record_edit.rs"]
+mod record_edit;
+
 #[path = "suite/removal.rs"]
 mod removal;
 
 #[path = "suite/access_removal.rs"]
 mod access_removal;
 
+#[path = "suite/terminal.rs"]
+mod terminal;
+
 #[path = "suite/run_scopes.rs"]
 mod run_scopes;
+
+#[path = "suite/remote_view.rs"]
+mod remote_view;
 
 #[path = "suite/fake_docker.rs"]
 mod fake_docker;
 
 #[path = "suite/docker_hosts.rs"]
 mod docker_hosts;
+
+#[path = "suite/fake_servers.rs"]
+mod fake_servers;
+
+#[path = "suite/connections.rs"]
+mod connections;
 
 #[path = "suite/sign_in_limit.rs"]
 mod sign_in_limit;
@@ -59,3 +77,6 @@ mod last_seen;
 
 #[path = "suite/connector_last_seen.rs"]
 mod connector_last_seen;
+
+#[path = "suite/device_files.rs"]
+mod device_files;

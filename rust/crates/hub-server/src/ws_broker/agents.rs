@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
+use super::files::FileQuestions;
 use super::{BrokerError, BrokerFrame, HubEvent, RealtimeEventBus};
 
 /// Snapshot of a connected agent session.
@@ -48,9 +49,9 @@ impl From<CommandResultData> for CommandReply {
     }
 }
 
-struct RegisteredSession {
-    info: AgentSessionInfo,
-    outbound: mpsc::Sender<BrokerFrame>,
+pub(super) struct RegisteredSession {
+    pub(super) info: AgentSessionInfo,
+    pub(super) outbound: mpsc::Sender<BrokerFrame>,
 }
 
 struct PendingCommand {
@@ -60,16 +61,17 @@ struct PendingCommand {
 }
 
 #[derive(Default)]
-struct BrokerInner {
-    sessions: BTreeMap<String, RegisteredSession>,
+pub(super) struct BrokerInner {
+    pub(super) sessions: BTreeMap<String, RegisteredSession>,
     pending: HashMap<String, PendingCommand>,
+    pub(super) files: FileQuestions,
 }
 
 /// Registry of active agent WebSocket sessions with request/reply correlation.
 pub struct AgentBroker {
     inner: Mutex<BrokerInner>,
     next_session_id: AtomicU64,
-    next_request_id: AtomicU64,
+    pub(super) next_request_id: AtomicU64,
     events: Arc<RealtimeEventBus>,
 }
 
@@ -129,6 +131,7 @@ impl AgentBroker {
             );
             if let Some(old) = replaced {
                 drain_pending_for_session(&mut guard.pending, old.info.session_id);
+                guard.files.drop_session(old.info.session_id);
                 Some(old.info.asset_id)
             } else {
                 None
@@ -176,6 +179,7 @@ impl AgentBroker {
             let session = guard.sessions.remove(&canonical);
             if let Some(removed) = session {
                 drain_pending_for_session(&mut guard.pending, removed.info.session_id);
+                guard.files.drop_session(removed.info.session_id);
                 Some(removed.info.asset_id)
             } else {
                 None
@@ -199,6 +203,18 @@ impl AgentBroker {
             .values()
             .map(|session| session.info.clone())
             .collect()
+    }
+
+    /// The live connection of `asset_id` and its outbound queue. The queue is weak, so
+    /// whoever keeps it never holds a connection that was replaced.
+    pub fn connection(
+        &self,
+        asset_id: &str,
+    ) -> Option<(AgentSessionInfo, mpsc::WeakSender<BrokerFrame>)> {
+        let canonical = canonical_enrollment_asset_id(asset_id);
+        let guard = self.lock_inner();
+        let session = guard.sessions.get(&canonical)?;
+        Some((session.info.clone(), session.outbound.downgrade()))
     }
 
     /// Queues a frame on an agent's bounded outbound channel without blocking.
@@ -366,7 +382,7 @@ impl AgentBroker {
         }
     }
 
-    fn lock_inner(&self) -> std::sync::MutexGuard<'_, BrokerInner> {
+    pub(super) fn lock_inner(&self) -> std::sync::MutexGuard<'_, BrokerInner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

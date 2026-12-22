@@ -1,17 +1,21 @@
 //! Carries out the fixed `sysop.*` commands a v3 Hub sends: device lists,
-//! start, stop and restart a service, install and update packages, restart
+//! stop a process, start, stop and restart a service, install and update packages, restart
 //! and shut down. Each one is turned into the request the older protocol
 //! already used and answered by the same page, so nothing here starts a
 //! program. Anything not in the table is refused.
 
+mod device_page;
+
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use labtether_agent_config::Settings;
+use labtether_agent_core::v3_loop::{V3FileService, V3Terminals};
 use labtether_agent_core::ws_transport::AgentCommandReply;
 use labtether_agent_core::{Features, RequestContext};
 use labtether_protocol::{
-    MSG_CRON_LIST, MSG_DISK_LIST, MSG_NETWORK_LIST, MSG_PACKAGE_ACTION, MSG_PACKAGE_LIST,
-    MSG_POWER_ACTION, MSG_PROCESS_LIST, MSG_SERVICE_ACTION, MSG_SERVICE_LIST, MSG_USERS_LIST,
+    FILES_CAPABILITY, MSG_CRON_LIST, MSG_DISK_LIST, MSG_NETWORK_LIST, MSG_PACKAGE_ACTION,
+    MSG_PACKAGE_LIST, MSG_POWER_ACTION, MSG_SERVICE_ACTION, MSG_SERVICE_LIST, MSG_USERS_LIST,
     Message,
 };
 use serde_json::{Map, Value, json};
@@ -66,7 +70,6 @@ fn parse(command: &str) -> Option<Request> {
         None => (command, None),
     };
     let request = match (verb, argument) {
-        ("sysop.processes", None) => Request::list(MSG_PROCESS_LIST),
         ("sysop.services", None) => Request::list(MSG_SERVICE_LIST),
         ("sysop.disks", None) => Request::list(MSG_DISK_LIST),
         ("sysop.network", None) => Request::list(MSG_NETWORK_LIST),
@@ -101,7 +104,7 @@ fn parse(command: &str) -> Option<Request> {
                 json!({ "action": action, "packages": packages }),
             )
         }
-        _ => return None,
+        _ => return device_page::parse(verb, argument),
     };
     Some(request)
 }
@@ -120,6 +123,8 @@ fn is_name(name: &str) -> bool {
 /// The device commands this build and this machine can carry out.
 pub struct HubActions {
     features: Features,
+    terminals: Option<Arc<dyn V3Terminals>>,
+    files: Option<Arc<dyn V3FileService>>,
     asset_id: String,
     next_id: AtomicU64,
 }
@@ -130,18 +135,27 @@ impl HubActions {
         commands: &labtether_agent_capabilities::Commands,
         asset_id: String,
     ) -> Self {
-        Self::with_features(
-            labtether_agent_capabilities::hub_commands(settings, commands),
-            asset_id,
-        )
+        let features = labtether_agent_capabilities::hub_commands(settings, commands);
+        Self {
+            terminals: labtether_agent_capabilities::hub_terminals(commands),
+            files: labtether_agent_capabilities::hub_files(settings),
+            ..Self::with_features(features, asset_id)
+        }
     }
 
     pub fn with_features(features: Features, asset_id: String) -> Self {
         Self {
             features,
+            terminals: None,
+            files: None,
             asset_id,
             next_id: AtomicU64::new(1),
         }
+    }
+
+    /// The shells of this device, when it offers a terminal.
+    pub fn terminals(&self) -> Option<Arc<dyn V3Terminals>> {
+        self.terminals.clone()
     }
 
     /// The words the Hub reads before it offers an action for this device.
@@ -159,8 +173,15 @@ impl HubActions {
                     .filter(|(kind, _)| self.features.handles(kind))
                     .map(|(_, word)| word),
             )
+            .chain(self.terminals.is_some().then_some("terminal"))
+            .chain(self.files.is_some().then_some(FILES_CAPABILITY))
+            .chain(device_page::words(&self.features))
             .map(str::to_owned)
             .collect()
+    }
+
+    pub fn files(&self) -> Option<Arc<dyn V3FileService>> {
+        self.files.clone()
     }
 
     /// Answers a `sysop.*` command; `None` when `command` is something else.
@@ -192,7 +213,10 @@ impl HubActions {
             (None, _) => {
                 failed(json!({ "status": "failed", "error": "The agent gave no answer." }))
             }
-            (Some(answer), None) => list_reply(answer),
+            (Some(mut answer), None) => {
+                device_page::without_guesses(request.kind, &mut answer);
+                list_reply(answer)
+            }
             (Some(answer), Some(echo)) => action_reply(answer, echo),
         })
     }

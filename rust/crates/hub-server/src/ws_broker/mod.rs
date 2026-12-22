@@ -1,9 +1,9 @@
 //! Real-time WebSocket broker for agent sessions, command correlation, terminal PTY
-//! channels, single-use remote-view tickets, and live Hub event fan-out.
+//! channels, and live Hub event fan-out.
 
 mod agents;
 mod events;
-mod remote_view;
+mod files;
 mod terminal;
 mod websocket;
 
@@ -11,14 +11,11 @@ use thiserror::Error;
 
 pub use agents::{AgentBroker, AgentSessionInfo, CommandOutcome, CommandReply};
 pub use events::{DEFAULT_EVENT_BUS_CAPACITY, HubEvent, RealtimeEventBus};
-pub use remote_view::{
-    DEFAULT_MAX_TICKETS, DEFAULT_TICKET_TTL, IssuedRemoteViewTicket, MAX_TICKET_TTL,
-    RemoteViewProtocol, RemoteViewTicket, RemoteViewTicketStore,
-};
+pub use files::{AskedFiles, NoFileAnswer};
 pub use terminal::{
-    DEFAULT_TERMINAL_INPUT_CAPACITY, DEFAULT_TERMINAL_OUTPUT_CAPACITY, MAX_TERMINAL_CHUNK_BYTES,
-    MAX_TERMINAL_DIMENSION, MIN_TERMINAL_DIMENSION, TerminalEvent, TerminalSessionBroker,
-    TerminalSessionHandle, TerminalSessionInfo, TerminalSize,
+    AttachedTerminal, MAX_TERMINAL_CHUNK_BYTES, MAX_TERMINAL_DIMENSION, MAX_TERMINALS,
+    MAX_TERMINALS_PER_PERSON, MIN_TERMINAL_DIMENSION, OpeningTerminal, TERMINAL_CAPABILITY,
+    TerminalEvent, TerminalRefusal, TerminalSessionBroker, TerminalSessionInfo, TerminalSize,
 };
 pub use websocket::{
     BrokerFrame, DEFAULT_OUTBOUND_CAPACITY, DeviceSecret, MAX_WS_FRAME_BYTES, REGISTER_TIMEOUT,
@@ -40,16 +37,6 @@ pub enum BrokerError {
     PayloadTooLarge,
     #[error("invalid base64 payload")]
     InvalidPayloadEncoding,
-    #[error("remote-view ticket TTL must be positive and within the allowed maximum")]
-    InvalidTicketTtl,
-    #[error("remote-view target port must be greater than zero")]
-    InvalidPort,
-    #[error("remote-view ticket store is full")]
-    TicketStoreFull,
-    #[error("remote-view ticket is invalid, already used, or expired")]
-    InvalidOrExpiredTicket,
-    #[error("random token generation failed")]
-    RandomGenerationFailed,
     #[error("agent {0} is not connected")]
     AgentNotConnected(String),
     #[error("agent {0} disconnected before replying")]

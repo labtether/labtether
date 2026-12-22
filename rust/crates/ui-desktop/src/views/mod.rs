@@ -5,23 +5,38 @@
 
 mod actions;
 mod add_device;
+mod alert_rules;
 mod alerts;
+mod audit_connections;
 mod audit_log;
+mod audit_records;
 mod audit_words;
 mod connect_form;
+mod connected_devices;
+mod connections;
 mod containers;
 mod dashboard;
+mod device_charts;
+mod device_lists;
+mod device_packages;
+mod device_services;
+mod device_view;
 mod devices;
 mod dialogs;
+mod file_words;
 mod files;
+mod form_lists;
 mod forms;
 mod frame;
 mod groups;
 mod health;
 mod logs;
 pub(crate) mod long_list;
+mod measured;
 pub(crate) mod palette;
 mod parts;
+mod record_buttons;
+mod record_forms;
 mod remote_view;
 mod runs;
 mod schedules;
@@ -35,7 +50,7 @@ mod users;
 mod webhooks;
 mod words;
 
-use gpui::{AnyElement, Context, IntoElement, SharedString};
+use gpui::{AnyElement, Context, Div, Entity, IntoElement, SharedString};
 use labtether_ui_state::{DesktopState, Page};
 use long_list::LongList;
 
@@ -43,6 +58,8 @@ use crate::DesktopShell;
 use crate::clock::Clock;
 use crate::form_dialog::FormInputs;
 use crate::inputs::Inputs;
+use crate::remote_view::RemoteScreen;
+use crate::terminal::Terminals;
 
 /// What a page may read while it draws.
 pub(crate) struct Ui<'a> {
@@ -51,6 +68,9 @@ pub(crate) struct Ui<'a> {
     pub form_inputs: Option<&'a FormInputs>,
     pub logs_list: &'a LongList,
     pub audit_list: &'a LongList,
+    pub remote: &'a Entity<RemoteScreen>,
+    pub terminals: &'a Terminals,
+    pub service_log_list: &'a LongList,
     pub clock: &'a Clock,
     pub version: &'a str,
 }
@@ -64,8 +84,12 @@ pub(crate) struct PageView {
     pub body: AnyElement,
     /// The body is as high as the page and scrolls by itself.
     pub fills: bool,
+    /// The page is as wide as the window lets it be.
+    pub is_wide: bool,
     /// Details of the chosen item. The key starts the panel at the top again when it changes.
     pub panel: Option<(SharedString, AnyElement)>,
+    /// Takes the place of the page's title.
+    pub heading: Option<Div>,
 }
 
 impl PageView {
@@ -75,7 +99,9 @@ impl PageView {
             toolbar: None,
             body: body.into_any_element(),
             fills: false,
+            is_wide: false,
             panel: None,
+            heading: None,
         }
     }
 
@@ -96,6 +122,13 @@ impl PageView {
         self
     }
 
+    fn toolbar_if(self, toolbar: Option<impl IntoElement>) -> Self {
+        match toolbar {
+            Some(toolbar) => self.toolbar(toolbar),
+            None => self,
+        }
+    }
+
     pub fn panel(mut self, key: impl Into<SharedString>, panel: Option<impl IntoElement>) -> Self {
         self.panel = panel.map(|panel| (key.into(), panel.into_any_element()));
         self
@@ -109,9 +142,9 @@ fn render_page(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
         Page::Topology => topology::render(ui, cx),
         Page::Services => services::render(ui, cx),
         Page::Containers => containers::render(ui, cx),
-        Page::Terminal => terminal::render(),
-        Page::Files => files::render(),
-        Page::RemoteView => remote_view::render(),
+        Page::Terminal => terminal::render(ui, cx),
+        Page::Files => files::render(ui, cx),
+        Page::RemoteView => remote_view::render(ui, cx),
         Page::Logs => logs::render(ui, cx),
         Page::Alerts => alerts::render(ui, cx),
         Page::Actions => actions::render(ui, cx),

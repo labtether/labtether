@@ -39,6 +39,10 @@ const ADMIN_ONLY_CATEGORIES: &[&str] = &[
     "audit",
 ];
 
+/// What is inside a device. A viewer sees how devices are doing, but not their files, their
+/// screens or the command lines on them, which can hold passwords.
+const OPERATOR_CATEGORIES: &[&str] = &["cron", "files", "processes", "remote-view", "terminal"];
+
 const KNOWN_SCOPE_CATEGORIES: &[&str] = &[
     "assets",
     "files",
@@ -68,6 +72,7 @@ const KNOWN_SCOPE_CATEGORIES: &[&str] = &[
     "failover",
     "bulk",
     "terminal",
+    "remote-view",
     "dead-letters",
     "logs",
     "credentials",
@@ -202,7 +207,7 @@ impl Role {
         match self {
             Self::Admin => true,
             Self::Operator => true,
-            Self::Viewer => action == "read",
+            Self::Viewer => action == "read" && !OPERATOR_CATEGORIES.contains(&category),
         }
     }
 }

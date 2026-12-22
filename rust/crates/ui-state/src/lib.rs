@@ -2,8 +2,12 @@
 
 mod access;
 mod admin_ui;
+mod alert_rules;
 mod automation_ui;
 mod connection;
+mod device_action;
+mod device_view;
+pub mod files;
 pub mod forms;
 mod hub_action;
 mod infra;
@@ -18,17 +22,15 @@ mod topology;
 
 use std::collections::HashMap;
 
+use files::FileDialog;
 use forms::OpenForm;
 
-pub use access::{
-    AccessState, DEFAULT_TERMINAL_MAX_LINES, FileBreadcrumb, FileBrowserState, FileEntry,
-    RemoteProtocol, RemoteSessionSummary, RemoteViewState, TerminalBuffer, TerminalSessionSummary,
-    format_byte_size, normalize_posix_path, safe_parent_path,
-};
+pub use access::AccessState;
 pub use admin_ui::{
     AdminUiState, ApiKeyItem, AuditFilter, AuditLogItem, AuditOutcome, EnrollmentTokenItem,
     SecurityPosture, UserItem,
 };
+pub use alert_rules::{AlertRuleItem, Compare, Measurement, Severity, duration};
 pub use automation_ui::{
     ActionItem, AutomationUiState, DeliveryItem, HealthCheckItem, RunReport, RunStatus, RunStep,
     ScheduleItem, WebhookItem,
@@ -37,6 +39,11 @@ pub use connection::{
     ConnectError, ConnectField, ConnectForm, ConnectionState, HubFailure, complete_hub_address,
     hub_address, hub_name, pem_from_text,
 };
+pub use device_action::{DeviceAction, ServiceVerb};
+pub use device_view::{
+    DevicePart, DeviceQuery, DeviceView, HistoryWindow, PartContent, PartData, PartQuery,
+    ProcessSort, ServiceState, TextFilter, format_byte_size, service_state,
+};
 pub use hub_action::{
     Confirmation, ContainerAction, GroupWindowKind, HubAction, PowerAction, Target,
 };
@@ -44,8 +51,13 @@ pub use infra::{
     ContainerHostItem, ContainerItem, GroupItem, GroupWindow, InfraState, ListFilter, ServiceItem,
     SilenceItem,
 };
-pub use labtether_client_core::hub_records::{AlertRecord, NodeRecord};
-pub use labtether_client_core::{AlertSummary, NodeSummary};
+pub use labtether_client_core::connections::{
+    ConnectionKind, ConnectionRecord, ConnectionTest, GuestAction, StorageVolume,
+};
+pub use labtether_client_core::device_details;
+pub use labtether_client_core::hub_records::{AlertRecord, NodeMetrics, NodeRecord, RuleBreach};
+pub use labtether_client_core::record_edits::{Percent, StepRecord};
+pub use labtether_client_core::{AlertSummary, NodeSummary, cron};
 pub use logs::{DEFAULT_LOG_MAX_ROWS, LogFilter, LogLevelFilter, LogRow, LogStreamState};
 pub use notifications::{MAX_VISIBLE_TOASTS, NotificationState, ToastItem, ToastLevel};
 pub use palette::{CommandPaletteState, PaletteEntry, PaletteTarget, PaletteUiEvent};
@@ -200,6 +212,8 @@ pub struct FleetCounts {
     pub offline: usize,
     /// Devices that have not checked in yet.
     pub unknown: usize,
+    /// Guests that are turned off.
+    pub stopped: usize,
     /// Alerts that nobody has acknowledged.
     pub active_alerts: usize,
 }
@@ -215,7 +229,9 @@ pub struct DeviceFilter {
 impl RowFilter<NodeRecord> for DeviceFilter {
     fn shows(&self, node: &NodeRecord) -> bool {
         let query = self.query.trim();
-        (self.list == ListFilter::All || DeviceStatus::parse(&node.status).is_problem())
+        (self.list == ListFilter::All
+            || DeviceStatus::parse(&node.status).is_problem()
+            || !node.breaches.is_empty())
             && (query.is_empty()
                 || [&node.name, &node.asset_id, &node.platform]
                     .into_iter()
@@ -246,6 +262,8 @@ pub enum Dialog {
     /// Sets up or changes the Hub, using [`DesktopState::connect_form`].
     Connection,
     Form(Box<OpenForm>),
+    /// Something about one file or folder.
+    File(Box<FileDialog>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -270,6 +288,8 @@ pub struct DesktopState {
     alert_places: HashMap<String, usize>,
     counts: FleetCounts,
     pub selected_asset_id: Option<String>,
+    /// The view of one device, open on the Devices page.
+    pub device_view: Option<DeviceView>,
     pub settings: SettingsDraft,
     pub connect_form: ConnectForm,
     /// Who the app is signed in as, in words such as "alice (Admin)".
@@ -305,6 +325,7 @@ impl Default for DesktopState {
             alert_places: HashMap::new(),
             counts: FleetCounts::default(),
             selected_asset_id: None,
+            device_view: None,
             settings: SettingsDraft::default(),
             connect_form: ConnectForm::default(),
             signed_in_as: None,
@@ -370,6 +391,7 @@ impl DesktopState {
         self.set_nodes(Vec::<NodeRecord>::new());
         self.set_alerts(Vec::<AlertRecord>::new());
         self.selected_asset_id = None;
+        self.device_view = None;
         self.signed_in_as = None;
         self.rights = None;
         self.infra = fresh.infra;
@@ -398,6 +420,18 @@ impl DesktopState {
     /// Whether the Hub accepts a change that needs `scope`.
     pub fn can(&self, scope: &str) -> bool {
         self.rights.as_ref().is_none_or(|me| me.can(scope))
+    }
+
+    /// [`Rights::can_look_inside`].
+    pub fn can_look_inside(&self, scope: &str) -> bool {
+        self.rights
+            .as_ref()
+            .is_none_or(|me| me.can_look_inside(scope))
+    }
+
+    /// Whether to offer the form for a new or saved record of this kind.
+    pub fn may_save(&self, kind: labtether_client_core::record_edits::RecordKind) -> bool {
+        self.rights.as_ref().is_none_or(|me| me.may_save(kind))
     }
 
     pub fn is_full_admin(&self) -> bool {
@@ -442,6 +476,7 @@ impl DesktopState {
                 DeviceStatus::Degraded => self.counts.degraded += 1,
                 DeviceStatus::Offline => self.counts.offline += 1,
                 DeviceStatus::Unknown => self.counts.unknown += 1,
+                DeviceStatus::Stopped => self.counts.stopped += 1,
             }
         }
         self.nodes.set_items(nodes);
@@ -473,6 +508,15 @@ impl DesktopState {
             .map(|node| node.name.trim())
             .filter(|name| !name.is_empty())
             .unwrap_or(asset_id)
+    }
+
+    /// The name of a device or a group, or the ID when the Hub does not list it.
+    pub fn target_name<'a>(&'a self, id: &'a str) -> &'a str {
+        let mut groups = self.infra.groups.iter();
+        match groups.find(|group| group.id == id) {
+            Some(group) => &group.name,
+            None => self.device_name(id),
+        }
     }
 
     pub fn selected_node(&self) -> Option<&NodeRecord> {

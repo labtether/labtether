@@ -6,13 +6,14 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
+use labtether_client_core::connections::ConnectionTest;
 use labtether_client_core::docker_hosts::DockerHostTest;
 use labtether_client_core::hub_records::{AlertRecord, NodeRecord, RunStep};
 use labtether_client_core::people::{SignIn, SignedIn};
 use labtether_client_core::{ClientError, HubClient, TransportFailure};
 use labtether_pq_crypto::{native_root_cert_store, root_cert_store_from_pem};
 use labtether_ui_state::forms::{FormAnswer, FormRequest};
-use labtether_ui_state::{HubAction, HubFailure, validate_hub_url};
+use labtether_ui_state::{DeviceQuery, HubAction, HubFailure, PartData, validate_hub_url};
 use rustls::RootCertStore;
 use tokio::runtime::Builder as RuntimeBuilder;
 use tokio::sync::{Notify, mpsc};
@@ -20,8 +21,10 @@ use tokio::time::timeout;
 
 use crate::hub_lists::FullSyncSnapshot;
 use crate::live_events::EventStream;
+use crate::live_files::{FileCommand, FileUpdate};
 use crate::live_sync::HubSync;
 use crate::services::Watch;
+use crate::terminal::TerminalRequest;
 
 pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(5);
 const MIN_POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -71,6 +74,8 @@ pub(crate) enum HubCommand {
     Run(HubAction),
     Submit(u64, FormRequest),
     Watch(Watch),
+    OpenTerminal(TerminalRequest),
+    Files(FileCommand),
 }
 
 /// What the Hub sent. Lists come only when something in them changed, so an app that nobody
@@ -99,6 +104,12 @@ pub enum HubUpdate {
         id: u64,
         result: Result<FormAnswer, HubFailure>,
     },
+    Files(FileUpdate),
+    /// What the open part of a device holds.
+    Device {
+        query: DeviceQuery,
+        result: Result<PartData, HubFailure>,
+    },
 }
 
 /// What came back with an action that the Hub carried out.
@@ -116,6 +127,9 @@ pub enum ActionAnswer {
         error: Option<String>,
     },
     HostTest(DockerHostTest),
+    ConnectionTest(ConnectionTest),
+    /// It takes longer than a request may. The Hub said what is still going on.
+    StillRunning(String),
 }
 
 pub(crate) struct LiveHubWorker {
@@ -151,6 +165,14 @@ impl LiveHubWorker {
 
     pub(crate) fn watch(&self, watch: Watch) {
         self.send(HubCommand::Watch(watch));
+    }
+
+    pub(crate) fn open_terminal(&self, request: TerminalRequest) {
+        self.send(HubCommand::OpenTerminal(request));
+    }
+
+    pub(crate) fn files(&self, command: FileCommand) {
+        self.send(HubCommand::Files(command));
     }
 
     fn send(&self, command: HubCommand) {
@@ -222,6 +244,10 @@ async fn open_hub(
                     watch = Some(now);
                     continue;
                 }
+                HubCommand::OpenTerminal(request) => {
+                    request.end(&failure.message(&config.hub_url));
+                    continue;
+                }
                 HubCommand::Run(action) => HubUpdate::ActionDone {
                     action,
                     result: Err(failure.clone()),
@@ -229,6 +255,10 @@ async fn open_hub(
                 HubCommand::Submit(id, _) => HubUpdate::FormDone {
                     id,
                     result: Err(failure.clone()),
+                },
+                HubCommand::Files(command) => match command.refused(failure.clone()) {
+                    Some(answer) => HubUpdate::Files(answer),
+                    None => continue,
                 },
             };
             updates.send(answer).ok()?;
@@ -245,7 +275,9 @@ pub(crate) struct Hub {
 }
 
 impl Hub {
-    async fn open(config: &LiveHubConfig) -> Result<(Self, Option<SignedIn>), HubFailure> {
+    pub(crate) async fn open(
+        config: &LiveHubConfig,
+    ) -> Result<(Self, Option<SignedIn>), HubFailure> {
         let url = validate_hub_url(&config.hub_url).map_err(|_| HubFailure::UnknownAnswer)?;
         let roots = match &config.ca_pem {
             Some(pem) => root_cert_store_from_pem(pem).map_err(|_| HubFailure::BadCertificate)?,
@@ -282,9 +314,12 @@ impl Hub {
             ClientError::Unauthorized => HubFailure::TokenRefused,
             ClientError::HttpStatus { .. } => match error.hub_code().as_deref() {
                 Some("group_changed") => HubFailure::GroupChanged,
-                _ => error
-                    .hub_sentence()
-                    .map_or(HubFailure::UnknownAnswer, HubFailure::Said),
+                Some("changed") => HubFailure::RecordChanged,
+                _ => match (error.hub_sentence(), error.hub_field()) {
+                    (Some(why), Some(field)) => HubFailure::Refused { field, why },
+                    (Some(why), None) => HubFailure::Said(why),
+                    (None, _) => HubFailure::UnknownAnswer,
+                },
             },
             ClientError::InvalidUrl(_) | ClientError::Decode(_) | ClientError::ResponseTooLarge => {
                 HubFailure::UnknownAnswer

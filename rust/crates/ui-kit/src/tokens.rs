@@ -112,11 +112,18 @@ pub struct Palette {
     pub bad_text: Rgb,
     /// The button that carries out something that cannot be undone.
     pub bad_fill: Rgb,
+    /// The one hue of a chart, which is never a status.
+    pub chart: Rgb,
+    /// Below the line of a chart.
+    pub chart_fill: Tint,
+    pub chart_grid: Tint,
 }
 
 const WHITE: Rgb = Rgb::from_hex(0xFFFFFF);
 const INK: Rgb = Rgb::from_hex(0x0F0F14);
 const BLACK: Rgb = Rgb::from_hex(0x000000);
+const CHART_DARK: Rgb = Rgb::from_hex(0x8F97F7);
+const CHART_LIGHT: Rgb = Rgb::from_hex(0x5A63D8);
 
 pub const DARK: Palette = Palette {
     canvas: Rgb::from_hex(0x0A0A0C),
@@ -144,6 +151,9 @@ pub const DARK: Palette = Palette {
     warn_text: Rgb::from_hex(0xE9AC55),
     bad_text: Rgb::from_hex(0xF4787D),
     bad_fill: Rgb::from_hex(0xC8353B),
+    chart: CHART_DARK,
+    chart_fill: Tint::new(CHART_DARK, 0.10),
+    chart_grid: Tint::new(WHITE, 0.08),
 };
 
 pub const LIGHT: Palette = Palette {
@@ -172,17 +182,20 @@ pub const LIGHT: Palette = Palette {
     warn_text: Rgb::from_hex(0x9E5306),
     bad_text: Rgb::from_hex(0xC42424),
     bad_fill: Rgb::from_hex(0xD42F2F),
+    chart: CHART_LIGHT,
+    chart_fill: Tint::new(CHART_LIGHT, 0.08),
+    chart_grid: Tint::new(INK, 0.08),
 };
 
 static LIGHT_THEME: AtomicBool = AtomicBool::new(false);
 
+pub(crate) fn light_theme_in_use() -> bool {
+    LIGHT_THEME.load(Ordering::Relaxed)
+}
+
 /// The palette in use.
 pub fn theme() -> &'static Palette {
-    if LIGHT_THEME.load(Ordering::Relaxed) {
-        &LIGHT
-    } else {
-        &DARK
-    }
+    if light_theme_in_use() { &LIGHT } else { &DARK }
 }
 
 /// Changes the palette for the whole app. The caller redraws its windows afterwards.
@@ -219,7 +232,12 @@ mod tests {
             ("warn_text", p.warn_text),
             ("bad_text", p.bad_text),
         ];
-        let dots = [("ok", p.ok), ("warn", p.warn), ("bad", p.bad)];
+        let dots = [
+            ("ok", p.ok),
+            ("warn", p.warn),
+            ("bad", p.bad),
+            ("chart", p.chart),
+        ];
         for (below, background) in surfaces {
             for (what, color) in words {
                 assert_ratio(theme, what, below, color.contrast_ratio(background), 4.5);

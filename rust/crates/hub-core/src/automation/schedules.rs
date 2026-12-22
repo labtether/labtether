@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 
 use aws_lc_rs::digest::{SHA256, digest};
 use data_encoding::HEXLOWER;
+use labtether_protocol::cron::CronExpr;
 use serde::{Deserialize, Serialize};
 
-use super::{AutomationError, CommandPolicy, CronExpr};
+use super::{AutomationError, CommandPolicy};
 
 pub const MAX_SCHEDULES_GLOBAL: usize = 4096;
 pub const MAX_SCHEDULES_PER_ACTOR: usize = 512;
@@ -58,7 +59,7 @@ impl ScheduleSpec {
                     AutomationError::InvalidSchedule("next run timestamp overflowed".to_owned())
                 })
             }
-            Self::Cron(expr) => CronExpr::parse(expr)?.next_run_unix(after_unix),
+            Self::Cron(expr) => Ok(CronExpr::parse(expr)?.next_run_unix(after_unix)?),
         }
     }
 }
@@ -349,7 +350,7 @@ pub fn execution_job_id(schedule_id: &str, due_unix: i64) -> String {
 mod tests {
     use super::{CreateScheduleRequest, ScheduleManager, ScheduleSpec, execution_job_id};
     use crate::automation::CommandPolicy;
-    use crate::automation::cron::days_from_civil;
+    use labtether_protocol::cron::days_from_civil;
 
     fn utc(year: i64, month: u32, day: u32, hour: i64, minute: i64, sec: i64) -> i64 {
         days_from_civil(year, month, day) * 86_400 + hour * 3_600 + minute * 60 + sec

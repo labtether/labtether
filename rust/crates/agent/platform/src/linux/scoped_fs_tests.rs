@@ -65,6 +65,29 @@ fn scoped_root_blocks_symlink_escape_fifo_blocking_and_symlink_remove_all() {
     let _ = std::fs::remove_dir_all(&outside);
 }
 
+// Fault: with the whole computer on offer, an absolute link (`/srv/media -> /tank/media`)
+// counts as a way out, and what it leads to cannot be opened.
+#[test]
+fn an_absolute_link_is_followed_when_the_root_is_the_whole_computer() {
+    let base = temp_dir("whole");
+    std::fs::create_dir_all(base.join("tank")).unwrap();
+    symlink(base.join("tank"), base.join("media")).unwrap();
+    let link = base.join("media");
+    let rel = link.strip_prefix("/").unwrap().to_str().unwrap();
+
+    assert!(ScopedRoot::open(&base).unwrap().open_dir("media").is_err());
+    let whole = ScopedRoot::open(Path::new("/")).unwrap();
+    assert!(whole.stat(rel).unwrap().is_dir());
+    drop(
+        whole
+            .open_file_create_excl(&format!("{rel}/new.txt"), 0o600)
+            .unwrap(),
+    );
+    assert!(base.join("tank/new.txt").exists());
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 // Fault: go_mode_string diverges from Go's io/fs.FileMode.String().
 #[test]
 fn go_mode_string_matches_go_format() {
@@ -73,6 +96,8 @@ fn go_mode_string_matches_go_format() {
         raw_mode,
         file_type,
         mtime_sec: 0,
+        uid: 0,
+        gid: 0,
     };
     assert_eq!(
         mk(0o100644, FileType::RegularFile).go_mode_string(),

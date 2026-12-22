@@ -190,6 +190,29 @@ pub struct PbsDatastoreStatus {
     pub gc_status: Option<PbsDatastoreGcStatus>,
 }
 
+/// Answer of PBS `GET /api2/json/version`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PbsVersion {
+    /// For example `4.1`.
+    pub version: String,
+    /// For example `2`.
+    #[serde(default)]
+    pub release: String,
+}
+
+/// Entry of PBS `GET /api2/json/status/datastore-usage`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PbsDatastoreUsage {
+    pub store: String,
+    #[serde(default)]
+    pub total: Option<u64>,
+    #[serde(default)]
+    pub used: Option<u64>,
+    /// Why PBS cannot read the datastore, for example because it is not mounted.
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
 /// Backup group returned by PBS `GET /api2/json/admin/datastore/{store}/groups`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PbsBackupGroup {

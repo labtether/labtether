@@ -16,7 +16,7 @@ use labtether_ui_state::forms::{
 };
 
 use super::parts::on_click;
-use super::{Ui, add_device, dialogs};
+use super::{Ui, add_device, connections, dialogs, record_forms};
 use crate::DesktopShell;
 use crate::answers::host_test_words;
 use crate::keybindings::FORM_CONTEXT;
@@ -27,7 +27,7 @@ const MEMBERS_HEIGHT: f32 = 216.0;
 /// Commands and keys are long.
 pub(super) const fn width(form: &Form) -> f32 {
     match form {
-        Form::AddDevice(_) | Form::ApiKey(_) => WIDE,
+        Form::AddDevice(_) | Form::ApiKey(_) | Form::Record(_) => WIDE,
         _ => dialogs::WIDTH,
     }
 }
@@ -57,18 +57,30 @@ pub(super) fn render(ui: &Ui, open: &OpenForm, cx: &Context<DesktopShell>) -> Di
                 .children(words)
         }
         Form::Group(form) => fields(ui, open).child(members(ui, form, cx)),
+        Form::Record(form) => record_forms::render(ui, open, form, cx),
         Form::Silence { hours, .. } => column().child(durations(*hours, cx)),
     };
     let whole_form = open.error.as_ref().filter(|error| {
         let shown = |spec: FieldSpec| error.field == Some(spec.field);
-        !form.fields().into_iter().any(shown)
+        match (form, error.field) {
+            (Form::Record(form), Some(field)) => !form.shows(field),
+            _ => !form.fields().into_iter().any(shown),
+        }
     });
-    dialog(form.title())
+    let panel = dialog(form.title())
         .debug_selector(|| "form-dialog".to_owned())
         .key_context(FORM_CONTEXT)
-        .w(px(width(form)))
-        .child(content)
+        .w(px(width(form)));
+    let panel = match form {
+        Form::Record(form) => panel
+            .min_h(px(0.0))
+            .child(record_forms::scrolling(content))
+            .children(record_forms::problem_out_of_sight(form, open).map(problem)),
+        _ => panel.child(content),
+    };
+    panel
         .children(whole_form.map(|error| problem(error.message.clone())))
+        .children(connections::test_result(form, cx))
         .child(footer(ui, open, cx))
 }
 
@@ -81,17 +93,21 @@ fn footer(ui: &Ui, open: &OpenForm, cx: &Context<DesktopShell>) -> Div {
     .on_click(on_click(cx, |shell, window, cx| {
         shell.close_dialog(window, cx);
     }));
-    let is_host = matches!(open.form, Form::DockerHost(_));
+    let test: Option<fn(&mut DesktopShell, &mut Context<DesktopShell>)> = match &open.form {
+        Form::DockerHost(_) => Some(DesktopShell::test_docker_host),
+        Form::Record(form) if form.can_test() => Some(DesktopShell::test_connection),
+        _ => None,
+    };
     dialog_footer()
         .child(close)
-        .when(is_host, |footer| {
-            let test = secondary_button("form-test", "Test");
-            footer.child(if open.sending {
-                test.opacity(0.6)
+        .children(test.map(|run| {
+            let button = secondary_button("form-test", "Test");
+            if open.sending {
+                button.opacity(0.6)
             } else {
-                test.on_click(on_click(cx, |shell, _, cx| shell.test_docker_host(cx)))
-            })
-        })
+                button.on_click(on_click(cx, move |shell, _, cx| run(shell, cx)))
+            }
+        }))
         .children(label.map(|label| {
             if open.sending {
                 return primary_button("form-submit", "Sending").opacity(0.6);
@@ -127,7 +143,7 @@ fn fields_from(ui: &Ui, open: &OpenForm, first: Field) -> Vec<Div> {
         .collect()
 }
 
-fn field(ui: &Ui, open: &OpenForm, spec: FieldSpec) -> Div {
+pub(super) fn field(ui: &Ui, open: &OpenForm, spec: FieldSpec) -> Div {
     let input = ui.form_inputs.and_then(|inputs| inputs.get(spec.field));
     let error = open
         .error

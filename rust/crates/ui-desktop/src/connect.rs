@@ -208,7 +208,9 @@ impl DesktopShell {
         let Some(Candidate { config, session }) = self.candidate.take() else {
             return;
         };
+        self.terminals.close_all();
         self.state.clear_hub_data();
+        self.leave_screen(cx);
         self.save_hub(&config, cx);
         self.state.settings.from_environment &= self.state.settings.hub_url == config.hub_url;
         self.show_config(&config);

@@ -167,7 +167,12 @@ pub fn ps_kill(ctx: &mut Ctx) -> Result<(), CliError> {
     };
     let client = ctx.client()?;
     let signal = ctx.flags.string("signal");
-    let body = Ctx::body(&[("pid", Value::from(pid)), ("signal", text(&signal))]);
+    // The device compares the name, because it can give the number to another process.
+    let body = Ctx::body(&[
+        ("pid", Value::from(pid)),
+        ("name", text(&ctx.args[2])),
+        ("signal", text(&signal)),
+    ]);
     let path = format!("/api/v2/assets/{}/processes/kill", ctx.arg(0));
     let data = client.send(Method::Post, &path, Some(&body))?;
     let said = format!(

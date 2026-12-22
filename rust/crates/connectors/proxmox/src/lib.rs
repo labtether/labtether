@@ -7,5 +7,6 @@ mod models;
 
 pub use client::{MAX_RESPONSE_BYTES, ProxmoxClient, ProxmoxConfig, ProxmoxError};
 pub use models::{
-    GuestKind, PowerAction, ProxmoxGuest, ProxmoxNode, ProxmoxSnapshot, ProxmoxStorage,
+    ClusterResource, GuestKind, PowerAction, ProxmoxGuest, ProxmoxNode, ProxmoxSnapshot,
+    ProxmoxStorage, ProxmoxVersion, ResourceKind, TaskStatus,
 };

@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use http::Method;
+use http::header::HeaderValue;
 use rustls::RootCertStore;
 use url::Url;
 
@@ -34,6 +35,8 @@ pub struct DockerClient {
     base_url: Url,
     timeout: Duration,
     http: HttpClient,
+    /// What Portainer asks for when it stands in between. The header never shows its value.
+    api_key: Option<HeaderValue>,
 }
 
 impl DockerClient {
@@ -67,6 +70,7 @@ impl DockerClient {
             base_url,
             timeout: DEFAULT_TIMEOUT,
             http,
+            api_key: None,
         })
     }
 
@@ -82,7 +86,26 @@ impl DockerClient {
             base_url,
             timeout: DEFAULT_TIMEOUT,
             http,
+            api_key: None,
         })
+    }
+
+    pub(crate) fn behind(
+        base_url: Url,
+        http: HttpClient,
+        api_key: HeaderValue,
+        timeout: Duration,
+    ) -> Self {
+        Self {
+            base_url,
+            timeout,
+            http,
+            api_key: Some(api_key),
+        }
+    }
+
+    const fn key(&self) -> Option<&HeaderValue> {
+        self.api_key.as_ref()
     }
 
     /// Sets the per-request timeout. Zero durations are ignored.
@@ -101,7 +124,8 @@ impl DockerClient {
     /// Reads the Docker version via `GET /version`. Another kind of server fails to decode.
     pub async fn version(&self) -> Result<DockerVersion, ConnectorError> {
         let target = join_url(&self.base_url, "version")?;
-        let body = execute_request(&self.http, Method::GET, &target, None, self.timeout).await?;
+        let body =
+            execute_request(&self.http, Method::GET, &target, self.key(), self.timeout).await?;
         Ok(serde_json::from_slice(&body)?)
     }
 
@@ -113,7 +137,8 @@ impl DockerClient {
             "containers/json?all=false"
         };
         let target = join_url(&self.base_url, path)?;
-        let body = execute_request(&self.http, Method::GET, &target, None, self.timeout).await?;
+        let body =
+            execute_request(&self.http, Method::GET, &target, self.key(), self.timeout).await?;
         decode_list(&body)
     }
 
@@ -124,7 +149,8 @@ impl DockerClient {
     ) -> Result<DockerContainerInspect, ConnectorError> {
         let validated = validate_container_id(id)?;
         let target = join_url(&self.base_url, &format!("containers/{validated}/json"))?;
-        let body = execute_request(&self.http, Method::GET, &target, None, self.timeout).await?;
+        let body =
+            execute_request(&self.http, Method::GET, &target, self.key(), self.timeout).await?;
         Ok(serde_json::from_slice(&body)?)
     }
 
@@ -137,14 +163,15 @@ impl DockerClient {
         let validated = validate_container_id(id)?;
         let path = format!("containers/{validated}/{}", action.as_str());
         let target = join_url(&self.base_url, &path)?;
-        execute_request(&self.http, Method::POST, &target, None, self.timeout).await?;
+        execute_request(&self.http, Method::POST, &target, self.key(), self.timeout).await?;
         Ok(())
     }
 
     /// Lists images via `GET /images/json`.
     pub async fn list_images(&self) -> Result<Vec<DockerImage>, ConnectorError> {
         let target = join_url(&self.base_url, "images/json")?;
-        let body = execute_request(&self.http, Method::GET, &target, None, self.timeout).await?;
+        let body =
+            execute_request(&self.http, Method::GET, &target, self.key(), self.timeout).await?;
         decode_list(&body)
     }
 }

@@ -50,6 +50,8 @@ mod packages;
 #[cfg(target_os = "linux")]
 mod power;
 #[cfg(target_os = "linux")]
+mod process_stop;
+#[cfg(target_os = "linux")]
 mod processes;
 #[cfg(target_os = "linux")]
 mod remote_command;
@@ -73,8 +75,11 @@ mod windows_pages;
 #[cfg(target_os = "linux")]
 mod wol;
 
+use std::sync::Arc;
+
 use labtether_agent_config::Settings;
 use labtether_agent_core::Features;
+use labtether_agent_core::v3_loop::{V3FileService, V3Terminals};
 
 pub use commands::Commands;
 #[cfg(target_os = "linux")]
@@ -147,6 +152,19 @@ pub fn all(settings: &Settings, commands: &Commands) -> Features {
     features
 }
 
+/// The shells a v3 Hub may open on this device; `None` where the agent starts
+/// no shell.
+pub fn hub_terminals(commands: &Commands) -> Option<Arc<dyn V3Terminals>> {
+    #[cfg(target_os = "linux")]
+    return terminal::HubTerminals::new(Arc::clone(&commands.policy))
+        .map(|shells| Arc::new(shells) as Arc<dyn V3Terminals>);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = commands;
+        None
+    }
+}
+
 /// The pages behind the commands a v3 Hub sends: the device lists, services,
 /// packages and power. The other pages speak only the older protocol.
 pub fn hub_commands(settings: &Settings, commands: &Commands) -> Features {
@@ -157,7 +175,9 @@ pub fn hub_commands(settings: &Settings, commands: &Commands) -> Features {
     windows_pages::register(&mut features, settings);
     #[cfg(target_os = "linux")]
     {
-        processes::register(&mut features, settings);
+        processes::register_list(&mut features, settings);
+        process_stop::register(&mut features, settings, commands);
+        logs::register_query(&mut features, commands);
         cron::register(&mut features, settings, commands);
         packages::register(&mut features, settings, commands);
         power::register(&mut features, settings, commands);
@@ -167,6 +187,17 @@ pub fn hub_commands(settings: &Settings, commands: &Commands) -> Features {
     #[cfg(not(target_os = "linux"))]
     let _ = commands;
     features
+}
+
+/// What reads and changes files for a v3 Hub. `None` where this agent cannot.
+pub fn hub_files(settings: &Settings) -> Option<Arc<dyn V3FileService>> {
+    #[cfg(target_os = "linux")]
+    return Some(Arc::new(files::hub::HubFiles::new(settings)));
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = settings;
+        None
+    }
 }
 
 #[cfg(test)]

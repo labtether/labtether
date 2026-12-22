@@ -10,10 +10,12 @@
 #![forbid(unsafe_code)]
 
 pub mod aead;
+pub mod cert_pin;
 pub mod pinning;
 pub mod tls;
 
 pub use aead::*;
+pub use cert_pin::*;
 pub use pinning::*;
 pub use tls::*;
 

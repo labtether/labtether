@@ -172,7 +172,8 @@ async fn main() {
         Arc::clone(state.alerting()),
         Arc::clone(state.groups()),
         state.events().clone(),
-    );
+    )
+    .with_measurements(Arc::clone(state.engine()));
     daemon_handles.push(alert_daemon.spawn(daemon_shutdown_rx.clone()));
 
     // Schedules, webhooks and health checks.
