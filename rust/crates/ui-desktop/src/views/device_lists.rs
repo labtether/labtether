@@ -1,0 +1,238 @@
+//! What a device says about its processes, disks, network and cron jobs, as tables.
+
+use gpui::{
+    Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, div,
+    prelude::FluentBuilder, px,
+};
+use labtether_ui_kit::{
+    TextStyles, empty_state, list_row, sheet, solid, tall_row, theme, two_lines,
+};
+use labtether_ui_state::device_details::{CronRecord, InterfaceRecord, MountRecord, ProcessRecord};
+use labtether_ui_state::{
+    DesktopState, DeviceAction, HubAction, NodeRecord, PartContent, Target, format_byte_size,
+    title_case,
+};
+
+use super::long_list::{Row, equal_rows};
+use super::parts::{ActionMenu, DOT, one_line, row_end};
+use super::{PageView, Ui};
+use crate::DesktopShell;
+
+pub(super) const MENU_WIDTH: f32 = 28.0;
+const PID_WIDTH: f32 = 64.0;
+const USER_WIDTH: f32 = 96.0;
+const SHARE_WIDTH: f32 = 56.0;
+const SIZE_WIDTH: f32 = 88.0;
+const STATE_WIDTH: f32 = 72.0;
+const MAC_WIDTH: f32 = 136.0;
+const SCHEDULE_WIDTH: f32 = 168.0;
+const TIME_WIDTH: f32 = 96.0;
+
+/// A column of a table. The first one takes the width that is left.
+pub(super) enum Column {
+    Text(&'static str, f32),
+    Number(&'static str, f32),
+}
+
+/// The line above a table, with room at the end for the buttons of a row.
+pub(super) fn headings(first: &'static str, columns: &[Column], end: f32) -> Div {
+    let heading = |label: &'static str| div().flex_none().text_micro().child(label);
+    div()
+        .flex()
+        .flex_none()
+        .flex_row()
+        .gap(px(12.0))
+        .px(px(12.0))
+        .py(px(8.0))
+        .child(heading(first).flex_1())
+        .children(columns.iter().map(|column| match *column {
+            Column::Text(label, width) => heading(label).w(px(width)),
+            Column::Number(label, width) => heading(label).w(px(width)).text_right(),
+        }))
+        .when(end > 0.0, |line| line.child(div().flex_none().w(px(end))))
+}
+
+pub(super) fn text_cell(width: f32, text: impl Into<SharedString>) -> Div {
+    div()
+        .flex_none()
+        .w(px(width))
+        .text_meta()
+        .truncate()
+        .child(text.into())
+}
+
+fn number_cell(width: f32, text: impl Into<SharedString>) -> Div {
+    text_cell(width, text)
+        .text_right()
+        .text_color(solid(theme().text))
+}
+
+/// The end of a row, as wide as its heading.
+pub(super) fn end_cell(width: f32) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .justify_end()
+        .gap(px(4.0))
+        .w(px(width))
+}
+
+pub(super) fn nothing(words: &'static str) -> PageView {
+    PageView::new(sheet().child(empty_state(words, "")))
+}
+
+pub(super) fn processes(count: usize, cx: &Context<DesktopShell>) -> PageView {
+    let row: Row = |ui, index, cx| {
+        let (view, node) = ui.state.open_view()?;
+        let PartContent::Processes(rows) = &view.content else {
+            return None;
+        };
+        Some(process_row(ui, node, rows.shown_at(index)?, cx).into_any_element())
+    };
+    let columns = [
+        Column::Number("PID", PID_WIDTH),
+        Column::Text("User", USER_WIDTH),
+        Column::Number("CPU", SHARE_WIDTH),
+        Column::Number("Memory", SIZE_WIDTH),
+    ];
+    let headings = headings("Name", &columns, MENU_WIDTH);
+    equal_rows("device-processes", count, Some(headings), row, cx)
+}
+
+fn process_row(
+    ui: &Ui,
+    node: &NodeRecord,
+    process: &ProcessRecord,
+    cx: &Context<DesktopShell>,
+) -> impl IntoElement {
+    let share = |value: Option<f64>| value.map_or_else(String::new, |value| format!("{value:.1}%"));
+    let stop = |force| {
+        let device = Target::new(&*node.asset_id, ui.state.device_name(&node.asset_id));
+        HubAction::Device(DeviceAction::StopProcess {
+            device,
+            pid: process.pid,
+            name: process.name.clone(),
+            force,
+        })
+    };
+    let pid = process.pid;
+    let is_stopping = ui.state.is_pending(&stop(false)) || ui.state.is_pending(&stop(true));
+    let can_stop = DesktopState::device_can(node, "process.stop");
+    let menu = ActionMenu::new(ui, format!("process-{pid}"), &process.name, cx)
+        .when(can_stop, |menu| menu.hub(stop(false)).hub(stop(true)))
+        .build();
+    let memory = u64::try_from(process.mem_rss).unwrap_or_default() * 1024;
+    list_row(format!("process-row-{pid}"))
+        .child(one_line(process.name.clone(), process.command.clone()))
+        .children(is_stopping.then(|| row_end("Stopping")))
+        .child(number_cell(PID_WIDTH, pid.to_string()))
+        .child(text_cell(USER_WIDTH, process.user.clone()))
+        .child(number_cell(SHARE_WIDTH, share(process.cpu_pct)))
+        .child(number_cell(SIZE_WIDTH, format_byte_size(memory)))
+        .child(end_cell(MENU_WIDTH).children(menu.filter(|_| !is_stopping)))
+}
+
+pub(super) fn disks(mounts: &[MountRecord]) -> PageView {
+    if mounts.is_empty() {
+        return nothing("No disks");
+    }
+    let columns = [
+        Column::Number("Used", SHARE_WIDTH),
+        Column::Number("In use", SIZE_WIDTH),
+        Column::Number("Free", SIZE_WIDTH),
+        Column::Number("Size", SIZE_WIDTH),
+    ];
+    let rows = mounts.iter().map(|mount| {
+        let detail = joined([&mount.device, &mount.fs_type]);
+        tall_row(format!("disk-row-{}", mount.mount_point))
+            .child(two_lines(mount.mount_point.clone(), detail))
+            .child(number_cell(SHARE_WIDTH, format!("{:.0}%", mount.use_pct)))
+            .child(number_cell(SIZE_WIDTH, format_byte_size(mount.used)))
+            .child(number_cell(SIZE_WIDTH, format_byte_size(mount.available)))
+            .child(number_cell(SIZE_WIDTH, format_byte_size(mount.total)))
+    });
+    PageView::new(
+        sheet()
+            .debug_selector(|| "device-disks".to_owned())
+            .child(headings("Mounted at", &columns, 0.0))
+            .children(rows),
+    )
+}
+
+pub(super) fn network(interfaces: &[InterfaceRecord]) -> PageView {
+    if interfaces.is_empty() {
+        return nothing("No network interfaces");
+    }
+    let columns = [
+        Column::Text("State", STATE_WIDTH),
+        Column::Text("MAC address", MAC_WIDTH),
+        Column::Number("Received", SIZE_WIDTH),
+        Column::Number("Sent", SIZE_WIDTH),
+    ];
+    let rows = interfaces.iter().map(|interface| {
+        let addresses = match interface.ips.as_slice() {
+            [] => "No address".to_owned(),
+            ips => ips.join(", "),
+        };
+        tall_row(format!("interface-row-{}", interface.name))
+            .child(two_lines(interface.name.clone(), addresses))
+            .child(text_cell(STATE_WIDTH, title_case(&interface.state)))
+            .child(text_cell(MAC_WIDTH, interface.mac.clone()))
+            .child(number_cell(
+                SIZE_WIDTH,
+                format_byte_size(interface.rx_bytes),
+            ))
+            .child(number_cell(
+                SIZE_WIDTH,
+                format_byte_size(interface.tx_bytes),
+            ))
+    });
+    PageView::new(
+        sheet()
+            .debug_selector(|| "device-network".to_owned())
+            .child(headings("Name", &columns, 0.0))
+            .children(rows),
+    )
+}
+
+pub(super) fn cron(count: usize, cx: &Context<DesktopShell>) -> PageView {
+    let row: Row = |ui, index, _| {
+        let (view, _) = ui.state.open_view()?;
+        let PartContent::Cron(rows) = &view.content else {
+            return None;
+        };
+        Some(cron_row(ui, index, rows.shown_at(index)?).into_any_element())
+    };
+    let columns = [
+        Column::Text("Schedule", SCHEDULE_WIDTH),
+        Column::Text("Last run", TIME_WIDTH),
+        Column::Text("Next run", TIME_WIDTH),
+    ];
+    let headings = headings("Command", &columns, 0.0);
+    equal_rows("device-cron", count, Some(headings), row, cx)
+}
+
+fn cron_row(ui: &Ui, index: usize, job: &CronRecord) -> impl IntoElement {
+    let source = match job.source.as_str() {
+        "systemd-timer" => "systemd timer",
+        "crontab" => "crontab",
+        other => other,
+    };
+    let time = |text: &str| {
+        let known = crate::clock::unix_time(text);
+        known.map_or_else(|| "Not known".to_owned(), |unix| ui.clock.short(unix))
+    };
+    tall_row(format!("cron-row-{index}"))
+        .child(two_lines(job.command.clone(), joined([source, &job.user])))
+        .child(text_cell(SCHEDULE_WIDTH, job.schedule.clone()))
+        .child(text_cell(TIME_WIDTH, time(&job.last_run)))
+        .child(text_cell(TIME_WIDTH, time(&job.next_run)))
+}
+
+/// Both words with a dot between them, or the one that is there.
+fn joined(words: [&str; 2]) -> String {
+    let words: Vec<&str> = words.into_iter().filter(|word| !word.is_empty()).collect();
+    words.join(DOT)
+}

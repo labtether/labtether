@@ -10,11 +10,12 @@ use std::time::Duration;
 use labtether_client_core::HubClient;
 use labtether_client_core::hub_records::NodeRecord;
 use labtether_ui_state::forms::{FormAnswer, FormRequest};
-use labtether_ui_state::{HubAction, HubFailure};
-use tokio::sync::mpsc;
+use labtether_ui_state::{DeviceQuery, HubAction, HubFailure};
+use tokio::sync::{mpsc, watch};
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::{Instant, MissedTickBehavior, sleep_until, timeout};
 
+use crate::device_watch;
 use crate::hub_calls;
 use crate::hub_lists::{FullSyncSnapshot, List, ListSet, ListTags, Outcome, fetch_lists};
 use crate::live::{ActionAnswer, Hub, HubCommand, HubUpdate, REQUEST_TIMEOUT};
@@ -65,6 +66,8 @@ pub(crate) struct HubSync {
     poll_interval: Duration,
     updates: mpsc::UnboundedSender<HubUpdate>,
     watch: Option<Watch>,
+    /// What [`device_watch`] asks for.
+    device: watch::Sender<Option<DeviceQuery>>,
     tasks: JoinSet<Finished>,
     syncing: bool,
     due: Due,
@@ -95,11 +98,15 @@ impl HubSync {
     ) -> Self {
         let (events_tx, events_rx) = mpsc::unbounded_channel();
         let now = Instant::now();
+        let open = watch.as_ref().and_then(|watch| watch.device.clone());
+        let (device, queries) = watch::channel(open);
+        tokio::spawn(device_watch::run(hub.clone(), queries, updates.clone()));
         Self {
             hub,
             poll_interval,
             updates,
             watch,
+            device,
             tasks: JoinSet::new(),
             syncing: false,
             due: Self::everything(),
@@ -216,6 +223,11 @@ impl HubSync {
     }
 
     fn look_elsewhere(&mut self, watch: Watch) {
+        self.device.send_if_modified(|open| {
+            let changed = *open != watch.device;
+            open.clone_from(&watch.device);
+            changed
+        });
         let old = self.watch.replace(watch);
         let new = self.watch.as_ref();
         if old.as_ref().and_then(|watch| watch.logs.as_ref()) != new.and_then(|w| w.logs.as_ref()) {

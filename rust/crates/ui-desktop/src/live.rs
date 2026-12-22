@@ -12,7 +12,7 @@ use labtether_client_core::people::{SignIn, SignedIn};
 use labtether_client_core::{ClientError, HubClient, TransportFailure};
 use labtether_pq_crypto::{native_root_cert_store, root_cert_store_from_pem};
 use labtether_ui_state::forms::{FormAnswer, FormRequest};
-use labtether_ui_state::{HubAction, HubFailure, validate_hub_url};
+use labtether_ui_state::{DeviceQuery, HubAction, HubFailure, PartData, validate_hub_url};
 use rustls::RootCertStore;
 use tokio::runtime::Builder as RuntimeBuilder;
 use tokio::sync::{Notify, mpsc};
@@ -99,6 +99,11 @@ pub enum HubUpdate {
         id: u64,
         result: Result<FormAnswer, HubFailure>,
     },
+    /// What the open part of a device holds.
+    Device {
+        query: DeviceQuery,
+        result: Result<PartData, HubFailure>,
+    },
 }
 
 /// What came back with an action that the Hub carried out.
@@ -116,6 +121,8 @@ pub enum ActionAnswer {
         error: Option<String>,
     },
     HostTest(DockerHostTest),
+    /// The device still works on it. How it ends is not known yet.
+    StillRunning,
 }
 
 pub(crate) struct LiveHubWorker {

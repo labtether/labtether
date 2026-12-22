@@ -97,6 +97,12 @@ impl Clock {
     }
 }
 
+/// A time as a device writes it, such as "2026-12-22T14:05:00+11:00".
+pub(crate) fn unix_time(text: &str) -> Option<i64> {
+    let time: Timestamp = text.parse().ok()?;
+    Some(time.as_second())
+}
+
 /// Positive when `day` is before `today`.
 fn days_between(day: Date, today: Date) -> i64 {
     day.duration_until(today).as_hours() / 24

@@ -22,7 +22,22 @@ impl DesktopShell {
         let (level, message) = match result {
             Err(failure) => {
                 let reason = self.reason(&failure);
-                failed(&action, &reason)
+                match (&action, &failure) {
+                    // "nas01 could not stop nginx: ..." says it all.
+                    (HubAction::Device(_), HubFailure::Said(said))
+                        if said.contains(" could not ") =>
+                    {
+                        (ToastLevel::Error, reason)
+                    }
+                    _ => failed(&action, &reason),
+                }
+            }
+            Ok(ActionAnswer::StillRunning) => {
+                let message = match &action {
+                    HubAction::Device(action) => action.running_message(),
+                    _ => format!("{} is still running.", action.target()),
+                };
+                (ToastLevel::Info, message)
             }
             Ok(ActionAnswer::Done) => {
                 if matches!(action, HubAction::SignOut(_)) {
@@ -69,6 +84,9 @@ impl DesktopShell {
                 }
             }
         };
+        if let HubAction::Device(action) = &action {
+            self.reload_device_part(action.device());
+        }
         self.notify_person(level, message, cx);
     }
 

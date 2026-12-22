@@ -1,5 +1,7 @@
 //! The shell with a stand-in for the Hub: what a person clicks and types.
 
+mod device;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 

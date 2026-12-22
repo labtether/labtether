@@ -3,12 +3,13 @@
 //! `Rights` in `ui-state` decides which controls a page shows. A result comes from here, and
 //! only when the Hub has answered.
 
+use labtether_client_core::device_details::DeviceAnswer;
 use labtether_client_core::hub_calls::Switchable;
 use labtether_client_core::people::SignIn;
 use labtether_client_core::v3_mutations::PowerActionRequestDto;
 use labtether_client_core::{ClientError, HubClient};
 use labtether_ui_state::forms::{FormAnswer, FormRequest};
-use labtether_ui_state::{ContainerAction, HubAction, PowerAction};
+use labtether_ui_state::{ContainerAction, DeviceAction, HubAction, PowerAction};
 
 use crate::live::ActionAnswer;
 
@@ -87,6 +88,23 @@ pub(crate) async fn send(
         }
         HubAction::RemoveDockerHost(_) => client.remove_docker_host(id).await?,
         HubAction::SignOut(_) => client.sign_out().await?,
+        HubAction::Device(action) => {
+            let answer = match action {
+                DeviceAction::StopProcess {
+                    pid, name, force, ..
+                } => client.stop_process(id, *pid, name, *force).await?,
+                DeviceAction::Service { service, verb, .. } => {
+                    client.change_service(id, service, verb.word()).await?
+                }
+                DeviceAction::UpdatePackages { packages, .. } => {
+                    client.update_packages(id, packages).await?
+                }
+            };
+            return Ok(match answer {
+                DeviceAnswer::Done => ActionAnswer::Done,
+                DeviceAnswer::Running => ActionAnswer::StillRunning,
+            });
+        }
     }
     Ok(ActionAnswer::Done)
 }

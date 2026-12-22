@@ -103,7 +103,8 @@ fn counts(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
     ])
 }
 
-/// Open alerts, then devices with a problem that has no alert.
+/// Open alerts, then devices with a problem that has no alert, then devices whose measurements
+/// break an alert rule.
 fn needs_attention(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
     let state = ui.state;
     // Problems stand first in the list of devices.
@@ -112,6 +113,11 @@ fn needs_attention(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
         .iter()
         .take_while(|node| DeviceStatus::parse(&node.status).is_problem())
         .filter(|node| state.open_alert_of(&node.asset_id).is_none());
+    let busy = state.nodes.iter().filter(|node| {
+        !node.breaches.is_empty()
+            && (state.open_alert_of(&node.asset_id).is_some()
+                || !DeviceStatus::parse(&node.status).is_problem())
+    });
     let rows: Vec<_> = state
         .open_alerts()
         .map(|alert| {
@@ -125,7 +131,11 @@ fn needs_attention(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
             }))
             .into_any_element()
         })
-        .chain(silent.map(|node| device_row(ui, "attention", node, false, cx).into_any_element()))
+        .chain(
+            silent
+                .chain(busy)
+                .map(|node| device_row(ui, "attention", node, false, cx).into_any_element()),
+        )
         .take(MAX_PROBLEMS)
         .collect();
     let sheet = if rows.is_empty() {

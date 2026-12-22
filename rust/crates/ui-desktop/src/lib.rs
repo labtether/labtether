@@ -4,6 +4,7 @@
 //! - `session` keeps the state in step with the Hub and sends what a person asks for, and
 //!   `answers` says how it went.
 //! - `live`, `live_sync` and `live_events` talk to the Hub on a thread of their own.
+//! - `device_page` opens the view of one device, and `device_watch` asks for its open part.
 //! - `hub_lists` names the lists of the Hub, and `hub_map` turns them into rows.
 //! - `launch` opens the window first and then finds the Hub.
 //! - `connect` sets up the Hub, and `store` remembers it.
@@ -12,6 +13,8 @@
 mod answers;
 mod clock;
 mod connect;
+mod device_page;
+mod device_watch;
 mod form_dialog;
 mod hub_calls;
 mod hub_lists;
@@ -68,6 +71,7 @@ pub struct DesktopShell {
     palette_scroll: ScrollHandle,
     logs_list: LongList,
     audit_list: LongList,
+    service_log_list: LongList,
     /// The Hub on screen.
     session: Option<HubSession>,
     /// How `session` was set up, so that editing the connection can keep the token.
@@ -111,6 +115,7 @@ impl DesktopShell {
             palette_scroll: ScrollHandle::new(),
             logs_list: LongList::new(),
             audit_list: LongList::new(),
+            service_log_list: LongList::new(),
             session: None,
             session_config: None,
             candidate: None,
@@ -157,6 +162,10 @@ impl DesktopShell {
 
     pub(crate) fn select_page(&mut self, page: Page, cx: &mut Context<Self>) {
         self.state.select_page(page);
+        // The page itself is asked for, not the device that was open on it.
+        if page == Page::Devices {
+            self.state.device_view = None;
+        }
         cx.notify();
     }
 
@@ -171,6 +180,7 @@ impl DesktopShell {
     /// Opens a device on the Devices page. Every device name in the app leads here.
     pub(crate) fn open_device(&mut self, asset_id: &str, cx: &mut Context<Self>) {
         self.state.select_page(Page::Devices);
+        self.state.device_view = None;
         self.state.select_node(Some(asset_id.to_owned()));
         cx.notify();
     }
@@ -290,6 +300,7 @@ impl DesktopShell {
     pub(crate) fn close_panel(&mut self, cx: &mut Context<Self>) {
         let infra = &mut self.state.infra;
         match self.state.active_page {
+            Page::Devices if self.state.device_view.is_some() => self.close_device_view(cx),
             Page::Devices => self.state.selected_asset_id = None,
             Page::Topology => infra.selected_topology_node_id = None,
             Page::Services => infra.selected_service_id = None,
@@ -321,6 +332,7 @@ impl DesktopShell {
 
     fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let input = match self.state.active_page {
+            Page::Devices if self.state.open_view().is_some() => &self.inputs.device_part_filter,
             Page::Devices => &self.inputs.devices_filter,
             Page::Logs => &self.inputs.logs_filter,
             _ => return,
