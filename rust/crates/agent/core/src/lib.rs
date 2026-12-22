@@ -23,6 +23,7 @@ mod flow;
 pub mod fsutil;
 mod handlers;
 pub mod heartbeat;
+pub mod hub_ca;
 pub mod identity;
 pub mod intervals;
 mod late_enroll;

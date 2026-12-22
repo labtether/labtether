@@ -10,8 +10,11 @@ mod cli_help;
 mod healthcheck;
 mod logger;
 mod parent;
+mod v3_actions;
 mod v3_exec;
 mod v3_mode;
+mod v3_setup;
+mod v3_status;
 mod v3_url;
 mod windows_host;
 
@@ -126,7 +129,16 @@ fn main() -> ExitCode {
         println!("labtether-agent-rs {VERSION}");
         return ExitCode::SUCCESS;
     }
-    if let Some(code) = healthcheck::maybe_run(&cli_args) {
+    let hub_env = v3_setup::load_environment(!cli_args.is_empty());
+    match cli_args.first().map(String::as_str) {
+        Some("status") => return v3_status::run(&cli_args[1..], &v3_status::path(&hub_env)),
+        Some("trust-hub") => {
+            let strict_pq = !matches!(hub_env.get("LABTETHER_TLS_STRICT_PQ"), Some("false" | "0"));
+            return v3_setup::run_trust_hub(&cli_args[1..], strict_pq);
+        }
+        _ => {}
+    }
+    if let Some(code) = healthcheck::maybe_run(&cli_args, &hub_env) {
         return code;
     }
     #[cfg(target_os = "windows")]
@@ -164,8 +176,8 @@ fn main() -> ExitCode {
     }
     let host_name = hostname();
     if cli_args.is_empty() {
-        match v3_mode::v3_config_from_env(&host_name, VERSION) {
-            Ok(Some(v3_cfg)) => return start_v3_runtime(v3_cfg),
+        match v3_mode::v3_config_from(&hub_env, &host_name, VERSION) {
+            Ok(Some(v3_cfg)) => return start_v3_runtime(v3_cfg, &hub_env, &host_name),
             Ok(None) => {}
             Err(error) => {
                 eprintln!("labtether-agent-rs: {error}");
@@ -185,7 +197,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    if let Some(code) = cli::handle(&loaded.settings, &cli_args) {
+    if let Some(code) = cli::handle(&loaded.settings, &hub_env, &cli_args) {
         return code;
     }
     let runtime = match build_runtime() {
@@ -204,7 +216,27 @@ fn build_runtime() -> std::io::Result<tokio::runtime::Runtime> {
         .build()
 }
 
-fn start_v3_runtime(cfg: v3_mode::V3RuntimeConfig) -> ExitCode {
+fn start_v3_runtime(cfg: v3_mode::V3RuntimeConfig, env: &Environment, host_name: &str) -> ExitCode {
+    logger::init(cfg.log_level);
+    let host = HostFacts {
+        hostname: host_name.to_owned(),
+        version: VERSION.to_owned(),
+    };
+    let settings = match labtether_agent_config::load(env, &host) {
+        Ok(loaded) => loaded.settings,
+        Err(error) => {
+            eprintln!("labtether-agent-rs: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let transport = &cfg.transport;
+    let actions = v3_actions::HubActions::new(
+        &settings,
+        &commands(&settings, env),
+        transport.asset_id.clone(),
+    );
+    let status =
+        v3_status::StatusFile::new(v3_status::path(env), &transport.asset_id, &transport.url);
     let runtime = match build_runtime() {
         Ok(rt) => rt,
         Err(error) => {
@@ -212,13 +244,16 @@ fn start_v3_runtime(cfg: v3_mode::V3RuntimeConfig) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    runtime.block_on(run_v3_daemon(cfg))
+    runtime.block_on(run_v3_daemon(cfg, actions, status))
 }
 
-async fn run_v3_daemon(cfg: v3_mode::V3RuntimeConfig) -> ExitCode {
-    logger::init(cfg.log_level);
+async fn run_v3_daemon(
+    cfg: v3_mode::V3RuntimeConfig,
+    actions: v3_actions::HubActions,
+    status: v3_status::StatusFile,
+) -> ExitCode {
     let (shutdown, receiver) = watch::channel(false);
-    let mut task = tokio::spawn(v3_mode::run_v3(cfg, receiver));
+    let mut task = tokio::spawn(v3_mode::run_v3(cfg, actions, status, receiver));
     tokio::select! {
         result = &mut task => {
             return result.unwrap_or(ExitCode::FAILURE);

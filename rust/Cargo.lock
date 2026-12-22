@@ -3329,6 +3329,7 @@ dependencies = [
 name = "labtether-agent-rs"
 version = "0.1.0"
 dependencies = [
+ "jiff",
  "labtether-agent-capabilities",
  "labtether-agent-config",
  "labtether-agent-core",
@@ -3339,6 +3340,8 @@ dependencies = [
  "labtether-protocol",
  "log",
  "rustix",
+ "serde",
+ "serde_json",
  "tokio",
 ]
 

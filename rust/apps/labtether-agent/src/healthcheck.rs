@@ -1,4 +1,5 @@
-//! Native loopback `/healthz` probe for `labtether-agent-rs` containers.
+//! Health check for `labtether-agent-rs` containers: the Hub connection in v3
+//! mode, else the loopback `/healthz` of the local API.
 //!
 //! Replaces `curl` and `/bin/sh` inside `Dockerfile.agent` so the runtime image
 //! stays minimal and non-root without external HTTP utilities.
@@ -7,6 +8,10 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::process::ExitCode;
 use std::time::Duration;
+
+use labtether_agent_config::Environment;
+
+use crate::{v3_mode, v3_status};
 
 const DEFAULT_BIND_HOST: &str = "127.0.0.1";
 const DEFAULT_PORT: u16 = 8090;
@@ -20,7 +25,7 @@ pub struct AgentHealthcheckConfig {
     pub timeout: Duration,
 }
 
-pub fn maybe_run(args: &[String]) -> Option<ExitCode> {
+pub fn maybe_run(args: &[String], hub_env: &Environment) -> Option<ExitCode> {
     let first = args.first()?.trim();
     if !first.eq_ignore_ascii_case("healthcheck") {
         return None;
@@ -32,7 +37,13 @@ pub fn maybe_run(args: &[String]) -> Option<ExitCode> {
             return Some(ExitCode::from(2));
         }
     };
-    match probe(&cfg) {
+    // v3 mode runs no local API; its status file holds the connection.
+    let result = if v3_mode::is_v3_requested(hub_env) {
+        v3_status::is_connected(&v3_status::path(hub_env))
+    } else {
+        probe(&cfg)
+    };
+    match result {
         Ok(()) => Some(ExitCode::SUCCESS),
         Err(err) => {
             eprintln!("labtether-agent-rs: healthcheck failed: {err}");

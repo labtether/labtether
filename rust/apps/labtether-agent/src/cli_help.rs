@@ -5,6 +5,32 @@ use std::io::Write;
 use labtether_agent_config::Settings;
 use labtether_agent_config::agent_settings::definitions;
 
+const STATUS_HELP: &str = "\
+Show whether this device is connected to its Hub.
+
+Usage:
+  labtether-agent-rs status                    Device, Hub, connection and last error
+  labtether-agent-rs status --wait <seconds>   Wait for the connection first
+
+Exits 0 when connected, 1 when not.
+";
+
+const TRUST_HUB_HELP: &str = "\
+Save the Hub's CA certificate, only if it has the fingerprint you give.
+The Hub prints the fingerprint in its log.
+
+Usage:
+  labtether-agent-rs trust-hub --hub-url <url> --fingerprint <sha256> --out <file>
+";
+
+const HEALTHCHECK_HELP: &str = "\
+Exit 0 when the agent is healthy, 1 when not. Used by the container image.
+With a v3 Hub it checks the connection, otherwise the local /healthz address.
+
+Usage:
+  labtether-agent-rs healthcheck [--timeout-secs <seconds>]
+";
+
 pub(crate) fn print_version<W: Write>(settings: &Settings, out: &mut W) {
     let version = settings.version.trim();
     let version = if version.is_empty() { "dev" } else { version };
@@ -38,9 +64,24 @@ pub(crate) fn print_top_level_help<W: Write>(settings: &Settings, out: &mut W) {
         out,
         "  identity    Show device identity and key fingerprint"
     );
-    let _ = writeln!(out, "  healthcheck Probe the local agent /healthz endpoint");
+    let _ = writeln!(
+        out,
+        "  status      Show the Hub, the connection and the last error"
+    );
+    let _ = writeln!(
+        out,
+        "  trust-hub   Save the Hub's CA after checking its fingerprint"
+    );
+    let _ = writeln!(
+        out,
+        "  healthcheck Exit 0 when the agent is healthy (for containers)"
+    );
     let _ = writeln!(out, "  help        Show this help message");
     let _ = writeln!(out);
+    let _ = writeln!(
+        out,
+        "To connect this device to a Hub, run 'labtether-agent-rs settings wizard'."
+    );
     let _ = writeln!(
         out,
         "Run 'labtether-agent-rs help <command>' for detailed usage of a command."
@@ -61,10 +102,25 @@ pub(crate) fn print_subcommand_help<W: Write>(
             print_identity_help(settings, out);
             0
         }
+        "status" => {
+            let _ = out.write_all(STATUS_HELP.as_bytes());
+            0
+        }
+        "trust-hub" => {
+            let _ = out.write_all(TRUST_HUB_HELP.as_bytes());
+            0
+        }
+        "healthcheck" => {
+            let _ = out.write_all(HEALTHCHECK_HELP.as_bytes());
+            0
+        }
         _ => {
             let _ = writeln!(out, "unknown command: {command}");
             let _ = writeln!(out);
-            let _ = writeln!(out, "Available commands: settings, identity");
+            let _ = writeln!(
+                out,
+                "Available commands: settings, identity, status, trust-hub, healthcheck"
+            );
             1
         }
     }
@@ -84,7 +140,7 @@ pub(crate) fn print_settings_help<W: Write>(settings: &Settings, out: &mut W) {
     );
     let _ = writeln!(
         out,
-        "  labtether-agent-rs settings wizard                      Interactive setup wizard"
+        "  labtether-agent-rs settings wizard                      Set the Hub, token and other settings"
     );
     let _ = writeln!(
         out,

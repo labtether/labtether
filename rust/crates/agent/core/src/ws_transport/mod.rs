@@ -63,6 +63,26 @@ pub enum WsTransportError {
     Timeout,
 }
 
+impl WsTransportError {
+    /// The failure in words for the person setting up the device. `hub` is
+    /// the host and port in the Hub's address.
+    pub fn plain(&self, hub: &str) -> String {
+        match self {
+            Self::Connect(_) | Self::Timeout | Self::Closed => format!("No answer from {hub}."),
+            Self::Tls(detail) if detail.contains("not valid for name") => format!(
+                "The Hub's certificate does not name {hub}. Set LABTETHER_EXTERNAL_URL on the Hub to this address."
+            ),
+            Self::Tls(detail) if detail.contains("invalid peer certificate") => {
+                "The Hub's certificate is not trusted.".to_owned()
+            }
+            Self::HttpStatus(401 | 403) => "The Hub rejected this device's token.".to_owned(),
+            Self::HttpStatus(404) => format!("{hub} is not a LabTether Hub."),
+            Self::ServerError(message) => message.clone(),
+            other => format!("{hub}: {other}"),
+        }
+    }
+}
+
 /// Configuration for connecting and registering an agent WebSocket session.
 #[derive(Clone)]
 pub struct WsTransportConfig {
@@ -71,6 +91,9 @@ pub struct WsTransportConfig {
     pub asset_id: String,
     pub hostname: String,
     pub platform: String,
+    /// What this device can do, sent when it registers so the Hub offers
+    /// only those actions.
+    pub capabilities: Vec<String>,
     pub ca_pem: Option<String>,
     pub strict_pq: bool,
     pub connect_timeout: Duration,
@@ -84,6 +107,7 @@ impl fmt::Debug for WsTransportConfig {
             .field("asset_id", &self.asset_id)
             .field("hostname", &self.hostname)
             .field("platform", &self.platform)
+            .field("capabilities", &self.capabilities)
             .field("ca_pem", &self.ca_pem.as_ref().map(|_| "[pem]"))
             .field("strict_pq", &self.strict_pq)
             .field("connect_timeout", &self.connect_timeout)
@@ -307,7 +331,7 @@ pub async fn connect_and_register(
         let reg = AgentWsFrame::Register {
             asset_id: cfg.asset_id.clone(),
             platform: cfg.platform.clone(),
-            capabilities: Vec::new(),
+            capabilities: cfg.capabilities.clone(),
         };
         send_ws(&mut socket, &reg).await?;
         match recv_ws(&mut socket).await? {
