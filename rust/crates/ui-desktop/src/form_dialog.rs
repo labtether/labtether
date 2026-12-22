@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use gpui::{AppContext, Context, Entity, FocusHandle, SharedString, Subscription, Window};
 use labtether_ui_kit::{Icon, TextInput, TextInputEvent};
+use labtether_ui_state::forms::sign_in::{SignInField, SignInForm};
 use labtether_ui_state::forms::{
     AddDevice, Field, FieldSpec, Form, FormError, FormRequest, GroupForm, OpenForm, device_address,
 };
@@ -12,6 +13,7 @@ use labtether_ui_state::{Dialog, GroupItem, pem_from_text};
 use crate::DesktopShell;
 use crate::clock::Clock;
 use crate::record_dialog;
+use crate::sign_in_dialog::as_test;
 
 /// The text fields of the open form. They go when the dialog closes, and what was typed, such
 /// as a password, goes with them.
@@ -72,6 +74,17 @@ fn field_id(field: Field) -> SharedString {
         Field::CaCertificate => "form-ca-certificate",
         Field::ClientCertificate => "form-client-certificate",
         Field::ClientKey => "form-client-key",
+        Field::SignIn(field) => match field {
+            SignInField::Code => "form-code",
+            SignInField::Issuer => "form-issuer",
+            SignInField::ClientId => "form-client-id",
+            SignInField::ClientSecret => "form-client-secret",
+            SignInField::DisplayName => "form-display-name",
+            SignInField::Scopes => "form-scopes",
+            SignInField::RoleClaim => "form-role-claim",
+            SignInField::AdminValues => "form-admin-values",
+            SignInField::OperatorValues => "form-operator-values",
+        },
         other => record_dialog::field_id(other),
     };
     id.into()
@@ -183,10 +196,11 @@ impl DesktopShell {
         self.send_form(|request| request, cx);
     }
 
-    /// Asks a Docker host whether it answers, without adding it.
-    pub(crate) fn test_docker_host(&mut self, cx: &mut Context<Self>) {
+    /// Asks a Docker host or a sign-in provider whether it answers, without saving anything.
+    pub(crate) fn test_form(&mut self, cx: &mut Context<Self>) {
         let test = |request| match request {
             FormRequest::AddDockerHost(host) => FormRequest::TestDockerHost(host),
+            FormRequest::SignIn(request) => FormRequest::SignIn(as_test(request)),
             other => other,
         };
         self.send_form(test, cx);
@@ -210,6 +224,9 @@ impl DesktopShell {
         }
         if let Form::Record(form) = &mut open.form {
             form.forget_test();
+        }
+        if let Form::SignIn(SignInForm::SingleSignOn(form)) = &mut open.form {
+            form.test = None;
         }
         let request = typed.and_then(|typed| {
             let text = |field| typed.get(&field).cloned().unwrap_or_default();

@@ -8,6 +8,7 @@ use std::fmt;
 use labtether_client_core::connections::GuestAction;
 
 use crate::device_action::DeviceAction;
+use crate::sign_in_action::SignInAction;
 
 /// What a power action does to a device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,6 +105,7 @@ pub enum HubAction {
     SignOut(Target),
     /// From the view of one device.
     Device(DeviceAction),
+    SignIn(SignInAction),
 }
 
 /// The question asked before an action that a stray click must not start.
@@ -165,6 +167,7 @@ impl HubAction {
             Self::RemoveDockerHost(_) | Self::RemoveConnection(_) => "Remove",
             Self::SignOut(_) => "Sign out",
             Self::Device(action) => action.label(),
+            Self::SignIn(action) => action.label(),
         }
     }
 
@@ -199,6 +202,7 @@ impl HubAction {
             | Self::DeleteAlertRule(_) => "Deleting",
             Self::SignOut(_) => "Signing out",
             Self::Device(action) => action.busy_label(),
+            Self::SignIn(action) => action.busy_label(),
             _ => "Sending",
         }
     }
@@ -233,6 +237,7 @@ impl HubAction {
                 | Self::DeleteService(_)
                 | Self::DeleteHealthCheck(_)
                 | Self::DeleteAlertRule(_)
+                | Self::SignIn(_)
         )
     }
 
@@ -240,6 +245,9 @@ impl HubAction {
     pub fn confirmation(&self) -> Option<Confirmation> {
         if let Self::Device(action) = self {
             return action.confirmation();
+        }
+        if let Self::SignIn(action) = self {
+            return Some(action.confirmation());
         }
         let body = match self {
             Self::RevokeApiKey(_) => Some("Anything using this key stops working."),
@@ -332,6 +340,7 @@ impl HubAction {
             }
             Self::SignOut(_) => "Signed out.".to_owned(),
             Self::Device(action) => action.done_message(),
+            Self::SignIn(action) => action.done_message(),
         }
     }
 
@@ -356,6 +365,7 @@ impl HubAction {
             }
             Self::SignOut(_) => "Could not sign out.".to_owned(),
             Self::Device(action) => action.failed_message(),
+            Self::SignIn(action) => action.failed_message(),
             _ => format!("Could not {} {target}.", self.label().to_lowercase()),
         }
     }
@@ -392,6 +402,7 @@ impl HubAction {
             | Self::DeleteAlertRule(target)
             | Self::SignOut(target) => target,
             Self::Device(action) => action.device(),
+            Self::SignIn(action) => action.target(),
         }
     }
 }

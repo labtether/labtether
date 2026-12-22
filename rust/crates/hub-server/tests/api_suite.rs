@@ -80,3 +80,15 @@ mod connector_last_seen;
 
 #[path = "suite/device_files.rs"]
 mod device_files;
+
+#[path = "suite/people.rs"]
+mod people;
+
+#[path = "suite/two_factor.rs"]
+mod two_factor;
+
+#[path = "suite/fake_provider.rs"]
+mod fake_provider;
+
+#[path = "suite/single_sign_on.rs"]
+mod single_sign_on;

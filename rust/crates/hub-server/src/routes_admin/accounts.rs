@@ -175,13 +175,20 @@ pub(super) async fn delete_key(
 }
 
 fn user_record(accounts: &Accounts, user: auth::UserRecord) -> UserRecord {
+    let service = accounts.service();
+    let provider = if service.uses_sso(&user.id) {
+        "oidc"
+    } else {
+        "local"
+    };
     UserRecord {
-        can_sign_in: accounts.service().can_sign_in(&user.id),
+        can_sign_in: service.can_sign_in(&user.id),
+        two_factor: service.uses_two_factor(&user.id),
         id: user.id,
         username: user.username,
         display_name: user.display_name,
         role: user.role.to_string(),
-        auth_provider: "local".into(),
+        auth_provider: provider.into(),
         disabled: user.disabled,
         created_unix: user.created_unix,
     }

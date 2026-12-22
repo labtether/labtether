@@ -7,6 +7,7 @@
 //! - `device_page` opens the view of one device, and `device_watch` asks for its open part.
 //! - `hub_lists` names the lists of the Hub, and `hub_map` and `hub_records` turn them
 //!   into rows.
+//! - `live_sign_in` and `browser_sign_in` sign a person in on that thread.
 //! - `launch` opens the window first and then finds the Hub.
 //! - `connect` sets up the Hub, and `store` remembers it.
 //! - `remote_view` shows the screen of a device.
@@ -15,8 +16,10 @@
 //! - `form_dialog` and `record_dialog` run the forms, and `hub_calls` sends every change.
 
 mod answers;
+mod browser_sign_in;
 mod clock;
 mod connect;
+mod connect_steps;
 mod connection_form;
 mod device_page;
 mod device_watch;
@@ -33,11 +36,14 @@ mod launch;
 mod live;
 mod live_events;
 mod live_files;
+mod live_sign_in;
 mod live_sync;
 mod record_dialog;
 mod remote_view;
 pub mod services;
 mod session;
+mod sign_in_calls;
+mod sign_in_dialog;
 mod store;
 mod terminal;
 mod views;
@@ -61,6 +67,7 @@ use inputs::Inputs;
 pub use launch::{Environment, Startup};
 pub use live::{ActionAnswer, DEFAULT_POLL_INTERVAL, HubUpdate, LiveHubConfig};
 pub use live_files::{FileCommand, FileUpdate, NotTransferred};
+pub use live_sign_in::SignInWith;
 use remote_view::RemoteScreen;
 pub use services::{LivePlatformServices, LogQuery, PlatformServices, Watch};
 use session::{Candidate, HubSession, NextDialog};

@@ -199,7 +199,8 @@ impl AppState {
         let auth = AuthApiState::with_components(Arc::clone(&api_tokens), auth_service, enrollment)
             .with_pg(pg.clone())
             .with_accounts_and_agents(accounts.clone(), Arc::clone(&agents))
-            .with_limit(limit);
+            .with_limit(limit)
+            .with_key(key.clone());
         let connectors = ConnectorsApiState::with_tokens(Arc::clone(&api_tokens))
             .with_pg(pg.clone())
             .with_audit(audit.clone())

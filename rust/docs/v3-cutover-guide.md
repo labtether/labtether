@@ -79,7 +79,7 @@ An admin can also do this over the API, without stopping the Hub first: `GET /ap
 
 ### The encryption key
 
-The database holds the client keys of Docker hosts, the tokens of connections (Proxmox VE, Portainer, TrueNAS, Proxmox Backup Server) and the secrets of webhooks only in encrypted form. The key for them is not in the database, so a backup needs both. The Hub makes the key on its first start and keeps it in `encryption.key` in its data folder. It never replaces that file. `LABTETHER_ENCRYPTION_KEY` (32 random bytes in base64) is used instead when the Hub gets it.
+The database holds the client keys of Docker hosts, the tokens of connections (Proxmox VE, Portainer, TrueNAS, Proxmox Backup Server), the secrets of webhooks, the keys of two-factor sign-in and the client secret of single sign-on only in encrypted form. The key for them is not in the database, so a backup needs both. The Hub makes the key on its first start and keeps it in `encryption.key` in its data folder. It never replaces that file. `LABTETHER_ENCRYPTION_KEY` (32 random bytes in base64) is used instead when the Hub gets it.
 
 With Docker Compose, save both:
 

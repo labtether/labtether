@@ -18,6 +18,8 @@ mod layout;
 #[cfg(feature = "gpui")]
 mod overlay;
 #[cfg(feature = "gpui")]
+mod qr;
+#[cfg(feature = "gpui")]
 mod row_menu;
 #[cfg(feature = "gpui")]
 mod segmented;
@@ -49,6 +51,8 @@ pub use layout::{
 };
 #[cfg(feature = "gpui")]
 pub use overlay::{dialog, dialog_footer, field_label, scrim, toast};
+#[cfg(feature = "gpui")]
+pub use qr::qr_code;
 #[cfg(feature = "gpui")]
 pub use row_menu::{RowMenu, bind_menu_keys};
 #[cfg(feature = "gpui")]

@@ -15,6 +15,7 @@ pub mod pg_groups;
 mod pg_hold;
 pub mod pg_record_edits;
 pub mod pg_secrets;
+pub mod pg_sign_in;
 pub mod pg_telemetry_ops;
 #[doc(hidden)]
 pub mod pg_test_db;

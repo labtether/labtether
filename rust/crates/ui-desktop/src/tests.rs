@@ -2,6 +2,7 @@
 
 mod device;
 mod files;
+mod sign_in;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

@@ -142,7 +142,7 @@ fn run(wanted: Wanted, commands: UnboundedReceiver<Command>, updates: &Unbounded
 async fn reach_hub(wanted: &Wanted) -> Result<Socket, End> {
     let address = &wanted.hub.hub_url;
     let failed = |failure: labtether_ui_state::HubFailure| End::Failed(failure.message(address));
-    let (hub, _) = Hub::open(&wanted.hub).await.map_err(failed)?;
+    let hub = Hub::known(&wanted.hub).map_err(failed)?;
     let control = wanted.mode == Mode::Control;
     let ask = hub.client.ask_for_screen(&wanted.asset_id, control);
     let ticket = match timeout(REQUEST_TIMEOUT, ask).await {

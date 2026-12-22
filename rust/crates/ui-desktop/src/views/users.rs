@@ -3,7 +3,7 @@
 use gpui::{Context, IntoElement, ParentElement, SharedString};
 use labtether_ui_kit::{empty_state, list_row, primary_button};
 use labtether_ui_state::forms::{Form, Role};
-use labtether_ui_state::{HubAction, Target, UserItem, title_case};
+use labtether_ui_state::{HubAction, SignInAction, Target, UserItem, title_case};
 
 use super::parts::{ActionMenu, DOT, form_button, list_sheet, one_line, row_end};
 use super::{PageView, Ui};
@@ -41,14 +41,22 @@ fn row(ui: &Ui, user: &UserItem, cx: &Context<DesktopShell>) -> impl IntoElement
         "oidc" | "sso" => "Single sign-on".to_owned(),
         other => other.to_uppercase(),
     };
+    let two_factor = user.two_factor.then(|| "Two-factor".to_owned());
     let detail: Vec<String> = [title_case(&user.role), sign_in]
         .into_iter()
+        .chain(two_factor)
         .filter(|word| !word.is_empty())
         .collect();
     let id = &user.id;
-    let menu = ActionMenu::new(ui, format!("user-menu-{id}"), &user.username, cx).hub(
-        HubAction::SetUserEnabled(Target::new(&**id, &*user.username), user.disabled),
-    );
+    let target = || Target::new(&**id, &*user.username);
+    let menu = ActionMenu::new(ui, format!("user-menu-{id}"), &user.username, cx)
+        .when(!user.disabled && !user.no_password, |menu| {
+            menu.hub(HubAction::SignIn(SignInAction::EndAllOf(target())))
+        })
+        .when(user.two_factor, |menu| {
+            menu.hub(HubAction::SignIn(SignInAction::ResetTwoFactor(target())))
+        })
+        .hub(HubAction::SetUserEnabled(target(), user.disabled));
     list_row(format!("user-row-{id}"))
         .child(one_line(
             SharedString::from(user.username.clone()),

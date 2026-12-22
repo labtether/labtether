@@ -14,6 +14,8 @@ use labtether_ui_state::forms::{FormAnswer, FormRequest};
 use labtether_ui_state::{ContainerAction, DeviceAction, HubAction, PowerAction};
 
 use crate::live::ActionAnswer;
+use crate::live_sign_in::first_sign_in;
+use crate::sign_in_calls;
 
 /// Sends `action` and returns once the Hub has done it.
 pub(crate) async fn send(
@@ -131,6 +133,7 @@ pub(crate) async fn send(
                 DeviceAnswer::Running => ActionAnswer::StillRunning(action.running_message()),
             });
         }
+        HubAction::SignIn(action) => sign_in_calls::send(client, action).await?,
     }
     Ok(ActionAnswer::Done)
 }
@@ -147,7 +150,7 @@ pub(crate) async fn submit(
                 username: owner.username,
                 password: owner.password,
             };
-            return client.sign_in(&who).await.map(FormAnswer::SignedIn);
+            return first_sign_in(client, &who).await.map(FormAnswer::SignedIn);
         }
         FormRequest::CreateEnrollmentToken(token) => {
             return client
@@ -181,6 +184,7 @@ pub(crate) async fn submit(
             let saved = client.save_record(id.as_deref(), &draft).await;
             return saved.map(FormAnswer::Saved);
         }
+        FormRequest::SignIn(request) => return sign_in_calls::submit(client, request).await,
         FormRequest::AddUser(user) => client.create_user(&user).await.map(drop)?,
         FormRequest::AddDockerHost(host) => client.add_docker_host(&host).await.map(drop)?,
         FormRequest::AddGroup(group) => client.add_group(&group).await.map(drop)?,

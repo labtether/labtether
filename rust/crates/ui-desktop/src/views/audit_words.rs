@@ -18,7 +18,8 @@ pub(super) fn sentence(state: &DesktopState, entry: &AuditLogItem) -> String {
         return words;
     }
     let target = target(state, entry);
-    if let Some(words) = whole_sentence(entry, &who, &target) {
+    let about_a_sign_in = audit_sign_in::sentence(entry, &who);
+    if let Some(words) = about_a_sign_in.or_else(|| whole_sentence(entry, &who, &target)) {
         return words;
     }
     let Some(Words { did, tried, thing }) = words(entry) else {
@@ -212,7 +213,11 @@ fn words(entry: &AuditLogItem) -> Option<Words> {
         ),
         "backup.restore" => say("restored a backup", "restore a backup", ""),
         "setting.update" => say("changed the setting {}", "change the setting {}", ""),
-        event => return audit_records::words(event).or_else(|| audit_connections::words(event)),
+        event => {
+            return audit_records::words(event)
+                .or_else(|| audit_connections::words(event))
+                .or_else(|| audit_sign_in::words(event));
+        }
     })
 }
 
@@ -282,6 +287,7 @@ fn target(state: &DesktopState, entry: &AuditLogItem) -> String {
         | "auth.login"
         | "auth.login.blocked"
         | "auth.token.blocked" => id.to_owned(),
+        event if audit_sign_in::names_its_user(event) => entry.summary.clone(),
         // The Hub stores its own name here.
         "backup.restore" => String::new(),
         "alert.silence.created" | "alert.silence.ended" => match state.node(id) {

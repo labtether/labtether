@@ -4,12 +4,13 @@ use std::collections::BTreeMap;
 use std::sync::RwLock;
 
 use aws_lc_rs::{constant_time, rand};
-use data_encoding::{BASE32_NOPAD, BASE64URL_NOPAD, HEXLOWER};
+use data_encoding::{BASE32_NOPAD, HEXLOWER};
+use labtether_hub_db::pg_sign_in::PgTwoFactorRow;
 use labtether_hub_db::unix_now;
 use sha2::{Digest, Sha256};
 
 use super::accounts::new_stored_user;
-use super::password::{MAX_PASSWORD_LEN, PasswordHash, verify_dummy_password};
+use super::password::PasswordHash;
 use super::{
     API_KEY_PREFIX_TAG, ApiKeyRecord, AuthError, AuthMethod, HUB_KEY_OWNER_ID, Principal, Role,
     SessionRecord, UserRecord, validate_scopes,
@@ -17,7 +18,6 @@ use super::{
 
 const MAX_USERNAME_LEN: usize = 128;
 const MAX_KEY_NAME_LEN: usize = 128;
-const SESSION_TOKEN_BYTES: usize = 32;
 const API_KEY_PREFIX_BYTES: usize = 3;
 const API_KEY_PREFIX_CHARS: usize = 4;
 const API_KEY_SECRET_BYTES: usize = 32;
@@ -36,6 +36,10 @@ pub(super) struct AuthState {
     pub(super) usernames: BTreeMap<String, String>,
     pub(super) sessions: BTreeMap<String, SessionRecord>,
     pub(super) api_keys: BTreeMap<String, ApiKeyRecord>,
+    /// Two-factor sign-in by user id.
+    pub(super) two_factor: BTreeMap<String, PgTwoFactorRow>,
+    /// User ids by issuer and subject at a sign-in provider.
+    pub(super) identities: BTreeMap<(String, String), String>,
 }
 
 /// Thread-safe authentication store for users, sessions, and scoped API keys.
@@ -75,65 +79,8 @@ impl AuthService {
         if ttl_secs <= 0 {
             return Err(AuthError::InvalidDuration);
         }
-        // No password has such a length, so say so before the name can make a difference.
-        if password.is_empty() || password.len() > MAX_PASSWORD_LEN {
-            return Err(AuthError::InvalidCredentials);
-        }
-        let normalized = username.trim().to_ascii_lowercase();
-        if normalized.is_empty() {
-            let _ = verify_dummy_password(password);
-            return Err(AuthError::InvalidCredentials);
-        }
-
-        let snapshot = {
-            let guard = self.inner.read().map_err(|_| AuthError::LockPoisoned)?;
-            guard
-                .usernames
-                .get(&normalized)
-                .and_then(|id| guard.users.get(id))
-                .map(|user| (user.record.id.clone(), user.password_hash.clone()))
-        };
-
-        let Some((user_id, password_hash)) = snapshot else {
-            let _ = verify_dummy_password(password);
-            return Err(AuthError::InvalidCredentials);
-        };
-
-        let Some(password_hash) = password_hash else {
-            let _ = verify_dummy_password(password);
-            return Err(AuthError::InvalidCredentials);
-        };
-        if !password_hash.verify_password(password) {
-            return Err(AuthError::InvalidCredentials);
-        }
-
-        let mut token_bytes = [0_u8; SESSION_TOKEN_BYTES];
-        rand::fill(&mut token_bytes).map_err(|_| AuthError::CryptoFailed)?;
-        let plaintext_token = BASE64URL_NOPAD.encode(&token_bytes);
-        let token_hash = hash_secret_hex(&plaintext_token);
-
-        let mut guard = self.inner.write().map_err(|_| AuthError::LockPoisoned)?;
-        let user = guard
-            .users
-            .get(&user_id)
-            .ok_or(AuthError::InvalidCredentials)?;
-        if user.record.disabled {
-            return Err(AuthError::UserDisabled);
-        }
-
-        let now = unix_now();
-        let expires_unix = now
-            .checked_add(ttl_secs)
-            .ok_or(AuthError::InvalidDuration)?;
-        let session = SessionRecord {
-            token_hash: token_hash.clone(),
-            user_id,
-            created_unix: now,
-            expires_unix,
-            revoked: false,
-        };
-        guard.sessions.insert(token_hash, session.clone());
-        Ok((plaintext_token, session))
+        let user = self.verify_password(username, password)?;
+        self.issue_session(&user.id, ttl_secs)
     }
 
     /// Validates a plaintext session token against the current wall-clock time.
@@ -435,7 +382,7 @@ fn generate_api_key() -> Result<(String, String), AuthError> {
     Ok((prefix, plaintext))
 }
 
-fn hash_secret_hex(secret: &str) -> String {
+pub(super) fn hash_secret_hex(secret: &str) -> String {
     let digest = Sha256::digest(secret.as_bytes());
     let mut raw = [0_u8; 32];
     raw.copy_from_slice(&digest);

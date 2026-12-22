@@ -61,3 +61,14 @@ mod pg_old_targets;
 
 #[path = "suite/pg_import_v2.rs"]
 mod pg_import_v2;
+
+#[path = "suite/people.rs"]
+#[allow(dead_code, reason = "the API suite uses more of it")]
+mod people;
+
+#[path = "suite/fake_provider.rs"]
+#[allow(dead_code, reason = "the API suite uses more of it")]
+mod fake_provider;
+
+#[path = "suite/pg_sign_in.rs"]
+mod pg_sign_in;

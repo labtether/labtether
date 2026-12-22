@@ -81,7 +81,7 @@ pub fn find_or_make(
             Err(err) => (
                 DataKey::Missing,
                 Some(format!(
-                    "No encryption key: {} cannot be written: {err}. Docker hosts with a client key and webhooks with a secret cannot be added.",
+                    "No encryption key: {} cannot be written: {err}. Docker hosts with a client key, webhooks with a secret, two-factor sign-in and a single sign-on secret cannot be added.",
                     path.display()
                 )),
             ),

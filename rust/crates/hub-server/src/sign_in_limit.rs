@@ -5,6 +5,8 @@
 //! make it longer. An address from which a person signed in before is not held up by wrong
 //! passwords that others send for the same account.
 
+mod codes;
+
 use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
 use std::fmt;
@@ -19,6 +21,8 @@ use axum::http::request::Parts;
 
 use crate::audit_log::AuditLog;
 use crate::http_util::ApiError;
+
+pub use codes::CodeTry;
 
 /// Wrong tries are forgotten after this time without another one.
 const FORGET_AFTER: Duration = Duration::from_secs(60 * 60);
@@ -124,6 +128,8 @@ struct State {
     accounts: HashMap<u64, Tries>,
     addresses: HashMap<Client, Tries>,
     tokens: HashMap<Client, Tries>,
+    /// Two-factor codes by the hash of the user id.
+    codes: HashMap<u64, Tries>,
     known: HashMap<u64, VecDeque<Client>>,
 }
 

@@ -7,6 +7,7 @@ mod add_device;
 mod api_key;
 pub mod records;
 mod request;
+pub mod sign_in;
 
 use labtether_client_core::docker_hosts::DockerHostTest;
 
@@ -15,6 +16,7 @@ pub use api_key::{KeyAccess, KeyForm, KeyLife};
 pub use request::{FormAnswer, FormRequest, device_address};
 
 use records::{RecordForm, Slot};
+use sign_in::{SignInField, SignInForm};
 
 use crate::GroupItem;
 use crate::hub_action::{GroupWindowKind, Target};
@@ -52,6 +54,7 @@ pub enum Field {
     Secret,
     /// SHA-256 of a certificate.
     Fingerprint,
+    SignIn(SignInField),
 }
 
 impl Field {
@@ -75,7 +78,11 @@ impl Field {
     pub const fn is_secret(self) -> bool {
         matches!(
             self,
-            Self::Password | Self::PasswordAgain | Self::ClientKey | Self::Secret
+            Self::Password
+                | Self::PasswordAgain
+                | Self::ClientKey
+                | Self::Secret
+                | Self::SignIn(SignInField::ClientSecret)
         )
     }
 }
@@ -194,6 +201,7 @@ pub enum Form {
     DockerHost(DockerHostForm),
     Group(GroupForm),
     Record(Box<RecordForm>),
+    SignIn(SignInForm),
     Silence {
         subject: SilenceSubject,
         hours: i64,
@@ -217,6 +225,7 @@ impl Form {
                 Some(group) => format!("Edit {}", group.name),
             },
             Self::Record(form) => form.title(),
+            Self::SignIn(form) => form.title().to_owned(),
             Self::Silence { subject, .. } => match subject {
                 SilenceSubject::Device(target)
                 | SilenceSubject::Group(target, GroupWindowKind::Silence) => {
@@ -270,6 +279,7 @@ impl Form {
                 }
                 fields
             }
+            Self::SignIn(form) => form.fields(),
             Self::Group(_) => vec![
                 spec(Field::Name, "Name", "Storage"),
                 spec(Field::Description, "Description", ""),
@@ -282,6 +292,7 @@ impl Form {
     pub const fn submit_label(&self) -> Option<&'static str> {
         match self {
             Self::Record(form) => form.submit_label(),
+            Self::SignIn(form) => form.submit_label(),
             Self::Owner => Some("Create owner"),
             Self::AddDevice(form) if form.token.is_none() => Some("Show command"),
             Self::ApiKey(form) if form.created.is_none() => Some("Create key"),
@@ -379,6 +390,7 @@ impl OpenForm {
                 form.test = Some(test.clone());
                 true
             }
+            (Form::SignIn(form), FormAnswer::SignIn(answer)) => form.take_answer(answer),
             _ => false,
         }
     }

@@ -98,6 +98,15 @@ pub fn apply_full_sync_snapshot(state: &mut DesktopState, snapshot: FullSyncSnap
     if let Some(users) = rows(snapshot.users, hub_map::user) {
         admin.set_users(users);
     }
+    if let Some(status) = snapshot.two_factor.into_new() {
+        admin.two_factor = Some(status);
+    }
+    if let Some(sessions) = snapshot.sessions.into_new() {
+        admin.set_sessions(sessions);
+    }
+    if let Some(settings) = snapshot.single_sign_on.into_new() {
+        admin.single_sign_on = Some(settings);
+    }
     if let Some(whoami) = snapshot.whoami.into_new() {
         let rights = hub_map::rights(&whoami);
         let username = state.settings.username.as_deref();

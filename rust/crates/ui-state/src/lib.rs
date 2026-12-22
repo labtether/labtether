@@ -13,10 +13,13 @@ mod hub_action;
 mod infra;
 mod logs;
 mod notifications;
+mod pages;
 mod palette;
+mod qr;
 mod rights;
 mod rows;
 mod settings;
+mod sign_in_action;
 mod status;
 mod topology;
 
@@ -36,8 +39,8 @@ pub use automation_ui::{
     ScheduleItem, WebhookItem,
 };
 pub use connection::{
-    ConnectError, ConnectField, ConnectForm, ConnectionState, HubFailure, complete_hub_address,
-    hub_address, hub_name, pem_from_text,
+    ConnectError, ConnectField, ConnectForm, ConnectStep, ConnectionState, HubFailure, SignInWay,
+    complete_hub_address, hub_address, hub_name, pem_from_text,
 };
 pub use device_action::{DeviceAction, ServiceVerb};
 pub use device_view::{
@@ -60,149 +63,15 @@ pub use labtether_client_core::record_edits::{Percent, StepRecord};
 pub use labtether_client_core::{AlertSummary, NodeSummary, cron};
 pub use logs::{DEFAULT_LOG_MAX_ROWS, LogFilter, LogLevelFilter, LogRow, LogStreamState};
 pub use notifications::{MAX_VISIBLE_TOASTS, NotificationState, ToastItem, ToastLevel};
+pub use pages::{Page, PageGroup};
 pub use palette::{CommandPaletteState, PaletteEntry, PaletteTarget, PaletteUiEvent};
+pub use qr::{QrBar, QrPicture, qr_picture};
 pub use rights::{Rights, SignInKind};
 pub use rows::{RowFilter, Rows};
 pub use settings::{SettingsDraft, validate_hub_url};
+pub use sign_in_action::SignInAction;
 pub use status::{ContainerStatus, DeviceStatus, HealthStatus, platform_label, title_case};
 pub use topology::{Link, Relation, Topology, TopologyEdge, TreeRow};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Page {
-    Dashboard,
-    Devices,
-    Topology,
-    Services,
-    Containers,
-    Terminal,
-    Files,
-    RemoteView,
-    Logs,
-    Alerts,
-    Actions,
-    Webhooks,
-    Schedules,
-    Groups,
-    Health,
-    Users,
-    Security,
-    AuditLog,
-    Settings,
-}
-
-/// A block of pages in the sidebar.
-pub struct PageGroup {
-    /// `None` for the first block, which needs no heading.
-    pub title: Option<&'static str>,
-    pub pages: &'static [Page],
-}
-
-impl Page {
-    /// The sidebar, top to bottom.
-    pub const GROUPS: [PageGroup; 6] = [
-        PageGroup {
-            title: None,
-            pages: &[Page::Dashboard, Page::Alerts],
-        },
-        PageGroup {
-            title: Some("Infrastructure"),
-            pages: &[
-                Page::Devices,
-                Page::Services,
-                Page::Containers,
-                Page::Topology,
-                Page::Groups,
-            ],
-        },
-        PageGroup {
-            title: Some("Access"),
-            pages: &[Page::Terminal, Page::Files, Page::RemoteView],
-        },
-        PageGroup {
-            title: Some("Monitoring"),
-            pages: &[Page::Logs, Page::Health],
-        },
-        PageGroup {
-            title: Some("Automation"),
-            pages: &[Page::Actions, Page::Schedules, Page::Webhooks],
-        },
-        PageGroup {
-            title: Some("Admin"),
-            pages: &[Page::Users, Page::Security, Page::AuditLog, Page::Settings],
-        },
-    ];
-
-    pub const ALL: [Page; 19] = [
-        Page::Dashboard,
-        Page::Devices,
-        Page::Topology,
-        Page::Services,
-        Page::Containers,
-        Page::Terminal,
-        Page::Files,
-        Page::RemoteView,
-        Page::Logs,
-        Page::Alerts,
-        Page::Actions,
-        Page::Webhooks,
-        Page::Schedules,
-        Page::Groups,
-        Page::Health,
-        Page::Users,
-        Page::Security,
-        Page::AuditLog,
-        Page::Settings,
-    ];
-
-    pub const fn title(self) -> &'static str {
-        match self {
-            Page::Dashboard => "Dashboard",
-            Page::Devices => "Devices",
-            Page::Topology => "Topology",
-            Page::Services => "Services",
-            Page::Containers => "Containers",
-            Page::Terminal => "Terminal",
-            Page::Files => "Files",
-            Page::RemoteView => "Remote View",
-            Page::Logs => "Logs",
-            Page::Alerts => "Alerts",
-            Page::Actions => "Actions",
-            Page::Webhooks => "Webhooks",
-            Page::Schedules => "Schedules",
-            Page::Groups => "Groups",
-            Page::Health => "Health",
-            Page::Users => "Users",
-            Page::Security => "Security",
-            Page::AuditLog => "Audit Log",
-            Page::Settings => "Settings",
-        }
-    }
-
-    /// Name used in element ids, such as `nav-audit-log`.
-    pub const fn slug(self) -> &'static str {
-        match self {
-            Page::Dashboard => "dashboard",
-            Page::Devices => "devices",
-            Page::Topology => "topology",
-            Page::Services => "services",
-            Page::Containers => "containers",
-            Page::Terminal => "terminal",
-            Page::Files => "files",
-            Page::RemoteView => "remote-view",
-            Page::Logs => "logs",
-            Page::Alerts => "alerts",
-            Page::Actions => "actions",
-            Page::Webhooks => "webhooks",
-            Page::Schedules => "schedules",
-            Page::Groups => "groups",
-            Page::Health => "health",
-            Page::Users => "users",
-            Page::Security => "security",
-            Page::AuditLog => "audit-log",
-            Page::Settings => "settings",
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FleetCounts {
@@ -412,6 +281,13 @@ impl DesktopState {
         if let HubAction::SetUserEnabled(user, false) = action
             && (is_me(&user.id) || self.admin.is_last_admin(&user.id))
         {
+            return false;
+        }
+        if let HubAction::SignIn(action) = action
+            && !action.is_own()
+            && is_me(&action.target().id)
+        {
+            // The Security page has these for a person's own account.
             return false;
         }
         self.rights.as_ref().is_none_or(|me| me.allows(action))

@@ -17,10 +17,12 @@ pub mod people;
 pub mod raw_http;
 pub mod record_edits;
 pub mod remote_view;
+pub mod sso;
 pub mod terminal;
+pub mod two_factor;
 pub mod v3_mutations;
 
-pub use diagnose::TransportFailure;
+pub use diagnose::{TransportFailure, tls_error};
 pub use raw_http::{RawHttpHeader, RawHttpResponse};
 
 use http::header::{AUTHORIZATION, CONTENT_TYPE, ETAG, IF_NONE_MATCH};

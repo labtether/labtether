@@ -43,6 +43,8 @@ pub(crate) struct Candidate {
 pub(crate) enum NextDialog {
     CreateOwner,
     SignIn,
+    /// The next field of the dialog that is open.
+    NextField,
 }
 
 impl LiveHubConfig {
@@ -69,6 +71,7 @@ impl DesktopShell {
         self.state
             .configure_settings(config.hub_url.clone(), config.api_token.is_some());
         self.state.settings.username = config.username.clone();
+        self.state.settings.single_sign_on = config.single_sign_on;
     }
 
     pub(crate) fn start_session(
@@ -155,6 +158,7 @@ impl DesktopShell {
             }
             NextDialog::CreateOwner => {}
             NextDialog::SignIn => shell.sign_in_again(window, cx),
+            NextDialog::NextField => shell.focus_next_field(window, cx),
         });
     }
 
@@ -165,8 +169,15 @@ impl DesktopShell {
             match update {
                 HubUpdate::SignedIn(who) => {
                     candidate.config.continue_as(who);
+                    if candidate.config.single_sign_on {
+                        // The browser is in front.
+                        cx.activate(true);
+                    }
                     return;
                 }
+                HubUpdate::CodeNeeded => return self.code_needed(cx),
+                HubUpdate::CodeRefused(failure) => return self.code_refused(&failure, cx),
+                HubUpdate::OpenBrowser(page) => return self.sign_in_on(page, cx),
                 HubUpdate::SyncFailed(failure) => {
                     self.candidate_refused(failure);
                     cx.notify();
@@ -190,7 +201,10 @@ impl DesktopShell {
         let connection = state.connection.clone();
         let mut changed = false;
         match update {
-            HubUpdate::SignedIn(_) => {}
+            HubUpdate::SignedIn(_)
+            | HubUpdate::CodeNeeded
+            | HubUpdate::CodeRefused(_)
+            | HubUpdate::OpenBrowser(_) => {}
             HubUpdate::Fleet { nodes, alerts } => {
                 state.mark_connected(now);
                 if let Some(mut nodes) = nodes {

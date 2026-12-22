@@ -129,6 +129,8 @@ impl Rights {
             | HubAction::RemoveConnection(_) => self.is_full_admin(),
             HubAction::SignOut(_) => self.kind == SignInKind::Person,
             HubAction::Device(action) => self.can(action.scope()),
+            HubAction::SignIn(action) if action.is_own() => self.kind == SignInKind::Person,
+            HubAction::SignIn(_) => self.is_full_admin(),
         }
     }
 }

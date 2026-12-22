@@ -11,23 +11,25 @@ use labtether_ui_kit::{
     Icon, TextStyles, clickable, dialog, dialog_footer, field_label, icon, list_row, note,
     primary_button, quiet_button, secondary_button, segment, segments, solid, theme,
 };
+use labtether_ui_state::forms::sign_in::SignInForm;
 use labtether_ui_state::forms::{
     Field, FieldSpec, Form, GroupForm, KeyAccess, KeyForm, KeyLife, OpenForm, Role, SILENCE_HOURS,
 };
 
 use super::parts::on_click;
-use super::{Ui, add_device, connections, dialogs, record_forms};
+use super::{Ui, add_device, connections, dialogs, record_forms, sign_in_forms};
 use crate::DesktopShell;
 use crate::answers::host_test_words;
 use crate::keybindings::FORM_CONTEXT;
 
-const WIDE: f32 = 580.0;
+pub(super) const WIDE: f32 = 580.0;
 const MEMBERS_HEIGHT: f32 = 216.0;
 
 /// Commands and keys are long.
 pub(super) const fn width(form: &Form) -> f32 {
     match form {
         Form::AddDevice(_) | Form::ApiKey(_) | Form::Record(_) => WIDE,
+        Form::SignIn(form) => sign_in_forms::width(form),
         _ => dialogs::WIDTH,
     }
 }
@@ -58,6 +60,7 @@ pub(super) fn render(ui: &Ui, open: &OpenForm, cx: &Context<DesktopShell>) -> Di
         }
         Form::Group(form) => fields(ui, open).child(members(ui, form, cx)),
         Form::Record(form) => record_forms::render(ui, open, form, cx),
+        Form::SignIn(form) => sign_in_forms::render(ui, open, form, cx),
         Form::Silence { hours, .. } => column().child(durations(*hours, cx)),
     };
     let whole_form = open.error.as_ref().filter(|error| {
@@ -76,6 +79,9 @@ pub(super) fn render(ui: &Ui, open: &OpenForm, cx: &Context<DesktopShell>) -> Di
             .min_h(px(0.0))
             .child(record_forms::scrolling(content))
             .children(record_forms::problem_out_of_sight(form, open).map(problem)),
+        Form::SignIn(_) => panel
+            .min_h(px(0.0))
+            .child(sign_in_forms::scrolling(content)),
         _ => panel.child(content),
     };
     panel
@@ -94,7 +100,9 @@ fn footer(ui: &Ui, open: &OpenForm, cx: &Context<DesktopShell>) -> Div {
         shell.close_dialog(window, cx);
     }));
     let test: Option<fn(&mut DesktopShell, &mut Context<DesktopShell>)> = match &open.form {
-        Form::DockerHost(_) => Some(DesktopShell::test_docker_host),
+        Form::DockerHost(_) | Form::SignIn(SignInForm::SingleSignOn(_)) => {
+            Some(DesktopShell::test_form)
+        }
         Form::Record(form) if form.can_test() => Some(DesktopShell::test_connection),
         _ => None,
     };

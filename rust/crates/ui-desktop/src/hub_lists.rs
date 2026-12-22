@@ -16,6 +16,8 @@ use labtether_client_core::hub_records::{
     WebhookRecord,
 };
 use labtether_client_core::record_edits::AlertRuleRecord;
+use labtether_client_core::sso::SsoSettings;
+use labtether_client_core::two_factor::{SessionSummary, TwoFactorStatus};
 use labtether_client_core::v3_mutations::SecurityPostureDto;
 use labtether_client_core::{ClientError, HubClient};
 use labtether_ui_state::{LogLevelFilter, Page};
@@ -132,7 +134,14 @@ impl ListSet {
             Page::Groups => &[List::Groups],
             Page::Health => &[List::HealthChecks],
             Page::Users => &[List::Users, List::AccountStatus],
-            Page::Security => &[List::ApiKeys, List::EnrollmentTokens, List::Posture],
+            Page::Security => &[
+                List::ApiKeys,
+                List::EnrollmentTokens,
+                List::Posture,
+                List::TwoFactor,
+                List::Sessions,
+                List::SingleSignOn,
+            ],
             Page::AuditLog => &[List::Audit],
             Page::Settings => &[List::WhoAmI, List::Posture, List::Connections],
             Page::Dashboard | Page::Terminal | Page::Files | Page::RemoteView => &[],
@@ -232,6 +241,9 @@ lists! {
     posture, Posture: SecurityPostureDto = "api/v2/security/posture", Some(Page::Security);
     whoami, WhoAmI: WhoAmIResponse = "api/v2/whoami", None;
     account_status, AccountStatus: SetupStatus = "api/v2/auth/setup", None;
+    two_factor, TwoFactor: TwoFactorStatus = "api/v2/auth/2fa", Some(Page::Security);
+    sessions, Sessions: Vec<SessionSummary> = "api/v2/auth/sessions", Some(Page::Security);
+    single_sign_on, SingleSignOn: SsoSettings = "api/v2/settings/oidc", Some(Page::Security);
 }
 
 impl ListTags {

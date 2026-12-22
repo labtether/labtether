@@ -51,6 +51,9 @@ pub trait PlatformServices: Send + Sync {
     fn files(&self, command: FileCommand) {
         let _ = command;
     }
+
+    /// Sends the code of a two-factor sign-in, after [`HubUpdate::CodeNeeded`].
+    fn send_code(&self, _code: String) {}
 }
 
 /// Talks to a Hub over post-quantum HTTPS.
@@ -93,5 +96,9 @@ impl PlatformServices for LivePlatformServices {
 
     fn files(&self, command: FileCommand) {
         self.worker.files(command);
+    }
+
+    fn send_code(&self, code: String) {
+        self.worker.send_code(code);
     }
 }
