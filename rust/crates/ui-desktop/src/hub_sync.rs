@@ -60,6 +60,9 @@ pub fn apply_full_sync_snapshot(state: &mut DesktopState, snapshot: FullSyncSnap
     if let Some(checks) = rows(snapshot.health_checks, hub_map::health_check) {
         automation.set_health_checks(checks);
     }
+    if let Some(channels) = snapshot.notifications.into_new() {
+        state.channels = Some(channels);
+    }
     let admin = &mut state.admin;
     if let Some(audit) = rows(snapshot.audit, hub_map::audit_entry) {
         admin.set_audit_logs(audit);

@@ -8,6 +8,8 @@ mod add_device;
 mod alerts;
 mod audit_log;
 mod audit_words;
+mod channel_form;
+mod channels;
 mod connect_form;
 mod containers;
 mod dashboard;

@@ -82,6 +82,9 @@ impl Rights {
             HubAction::SetWebhookEnabled(..)
             | HubAction::TestWebhook(_)
             | HubAction::DeleteWebhook(_) => self.can("webhooks:write"),
+            HubAction::SetChannelEnabled(..)
+            | HubAction::TestChannel(_)
+            | HubAction::DeleteChannel(_) => self.can("notifications:write"),
             HubAction::EndGroupWindow { .. } | HubAction::DeleteGroup(_) => {
                 self.can("groups:write")
             }

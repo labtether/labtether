@@ -13,6 +13,7 @@ use labtether_client_core::hub_calls::SetupStatus;
 use labtether_client_core::hub_records::{
     ContainerHostRecord, ContainerRecord, EdgeRecord, HealthCheckRecord, WebhookRecord,
 };
+use labtether_client_core::notifications::{NOTIFICATIONS_PATH, Notifications};
 use labtether_client_core::v3_mutations::SecurityPostureDto;
 use labtether_client_core::{ClientError, HubClient};
 use labtether_ui_state::{LogLevelFilter, Page};
@@ -130,7 +131,12 @@ impl ListSet {
             Page::Users => &[List::Users, List::AccountStatus],
             Page::Security => &[List::ApiKeys, List::EnrollmentTokens, List::Posture],
             Page::AuditLog => &[List::Audit],
-            Page::Settings => &[List::WhoAmI, List::Posture],
+            Page::Settings => &[
+                List::WhoAmI,
+                List::Posture,
+                List::Notifications,
+                List::Groups,
+            ],
             Page::Dashboard | Page::Terminal | Page::Files | Page::RemoteView => &[],
         })
     }
@@ -222,6 +228,7 @@ lists! {
         "api/v2/enrollment/tokens", Some(Page::Security);
     device_access, DeviceAccess: Vec<DeviceCredentialSummary> = "api/v2/enrollment/devices", None;
     silences, Silences: Vec<AlertSilenceSummary> = "api/v2/alerts/silences", None;
+    notifications, Notifications: Notifications = NOTIFICATIONS_PATH, Some(Page::Settings);
     posture, Posture: SecurityPostureDto = "api/v2/security/posture", Some(Page::Security);
     whoami, WhoAmI: WhoAmIResponse = "api/v2/whoami", None;
     account_status, AccountStatus: SetupStatus = "api/v2/auth/setup", None;

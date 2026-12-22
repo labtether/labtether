@@ -5,12 +5,15 @@
 
 mod add_device;
 mod api_key;
+mod channel;
 mod request;
 
 use labtether_client_core::docker_hosts::DockerHostTest;
+use labtether_client_core::notifications::ChannelTest;
 
 pub use add_device::{AddDevice, DeviceSystem, IssuedToken, install_command};
 pub use api_key::{KeyAccess, KeyForm, KeyLife};
+pub use channel::{ChannelForm, SignInWith};
 pub use request::{FormAnswer, FormRequest, device_address};
 
 use crate::GroupItem;
@@ -28,6 +31,13 @@ pub enum Field {
     CaCertificate,
     ClientCertificate,
     ClientKey,
+    Port,
+    /// The address that mail comes from.
+    Sender,
+    Recipients,
+    Topic,
+    /// An access token, or an address that works like one.
+    Token,
 }
 
 impl Field {
@@ -41,7 +51,10 @@ impl Field {
 
     /// Whether what is typed must not be shown.
     pub const fn is_secret(self) -> bool {
-        matches!(self, Self::Password | Self::PasswordAgain | Self::ClientKey)
+        matches!(
+            self,
+            Self::Password | Self::PasswordAgain | Self::ClientKey | Self::Token
+        )
     }
 }
 
@@ -158,6 +171,7 @@ pub enum Form {
     User(Role),
     DockerHost(DockerHostForm),
     Group(GroupForm),
+    Channel(Box<ChannelForm>),
     Silence {
         subject: SilenceSubject,
         hours: i64,
@@ -180,6 +194,7 @@ impl Form {
                 None => "New group".to_owned(),
                 Some(group) => format!("Edit {}", group.name),
             },
+            Self::Channel(form) => form.title(),
             Self::Silence { subject, .. } => match subject {
                 SilenceSubject::Device(target)
                 | SilenceSubject::Group(target, GroupWindowKind::Silence) => {
@@ -237,6 +252,7 @@ impl Form {
                 spec(Field::Name, "Name", "Storage"),
                 spec(Field::Description, "Description", ""),
             ],
+            Self::Channel(form) => form.fields(),
         }
     }
 
@@ -251,6 +267,7 @@ impl Form {
             Self::DockerHost(_) => Some("Add"),
             Self::Group(form) if form.saved.is_none() => Some("Create group"),
             Self::Group(_) => Some("Save"),
+            Self::Channel(form) => Some(form.submit_label()),
             Self::Silence { subject, .. } => Some(match subject {
                 SilenceSubject::Group(_, GroupWindowKind::Maintenance) => "Start maintenance",
                 _ => "Silence alerts",
@@ -309,6 +326,10 @@ impl OpenForm {
     }
 
     pub fn clear_error_at(&mut self, field: Field) {
+        if let Form::Channel(form) = &mut self.form {
+            // It was about what was typed before.
+            form.test = None;
+        }
         if self
             .error
             .as_ref()
@@ -332,6 +353,10 @@ impl OpenForm {
                 true
             }
             (Form::DockerHost(form), FormAnswer::HostTest(test)) => {
+                form.test = Some(test.clone());
+                true
+            }
+            (Form::Channel(form), FormAnswer::ChannelTest(test)) => {
                 form.test = Some(test.clone());
                 true
             }

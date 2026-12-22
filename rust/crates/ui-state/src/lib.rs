@@ -45,6 +45,9 @@ pub use infra::{
     SilenceItem,
 };
 pub use labtether_client_core::hub_records::{AlertRecord, NodeRecord};
+pub use labtether_client_core::notifications::{
+    AlertLevel, ChannelKind, ChannelRecord, DeliveryRecord, MailSecurity, Notifications,
+};
 pub use labtether_client_core::{AlertSummary, NodeSummary};
 pub use logs::{DEFAULT_LOG_MAX_ROWS, LogFilter, LogLevelFilter, LogRow, LogStreamState};
 pub use notifications::{MAX_VISIBLE_TOASTS, NotificationState, ToastItem, ToastLevel};
@@ -280,6 +283,8 @@ pub struct DesktopState {
     pub access: AccessState,
     pub automation: AutomationUiState,
     pub admin: AdminUiState,
+    /// Where the Hub sends alerts, and what it sent. `None` until the Hub has said it.
+    pub channels: Option<Notifications>,
     pub palette: CommandPaletteState,
     pub dialog: Option<Dialog>,
     /// Actions the Hub has not answered yet.
@@ -313,6 +318,7 @@ impl Default for DesktopState {
             access: AccessState::default(),
             automation: AutomationUiState::default(),
             admin: AdminUiState::default(),
+            channels: None,
             palette: CommandPaletteState::default(),
             dialog: None,
             pending: Vec::new(),
@@ -376,6 +382,7 @@ impl DesktopState {
         self.access = fresh.access;
         self.automation = fresh.automation;
         self.admin = fresh.admin;
+        self.channels = None;
         self.pending.clear();
         self.setup_error = None;
     }

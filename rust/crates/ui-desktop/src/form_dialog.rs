@@ -5,9 +5,10 @@ use std::collections::HashMap;
 use gpui::{AppContext, Context, Entity, FocusHandle, Subscription, Window};
 use labtether_ui_kit::{TextInput, TextInputEvent};
 use labtether_ui_state::forms::{
-    AddDevice, Field, FieldSpec, Form, FormError, FormRequest, GroupForm, OpenForm, device_address,
+    AddDevice, ChannelForm, Field, FieldSpec, Form, FormError, FormRequest, GroupForm, OpenForm,
+    device_address,
 };
-use labtether_ui_state::{Dialog, GroupItem, pem_from_text};
+use labtether_ui_state::{ChannelRecord, Dialog, GroupItem, pem_from_text};
 
 use crate::DesktopShell;
 use crate::clock::Clock;
@@ -66,6 +67,11 @@ const fn field_id(field: Field) -> &'static str {
         Field::CaCertificate => "form-ca-certificate",
         Field::ClientCertificate => "form-client-certificate",
         Field::ClientKey => "form-client-key",
+        Field::Port => "form-port",
+        Field::Sender => "form-from",
+        Field::Recipients => "form-to",
+        Field::Topic => "form-topic",
+        Field::Token => "form-token",
     }
 }
 
@@ -95,6 +101,20 @@ impl DesktopShell {
         let inputs = self.form_inputs.as_ref();
         if let Some(input) = inputs.and_then(|inputs| inputs.get(field)) {
             input.update(cx, |input, cx| input.set_text(text, cx));
+        }
+    }
+
+    pub(crate) fn edit_channel(
+        &mut self,
+        channel: &ChannelRecord,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let form = ChannelForm::edit(channel);
+        let texts = form.saved_texts();
+        self.open_form(Form::Channel(Box::new(form)), window, cx);
+        for (field, text) in texts {
+            self.prefill(field, &text, cx);
         }
     }
 
@@ -176,10 +196,11 @@ impl DesktopShell {
         self.send_form(|request| request, cx);
     }
 
-    /// Asks a Docker host whether it answers, without adding it.
-    pub(crate) fn test_docker_host(&mut self, cx: &mut Context<Self>) {
+    /// Asks a Docker host whether it answers, or sends a test message, without saving anything.
+    pub(crate) fn test_form(&mut self, cx: &mut Context<Self>) {
         let test = |request| match request {
             FormRequest::AddDockerHost(host) => FormRequest::TestDockerHost(host),
+            FormRequest::SaveChannel { id, draft } => FormRequest::TestChannel { id, draft },
             other => other,
         };
         self.send_form(test, cx);
@@ -194,8 +215,10 @@ impl DesktopShell {
             return;
         }
         open.error = None;
-        if let Form::DockerHost(form) = &mut open.form {
-            form.test = None;
+        match &mut open.form {
+            Form::DockerHost(form) => form.test = None,
+            Form::Channel(form) => form.test = None,
+            _ => {}
         }
         let request = typed.and_then(|typed| {
             let text = |field| typed.get(&field).cloned().unwrap_or_default();

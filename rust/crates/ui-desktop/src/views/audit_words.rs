@@ -136,6 +136,14 @@ fn words(entry: &AuditLogItem) -> Option<Words> {
         "webhook.disable" => say("turned off the webhook {}", "turn off the webhook {}", ""),
         "webhook.test" => say("sent a test to {}", "send a test to {}", "a webhook"),
         "webhook.delete" => say("deleted the webhook {}", "delete the webhook {}", ""),
+        "notification.create" => say("added the channel {}", "add the channel {}", ""),
+        "notification.update" => say("changed the channel {}", "change the channel {}", ""),
+        "notification.enable" => say("turned on the channel {}", "turn on the channel {}", ""),
+        "notification.disable" => say("turned off the channel {}", "turn off the channel {}", ""),
+        "notification.delete" => say("deleted the channel {}", "delete the channel {}", ""),
+        "notification.test" => say("sent a test to {}", "send a test to {}", "a channel"),
+        "notification.phone.add" => say("signed up an iPhone", "sign up an iPhone", ""),
+        "notification.phone.delete" => say("signed out an iPhone", "sign out an iPhone", ""),
         "docker.host.added" => say("added the Docker host {}", "add the Docker host {}", ""),
         "docker.host.removed" => say(
             "removed the Docker host {}",
@@ -258,24 +266,28 @@ fn target(state: &DesktopState, entry: &AuditLogItem) -> String {
         | "auth.token.blocked" => id.to_owned(),
         // The Hub stores its own name here.
         "backup.restore" => String::new(),
+        "notification.phone.add" | "notification.phone.delete" => String::new(),
         "alert.silence.created" | "alert.silence.ended" => match state.node(id) {
             Some(_) => device(),
             None => named_elsewhere(state, id).unwrap_or_default(),
         },
         event if names_its_target(event) => entry.summary.trim().to_owned(),
         "group.update" | "maintenance.start" | "maintenance.end" | "action.run"
-        | "schedule.run" | "webhook.test" | "update_plan.run" => {
+        | "schedule.run" | "webhook.test" | "notification.test" | "update_plan.run" => {
             let (infra, jobs) = (&state.infra, &state.automation);
             let mut groups = infra.groups.iter().map(|it| (&it.id, &it.name));
             let mut actions = jobs.actions.iter().map(|it| (&it.id, &it.name));
             let mut schedules = jobs.schedules.iter().map(|it| (&it.id, &it.name));
             let mut webhooks = jobs.webhooks.iter().map(|it| (&it.id, &it.name));
+            let channels = state.channels.iter().flat_map(|it| &it.channels);
+            let mut channels = channels.map(|it| (&it.id, &it.name));
             let is_it = |(known, _): &(&String, &String)| *known == id;
             groups
                 .find(is_it)
                 .or_else(|| actions.find(is_it))
                 .or_else(|| schedules.find(is_it))
                 .or_else(|| webhooks.find(is_it))
+                .or_else(|| channels.find(is_it))
                 .map(|(_, name)| name.clone())
                 .or_else(|| named_elsewhere(state, id))
                 .unwrap_or_default()
@@ -302,6 +314,11 @@ fn names_its_target(event: &str) -> bool {
             | "webhook.enable"
             | "webhook.disable"
             | "webhook.delete"
+            | "notification.create"
+            | "notification.update"
+            | "notification.enable"
+            | "notification.disable"
+            | "notification.delete"
             | "auth.owner.created"
             | "auth.user.created"
             | "auth.user.enabled"
