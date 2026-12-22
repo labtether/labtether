@@ -28,6 +28,8 @@ use capture::Capture;
 
 /// As long as the question that LabTether asks elsewhere.
 const ANSWER_TIME: Duration = Duration::from_secs(45);
+const ONLY_WATCH: &str =
+    "This desktop lets others watch its screen, not control it. Open it as View only.";
 const PLUGINS: [&str; 4] = [
     "/usr/lib/x86_64-linux-gnu/gstreamer-1.0",
     "/usr/lib/aarch64-linux-gnu/gstreamer-1.0",
@@ -50,24 +52,27 @@ pub fn obstacle() -> Option<Obstacle> {
 
 pub async fn open(control: bool) -> Result<Source, Stop> {
     let opened = async {
-        if control {
-            open_to_control().await
-        } else {
-            open_to_watch().await
+        if !control {
+            return open_to_watch().await.map_err(stop);
         }
+        let screens = Screencast::new().await.map_err(stop)?;
+        // The portal is there and has no part to control: which error says so differs.
+        let Ok(portal) = RemoteDesktop::new().await else {
+            return Err(Stop(ONLY_WATCH.to_owned()));
+        };
+        open_to_control(portal, screens).await.map_err(stop)
     };
     let opened = timeout(ANSWER_TIME, opened).await;
-    let opened = opened.map_err(|_| Stop("Nobody at the device allowed it in time.".to_owned()))?;
-    opened.map_err(|error| match error {
+    opened.map_err(|_| Stop("Nobody at the device allowed it in time.".to_owned()))?
+}
+
+fn stop(error: ashpd::Error) -> Stop {
+    match error {
         ashpd::Error::Response(ResponseError::Cancelled) => {
             Stop("The person at the device refused.".to_owned())
         }
-        ashpd::Error::PortalNotFound(_) if control => Stop(
-            "This desktop lets others watch its screen, not control it. Open it as View only."
-                .to_owned(),
-        ),
         error => Stop::lost(error),
-    })
+    }
 }
 
 fn sources(cursor: CursorMode) -> SelectSourcesOptions {
@@ -94,8 +99,9 @@ async fn open_to_watch() -> Result<Source, ashpd::Error> {
     let (open, mut done) = mpsc::unbounded_channel();
     let screen = Capture::start(pictures, places, Arc::clone(&is_closed), open)?;
     tokio::spawn(async move {
+        let closed = until_closed(session.receive_closed(), portal.receive_owner_changed());
         tokio::select! {
-            () = until_closed(session.receive_closed()) => is_closed.store(true, Ordering::Release),
+            () = closed => is_closed.store(true, Ordering::Release),
             _ = done.recv() => {}
         }
         let _ = session.close().await;
@@ -106,9 +112,10 @@ async fn open_to_watch() -> Result<Source, ashpd::Error> {
     })
 }
 
-async fn open_to_control() -> Result<Source, ashpd::Error> {
-    let portal = RemoteDesktop::new().await?;
-    let pictures = Screencast::new().await?;
+async fn open_to_control(
+    portal: RemoteDesktop,
+    screens: Screencast,
+) -> Result<Source, ashpd::Error> {
     let session = portal.create_session(Default::default()).await?;
     let devices = SelectDevicesOptions::default()
         .set_devices(DeviceType::KEYBOARD | DeviceType::POINTER)
@@ -116,14 +123,14 @@ async fn open_to_control() -> Result<Source, ashpd::Error> {
     portal.select_devices(&session, devices).await?.response()?;
     // The person who moves the pointer has one of their own.
     let sources = sources(CursorMode::HIDDEN);
-    pictures
+    screens
         .select_sources(&session, sources)
         .await?
         .response()?;
     let started = portal.start(&session, None, Default::default()).await?;
     let started = started.response()?;
     let places = places(started.streams());
-    let pictures = pictures
+    let pictures = screens
         .open_pipe_wire_remote(&session, Default::default())
         .await?;
     let is_closed = Arc::new(AtomicBool::new(false));
@@ -131,8 +138,9 @@ async fn open_to_control() -> Result<Source, ashpd::Error> {
     let monitors = places.clone();
     let screen = Capture::start(pictures, places, Arc::clone(&is_closed), moves.clone())?;
     tokio::spawn(async move {
+        let closed = until_closed(session.receive_closed(), portal.receive_owner_changed());
         tokio::select! {
-            () = until_closed(session.receive_closed()) => is_closed.store(true, Ordering::Release),
+            () = closed => is_closed.store(true, Ordering::Release),
             () = act(&portal, &session, next, &monitors) => {}
         }
         let _ = session.close().await;
@@ -144,10 +152,18 @@ async fn open_to_control() -> Result<Source, ashpd::Error> {
     })
 }
 
-/// The person at the device ends it with the means of the desktop, or the desktop is gone.
-async fn until_closed<S: Signals>(closed: impl Future<Output = Result<S, ashpd::Error>>) {
-    if let Ok(closed) = closed.await {
-        let _ = pin!(closed).next().await;
+/// The person at the device ends it with the means of the desktop, or the desktop or its portal is
+/// gone. PipeWire may go on with the picture then, but nobody could end it.
+async fn until_closed<C: Signals, G: Signals>(
+    closed: impl Future<Output = Result<C, ashpd::Error>>,
+    gone: impl Future<Output = Result<G, ashpd::zbus::Error>>,
+) {
+    if let (Ok(closed), Ok(gone)) = (closed.await, gone.await) {
+        let (mut closed, mut gone) = (pin!(closed), pin!(gone));
+        tokio::select! {
+            _ = closed.next() => {}
+            _ = gone.next() => {}
+        }
     }
 }
 
