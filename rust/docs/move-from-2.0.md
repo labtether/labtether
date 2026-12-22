@@ -8,17 +8,35 @@ The examples use `192.0.2.10` for the machine that runs both Hubs and `nas01` fo
 
 | Moves | Does not move |
 | --- | --- |
-| Accounts with their roles and passwords | Second factors and single sign-on |
+| Accounts with their roles and passwords | The second factor of an account, and the settings of single sign-on |
 | API keys | API keys that were limited to some devices |
 | Devices with an agent, their names, groups and maintenance windows | Devices that were read over SSH or WinRM |
-| Connections to Proxmox VE, Proxmox Backup Server, TrueNAS and Portainer, when this version can keep them | Docker hosts and Home Assistant connections |
+| Connections to Proxmox VE, Proxmox Backup Server, TrueNAS and Portainer with an API token | Connections with a password, Docker hosts and Home Assistant |
 | Services that you added, HTTP and TCP health checks | DNS and certificate checks |
-| Alert rules for CPU, memory and disk use, and silences | Other alert rules, notification channels, incidents |
+| Alert rules for CPU, memory and disk use, and silences | Other alert rules, notification channels, past alerts and incidents |
 | Actions, schedules in UTC, webhooks | Schedules in another time zone |
 | How long history is kept, how often pages refresh | Other settings |
-| The audit log, the last 24 hours of measurements, the newest 1,000 log lines | Older measurements and log lines |
+| The audit log, the last 24 hours of measurements, the newest 1,000 log lines | Older measurements and log lines, session recordings |
 
 The check in step 4 lists every record by name, and says why something does not move.
+
+### Set up again in v3
+
+v3 has these too, but they start empty. The check ends with the list for your Hub, under "To do in v3 after the move".
+
+| What | Where in v3 |
+| --- | --- |
+| The agent on each device | [Step 6](#6-move-the-devices) |
+| Notification channels: email, ntfy, Gotify, Slack, iPhone | Settings, Notification channels. Every channel says which alerts it sends. |
+| Notification channels of the kind webhook | Webhooks |
+| Two-factor sign-in, each person for their own account | Security |
+| Single sign-on, with the [redirect addresses of v3](sign-in.md#single-sign-on) | Security. People get a new account at their first sign-in, beside the one that moved. |
+| Docker hosts | Containers |
+| Connections that 2.0 made with a password or without https | Settings, Connections |
+| Schedules in another time zone than UTC | Schedules |
+| Programs that receive webhooks | v3 sends other JSON and signs it in another way. |
+
+A connection that 2.0 made without a check of the certificate does move, but v3 does not send its token to a server that it cannot check. Edit the connection under Settings, compare the fingerprint that it shows with the one on the server, and confirm it.
 
 ## 1. Bring the old Hub to 2.0
 
@@ -44,19 +62,25 @@ ls -l labtether-2.0*
 
 Keep both files private.
 
+Check that the backup can be read. This lists what is in it and changes nothing:
+
+```bash
+docker exec -i "$OLD-postgres-1" pg_restore --list < labtether-2.0.dump | tail -3
+```
+
 ## 3. Prepare the new Hub
 
 Do steps 1 and 2 of [Set up LabTether](set-up-labtether.md) with these changes, and do not start the Hub yet:
 
 - Use a new folder with another name than the old Hub, such as `labtether-v3`. Docker names the volumes after the folder, so the two Hubs never share data.
-- Give the new Hub another port. The old one uses 8443, 8080 and 3000. Put these two lines in `.env` instead of the first one:
+- Give the new Hub another port. The old one uses 8443, 8080 and 3000. After the block of step 2 has written `.env`, change its first line and add the second one:
 
   ```text
   LABTETHER_EXTERNAL_URL=https://192.0.2.10:8444
   LABTETHER_PORT=8444
   ```
 
-- Leave `LABTETHER_ADMIN_PASSWORD` out. Your accounts move with their passwords.
+- Delete the line `LABTETHER_ADMIN_PASSWORD`. Your accounts move with their passwords.
 
 Then add the file that lets the new Hub read the old one, and the name of the old Hub from step 2:
 
@@ -85,7 +109,11 @@ Devices
 Schedules
   Will move: 1 (Nightly update)
   Will not move: 1 (Morning report)
-    It runs in the time zone Europe/Berlin, and v3 runs schedules in UTC. Add it again with the time in UTC.
+    It runs in the time zone Europe/Berlin, and v3 runs schedules in UTC.
+
+To do in v3 after the move
+  Install the v3 agent, each with its own token: Big NAS, web01
+  Add the schedule on the Schedules page, with the time in UTC: Morning report
 ```
 
 ## 5. Move
@@ -102,7 +130,7 @@ The list now says what was moved. Either everything in it was saved or nothing: 
 
 Changes that you make in the old Hub from now on do not reach the new one.
 
-Connect the desktop app as in step 4 of [Set up LabTether](set-up-labtether.md#4-connect-the-desktop-app), and sign in with your old account.
+Open the new Hub in a browser or in the desktop app as in [Set up LabTether](set-up-labtether.md#4-open-labtether-in-a-browser), and sign in with your old name and password. Then go through the list "To do in v3 after the move" in `moved.txt`.
 
 ## 6. Move the devices
 
@@ -194,7 +222,24 @@ sudo systemctl enable --now labtether-agent
 
 On macOS, uninstall the v3 agent the same way and open the LabTether 2 app. On Windows, run the installer with `-Uninstall`, put the files of `C:\ProgramData\LabTether-2.0` back, and install the 2.0 agent again.
 
-If the old database is damaged, restore the backup of step 2 into an empty database with `pg_restore`, and put `secrets.json` back into the `/data` folder of the old Hub.
+### Restore the backup
+
+Only when the old database is damaged. Do this in the folder of the old Hub. The backup goes into a new database first, so a damaged backup changes nothing:
+
+```bash
+OLD=labtether
+docker compose --env-file .env.deploy -f docker-compose.deploy.yml stop labtether
+docker exec "$OLD-postgres-1" sh -c 'createdb -U "$POSTGRES_USER" restored'
+docker exec -i "$OLD-postgres-1" sh -c 'pg_restore --exit-on-error --single-transaction -U "$POSTGRES_USER" -d restored' < labtether-2.0.dump
+```
+
+When the last command ends without an error, put the restored database in the place of the damaged one, and start the Hub:
+
+```bash
+docker exec "$OLD-postgres-1" sh -c 'psql -U "$POSTGRES_USER" -d postgres -c "ALTER DATABASE \"$POSTGRES_DB\" RENAME TO damaged" -c "ALTER DATABASE restored RENAME TO \"$POSTGRES_DB\""'
+docker cp labtether-2.0-secrets.json "$OLD-labtether-1:/data/secrets.json"
+docker compose --env-file .env.deploy -f docker-compose.deploy.yml up -d
+```
 
 ## When the move is refused
 
@@ -203,6 +248,7 @@ If the old database is damaged, restore the backup of step 2 into an empty datab
 | The new Hub is not empty | The new Hub was started or filled already. `docker compose down -v` in the folder of the **new** Hub deletes all its data. Then start again with step 4. |
 | Another program uses the new database | Run `docker compose stop labtether-hub-rs` in the folder of the new Hub. |
 | This is not the encryption key of the old Hub | Use the `encryption_key` of the old `secrets.json`, or the `LABTETHER_ENCRYPTION_KEY` of the old `.env.deploy`. |
+| The old database is not complete | A restore of the backup failed halfway. Restore it again into an empty database, as in [Restore the backup](#restore-the-backup). |
 | The old Hub is older than LabTether 2.0 | Update it to 2.0, start it once, then run the command again. |
 
 ## Another setup
