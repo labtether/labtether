@@ -321,7 +321,7 @@ impl DesktopShell {
             return Err(NO_HUB);
         };
         let number = incidents.next_number();
-        let command = IncidentCommand::Send(number, request.clone());
+        let command = IncidentCommand::Send(number, Box::new(request.clone()));
         session.services.incidents(command);
         incidents.sent = Some((number, request));
         Ok(number)

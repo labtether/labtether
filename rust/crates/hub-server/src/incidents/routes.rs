@@ -2,20 +2,20 @@
 //! `incidents:write`.
 
 use axum::body::Body;
-use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use labtether_client_core::incidents::{
     IncidentDetails, IncidentEdit, IncidentList, IncidentNote, NewIncident,
 };
 use labtether_hub_core::incidents::Incident;
-use serde::Deserialize;
 
 use super::Incidents;
 use super::timeline::record;
 use crate::access;
 use crate::http_util::{ApiError, read_json_body, require_bearer};
+use crate::routes_v2_compat::validation::query_param;
 
 const MAX_BODY: usize = 128 * 1024;
 
@@ -27,20 +27,15 @@ pub(crate) fn router(incidents: Incidents) -> Router {
         .with_state(incidents)
 }
 
-#[derive(Debug, Default, Deserialize)]
-struct Which {
-    /// `active` or `resolved`. All of them without it.
-    status: Option<String>,
-}
-
 async fn list(
     State(incidents): State<Incidents>,
-    Query(which): Query<Which>,
+    uri: Uri,
     headers: HeaderMap,
 ) -> Result<Json<IncidentList>, ApiError> {
     require_bearer(&incidents.inner.tokens, &headers)?;
-    let resolved = match which.status.as_deref() {
-        None | Some("" | "all") => None,
+    let status = query_param(uri.query().unwrap_or_default(), "status")?;
+    let resolved = match status.as_deref() {
+        None | Some("all") => None,
         Some("active") => Some(false),
         Some("resolved") => Some(true),
         Some(_) => {

@@ -1,6 +1,6 @@
 //! Incidents in words: how one stands, and each line of its timeline.
 
-use labtether_client_core::AuditEventSummary;
+use labtether_client_core::endpoints::AuditEventSummary;
 use labtether_ui_state::incidents::{IncidentEvent, IncidentRecord, is_resolved, severity_label};
 use labtether_ui_state::{AlertSummary, DesktopState};
 

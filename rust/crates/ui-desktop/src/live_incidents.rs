@@ -27,7 +27,7 @@ pub enum IncidentCommand {
     /// Follows what is on screen, or stops with `None`.
     Look(Option<IncidentLook>),
     /// Asks for a change. The number comes back with the answer.
-    Send(u64, IncidentRequest),
+    Send(u64, Box<IncidentRequest>),
 }
 
 /// What the Hub answered to an [`IncidentCommand`]. The list and the details come only when
@@ -96,7 +96,7 @@ impl LiveIncidents {
             }
             IncidentCommand::Send(number, request) => {
                 tokio::spawn(async move {
-                    let answer = ask(&hub, request, &updates).await;
+                    let answer = ask(&hub, *request, &updates).await;
                     let update = IncidentUpdate::Sent(number, answer.map(Box::new));
                     let _ = updates.send(HubUpdate::Incidents(update));
                 });

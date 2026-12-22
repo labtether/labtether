@@ -84,7 +84,7 @@ pub(super) fn validate_optional_http_url(
     Ok(Some(url))
 }
 
-pub(super) fn query_param(query: &str, key: &str) -> Result<Option<String>, ApiError> {
+pub(crate) fn query_param(query: &str, key: &str) -> Result<Option<String>, ApiError> {
     for pair in query.split('&').filter(|p| !p.is_empty()) {
         let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
         if pct_decode(k)? == key {

@@ -419,13 +419,15 @@ fn close(all: &mut [Work], now: i64) {
     }
 }
 
+/// What its latest alert in the incident calls the device.
+fn device_name<'a>(incident: &'a Incident, device: &'a str) -> &'a str {
+    let mut alerts = incident.alerts.iter().rev();
+    let alert = alerts.find(|alert| alert.asset_id == device);
+    alert.map_or(device, |alert| alert.asset_name.as_str())
+}
+
 /// "nas01 offline", "nas01 and nas02 offline", "5 devices in Rack 1 offline".
 fn title(incident: &Incident, relations: &Relations) -> String {
-    let name = |device: &String| {
-        let mut alerts = incident.alerts.iter().rev();
-        let alert = alerts.find(|alert| alert.asset_id == *device);
-        alert.map_or(device.as_str(), |alert| alert.asset_name.as_str())
-    };
     let all_offline = incident
         .alerts
         .iter()
@@ -435,10 +437,14 @@ fn title(incident: &Incident, relations: &Relations) -> String {
         [one] if !all_offline => {
             let alert = incident.alerts.last();
             let what = alert.map_or("Alert", |alert| alert.summary.as_str());
-            return format!("{}: {what}", name(one));
+            return format!("{}: {what}", device_name(incident, one));
         }
-        [one] => name(one).to_owned(),
-        [one, other] => format!("{} and {}", name(one), name(other)),
+        [one] => device_name(incident, one).to_owned(),
+        [one, other] => format!(
+            "{} and {}",
+            device_name(incident, one),
+            device_name(incident, other)
+        ),
         many => match relations.shared_group(many) {
             Some(group) => format!("{} devices in {group}", many.len()),
             None => format!("{} devices", many.len()),

@@ -2,7 +2,7 @@
 
 use gpui::{
     AnyElement, Context, Div, IntoElement, ParentElement, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, div,
+    StatefulInteractiveElement,
 };
 use labtether_ui_kit::{ButtonKind, Tone, empty_state, segment, segments, tall_row, two_lines};
 use labtether_ui_state::{AlertFilter, AlertSummary, DeviceStatus, HubAction, Target, title_case};

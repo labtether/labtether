@@ -45,7 +45,7 @@ fn open_the_resolved_one(answers: &Answers, cx: &mut VisualTestContext) {
 fn last_sent(hub: &FakeHub) -> Option<(u64, IncidentRequest)> {
     let sent = hub.incidents.lock().unwrap();
     sent.iter().rev().find_map(|command| match command {
-        IncidentCommand::Send(number, request) => Some((*number, request.clone())),
+        IncidentCommand::Send(number, request) => Some((*number, (**request).clone())),
         IncidentCommand::Look(_) => None,
     })
 }

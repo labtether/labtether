@@ -8,7 +8,7 @@ mod containers;
 mod handlers;
 mod health_checks;
 mod pg_sync;
-mod validation;
+pub(crate) mod validation;
 
 #[cfg(test)]
 mod tests;
