@@ -44,3 +44,6 @@ mod pg_removal;
 
 #[path = "suite/pg_old_targets.rs"]
 mod pg_old_targets;
+
+#[path = "suite/pg_import_v2.rs"]
+mod pg_import_v2;

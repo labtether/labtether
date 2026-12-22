@@ -35,7 +35,7 @@ pub async fn prepare(
 }
 
 /// Returns the key and a line for the log, which never holds the key.
-fn find_or_make(
+pub fn find_or_make(
     get: &impl Fn(&str) -> Option<String>,
     has_saved_credentials: bool,
 ) -> (DataKey, Option<String>) {

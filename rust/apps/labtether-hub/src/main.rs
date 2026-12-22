@@ -2,9 +2,11 @@
 
 mod addon_init;
 mod auto_certs;
+mod device_token;
 mod encryption_key;
 mod env_bootstrap;
 mod first_start;
+mod import_v2;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -88,6 +90,13 @@ async fn main() {
             eprintln!("labtether-hub: {err}");
             std::process::exit(2);
         }
+    }
+
+    if let Some(code) = import_v2::run(&args, &env_get).await {
+        std::process::exit(code);
+    }
+    if let Some(code) = device_token::run(&args, &env_get).await {
+        std::process::exit(code);
     }
 
     let tls_material = env_bootstrap::resolve_tls_material_with(&env_get).unwrap_or_else(|err| {
