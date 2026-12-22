@@ -134,9 +134,9 @@ impl Rights {
             | HubAction::RemoveDockerHost(_)
             | HubAction::TestConnection(_)
             | HubAction::RemoveConnection(_) => self.is_full_admin(),
-            HubAction::UpdateAgents { .. } | HubAction::CheckAgentRelease(_) => {
-                self.can("updates:run")
-            }
+            HubAction::UpdateAgents { .. }
+            | HubAction::StopAgentUpdate(_)
+            | HubAction::CheckAgentRelease(_) => self.can("updates:run"),
             HubAction::SetAutomaticAgentUpdates(..) => self.can("settings:write"),
             HubAction::SignOut(_) => self.kind == SignInKind::Person,
             HubAction::Device(action) => self.can(action.scope()),

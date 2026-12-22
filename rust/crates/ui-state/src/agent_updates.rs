@@ -1,6 +1,8 @@
 //! Agent versions as the pages show them: one device, and all of them in a few lines.
 
-use labtether_client_core::agent_updates::{AgentUpdates, AgentVersion, StepState};
+use labtether_client_core::agent_updates::{
+    AgentUpdateStep, AgentUpdates, AgentVersion, StepState,
+};
 
 use crate::hub_action::{HubAction, Target};
 
@@ -15,7 +17,8 @@ pub enum AgentState {
     Available,
     /// Part of the update that runs now.
     Waiting,
-    Updating,
+    /// Holds what the device waits for before its agent restarts, or nothing.
+    Updating(String),
     /// There is a newer version, and this is why the Hub cannot install it now.
     Blocked(String),
 }
@@ -32,6 +35,8 @@ pub struct AgentGroup {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunWords {
     pub summary: String,
+    /// What devices wait for before their agent restarts.
+    pub notes: Vec<String>,
     /// One line per device that failed, and why the others were not updated.
     pub problems: Vec<String>,
 }
@@ -43,9 +48,9 @@ pub fn agent_of<'a>(updates: &'a AgentUpdates, asset_id: &str) -> Option<&'a Age
 pub fn agent_state(updates: &AgentUpdates, device: &AgentVersion) -> AgentState {
     let run = updates.run.as_ref().filter(|run| run.is_running());
     let step = run.and_then(|run| run.devices.iter().find(|s| s.asset_id == device.asset_id));
-    match step.map(|step| step.state) {
-        Some(StepState::Waiting) => return AgentState::Waiting,
-        Some(StepState::Updating) => return AgentState::Updating,
+    match step.map(|step| (step.state, &step.message)) {
+        Some((StepState::Waiting, _)) => return AgentState::Waiting,
+        Some((StepState::Updating, waits)) => return AgentState::Updating(waits.clone()),
         _ => {}
     }
     if !device.update_available {
@@ -80,6 +85,14 @@ pub fn update_all(updates: &AgentUpdates) -> Option<HubAction> {
             asset_ids: many.iter().map(|device| device.asset_id.clone()).collect(),
         }),
     }
+}
+
+/// The action that ends the update that runs now, while there are devices it has not reached.
+pub fn stop_update(updates: &AgentUpdates) -> Option<HubAction> {
+    let run = updates.run.as_ref().filter(|run| run.is_running())?;
+    let waiting = |step: &AgentUpdateStep| step.state == StepState::Waiting;
+    let target = || Target::new("agent-update", "the agent update");
+    (run.devices.iter().any(waiting)).then(|| HubAction::StopAgentUpdate(target()))
 }
 
 /// Which devices have which version, the newest first.
@@ -148,12 +161,21 @@ pub fn run_words(updates: &AgentUpdates) -> Option<RunWords> {
     if !run.is_running() && !skipped.is_empty() && total > 1 {
         problems.push(format!("Not started after that: {}", names_line(&skipped)));
     }
-    Some(RunWords { summary, problems })
+    let waits = run
+        .devices
+        .iter()
+        .filter(|s| s.state == StepState::Updating);
+    let waits = waits.map(|step| step.message.clone());
+    Some(RunWords {
+        summary,
+        notes: waits.filter(|text| !text.is_empty()).collect(),
+        problems,
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use labtether_client_core::agent_updates::{AgentUpdateRun, AgentUpdateStep};
+    use labtether_client_core::agent_updates::AgentUpdateRun;
 
     use super::*;
 
@@ -208,11 +230,13 @@ mod tests {
         assert_eq!(update_all(&updates), None);
         let words = run_words(&updates).unwrap();
         assert_eq!(words.summary, "Updating nas01, 0 of 2 done");
+        assert!(stop_update(&updates).is_some());
 
         let run = updates.run.as_mut().unwrap();
         run.finished_unix = Some(9);
         run.devices[0] = step("nas01", StepState::Failed, "nas01 still has 3.0.0");
         run.devices[1].state = StepState::Skipped;
+        assert_eq!(stop_update(&updates), None);
         let words = run_words(&updates).unwrap();
         assert_eq!(words.summary, "0 of 2 devices updated to 3.0.1");
         let expected = ["nas01 still has 3.0.0", "Not started after that: nas02"];

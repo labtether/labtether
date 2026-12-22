@@ -32,6 +32,11 @@ pub(super) fn words(event: &str) -> Option<Words> {
             "start the agent update to {}",
             "the release",
         ),
+        "agent.update.stop" => say(
+            "stopped the agent update to {}",
+            "stop the agent update to {}",
+            "the release",
+        ),
         "agent.update" => say(
             "updated the agent of {}",
             "update the agent of {}",

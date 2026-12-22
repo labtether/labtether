@@ -112,6 +112,8 @@ pub enum HubAction {
         target: Target,
         asset_ids: Vec<String>,
     },
+    /// Leaves the devices alone that the update has not reached.
+    StopAgentUpdate(Target),
     CheckAgentRelease(Target),
     SetAutomaticAgentUpdates(Target, bool),
     /// The target is called "the recording of nas01".
@@ -169,6 +171,7 @@ impl HubAction {
                 }
             }
             Self::UpdateAgents { .. } => "Update",
+            Self::StopAgentUpdate(_) => "Stop",
             Self::CheckAgentRelease(_) => "Check now",
             Self::TestWebhook(_) | Self::TestChannel(_) => "Send test",
             Self::DeleteGroup(_)
@@ -228,6 +231,7 @@ impl HubAction {
             Self::SignOut(_) => "Signing out",
             Self::Device(action) => action.busy_label(),
             Self::SignIn(action) => action.busy_label(),
+            Self::StopAgentUpdate(_) => "Stopping",
             Self::CheckAgentRelease(_) => "Checking",
             _ => "Sending",
         }
@@ -300,9 +304,13 @@ impl HubAction {
             Self::DeleteLink(_) => Some("Both devices stay."),
             Self::DeleteService(_) => Some("Nothing changes on the device."),
             Self::UpdateAgents { asset_ids, .. } if asset_ids.len() > 1 => Some(
-                "First one device, then the others. It stops when one fails. Open terminals close.",
+                "First one device, then the others. It stops when one fails. Each device finishes \
+                 its work first. Terminals and screens still open after 5 minutes are closed.",
             ),
-            Self::UpdateAgents { .. } => Some("The agent restarts. Open terminals close."),
+            Self::UpdateAgents { .. } => Some(
+                "The device finishes its work, then the agent restarts. Terminals and screens \
+                 still open after 5 minutes are closed.",
+            ),
             Self::SetUserEnabled(_, false) => {
                 Some("They are signed out, cannot sign in, and their API keys stop working.")
             }
@@ -382,6 +390,7 @@ impl HubAction {
                 format!("Deleted {target}.")
             }
             Self::UpdateAgents { .. } => format!("Updating {target}."),
+            Self::StopAgentUpdate(_) => "No further agent is updated.".to_owned(),
             Self::CheckAgentRelease(_) => "Checked for the agent release.".to_owned(),
             Self::SetAutomaticAgentUpdates(_, on) => {
                 let word = if *on { "on" } else { "off" };
@@ -406,6 +415,7 @@ impl HubAction {
                 ..
             } => format!("Could not end the silence of {target}."),
             Self::EndGroupWindow { .. } => format!("Could not end maintenance on {target}."),
+            Self::StopAgentUpdate(_) => "Could not stop the agent update.".to_owned(),
             Self::CheckAgentRelease(_) => "Could not check for the agent release.".to_owned(),
             Self::SetWebhookEnabled(_, on)
             | Self::SetScheduleEnabled(_, on)
@@ -457,6 +467,7 @@ impl HubAction {
             | Self::DeleteHealthCheck(target)
             | Self::DeleteAlertRule(target)
             | Self::UpdateAgents { target, .. }
+            | Self::StopAgentUpdate(target)
             | Self::CheckAgentRelease(target)
             | Self::SetAutomaticAgentUpdates(target, _)
             | Self::SignOut(target) => target,

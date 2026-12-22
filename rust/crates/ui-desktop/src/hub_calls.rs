@@ -131,6 +131,7 @@ pub(crate) async fn send(
         HubAction::UpdateAgents { asset_ids, .. } => {
             client.update_agents(asset_ids).await.map(drop)?;
         }
+        HubAction::StopAgentUpdate(_) => client.stop_agent_update().await.map(drop)?,
         HubAction::CheckAgentRelease(_) => client.check_agent_release().await.map(drop)?,
         HubAction::SetAutomaticAgentUpdates(_, on) => {
             client.set_automatic_agent_updates(*on).await?;

@@ -277,6 +277,33 @@ impl UpdatePlanner {
         Ok(plan)
     }
 
+    /// Ends a plan early: what runs goes on to its result, and nothing else is started.
+    pub fn stop_plan(
+        &mut self,
+        plan_id: &str,
+        reason: &str,
+        now_unix: i64,
+    ) -> Result<&UpdatePlan, OperationsError> {
+        let key = plan_id.trim();
+        let running = |target: &UpdateTarget| target.state == UpdateTargetState::Running;
+        let known = self.plans.get(key).into_iter();
+        let running: Vec<String> = known
+            .flat_map(|plan| plan.targets.iter().filter(|target| running(target)))
+            .map(|target| target.asset_id.clone())
+            .collect();
+        self.cancel_plan(key, reason, now_unix)?;
+        let plan = self
+            .plans
+            .get_mut(key)
+            .ok_or_else(|| OperationsError::NotFound(key.to_owned()))?;
+        for target in &mut plan.targets {
+            if running.contains(&target.asset_id) {
+                target.state = UpdateTargetState::Running;
+            }
+        }
+        Ok(plan)
+    }
+
     /// Removes a non-running update plan from the planner.
     pub fn delete_plan(&mut self, plan_id: &str) -> Result<UpdatePlan, OperationsError> {
         let key = plan_id.trim();

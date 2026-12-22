@@ -127,6 +127,13 @@ impl HubClient {
             .await
     }
 
+    /// Starts no further device of the update that runs now.
+    pub async fn stop_agent_update(&self) -> Result<AgentUpdates, ClientError> {
+        let path = format!("{PATH}/stop");
+        self.send_json(Method::POST, &path, Option::<&()>::None)
+            .await
+    }
+
     /// Turns automatic updates on or off.
     pub async fn set_automatic_agent_updates(&self, on: bool) -> Result<(), ClientError> {
         let path = format!("api/v2/settings/{AUTOMATIC_SETTING}");

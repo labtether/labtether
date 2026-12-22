@@ -8,7 +8,7 @@ use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::stream;
 use hyper::body::Bytes;
@@ -41,7 +41,8 @@ pub fn agent_updates_router(state: AgentUpdateState) -> Router {
     let devices = "/api/v2/agents/update";
     Router::new()
         .route(people, get(overview).post(update))
-        .route(&format!("{people}/check"), axum::routing::post(check))
+        .route(&format!("{people}/check"), post(check))
+        .route(&format!("{people}/stop"), post(stop))
         .route(&format!("{devices}/manifest"), get(manifest))
         .route(&format!("{devices}/signature"), get(signature))
         .route(&format!("{devices}/files/{{name}}"), get(program))
@@ -74,6 +75,12 @@ async fn update(State(state): State<AgentUpdateState>, headers: HeaderMap, body:
     let request: UpdateRequest = read_json_body(body, MAX_BODY).await?;
     let starter = Starter::Person(access::actor());
     state.start(&request.asset_ids, starter).await?;
+    state.overview().await.map(Json)
+}
+
+async fn stop(State(state): State<AgentUpdateState>, headers: HeaderMap) -> Overview {
+    require_bearer(&state.parts().api_tokens, &headers)?;
+    state.stop(&access::actor()).await?;
     state.overview().await.map(Json)
 }
 

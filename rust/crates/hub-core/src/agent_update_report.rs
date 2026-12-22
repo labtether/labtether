@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 const STANDING_KEY: &str = "agent_update";
 const LAST_KEY: &str = "agent_update_last";
+const WAITS_KEY: &str = "agent_update_waits";
 const MAX_LAST_BYTES: usize = 4 * 1024;
 const MAX_WORD_BYTES: usize = 80;
 const MAX_MESSAGE_CHARS: usize = 400;
@@ -57,6 +58,25 @@ impl UpdateStanding {
     }
 }
 
+/// What a device waits for before its agent restarts for an update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateWaits {
+    /// Commands, package updates, Compose runs and files on their way.
+    Work,
+    /// Open terminals and screens.
+    Sessions,
+}
+
+impl UpdateWaits {
+    fn parse(word: &str) -> Option<Self> {
+        match word {
+            "work" => Some(Self::Work),
+            "sessions" => Some(Self::Sessions),
+            _ => None,
+        }
+    }
+}
+
 /// How the latest update of an agent ended, as the device tells it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateOutcome {
@@ -75,6 +95,7 @@ pub struct AgentUpdateReport {
     /// `None` for an agent from before updates existed.
     pub standing: Option<UpdateStanding>,
     pub last: Option<UpdateOutcome>,
+    pub waits: Option<UpdateWaits>,
 }
 
 impl AgentUpdateReport {
@@ -85,6 +106,9 @@ impl AgentUpdateReport {
                 .get(STANDING_KEY)
                 .and_then(|word| UpdateStanding::parse(word.trim())),
             last: read_last(metadata),
+            waits: metadata
+                .get(WAITS_KEY)
+                .and_then(|word| UpdateWaits::parse(word.trim())),
         }
     }
 }

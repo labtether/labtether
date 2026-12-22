@@ -3,13 +3,15 @@
 use std::time::Duration;
 
 use labtether_client_core::agent_updates::AgentVersion;
-use labtether_hub_core::operations::UpdateTargetState;
+use labtether_hub_core::operations::{UpdatePlan, UpdateTargetState};
+use labtether_hub_db::unix_now;
+use labtether_protocol::AGENT_STAYED_BUSY;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::sleep;
 
 use super::AgentUpdateState;
-use super::run::{Starter, version_of};
+use super::run::{Starter, stopped_by, version_of};
 use crate::routes_ops_control::rollout_store::HUB_RESTARTED;
 
 /// Time for the devices to connect after the Hub started.
@@ -17,6 +19,12 @@ const FIRST_LOOK: Duration = Duration::from_secs(2 * 60);
 const LOOK_EVERY: Duration = Duration::from_secs(60);
 /// After a try that did not work out.
 const TRY_AGAIN: Duration = Duration::from_secs(60 * 60);
+
+/// Whether the device did not get to its update, because it had other work.
+fn was_busy(plan: &UpdatePlan, asset_id: &str) -> bool {
+    let mut targets = plan.targets.iter();
+    targets.any(|it| it.asset_id == asset_id && it.summary.contains(AGENT_STAYED_BUSY))
+}
 
 impl AgentUpdateState {
     /// Works until `shutdown` signals `true` or closes.
@@ -62,15 +70,22 @@ impl AgentUpdateState {
         if self.automatic_stopped(&devices).is_some() {
             return Ok(());
         }
-        let due: Vec<String> = devices
+        let latest = self.latest_plan();
+        let busy = |id: &String| latest.as_ref().is_some_and(|plan| was_busy(plan, id));
+        let mut due: Vec<String> = devices
             .iter()
             .filter(|device| self.is_due(device))
             .map(|device| device.asset_id.clone())
             .collect();
-        let running = self
-            .latest_plan()
-            .is_some_and(|p| super::run::is_running(&p));
-        if due.is_empty() || running {
+        let running = latest.as_ref().is_some_and(super::run::is_running);
+        // A device that stays busy must not keep the others from their turn.
+        due.sort_by_key(busy);
+        let hold = |plan: &UpdatePlan| {
+            let ended = plan.completed_unix.unwrap_or_default();
+            unix_now() - ended < TRY_AGAIN.as_secs().cast_signed()
+        };
+        let waits = due.first().is_some_and(busy) && latest.as_ref().is_some_and(hold);
+        if due.is_empty() || running || waits {
             return Ok(());
         }
         // Before the update starts, so that a full disk of the Hub does not make a new
@@ -101,8 +116,13 @@ impl AgentUpdateState {
         if version_of(&plan) != self.releases().version() {
             return None;
         }
+        if let Some(reason) = stopped_by(&plan) {
+            return Some(format!("{reason} It goes on after an update that works."));
+        }
         let failed = plan.targets.iter().find(|target| {
-            target.state == UpdateTargetState::Failed && target.summary != HUB_RESTARTED
+            target.state == UpdateTargetState::Failed
+                && target.summary != HUB_RESTARTED
+                && !was_busy(&plan, &target.asset_id)
         })?;
         let device = devices.iter().find(|d| d.asset_id == failed.asset_id);
         let name = device.map_or(&failed.asset_id, |device| &device.name);

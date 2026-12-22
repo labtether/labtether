@@ -10,6 +10,7 @@ use labtether_hub_core::operations::{
 };
 use labtether_hub_db::unix_now;
 use labtether_release_trust::{System, plain_version};
+use serde_json::Value;
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep};
 
@@ -20,14 +21,16 @@ use crate::routes_ops_control::{AGENT_SCOPE, map_operations_error};
 
 const MAX_DEVICES: usize = 1_000;
 const DOING: &str = "update its agent";
-/// A little longer than the agent's own limit for the download.
-const ANSWER_LIMIT: Duration = Duration::from_secs(21 * 60);
+/// The agent has 20 minutes for the download, and 30 to finish its work before it restarts.
+const ANSWER_LIMIT: Duration = Duration::from_secs(51 * 60);
 /// The new agent has two minutes to connect. Then the earlier one starts again and reports.
 const BACK_LIMIT: Duration = Duration::from_secs(6 * 60);
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 /// After the first device, each step has a fifth of the others.
 const STEPS_AFTER_FIRST: usize = 5;
 const NAME_START: &str = "Agent ";
+/// Begins the reason of a rollout that a person ended.
+const STOPPED_BY: &str = "Stopped by ";
 
 pub(super) fn plan_name(version: &str) -> String {
     format!("{NAME_START}{version}")
@@ -42,6 +45,12 @@ pub(super) fn version_of(plan: &UpdatePlan) -> &str {
 pub(super) fn is_running(plan: &UpdatePlan) -> bool {
     let running = |state| state == UpdateTargetState::Running;
     plan.completed_unix.is_none() || plan.targets.iter().any(|target| running(target.state))
+}
+
+/// The reason when a person ended this rollout.
+pub(super) fn stopped_by(plan: &UpdatePlan) -> Option<&str> {
+    let reason = plan.halt_reason.as_str();
+    reason.starts_with(STOPPED_BY).then_some(reason)
 }
 
 /// Who started an update.
@@ -132,6 +141,25 @@ impl AgentUpdateState {
             }
         });
         Ok(plan)
+    }
+
+    /// Starts no further device. The ones that update now go on to their end.
+    pub(super) async fn stop(&self, person: &str) -> Result<(), ApiError> {
+        let plan = self.latest_plan().filter(is_running);
+        let plan = plan.ok_or_else(|| ApiError::conflict("No update of agents is running."))?;
+        let reason = format!("{STOPPED_BY}{person}.");
+        let stop = |planner: &mut UpdatePlanner| {
+            let stopped = planner.stop_plan(&plan.plan_id, &reason, unix_now());
+            stopped.map(|_| ()).map_err(map_operations_error)
+        };
+        if plan.completed_unix.is_none() {
+            self.parts().ops.change_rollout(&plan.plan_id, stop).await?;
+            let (audit, version) = (&self.parts().audit, version_of(&plan));
+            audit
+                .record("agent.update.stop", version, "succeeded", "")
+                .await;
+        }
+        Ok(())
     }
 
     /// Gets the programs before any device is asked, so that a missing one stops nothing half
@@ -225,21 +253,25 @@ impl AgentUpdateState {
             .filter(|name| !name.trim().is_empty())
             .unwrap_or_else(|| asset_id.to_owned());
         let answer = devices.run_within(asset_id, DOING, &command, ANSWER_LIMIT);
-        match answer.await {
-            // Without an answer the update can still go on, for example when the connection
-            // broke in the last moment.
-            Ok(_) | Err(DeviceError::NoAnswer(_)) => {}
+        let closed = match answer.await {
+            Ok(reply) => closed_text(&reply.output),
+            // The update can still go on, for example when the connection broke meanwhile.
+            Err(DeviceError::NoAnswer(_)) => String::new(),
             Err(err) => return Err(err.to_string()),
-        }
-        let deadline = Instant::now() + BACK_LIMIT;
+        };
+        let mut deadline = Instant::now() + BACK_LIMIT;
+        let last_deadline = deadline + ANSWER_LIMIT;
         loop {
             let details = self.parts().engine.details().get(asset_id);
+            if details.agent_update.waits.is_some() {
+                deadline = (Instant::now() + BACK_LIMIT).min(last_deadline);
+            }
             let last = details.agent_update.last;
             if let Some(last) = last.filter(|last| last.attempt == attempt) {
                 let runs = details.agent_version.as_deref().map(plain_version);
                 let text = result_text(&name, &last);
                 return if last.ok && runs == Some(version) {
-                    Ok(text)
+                    Ok(text + &closed)
                 } else if last.ok {
                     Err(format!("{name} did not come back with {version}."))
                 } else {
@@ -253,6 +285,17 @@ impl AgentUpdateState {
             }
             sleep(LOOK_EVERY).await;
         }
+    }
+}
+
+/// What the restart of an agent closed, from its answer.
+fn closed_text(output: &str) -> String {
+    let answer: Option<Value> = serde_json::from_str(output).ok();
+    let closed = answer.and_then(|answer| answer.get("closed")?.as_u64());
+    match closed {
+        None | Some(0) => String::new(),
+        Some(1) => ". An open terminal or screen was closed".to_owned(),
+        Some(many) => format!(". {many} open terminals and screens were closed"),
     }
 }
 

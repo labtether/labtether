@@ -5,9 +5,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use axum::Router;
-use labtether_client_core::agent_updates::{AgentUpdateRun, StepState};
+use labtether_client_core::agent_updates::{AgentUpdateRun, AgentUpdateStep, StepState};
 use labtether_hub_core::operations::{SettingKey, SettingSource, SettingValue};
-use labtether_protocol::HeartbeatData;
+use labtether_protocol::{AGENT_STAYED_BUSY, HeartbeatData};
 use labtether_release_trust::System;
 use labtether_release_trust::release_files::{make_manifest, program_name, sign_folder};
 use labtether_release_trust::signing::ReleaseKey;
@@ -176,6 +176,29 @@ impl Hub {
         });
     }
 
+    /// A connected device whose work does not end in time.
+    async fn busy_device(&self, id: &str) {
+        self.heartbeat(id, OLD, "on", None).await;
+        let agents = Arc::clone(self.app.ws().agents());
+        let (tx, mut rx) = mpsc::channel(4);
+        agents
+            .register_session(id, "linux", Vec::new(), tx)
+            .unwrap();
+        tokio::spawn(async move {
+            while let Some(frame) = rx.recv().await {
+                if let BrokerFrame::Command { request_id, .. } = frame {
+                    let output = serde_json::json!({ "error": AGENT_STAYED_BUSY });
+                    let reply = CommandReply {
+                        status: "error".to_owned(),
+                        output: output.to_string(),
+                        exit_code: Some(1),
+                    };
+                    agents.resolve_reply(&request_id, reply);
+                }
+            }
+        });
+    }
+
     async fn finished(&self) -> AgentUpdateRun {
         let look = async {
             loop {
@@ -289,4 +312,59 @@ async fn only_the_signed_release_is_handed_out() {
     let problem = format!("{name} is not the program that was signed.");
     assert_eq!(run.problem, Some(problem));
     assert_eq!(run.devices[0].state, StepState::Skipped);
+}
+
+/// Two updates of the same second have no order.
+const NEXT_SECOND: Duration = Duration::from_millis(1100);
+
+/// Risk: a person stops an update, and a minute later the Hub goes on by itself.
+#[tokio::test]
+async fn a_stopped_update_stays_stopped() {
+    let hub = Hub::new(None).await;
+    hub.device("nas01", "on", true).await;
+    hub.device("nas02", "on", true).await;
+    hub.update(&["nas01", "nas02"]).await.unwrap();
+    hub.updates.stop("demo").await.unwrap();
+    let run = hub.finished().await;
+    assert_eq!(run.problem.as_deref(), Some("Stopped by demo."));
+    let skipped = |step: &AgentUpdateStep| step.state == StepState::Skipped;
+    assert!(run.devices.iter().all(skipped), "{run:?}");
+    let again = hub.updates.stop("demo").await.unwrap_err();
+    assert_eq!(again.message(), "No update of agents is running.");
+
+    hub.updates.update_by_itself().await.unwrap();
+    assert_eq!(hub.finished().await.plan_id, run.plan_id);
+    sleep(NEXT_SECOND).await;
+    hub.update(&["nas01"]).await.unwrap();
+    hub.finished().await;
+    sleep(NEXT_SECOND).await;
+    hub.updates.update_by_itself().await.unwrap();
+    assert_eq!(
+        hub.finished().await.devices[0].message,
+        "nas02 updated to 3.0.1"
+    );
+}
+
+/// Risk: one device that is always busy ends the automatic updates of all the others.
+#[tokio::test]
+async fn a_busy_device_does_not_hold_up_the_others() {
+    let hub = Hub::new(None).await;
+    hub.busy_device("nas01").await;
+    hub.device("nas02", "on", true).await;
+    hub.updates.update_by_itself().await.unwrap();
+    let run = hub.finished().await;
+    let expected = "nas01 could not update its agent: It was still busy after 30 minutes.";
+    assert_eq!(run.devices[0].message, expected);
+    let seen = hub.updates.overview().await.unwrap();
+    assert_eq!(seen.automatic_stopped, None);
+
+    sleep(NEXT_SECOND).await;
+    hub.updates.update_by_itself().await.unwrap();
+    let run = hub.finished().await;
+    let order: Vec<&str> = run.devices.iter().map(|d| d.asset_id.as_str()).collect();
+    assert_eq!(order, ["nas02", "nas01"]);
+    assert_eq!(run.devices[0].state, StepState::Updated);
+    sleep(NEXT_SECOND).await;
+    hub.updates.update_by_itself().await.unwrap();
+    assert_eq!(hub.finished().await.plan_id, run.plan_id);
 }
