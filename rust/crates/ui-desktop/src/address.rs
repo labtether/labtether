@@ -33,6 +33,7 @@ pub(crate) fn open(state: &mut DesktopState, path: &str) {
 }
 
 /// The title of the browser tab.
+#[cfg(target_family = "wasm")]
 pub(crate) fn title_of(state: &DesktopState) -> String {
     let selected = match state.active_page {
         Page::Devices => state.selected_asset_id.as_deref(),

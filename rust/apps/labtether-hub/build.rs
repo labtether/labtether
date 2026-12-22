@@ -25,7 +25,7 @@ fn main() {
             let gzip = folder.join(format!("{name}.gz"));
             writeln!(
                 files,
-                "WebFile {{ path: {path:?}, brotli: include_bytes!({brotli:?}), gzip: include_bytes!({gzip:?}) }},"
+                "labtether_hub_server::WebFile {{ path: {path:?}, brotli: include_bytes!({brotli:?}), gzip: include_bytes!({gzip:?}) }},"
             )
             .expect("write to a string");
         }
