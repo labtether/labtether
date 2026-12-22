@@ -1,7 +1,7 @@
 //! Measurements of a device in words: "42%", "1.2 MiB/s", "CPU above 90% since 21:12".
 
 use labtether_ui_kit::Tone;
-use labtether_ui_state::{NodeMetrics, NodeRecord, RuleBreach, title_case};
+use labtether_ui_state::{DeviceStatus, NodeMetrics, NodeRecord, RuleBreach, title_case};
 
 use super::Ui;
 
@@ -77,7 +77,7 @@ impl Measure {
             Self::Temperature => 100.0_f64.max(highest),
             Self::Received | Self::Sent => {
                 let unit = 1024_f64.powf(highest.max(1024.0).log(1024.0).floor());
-                let steps = [1.0, 2.0, 4.0, 10.0, 20.0, 40.0, 100.0, 200.0, 400.0, 1000.0];
+                let steps = [1.0, 2.0, 4.0, 10.0, 20.0, 40.0, 100.0, 200.0, 400.0];
                 let fits = steps.into_iter().find(|step| step * unit >= highest);
                 fits.unwrap_or(1024.0) * unit
             }
@@ -104,15 +104,16 @@ fn rate(bytes: f64) -> String {
     format!("{value:.digits$} {}", units[unit])
 }
 
-/// The latest value, or why there is none. Nothing for a device that is not connected.
+/// The latest value, or why there is none. Nothing for a device that is offline.
 pub(super) fn latest(node: &NodeRecord, measure: Measure) -> Option<String> {
+    let is_offline = DeviceStatus::parse(&node.status) == DeviceStatus::Offline;
     let words = match &node.metrics {
         Some(metrics) => measure
             .value(metrics)
             .map_or_else(|| "Not measured".to_owned(), |value| measure.write(value)),
         None => "No data".to_owned(),
     };
-    node.connected.then_some(words)
+    (!is_offline).then_some(words)
 }
 
 pub(super) fn breach_tone(breach: &RuleBreach) -> Tone {
@@ -186,6 +187,7 @@ mod tests {
             (0.0, "1 KiB/s"),
             (1_100.0, "2 KiB/s"),
             (2_500_000.0, "4 MiB/s"),
+            (900_000.0, "1 MiB/s"),
             (1_040_000.0, "1 MiB/s"),
             (120_000.0, "200 KiB/s"),
         ] {

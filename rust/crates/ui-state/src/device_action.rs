@@ -79,10 +79,8 @@ impl DeviceAction {
     pub fn confirmation(&self) -> Option<Confirmation> {
         let device = self.device();
         let (title, body) = match self {
-            Self::StopProcess {
-                pid, name, force, ..
-            } => (
-                format!("{} {name} (process {pid}) on {device}?", self.label()),
+            Self::StopProcess { force, .. } => (
+                format!("{} {} on {device}?", self.label(), self.subject()),
                 force.then_some("It ends at once and cannot save its work."),
             ),
             Self::Service {
@@ -133,7 +131,7 @@ impl DeviceAction {
 
     fn subject(&self) -> String {
         match self {
-            Self::StopProcess { name, .. } => name.clone(),
+            Self::StopProcess { pid, name, .. } => format!("{name} (process {pid})"),
             Self::Service { service, .. } => service.clone(),
             Self::UpdatePackages { packages, .. } => match packages.as_slice() {
                 [] => "all packages".to_owned(),

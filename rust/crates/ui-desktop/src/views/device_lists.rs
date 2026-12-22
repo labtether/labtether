@@ -119,7 +119,8 @@ fn process_row(
     };
     let pid = process.pid;
     let is_stopping = ui.state.is_pending(&stop(false)) || ui.state.is_pending(&stop(true));
-    let can_stop = DesktopState::device_can(node, "process.stop");
+    // Process 1 runs the device. The Hub does not stop it.
+    let can_stop = DesktopState::device_can(node, "process.stop") && pid > 1;
     let menu = ActionMenu::new(ui, format!("process-{pid}"), &process.name, cx)
         .when(can_stop, |menu| menu.hub(stop(false)).hub(stop(true)))
         .build();
@@ -139,19 +140,19 @@ pub(super) fn disks(mounts: &[MountRecord]) -> PageView {
         return nothing("No disks");
     }
     let columns = [
-        Column::Number("Used", SHARE_WIDTH),
-        Column::Number("In use", SIZE_WIDTH),
-        Column::Number("Free", SIZE_WIDTH),
         Column::Number("Size", SIZE_WIDTH),
+        Column::Number("Used", SIZE_WIDTH),
+        Column::Number("Free", SIZE_WIDTH),
+        Column::Number("Use", SHARE_WIDTH),
     ];
     let rows = mounts.iter().map(|mount| {
         let detail = joined([&mount.device, &mount.fs_type]);
         tall_row(format!("disk-row-{}", mount.mount_point))
             .child(two_lines(mount.mount_point.clone(), detail))
-            .child(number_cell(SHARE_WIDTH, format!("{:.0}%", mount.use_pct)))
+            .child(number_cell(SIZE_WIDTH, format_byte_size(mount.total)))
             .child(number_cell(SIZE_WIDTH, format_byte_size(mount.used)))
             .child(number_cell(SIZE_WIDTH, format_byte_size(mount.available)))
-            .child(number_cell(SIZE_WIDTH, format_byte_size(mount.total)))
+            .child(number_cell(SHARE_WIDTH, format!("{:.0}%", mount.use_pct)))
     });
     PageView::new(
         sheet()
@@ -224,8 +225,13 @@ fn cron_row(ui: &Ui, index: usize, job: &CronRecord) -> impl IntoElement {
         let known = crate::clock::unix_time(text);
         known.map_or_else(|| "Not known".to_owned(), |unix| ui.clock.short(unix))
     };
+    // A timer that systemd has not loaded does not say what it starts.
+    let command = match job.command.as_str() {
+        "" | "-" => &job.schedule,
+        command => command,
+    };
     tall_row(format!("cron-row-{index}"))
-        .child(two_lines(job.command.clone(), joined([source, &job.user])))
+        .child(two_lines(command.to_owned(), joined([source, &job.user])))
         .child(text_cell(SCHEDULE_WIDTH, job.schedule.clone()))
         .child(text_cell(TIME_WIDTH, time(&job.last_run)))
         .child(text_cell(TIME_WIDTH, time(&job.next_run)))

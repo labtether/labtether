@@ -14,12 +14,15 @@ use super::{PageView, Ui};
 use crate::DesktopShell;
 
 const VERSION_WIDTH: f32 = 176.0;
-const BUTTON_WIDTH: f32 = 80.0;
+const BUTTON_WIDTH: f32 = 88.0;
 
 pub(super) fn list(view: &DeviceView, count: usize, cx: &Context<DesktopShell>) -> PageView {
+    if count == 0 && is_changing(view) {
+        // The line above says so, and the lists come back when the device is done.
+        return PageView::new(div());
+    }
     if count == 0 {
         return nothing(match () {
-            () if is_changing(view) => "Packages are being changed",
             () if !view.query.trim().is_empty() => "No matches",
             () if view.installed => "No packages",
             () => "No updates",
@@ -84,7 +87,11 @@ pub(super) fn update_button(
     );
     let device = Target::new(&*node.asset_id, ui.state.device_name(&node.asset_id));
     let action = HubAction::Device(DeviceAction::UpdatePackages { device, packages });
-    if is_changing(view) && !ui.state.is_pending(&action) {
+    let asked = ui.state.pending.iter().any(|pending| {
+        matches!(pending, HubAction::Device(DeviceAction::UpdatePackages { device, .. })
+            if device.id == node.asset_id)
+    });
+    if (asked || is_changing(view)) && !ui.state.is_pending(&action) {
         return None;
     }
     hub_button(ui, id, action, ButtonKind::Secondary, cx)
@@ -139,8 +146,15 @@ fn change_words(change: &PackageChangeRecord, time: impl Fn(i64) -> String) -> (
         };
         return (tone, format!("{done} {packages} at {at}.{restart}"));
     }
-    let reason = change.error.trim();
-    let words = format!("{noun} of {packages} failed at {at}. {reason}{restart}");
+    // The Hub's sentence starts with "nas01 could not update curl: ", which stands here already.
+    let reason = match change.error.split_once(": ") {
+        Some((start, reason)) if start.contains(" could not ") => reason,
+        _ => &change.error,
+    };
+    let words = format!(
+        "{noun} of {packages} failed at {at}. {}{restart}",
+        reason.trim()
+    );
     (Tone::Bad, words.trim_end().to_owned())
 }
 
@@ -155,7 +169,7 @@ mod tests {
             action: "update".to_owned(),
             packages: vec!["curl".to_owned()],
             state: "failed".to_owned(),
-            error: "No space left on device.".to_owned(),
+            error: "nas01 could not update curl: No space left on device.".to_owned(),
             reboot_required: false,
             started_unix: 1,
             finished_unix: Some(2),

@@ -63,7 +63,7 @@ fn service_row(
         .when(is_up || state == ServiceState::Changing, |menu| {
             menu.hub(change(ServiceVerb::Stop))
         })
-        .hub(change(ServiceVerb::Restart))
+        .when(is_up, |menu| menu.hub(change(ServiceVerb::Restart)))
         .build();
     let has_log = DesktopState::device_can(node, "service.logs") && ui.state.can("logs:read");
     let log = has_log.then(|| {

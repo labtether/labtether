@@ -160,6 +160,7 @@ fn devices(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
         .nodes
         .iter()
         .skip_while(|node| DeviceStatus::parse(&node.status).is_problem())
+        .filter(|node| node.breaches.is_empty())
         .take(MAX_DEVICES)
         .map(|node| {
             let asset_id = node.asset_id.clone();
@@ -179,6 +180,8 @@ fn devices(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
         .collect();
     let nothing = if ui.state.nodes.is_empty() {
         "No devices yet"
+    } else if ui.state.nodes.iter().any(|node| !node.breaches.is_empty()) {
+        "No other device is online"
     } else {
         "No device is online"
     };

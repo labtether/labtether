@@ -97,7 +97,9 @@ pub(super) async fn kill_asset_process(
     let asset = require_stored_asset(&state, &asset_id).await?;
     let req: KillProcessRequest = read_json_body(body, MAX_REQUEST_BYTES).await?;
     if req.pid <= 1 {
-        return Err(ApiError::bad_request("pid must be greater than 1"));
+        return Err(ApiError::bad_request(
+            "The first process keeps the device running and cannot be stopped.",
+        ));
     }
     let name = req.name.as_str();
     if name.is_empty() || name.len() > 256 || name.chars().any(char::is_control) {
@@ -350,7 +352,11 @@ async fn change_device_then(
         then(&result);
         let (outcome, detail) = match &result {
             Ok(_) => ("succeeded", change.doing.clone()),
-            Err(err) => ("failed", err.to_string()),
+            Err(DeviceError::Failed(reason)) => ("failed", reason.clone()),
+            Err(err) => {
+                let reason = format!("{} could not {}: {err}", asset.name, change.doing);
+                ("failed", reason)
+            }
         };
         let audit = &state.audit;
         audit

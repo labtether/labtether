@@ -39,7 +39,8 @@ fn readout(
     measure: Measure,
     last: Option<&(i64, f64)>,
 ) -> (String, Option<labtether_ui_kit::Rgb>) {
-    let measured = node.metrics.as_ref().and_then(|now| measure.value(now));
+    let now = node.metrics.as_ref().filter(|_| node.connected);
+    let measured = now.and_then(|now| measure.value(now));
     if measured.is_none()
         && let Some(&(time, value)) = last
     {

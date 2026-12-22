@@ -111,6 +111,15 @@ fn headings() -> Div {
     device_lists::headings("Name", &columns, 0.0).pl(px(32.0))
 }
 
+/// "3 min ago", under a heading that says of what.
+fn last_seen(ui: &Ui, node: &NodeSummary) -> String {
+    if node.last_seen_unix > 0 {
+        moment(ui, node.last_seen_unix)
+    } else {
+        seen(ui, node)
+    }
+}
+
 /// "Seen 3 min ago", or nothing for a device that never checked in.
 pub(super) fn seen(ui: &Ui, node: &NodeSummary) -> String {
     if node.last_seen_unix > 0 {
@@ -151,9 +160,10 @@ pub(super) fn device_row(
         })
         // An offline device already says since when.
         .when(status != DeviceStatus::Offline, |row| {
-            row.child(match has_columns {
-                true => row_end(seen(ui, node)).w(px(SEEN_WIDTH)).text_right(),
-                false => row_end(seen(ui, node)),
+            row.child(if has_columns {
+                row_end(last_seen(ui, node)).w(px(SEEN_WIDTH)).text_right()
+            } else {
+                row_end(seen(ui, node))
             })
         })
         .when(status == DeviceStatus::Offline && has_columns, |row| {
