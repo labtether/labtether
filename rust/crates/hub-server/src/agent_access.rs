@@ -5,7 +5,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use labtether_hub_core::TokenRegistry;
 use labtether_hub_core::secrets::{
-    DeviceAdmission, DeviceCredentialRecord, EnrollmentManager, SecretsError,
+    DeviceAdmission, DeviceCredentialRecord, EnrollmentManager, OwnAccess, SecretsError,
 };
 use labtether_hub_db::pg_device_credentials::PgDeviceCredentialRow;
 use labtether_hub_db::{HubStore, unix_now};
@@ -108,13 +108,26 @@ impl AgentAccess {
 
     /// Whether the secret still admits a device that was admitted a moment ago.
     pub fn still_admits(&self, secret: &str, asset_id: &str) -> bool {
-        self.knows(secret) && !self.shared_after_revoke(secret, asset_id)
+        self.knows(secret) && self.shared_refusal(secret, asset_id).is_none()
     }
 
-    /// The shared token cannot bring back a device whose own access was revoked.
-    fn shared_after_revoke(&self, secret: &str, asset_id: &str) -> bool {
-        self.shared.verify(secret).is_ok()
-            && self.with_enrollment(|manager| manager.is_revoked(asset_id))
+    /// The shared token admits only devices without access of their own. Every device has
+    /// it, so it must not let one pose as another, or bring back a revoked one.
+    fn shared_refusal(&self, secret: &str, asset_id: &str) -> Option<Refusal> {
+        self.shared.verify(secret).ok()?;
+        let device = canonical_enrollment_asset_id(asset_id);
+        let (code, message) = match self.with_enrollment(|manager| manager.own_access(&device)) {
+            OwnAccess::None => return None,
+            OwnAccess::Active => (
+                "has_own_key",
+                format!("{device} has its own key. Enroll it again with a new token."),
+            ),
+            OwnAccess::Revoked => (
+                "enroll_again",
+                format!("Access for {device} was revoked. Enroll it again with a new token."),
+            ),
+        };
+        Some(Refusal { code, message })
     }
 
     /// Whether `secret` could admit a device. Checked before the device says who it is.
@@ -131,13 +144,8 @@ impl AgentAccess {
         secret: &str,
         asset_id: &str,
     ) -> Result<Option<DeviceSecret>, Refusal> {
-        if self.shared_after_revoke(secret, asset_id) {
-            return Err(Refusal {
-                code: "enroll_again",
-                message: format!(
-                    "Access for {asset_id} was revoked. Enroll it again with a new token."
-                ),
-            });
+        if let Some(refusal) = self.shared_refusal(secret, asset_id) {
+            return Err(refusal);
         }
         if self.shared.verify(secret).is_ok() {
             return Ok(None);

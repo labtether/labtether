@@ -65,6 +65,17 @@ pub(super) struct StoredCredential {
     record: DeviceCredentialRecord,
 }
 
+/// Whether a device has access of its own, apart from the token that all devices share.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnAccess {
+    /// It never had a credential, and no certificate of it was revoked.
+    None,
+    /// The Hub gave it a credential that is still good.
+    Active,
+    /// An admin took its access away and it did not join again since.
+    Revoked,
+}
+
 /// How [`EnrollmentManager::admit_device`] recognised a device.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeviceAdmission {
@@ -242,9 +253,8 @@ impl EnrollmentManager {
         current.ok_or(SecretsError::NotFound(asset_id))
     }
 
-    /// Whether an admin took this device's access away and it did not join again since.
-    /// A device that never had a credential or certificate of its own is not revoked.
-    pub fn is_revoked(&self, asset_id: &str) -> bool {
+    /// Whether this device has access of its own.
+    pub fn own_access(&self, asset_id: &str) -> OwnAccess {
         let asset_id = canonical_enrollment_asset_id(asset_id);
         let guard = self.inner.read().unwrap_or_else(|err| err.into_inner());
         let certificate = guard.certificates.get(&asset_id);
@@ -252,12 +262,16 @@ impl EnrollmentManager {
         for stored in guard.credentials.values() {
             if stored.record.asset_id == asset_id {
                 if !stored.record.revoked {
-                    return false;
+                    return OwnAccess::Active;
                 }
                 revoked = true;
             }
         }
-        revoked
+        if revoked {
+            OwnAccess::Revoked
+        } else {
+            OwnAccess::None
+        }
     }
 
     /// Returns the current credential of each device, by `asset_id`.

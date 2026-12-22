@@ -87,6 +87,8 @@ async fn access_and_its_removal_survive_a_restart() {
     let hub = start(&pg).await;
     let access = hub.state.access();
     assert!(!access.knows(&token), "the swapped token stays ended");
+    let shared = access.admit("shared", "nas01").await;
+    assert_eq!(shared.expect_err("enrolled").code, "has_own_key");
     assert_eq!(access.admit(&credential.0, "nas01").await, Ok(None));
     let login = json!({"username": "demo", "password": PASSWORD});
     let (status, _) = call(&hub, "", Method::POST, "/api/v2/auth/login", Some(login)).await;

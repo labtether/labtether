@@ -14,7 +14,7 @@ use labtether_pq_crypto::PqError;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-pub use agent_access::{DeviceAdmission, DeviceCredentialRecord};
+pub use agent_access::{DeviceAdmission, DeviceCredentialRecord, OwnAccess};
 pub use enrollment::{AgentCertificateRecord, EnrollmentManager, EnrollmentTokenRecord};
 pub use vault::{SecretMetadata, SecretVault, secret_aad};
 

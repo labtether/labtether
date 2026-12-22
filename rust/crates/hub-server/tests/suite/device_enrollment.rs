@@ -178,7 +178,53 @@ async fn revoked_device_is_disconnected_and_can_only_join_again_with_a_new_token
     let token = new_token(&hub, json!({"label": "nas01"})).await;
     let credential = join(&hub, &token, "nas01").await;
     come_back(&hub, &credential, "nas01").await;
-    come_back(&hub, SHARED, "nas01").await;
+    assert_eq!(refusal_code(&hub, SHARED, "nas01").await, "has_own_key");
+}
+
+/// Risk: every device knows the shared token, so one of them could pose as an enrolled
+/// device, take its connection over and get the commands meant for it.
+#[tokio::test]
+async fn shared_token_cannot_take_over_an_enrolled_device() {
+    let hub = TestHub::start(HUB_TOKEN, SHARED).await;
+    let token = new_token(&hub, json!({"label": "nas01"})).await;
+    let credential = join(&hub, &token, "nas01").await;
+    // Refused from the moment the Hub gave the credential out.
+    assert_eq!(refusal_code(&hub, SHARED, "nas01").await, "has_own_key");
+    let mut real = come_back(&hub, &credential, "nas01").await;
+
+    let heartbeat = json!({"asset_id": "NAS01", "type": "server", "name": "nas01",
+        "source": "agent", "status": "online", "platform": "linux", "capabilities": []});
+    let beat = "/api/v2/agents/heartbeat";
+    for name in ["nas01", " NAS01 "] {
+        assert_eq!(refusal_code(&hub, SHARED, name).await, "has_own_key");
+    }
+    // The real device still has its connection: it gets the next command.
+    let command = json!({"command": "uptime", "timeout": 1});
+    let path = "/api/v2/agents/nas01/command";
+    let asked = call(&hub, HUB_TOKEN, Method::POST, path, Some(command));
+    let (_, frame) = tokio::join!(asked, real.next());
+    assert_eq!(frame.expect("command")["kind"], "command");
+
+    drop(real);
+    let mut connected = json!(null);
+    for _ in 0..50 {
+        let path = "/api/v2/agents/connected";
+        connected = call(&hub, HUB_TOKEN, Method::GET, path, None).await.1;
+        if connected == json!([]) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(connected, json!([]));
+    assert_eq!(refusal_code(&hub, SHARED, "nas01").await, "has_own_key");
+    let (status, refused) = call(&hub, SHARED, Method::POST, beat, Some(heartbeat)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        refused["error"],
+        "nas01 has its own key. Enroll it again with a new token."
+    );
+    come_back(&hub, SHARED, "nas02").await;
+    come_back(&hub, &credential, "nas01").await;
 }
 
 /// Risk: the agent chooses its own id, so any valid token could take over a known device.
