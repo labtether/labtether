@@ -5,13 +5,14 @@
 use crate::hub_action::HubAction;
 
 /// Areas that an operator and a viewer cannot open at all.
-const ADMIN_AREAS: [&str; 6] = [
+const ADMIN_AREAS: [&str; 7] = [
     "users",
     "credentials",
     "settings",
     "security",
     "api-keys",
     "audit",
+    "docker-admin",
 ];
 
 /// How the app signed in.
@@ -70,6 +71,7 @@ impl Rights {
             }
             HubAction::Power(..) => self.can("assets:run"),
             HubAction::Container { .. } => self.can("docker:write"),
+            HubAction::Docker(action) => self.can(action.scope()),
             HubAction::RunAction(_) => self.can("actions:run"),
             HubAction::DeleteLink(_) => self.can("topology:write"),
             HubAction::DeleteAction(_) => self.can("actions:write"),

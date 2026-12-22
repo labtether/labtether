@@ -34,6 +34,7 @@ impl DesktopShell {
             form_inputs: self.form_inputs.as_ref(),
             logs_list: &self.logs_list,
             audit_list: &self.audit_list,
+            docker: &self.docker,
             clock,
             version: &self.version,
         }

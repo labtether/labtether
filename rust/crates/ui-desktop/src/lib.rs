@@ -7,11 +7,16 @@
 //! - `hub_lists` names the lists of the Hub, and `hub_map` turns them into rows.
 //! - `launch` opens the window first and then finds the Hub.
 //! - `connect` sets up the Hub, and `store` remembers it.
+//! - `docker` is what a person does on the Containers page, `docker_form` runs its forms, and
+//!   `live_docker` and `docker_calls` ask the Hub for it.
 //! - `form_dialog` runs the forms, and `hub_calls` sends every change.
 
 mod answers;
 mod clock;
 mod connect;
+mod docker;
+mod docker_calls;
+mod docker_form;
 mod form_dialog;
 mod hub_calls;
 mod hub_lists;
@@ -21,6 +26,7 @@ mod inputs;
 pub mod keybindings;
 mod launch;
 mod live;
+mod live_docker;
 mod live_events;
 mod live_sync;
 pub mod services;
@@ -41,11 +47,14 @@ use labtether_ui_state::{
 use tokio::sync::mpsc;
 
 pub use clock::Clock;
+use docker::DockerUi;
+pub use docker_calls::DockerAnswer;
 use form_dialog::FormInputs;
 pub use hub_lists::{FullSyncSnapshot, ListAnswer};
 use inputs::Inputs;
 pub use launch::{Environment, Startup};
 pub use live::{ActionAnswer, DEFAULT_POLL_INTERVAL, HubUpdate, LiveHubConfig};
+pub use live_docker::{DockerCommand, DockerUpdate, DockerWatch, LogStart};
 pub use services::{LivePlatformServices, LogQuery, PlatformServices, Watch};
 use session::{Candidate, HubSession, NextDialog};
 pub use store::{HubStore, SavedHub};
@@ -68,6 +77,7 @@ pub struct DesktopShell {
     palette_scroll: ScrollHandle,
     logs_list: LongList,
     audit_list: LongList,
+    docker: DockerUi,
     /// The Hub on screen.
     session: Option<HubSession>,
     /// How `session` was set up, so that editing the connection can keep the token.
@@ -97,6 +107,7 @@ impl DesktopShell {
         ];
         follow_system_theme(window);
         let inputs = Inputs::new(&state, &mut subscriptions, cx);
+        let docker = DockerUi::new(&mut subscriptions, cx);
         Self {
             state,
             inputs,
@@ -111,6 +122,7 @@ impl DesktopShell {
             palette_scroll: ScrollHandle::new(),
             logs_list: LongList::new(),
             audit_list: LongList::new(),
+            docker,
             session: None,
             session_config: None,
             candidate: None,
@@ -253,7 +265,7 @@ impl DesktopShell {
         let first = match dialog {
             // Enter must not carry out something a person has not read yet.
             Dialog::Confirm(_) => &self.cancel_focus,
-            Dialog::Connection | Dialog::Form(_) => &self.dialog_focus,
+            Dialog::Connection | Dialog::Form(_) | Dialog::Docker(_) => &self.dialog_focus,
         };
         window.focus(first, cx);
         self.state.dialog = Some(dialog);
@@ -266,6 +278,7 @@ impl DesktopShell {
         if self.state.form_mut().is_some_and(|form| form.sending) {
             return;
         }
+        self.docker.close_form();
         if self.state.dialog.take() == Some(Dialog::Connection) {
             self.cancel_connect(cx);
         }
@@ -294,7 +307,7 @@ impl DesktopShell {
             Page::Topology => infra.selected_topology_node_id = None,
             Page::Services => infra.selected_service_id = None,
             Page::Groups => infra.selected_group_id = None,
-            Page::Containers => infra.show_container_hosts = false,
+            Page::Containers => return self.close_docker_panel(cx),
             Page::Actions => self.state.automation.selected_action_id = None,
             Page::Schedules => self.state.automation.selected_schedule_id = None,
             _ => {}
@@ -323,6 +336,7 @@ impl DesktopShell {
         let input = match self.state.active_page {
             Page::Devices => &self.inputs.devices_filter,
             Page::Logs => &self.inputs.logs_filter,
+            Page::Containers if self.state.infra.docker.log.is_some() => &self.docker.search,
             _ => return,
         };
         input.update(cx, |input, cx| input.focus(window, cx));

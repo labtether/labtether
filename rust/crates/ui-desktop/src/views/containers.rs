@@ -5,9 +5,10 @@ use gpui::{
     Styled, div, px,
 };
 use labtether_ui_kit::{
-    TextStyles, Tone, detail_panel, empty_state, primary_button, secondary_button, segment,
-    segments, small, status_dot, tall_row, two_lines,
+    TextStyles, Tone, clickable, detail_panel, empty_state, primary_button, secondary_button,
+    segment, segments, small, tall_row, two_lines,
 };
+use labtether_ui_state::docker::ContainerKey;
 use labtether_ui_state::forms::{DockerHostForm, Form};
 use labtether_ui_state::{
     ContainerAction, ContainerHostItem, ContainerItem, ContainerStatus, HubAction, ListFilter,
@@ -19,7 +20,7 @@ use super::parts::{
     ActionMenu, DOT, close_panel, container_tone, device_link, form_button, no_rows, on_click,
     row_dot, state_word,
 };
-use super::{PageView, Ui};
+use super::{PageView, Ui, docker};
 use crate::DesktopShell;
 
 const PORTS_WIDTH: f32 = 140.0;
@@ -27,6 +28,9 @@ const STATE_WIDTH: f32 = 200.0;
 const MENU_WIDTH: f32 = 28.0;
 
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
+    if let Some(page) = docker::render(ui, cx) {
+        return page;
+    }
     let infra = &ui.state.infra;
     let empty = || {
         if infra.containers.is_empty() && infra.container_hosts.is_empty() {
@@ -64,18 +68,13 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
             )),
     );
     let page = page.toolbar(
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.0))
-            .child(filters)
-            .children(
-                infra
-                    .container_hosts
-                    .iter()
-                    .filter(|host| !host.reachable)
-                    .map(silent_host),
-            ),
+        docker::toolbar(ui, Some(filters), cx).children(
+            infra
+                .container_hosts
+                .iter()
+                .filter(|host| !host.reachable)
+                .map(silent_host),
+        ),
     );
     if !ui.state.has_loaded(ui.state.active_page) {
         return page;
@@ -87,29 +86,28 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
             page
         };
     }
-    page.action(
+    let page = page.action(
         secondary_button("docker-hosts", "Docker hosts").on_click(on_click(cx, |shell, _, cx| {
             let shown = &mut shell.state.infra.show_container_hosts;
             *shown = !*shown;
             cx.notify();
         })),
-    )
-    .panel(
-        "docker-hosts",
-        infra.show_container_hosts.then(|| hosts(ui, cx)),
-    )
+    );
+    let page = match docker::run_button(ui, cx) {
+        Some(button) => page.action(button),
+        None => page,
+    };
+    if infra.show_container_hosts {
+        return page.panel("docker-hosts", Some(hosts(ui, cx)));
+    }
+    let chosen = infra.docker.selected.as_ref();
+    let chosen = chosen.map(|key| format!("container-{}-{}", key.host, key.name));
+    page.panel(chosen.unwrap_or_default(), docker::details(ui, cx))
 }
 
 /// The containers of a host that does not answer are missing from the list, so the page says so.
 fn silent_host(host: &ContainerHostItem) -> Div {
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(12.0))
-        .text_body()
-        .child(status_dot(Tone::Bad))
-        .child(host_problem(host))
+    docker::line(Tone::Bad, host_problem(host))
 }
 
 fn host_problem(host: &ContainerHostItem) -> String {
@@ -191,6 +189,7 @@ fn headings() -> Div {
 }
 
 fn row(ui: &Ui, container: &ContainerItem, cx: &Context<DesktopShell>) -> impl IntoElement {
+    let infra = &ui.state.infra;
     let id = &container.id;
     let tone = container_tone(container.status);
     // Docker's own words also say since when: "Up 10 days", "Exited (0) 2 hours ago".
@@ -222,8 +221,16 @@ fn row(ui: &Ui, container: &ContainerItem, cx: &Context<DesktopShell>) -> impl I
     } else {
         vec![ContainerAction::Start]
     };
+    let key = ContainerKey::of(container);
+    let selected = key.is_some() && key == infra.docker.selected && !infra.show_container_hosts;
     let menu = container.controlled_by.as_ref().and_then(|connector_id| {
         let mut menu = ActionMenu::new(ui, format!("container-menu-{id}"), &container.name, cx);
+        if let Some(key) = key.clone() {
+            let host = container.host_name.clone();
+            menu = menu.item("Logs", move |shell, _, cx| {
+                shell.open_container_log(key.clone(), host.clone(), cx);
+            });
+        }
         for action in actions {
             menu = menu.hub(HubAction::Container {
                 target: Target::new(&**id, &*container.name),
@@ -233,8 +240,14 @@ fn row(ui: &Ui, container: &ContainerItem, cx: &Context<DesktopShell>) -> impl I
         }
         menu.build()
     });
-    tall_row(format!("container-row-{id}"))
-        .child(row_dot(tone))
+    let row = tall_row(format!("container-row-{id}"));
+    let row = match key {
+        Some(key) => clickable(row, selected).on_click(on_click(cx, move |shell, _, cx| {
+            shell.select_container(key.clone(), cx);
+        })),
+        None => row,
+    };
+    row.child(row_dot(tone))
         .child(two_lines(SharedString::from(container.name.clone()), place))
         .child(
             div()

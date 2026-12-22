@@ -7,6 +7,7 @@ use labtether_ui_state::{HubAction, LogLevelFilter, Page};
 use tokio::sync::mpsc;
 
 use crate::live::{HubUpdate, LiveHubConfig, LiveHubWorker};
+use crate::live_docker::DockerCommand;
 
 /// What is on screen. The Hub is asked often for that, and seldom for the rest.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +39,12 @@ pub trait PlatformServices: Send + Sync {
 
     /// Says what is on screen now.
     fn watch(&self, watch: Watch);
+
+    /// Asks for something on the Containers page. The answers arrive as [`HubUpdate::Docker`].
+    /// A stand-in without Docker does nothing.
+    fn docker(&self, command: DockerCommand) {
+        let _ = command;
+    }
 }
 
 /// Talks to a Hub over post-quantum HTTPS.
@@ -72,5 +79,9 @@ impl PlatformServices for LivePlatformServices {
 
     fn watch(&self, watch: Watch) {
         self.worker.watch(watch);
+    }
+
+    fn docker(&self, command: DockerCommand) {
+        self.worker.docker(command);
     }
 }

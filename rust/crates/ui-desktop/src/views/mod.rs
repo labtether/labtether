@@ -6,6 +6,7 @@
 mod actions;
 mod add_device;
 mod alerts;
+mod audit_docker;
 mod audit_log;
 mod audit_words;
 mod connect_form;
@@ -13,6 +14,7 @@ mod containers;
 mod dashboard;
 mod devices;
 mod dialogs;
+mod docker;
 mod files;
 mod forms;
 mod frame;
@@ -41,6 +43,7 @@ use long_list::LongList;
 
 use crate::DesktopShell;
 use crate::clock::Clock;
+use crate::docker::DockerUi;
 use crate::form_dialog::FormInputs;
 use crate::inputs::Inputs;
 
@@ -51,6 +54,7 @@ pub(crate) struct Ui<'a> {
     pub form_inputs: Option<&'a FormInputs>,
     pub logs_list: &'a LongList,
     pub audit_list: &'a LongList,
+    pub docker: &'a DockerUi,
     pub clock: &'a Clock,
     pub version: &'a str,
 }

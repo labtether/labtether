@@ -173,6 +173,9 @@ impl DesktopShell {
 
     /// The main button of the form, or Enter in one of its fields.
     pub(crate) fn submit_form(&mut self, cx: &mut Context<Self>) {
+        if let Some(Dialog::Docker(_)) = self.state.dialog {
+            return self.submit_docker_form(cx);
+        }
         self.send_form(|request| request, cx);
     }
 

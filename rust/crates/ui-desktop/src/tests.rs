@@ -1,5 +1,7 @@
 //! The shell with a stand-in for the Hub: what a person clicks and types.
 
+mod docker;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -12,13 +14,14 @@ use labtether_ui_state::{
 use tokio::sync::mpsc;
 
 use crate::keybindings::register_keybindings;
-use crate::{Clock, DesktopShell, HubUpdate, PlatformServices, Startup, Watch};
+use crate::{Clock, DesktopShell, DockerCommand, HubUpdate, PlatformServices, Startup, Watch};
 
 #[derive(Default)]
 struct FakeHub {
     sent: Mutex<Vec<HubAction>>,
     forms: Mutex<Vec<(u64, FormRequest)>>,
     watched: Mutex<Vec<Watch>>,
+    docker: Mutex<Vec<DockerCommand>>,
 }
 
 impl PlatformServices for FakeHub {
@@ -34,6 +37,10 @@ impl PlatformServices for FakeHub {
 
     fn watch(&self, watch: Watch) {
         self.watched.lock().unwrap().push(watch);
+    }
+
+    fn docker(&self, command: DockerCommand) {
+        self.docker.lock().unwrap().push(command);
     }
 }
 

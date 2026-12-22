@@ -30,6 +30,10 @@ impl DesktopShell {
                 }
                 (ToastLevel::Success, action.done_message())
             }
+            Ok(ActionAnswer::Told(level, message)) => {
+                self.docker_told(&action, level);
+                (level, message)
+            }
             Ok(ActionAnswer::Delivery { ok: true, .. }) => {
                 (ToastLevel::Success, action.done_message())
             }

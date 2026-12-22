@@ -4,6 +4,7 @@ mod access;
 mod admin_ui;
 mod automation_ui;
 mod connection;
+pub mod docker;
 pub mod forms;
 mod hub_action;
 mod infra;
@@ -18,6 +19,7 @@ mod topology;
 
 use std::collections::HashMap;
 
+use docker::OpenDockerForm;
 use forms::OpenForm;
 
 pub use access::{
@@ -246,6 +248,8 @@ pub enum Dialog {
     /// Sets up or changes the Hub, using [`DesktopState::connect_form`].
     Connection,
     Form(Box<OpenForm>),
+    /// A container, a stack, or removing one.
+    Docker(Box<OpenDockerForm>),
 }
 
 #[derive(Debug, Clone, PartialEq)]

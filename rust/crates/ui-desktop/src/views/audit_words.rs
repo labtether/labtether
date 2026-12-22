@@ -2,6 +2,7 @@
 
 use labtether_ui_state::{AuditLogItem, AuditOutcome, DesktopState};
 
+use super::audit_docker;
 use super::words::event_words;
 
 /// The actor that the Hub writes for its own API token.
@@ -56,14 +57,14 @@ fn whole_sentence(entry: &AuditLogItem, target: &str) -> Option<String> {
 }
 
 /// `{}` is the target, or `thing` when its name is gone.
-struct Words {
+pub(super) struct Words {
     did: &'static str,
     /// Follows "could not".
     tried: &'static str,
     thing: &'static str,
 }
 
-const fn say(did: &'static str, tried: &'static str, thing: &'static str) -> Words {
+pub(super) const fn say(did: &'static str, tried: &'static str, thing: &'static str) -> Words {
     Words { did, tried, thing }
 }
 
@@ -186,7 +187,7 @@ fn words(entry: &AuditLogItem) -> Option<Words> {
         ),
         "backup.restore" => say("restored a backup", "restore a backup", ""),
         "setting.update" => say("changed the setting {}", "change the setting {}", ""),
-        _ => return None,
+        event => return audit_docker::words(event),
     })
 }
 
@@ -241,6 +242,7 @@ fn target(state: &DesktopState, entry: &AuditLogItem) -> String {
             on_device(command.map(str::to_owned), "a command")
         }
         event if event.starts_with("container.") => container(state, id),
+        event if event.starts_with("image.") || event.starts_with("stack.") => id.to_owned(),
         "topology.edge.delete" => {
             let mut ids = entry.summary.split_whitespace();
             match (ids.next(), ids.next_back()) {

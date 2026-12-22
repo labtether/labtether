@@ -5,6 +5,8 @@
 
 use std::fmt;
 
+use crate::docker::DockerAction;
+
 /// What a power action does to a device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PowerAction {
@@ -61,6 +63,8 @@ pub enum HubAction {
         connector_id: String,
         action: ContainerAction,
     },
+    /// Everything else on the Containers page.
+    Docker(DockerAction),
     RunAction(Target),
     DeleteAction(Target),
     /// The target is called "the link to pve01".
@@ -103,6 +107,7 @@ impl HubAction {
     /// The word on the button or menu item.
     pub const fn label(&self) -> &'static str {
         match self {
+            Self::Docker(action) => action.label(),
             Self::AcknowledgeAlert(_) => "Acknowledge",
             Self::Power(_, PowerAction::Restart) => "Restart",
             Self::Power(_, PowerAction::ShutDown) => "Shut down",
@@ -140,6 +145,7 @@ impl HubAction {
     /// The word on the button while the Hub has not answered.
     pub const fn busy_label(&self) -> &'static str {
         match self {
+            Self::Docker(action) => action.busy_label(),
             Self::AcknowledgeAlert(_) => "Acknowledging",
             Self::RevokeApiKey(_)
             | Self::RevokeEnrollmentToken(_)
@@ -164,6 +170,9 @@ impl HubAction {
 
     /// Whether the button gets the red style.
     pub const fn is_danger(&self) -> bool {
+        if let Self::Docker(action) = self {
+            return action.is_danger();
+        }
         matches!(
             self,
             Self::Power(_, PowerAction::Restart | PowerAction::ShutDown)
@@ -187,6 +196,7 @@ impl HubAction {
     /// The question to ask first, or `None` when a click is enough.
     pub fn confirmation(&self) -> Option<Confirmation> {
         let body = match self {
+            Self::Docker(action) => return action.confirmation(),
             Self::RevokeApiKey(_) => Some("Anything using this key stops working."),
             Self::RevokeEnrollmentToken(_) => Some("New devices cannot use this token."),
             Self::RevokeDeviceAccess(_) => {
@@ -217,6 +227,7 @@ impl HubAction {
     pub fn done_message(&self) -> String {
         let target = self.target();
         match self {
+            Self::Docker(action) => action.done_message(),
             Self::AcknowledgeAlert(_) => format!("Acknowledged {target}."),
             Self::RevokeApiKey(_) | Self::RevokeEnrollmentToken(_) => format!("Revoked {target}."),
             Self::RevokeDeviceAccess(_) => format!("Revoked access of {target}."),
@@ -303,6 +314,7 @@ impl HubAction {
             | Self::DeleteWebhook(target)
             | Self::DeleteSchedule(target)
             | Self::SignOut(target) => target,
+            Self::Docker(action) => &action.target,
         }
     }
 }

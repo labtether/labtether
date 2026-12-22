@@ -18,6 +18,7 @@ use tokio::time::{Instant, MissedTickBehavior, sleep_until, timeout};
 use crate::hub_calls;
 use crate::hub_lists::{FullSyncSnapshot, List, ListSet, ListTags, Outcome, fetch_lists};
 use crate::live::{ActionAnswer, Hub, HubCommand, HubUpdate, REQUEST_TIMEOUT};
+use crate::live_docker::LiveDocker;
 use crate::live_events::HubEvent;
 use crate::services::{LogQuery, Watch};
 
@@ -66,6 +67,7 @@ pub(crate) struct HubSync {
     updates: mpsc::UnboundedSender<HubUpdate>,
     watch: Option<Watch>,
     tasks: JoinSet<Finished>,
+    docker: LiveDocker,
     syncing: bool,
     due: Due,
     tags: Tags,
@@ -96,6 +98,7 @@ impl HubSync {
         let (events_tx, events_rx) = mpsc::unbounded_channel();
         let now = Instant::now();
         Self {
+            docker: LiveDocker::new(&hub, &updates),
             hub,
             poll_interval,
             updates,
@@ -199,6 +202,7 @@ impl HubSync {
                 self.due = Self::everything();
             }
             HubCommand::Watch(watch) => self.look_elsewhere(watch),
+            HubCommand::Docker(command) => self.docker.take(command),
             HubCommand::Run(action) => {
                 let hub = self.hub.clone();
                 self.tasks.spawn(async move {
@@ -274,6 +278,7 @@ impl HubSync {
                 }
             }
             Finished::Action(action, result) => {
+                self.docker.ask_again();
                 // The session is gone, so there is nothing left to ask.
                 let ends = matches!(action, HubAction::SignOut(_)) && result.is_ok();
                 let waits = result.is_ok() && !ends;

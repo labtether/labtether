@@ -11,7 +11,7 @@ use labtether_ui_kit::{
 use labtether_ui_state::{Dialog, HubAction};
 
 use super::parts::on_click;
-use super::{Ui, connect_form, forms};
+use super::{Ui, connect_form, docker, forms};
 use crate::DesktopShell;
 
 pub(super) const WIDTH: f32 = 440.0;
@@ -28,9 +28,11 @@ pub(super) fn render(
             .debug_selector(|| "connection-dialog".to_owned())
             .child(connect_form::render(ui, true, cx)),
         Dialog::Form(open) => forms::render(ui, open, cx),
+        Dialog::Docker(open) => docker::dialog(ui, open, cx),
     };
     let width = match &ui.state.dialog {
         Some(Dialog::Form(open)) => forms::width(&open.form),
+        Some(Dialog::Docker(open)) => docker::dialog_width(&open.form),
         _ => WIDTH,
     };
     // Tab stays inside this block.

@@ -12,13 +12,14 @@ use labtether_client_core::people::{SignIn, SignedIn};
 use labtether_client_core::{ClientError, HubClient, TransportFailure};
 use labtether_pq_crypto::{native_root_cert_store, root_cert_store_from_pem};
 use labtether_ui_state::forms::{FormAnswer, FormRequest};
-use labtether_ui_state::{HubAction, HubFailure, validate_hub_url};
+use labtether_ui_state::{HubAction, HubFailure, ToastLevel, validate_hub_url};
 use rustls::RootCertStore;
 use tokio::runtime::Builder as RuntimeBuilder;
 use tokio::sync::{Notify, mpsc};
 use tokio::time::timeout;
 
 use crate::hub_lists::FullSyncSnapshot;
+use crate::live_docker::{DockerCommand, DockerUpdate};
 use crate::live_events::EventStream;
 use crate::live_sync::HubSync;
 use crate::services::Watch;
@@ -71,6 +72,7 @@ pub(crate) enum HubCommand {
     Run(HubAction),
     Submit(u64, FormRequest),
     Watch(Watch),
+    Docker(DockerCommand),
 }
 
 /// What the Hub sent. Lists come only when something in them changed, so an app that nobody
@@ -99,6 +101,7 @@ pub enum HubUpdate {
         id: u64,
         result: Result<FormAnswer, HubFailure>,
     },
+    Docker(DockerUpdate),
 }
 
 /// What came back with an action that the Hub carried out.
@@ -116,6 +119,8 @@ pub enum ActionAnswer {
         error: Option<String>,
     },
     HostTest(DockerHostTest),
+    /// The Hub said it in its own words.
+    Told(ToastLevel, String),
 }
 
 pub(crate) struct LiveHubWorker {
@@ -151,6 +156,10 @@ impl LiveHubWorker {
 
     pub(crate) fn watch(&self, watch: Watch) {
         self.send(HubCommand::Watch(watch));
+    }
+
+    pub(crate) fn docker(&self, command: DockerCommand) {
+        self.send(HubCommand::Docker(command));
     }
 
     fn send(&self, command: HubCommand) {
@@ -229,6 +238,10 @@ async fn open_hub(
                 HubCommand::Submit(id, _) => HubUpdate::FormDone {
                     id,
                     result: Err(failure.clone()),
+                },
+                HubCommand::Docker(command) => match command.refused(failure.clone()) {
+                    Some(answer) => HubUpdate::Docker(answer),
+                    None => continue,
                 },
             };
             updates.send(answer).ok()?;
