@@ -3,6 +3,7 @@
 //! A device chooses its own name, so a name never takes the place of a group or of a
 //! device id, and nothing is sent when a target could mean two things.
 
+use labtether_hub_core::groups::is_group_id;
 use labtether_hub_db::StoredAsset;
 use labtether_protocol::canonical_enrollment_asset_id;
 
@@ -60,7 +61,7 @@ fn find_group(data: &FleetData, target: &str) -> Result<Option<(String, Vec<Stri
 }
 
 impl FleetApiState {
-    async fn known_devices(&self) -> Result<Vec<StoredAsset>, ApiError> {
+    pub(super) async fn known_devices(&self) -> Result<Vec<StoredAsset>, ApiError> {
         let devices = self.devices.list().await;
         devices.map_err(|_| ApiError::internal("The Hub could not read its database."))
     }
@@ -123,10 +124,64 @@ impl FleetApiState {
             let found = self.find_target(&devices, &target).await?;
             saved.push(match found {
                 Target::Device(id) => id,
+                Target::Unknown if is_group_id(&target) => {
+                    return Err(ApiError::bad_request(format!(
+                        "There is no group {target}."
+                    )));
+                }
                 Target::Group { .. } | Target::Unknown => target,
             });
         }
         Ok(saved)
+    }
+
+    /// Refuses a group name that a device or a group other than `own_id` has.
+    pub(super) fn check_group_name(
+        &self,
+        devices: &[StoredAsset],
+        name: &str,
+        own_id: Option<&str>,
+    ) -> Result<(), ApiError> {
+        if device_by_id(devices, name).is_some()
+            || devices.iter().any(|d| d.name.eq_ignore_ascii_case(name))
+        {
+            return Err(ApiError::conflict(format!(
+                "A device is called {name}. Give the group another name."
+            )));
+        }
+        let taken = self.read(|data| {
+            let mut others = data
+                .groups
+                .values()
+                .filter(|group| Some(group.id.as_str()) != own_id);
+            others.any(|group| {
+                group.id.eq_ignore_ascii_case(name) || group.name.eq_ignore_ascii_case(name)
+            })
+        });
+        if taken {
+            return Err(ApiError::conflict(format!(
+                "A group is already called {name}."
+            )));
+        }
+        Ok(())
+    }
+
+    /// Returns the ids of `members`. All of them must be devices that the Hub has.
+    pub(super) fn group_members(
+        devices: &[StoredAsset],
+        members: Vec<String>,
+    ) -> Result<Vec<String>, ApiError> {
+        let mut ids = Vec::with_capacity(members.len());
+        for member in members {
+            let id = find_device(devices, &member)?.ok_or_else(|| {
+                ApiError::bad_request(format!("There is no device {member} on this Hub."))
+            })?;
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        ids.sort();
+        Ok(ids)
     }
 
     /// Checks the name of a new group. Returns an id for it that no device has, and its
@@ -137,18 +192,7 @@ impl FleetApiState {
         members: Vec<String>,
     ) -> Result<(String, Vec<String>), ApiError> {
         let devices = self.known_devices().await?;
-        if device_by_id(&devices, name).is_some()
-            || devices.iter().any(|d| d.name.eq_ignore_ascii_case(name))
-        {
-            return Err(ApiError::conflict(format!(
-                "A device is called {name}. Give the group another name."
-            )));
-        }
-        if self.read(|data| find_group(data, name))?.is_some() {
-            return Err(ApiError::conflict(format!(
-                "A group is already called {name}."
-            )));
-        }
+        self.check_group_name(&devices, name, None)?;
         let mut ids = Vec::with_capacity(members.len());
         for member in members {
             let id = find_device(&devices, &member)?.unwrap_or(member);

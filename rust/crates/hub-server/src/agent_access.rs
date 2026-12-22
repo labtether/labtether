@@ -4,7 +4,7 @@
 use std::sync::{Arc, PoisonError, RwLock};
 
 use labtether_hub_core::TokenRegistry;
-use labtether_hub_core::groups::GroupManager;
+use labtether_hub_core::groups::{GroupManager, is_group_id};
 use labtether_hub_core::secrets::{
     DeviceAdmission, DeviceCredentialRecord, EnrollmentManager, OwnAccess, SecretsError,
 };
@@ -146,14 +146,21 @@ impl AgentAccess {
         let groups = self.groups.as_ref()?;
         let device = canonical_enrollment_asset_id(asset_id);
         let name = name.trim();
-        let taken = {
+        let used = {
             let groups = groups.read().unwrap_or_else(PoisonError::into_inner);
             let mut groups = groups.list_groups().into_iter();
-            groups.find(|group| {
+            let taken = groups.find(|group| {
                 [&group.id, &group.name].into_iter().any(|used| {
                     used.eq_ignore_ascii_case(name) || canonical_enrollment_asset_id(used) == device
                 })
-            })?
+            });
+            match taken {
+                Some(group) => format!("A group is called {}.", group.name),
+                None if is_group_id(name) || is_group_id(&device) => {
+                    "The Hub uses names like grp-1 for groups.".to_owned()
+                }
+                None => return None,
+            }
         };
         let assets = match &self.store {
             Some(store) => store.list_assets().await,
@@ -163,10 +170,7 @@ impl AgentAccess {
             Ok(assets) if assets.iter().any(|asset| asset.asset_id == device) => None,
             Ok(_) => Some(Refusal {
                 code: "name_in_use",
-                message: format!(
-                    "A group is called {}. Give this device another name, then connect it again.",
-                    taken.name
-                ),
+                message: format!("{used} Give this device another name, then connect it again."),
             }),
             Err(_) => Some(Refusal::not_saved()),
         }

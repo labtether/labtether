@@ -1,6 +1,7 @@
 //! Authenticated fleet API sub-router for groups, topology, services, actions,
 //! schedules, webhooks, update plans, and Hub backup export/restore.
 
+mod group_edit;
 mod handlers_infra;
 mod handlers_ops;
 mod models;
@@ -21,8 +22,9 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 
 use axum::Router;
 use axum::http::HeaderMap;
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, patch, post};
 use labtether_hub_core::TokenRegistry;
+use labtether_hub_core::alerting::AlertingEngine;
 use labtether_hub_core::automation::ScheduleManager;
 use labtether_hub_core::groups::GroupManager;
 use labtether_hub_db::HubStore;
@@ -39,6 +41,7 @@ use crate::restore_hold::RestoreHold;
 use crate::routes_admin::highest_suffix;
 use crate::topology_edges::TopologyEdges;
 
+use group_edit::{delete_group, update_group};
 use handlers_infra::{
     add_group_maintenance, create_group, create_service, create_topology_edge,
     end_group_maintenance, get_topology, list_groups, list_services,
@@ -117,8 +120,11 @@ pub struct FleetApiState {
     pub(super) devices: Devices,
     pub(super) audit: AuditLog,
     pub(super) edges: TopologyEdges,
-    /// Groups are made one at a time, so two cannot get the same name.
-    pub(super) new_groups: Arc<AsyncMutex<()>>,
+    /// Alert rules and silences, which can name a group.
+    pub(super) alerting: Option<Arc<RwLock<AlertingEngine>>>,
+    /// Held while groups change, and while something that names a group is saved. So two
+    /// groups cannot get the same name, and nothing is saved for a group that is going away.
+    pub(super) group_changes: Arc<AsyncMutex<()>>,
     restore_hold: RestoreHold,
     /// Encrypts the signing secrets of webhooks in the database.
     pub(super) key: KeySlot,
@@ -197,6 +203,11 @@ impl FleetApiState {
         self
     }
 
+    pub fn with_alerting(mut self, alerting: Arc<RwLock<AlertingEngine>>) -> Self {
+        self.alerting = Some(alerting);
+        self
+    }
+
     pub fn allow_token(&self, token: &str) {
         self.api_tokens.allow(token);
     }
@@ -243,6 +254,10 @@ impl FleetApiState {
 pub fn fleet_router(state: FleetApiState) -> Router {
     Router::new()
         .route("/api/v2/groups", get(list_groups).post(create_group))
+        .route(
+            "/api/v2/groups/{id}",
+            patch(update_group).delete(delete_group),
+        )
         .route(
             "/api/v2/groups/{id}/maintenance",
             post(add_group_maintenance),

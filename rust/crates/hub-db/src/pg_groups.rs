@@ -44,6 +44,20 @@ impl From<DbAssetGroupRow> for PgAssetGroupRow {
     }
 }
 
+/// A changed group and the saved targets that name it, stored together.
+#[derive(Debug, Clone)]
+pub struct PgGroupEdit {
+    pub group: PgAssetGroupRow,
+    /// `None` leaves the members as they are.
+    pub members: Option<Vec<String>>,
+    /// New `targets` by schedule id.
+    pub schedule_targets: Vec<(String, Value)>,
+    /// New `steps` by action id.
+    pub action_steps: Vec<(String, Value)>,
+    /// New `plan_targets` by update plan id.
+    pub plan_targets: Vec<(String, Value)>,
+}
+
 /// Row stored in `maintenance_windows`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, sqlx::FromRow)]
 pub struct PgMaintenanceWindowRow {
@@ -158,6 +172,66 @@ impl PgGroupsRepo {
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().map(PgAssetGroupRow::from).collect())
+    }
+
+    /// Changes a group and what names it, or nothing at all.
+    pub async fn edit_group(&self, edit: &PgGroupEdit) -> Result<(), StoreError> {
+        let group = &edit.group;
+        let mut tx = self.pool.begin().await?;
+        sqlx::query::<Postgres>(
+            "UPDATE asset_groups \
+             SET name = $2, description = $3, profile = $4, updated_unix = $5 \
+             WHERE id = $1",
+        )
+        .bind(&group.id)
+        .bind(&group.name)
+        .bind(&group.description)
+        .bind(&group.profile)
+        .bind(group.updated_unix)
+        .execute(&mut *tx)
+        .await?;
+        if let Some(members) = &edit.members {
+            sqlx::query::<Postgres>(
+                "DELETE FROM asset_group_members WHERE group_id = $1 AND asset_id <> ALL($2)",
+            )
+            .bind(&group.id)
+            .bind(members)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query::<Postgres>(
+                "INSERT INTO asset_group_members (group_id, asset_id) \
+                 SELECT $1, unnest($2::text[]) \
+                 ON CONFLICT (group_id, asset_id) DO NOTHING",
+            )
+            .bind(&group.id)
+            .bind(members)
+            .execute(&mut *tx)
+            .await?;
+        }
+        for (update, rows) in [
+            (
+                "UPDATE schedules SET targets = $2 WHERE id = $1",
+                &edit.schedule_targets,
+            ),
+            (
+                "UPDATE saved_actions SET steps = $2 WHERE id = $1",
+                &edit.action_steps,
+            ),
+            (
+                "UPDATE update_plans SET plan_targets = $2 WHERE plan_id = $1",
+                &edit.plan_targets,
+            ),
+        ] {
+            for (id, value) in rows {
+                sqlx::query::<Postgres>(update)
+                    .bind(id)
+                    .bind(value)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+        tx.commit().await?;
+        Ok(())
     }
 
     /// Deletes a group by `id`; memberships, maintenance windows, and failover policies cascade.

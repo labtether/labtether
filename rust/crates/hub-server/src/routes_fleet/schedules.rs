@@ -96,6 +96,7 @@ pub(super) async fn create_schedule(
             "at least one target is required when action_id is omitted",
         ));
     }
+    let _groups_stay = state.group_changes.lock().await;
     let targets = state.saved_targets(targets).await?;
 
     let record = ScheduleRecord {
@@ -175,6 +176,7 @@ async fn set_enabled(
     if enabled {
         access::require("schedules:run")?;
     }
+    let _groups_stay = state.group_changes.lock().await;
     let record = state
         .change_schedule(id, |record| record.enabled = enabled)
         .ok_or_else(|| ApiError::not_found(NOT_FOUND))?;
@@ -304,6 +306,7 @@ impl FleetApiState {
         };
         let error = error.map(|err| err.message().to_owned());
         let status = if error.is_some() { FAILED } else { SUCCEEDED };
+        let groups_stay = self.group_changes.lock().await;
         let changed = self.change_schedule(id, |record| {
             record.last_run_unix = Some(started);
             record.last_run_status = Some(status.to_owned());
@@ -317,6 +320,7 @@ impl FleetApiState {
                 err.message()
             );
         }
+        drop(groups_stay);
         let detail = error.unwrap_or_default();
         let audit = &self.audit;
         audit
@@ -341,7 +345,12 @@ impl FleetApiState {
         let steps = match &schedule.action_id {
             Some(action_id) => self.action_steps(action_id).await?,
             None => {
-                let targets = schedule.targets.iter().map(String::as_str);
+                // A group can get another name while the schedule starts.
+                let _groups_stay = self.group_changes.lock().await;
+                let now = self
+                    .change_schedule(&schedule.id, |_| ())
+                    .ok_or_else(|| ApiError::not_found(NOT_FOUND))?;
+                let targets = now.targets.iter().map(String::as_str);
                 let devices = self.expand_targets(targets).await?;
                 let step = |target| ActionStep {
                     name: schedule.name.clone(),

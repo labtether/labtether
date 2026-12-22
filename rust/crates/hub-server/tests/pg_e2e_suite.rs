@@ -29,3 +29,6 @@ mod pg_restore_route;
 
 #[path = "suite/pg_webhook_secrets.rs"]
 mod pg_webhook_secrets;
+
+#[path = "suite/pg_group_edit.rs"]
+mod pg_group_edit;

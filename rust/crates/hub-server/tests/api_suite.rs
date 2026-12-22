@@ -24,6 +24,9 @@ mod device_enrollment;
 #[path = "suite/group_targets.rs"]
 mod group_targets;
 
+#[path = "suite/group_edit.rs"]
+mod group_edit;
+
 #[path = "suite/access_removal.rs"]
 mod access_removal;
 

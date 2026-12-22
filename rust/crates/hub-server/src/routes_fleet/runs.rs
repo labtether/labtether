@@ -122,6 +122,7 @@ impl FleetApiState {
 
     /// Returns the steps of a saved action with every group replaced by its devices.
     pub(super) async fn action_steps(&self, action_id: &str) -> Result<Vec<ActionStep>, ApiError> {
+        let _groups_stay = self.group_changes.lock().await;
         let action = self
             .read(|data| data.actions.get(action_id).cloned())
             .ok_or_else(|| ApiError::not_found("This action no longer exists."))?;
