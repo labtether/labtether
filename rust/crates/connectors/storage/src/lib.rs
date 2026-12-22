@@ -16,16 +16,16 @@ use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
 use labtether_pq_crypto::{native_root_cert_store, pq_client_config, root_cert_store_from_pem};
-use rustls::RootCertStore;
+use rustls::{ClientConfig, RootCertStore};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use thiserror::Error;
 use url::Url;
 
 pub use models::{
-    PbsBackupGroup, PbsDatastore, PbsDatastoreGcStatus, PbsDatastoreStatus, PbsTask, TrueNasAlert,
-    TrueNasDataset, TrueNasPool, TrueNasPoolScan, TrueNasShare, TrueNasShareKind, TrueNasSnapshot,
-    TrueNasSystemInfo,
+    PbsBackupGroup, PbsDatastore, PbsDatastoreGcStatus, PbsDatastoreStatus, PbsDatastoreUsage,
+    PbsTask, PbsVersion, TrueNasAlert, TrueNasDataset, TrueNasPool, TrueNasPoolScan, TrueNasShare,
+    TrueNasShareKind, TrueNasSnapshot, TrueNasSystemInfo,
 };
 pub use pbs::{PbsClient, validate_datastore_name};
 pub use truenas::TrueNasClient;
@@ -87,9 +87,17 @@ impl HttpTransport {
         roots: RootCertStore,
         strict_pq: bool,
     ) -> Result<Self, StorageError> {
-        let parsed = parse_base_url(base_url, api_suffix)?;
         let tls_config = pq_client_config(roots, strict_pq)
             .map_err(|err| StorageError::Transport(err.to_string()))?;
+        Self::with_tls_config(base_url, api_suffix, tls_config)
+    }
+
+    pub(crate) fn with_tls_config(
+        base_url: &str,
+        api_suffix: &str,
+        tls_config: ClientConfig,
+    ) -> Result<Self, StorageError> {
+        let parsed = parse_base_url(base_url, api_suffix)?;
         let connector = HttpsConnectorBuilder::new()
             .with_tls_config(tls_config)
             .https_or_http()

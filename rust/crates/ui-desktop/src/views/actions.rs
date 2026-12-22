@@ -4,12 +4,15 @@ use gpui::{
     Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder,
 };
+use labtether_client_core::record_edits::RecordKind as Kind;
 use labtether_ui_kit::{
     ButtonKind, clickable, detail_panel, empty_state, key_value, tall_row, two_lines,
 };
+use labtether_ui_state::forms::records::{ActionForm, RecordKind};
 use labtether_ui_state::{ActionItem, HubAction, Target};
 
 use super::parts::{ActionMenu, DOT, close_panel, hub_button, list_sheet, on_click};
+use super::record_buttons::{edit_item, with_new_button};
 use super::runs::{last_run, last_run_time, report};
 use super::{PageView, Ui};
 use crate::DesktopShell;
@@ -26,7 +29,7 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
         .actions
         .iter()
         .find(|action| Some(&*action.id) == chosen);
-    PageView::new(list_sheet(
+    let page = PageView::new(list_sheet(
         ui,
         rows,
         || empty_state("No saved actions yet", ""),
@@ -35,7 +38,9 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     .panel(
         chosen.unwrap_or_default().to_owned(),
         action.map(|action| details(ui, action, cx)),
-    )
+    );
+    let new = || RecordKind::Action(ActionForm::default());
+    with_new_button(page, ui, Kind::Action, "New action", new, cx)
 }
 
 fn row(ui: &Ui, action: &ActionItem, cx: &Context<DesktopShell>) -> impl IntoElement {
@@ -49,8 +54,8 @@ fn row(ui: &Ui, action: &ActionItem, cx: &Context<DesktopShell>) -> impl IntoEle
     let id = action.id.clone();
     let selected = ui.state.automation.selected_action_id.as_deref() == Some(&*id);
     let target = Target::new(&*id, &*action.name);
-    let menu = ActionMenu::new(ui, format!("action-menu-{id}"), &action.name, cx)
-        .hub(HubAction::DeleteAction(target.clone()));
+    let menu = ActionMenu::new(ui, format!("action-menu-{id}"), &action.name, cx);
+    let menu = edit_item(menu, ui, Kind::Action, &id).hub(HubAction::DeleteAction(target.clone()));
     clickable(tall_row(format!("action-row-{id}")), selected)
         .child(two_lines(
             SharedString::from(action.name.clone()),

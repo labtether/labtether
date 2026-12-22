@@ -1,4 +1,4 @@
-//! Settings: the Hub connection and the shortcuts.
+//! Settings: the Hub, its connections to other servers, and the shortcuts.
 
 use gpui::{Context, Div, ParentElement, StatefulInteractiveElement, Styled, div, px};
 use labtether_ui_kit::{
@@ -21,6 +21,7 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
             .flex_none()
             .gap(px(28.0))
             .child(section(section_title("Hub connection"), hub(ui, cx)))
+            .children(super::connections::list(ui, cx))
             .child(section(section_title("Keyboard shortcuts"), shortcuts()))
             .child(section(
                 section_title("About"),

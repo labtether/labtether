@@ -1,6 +1,7 @@
 //! The view of one device on the Devices page: which part is open, what the Hub is asked for,
 //! and what came back. Only the open part is kept, so nothing old is shown as new.
 
+use labtether_client_core::connections::ConnectionKind;
 use labtether_client_core::device_details::{
     CronRecord, DeviceList, InterfaceRecord, LogLineRecord, MetricHistoryRecord, MountRecord,
     PackageChangeRecord, PackageRecord, ProcessRecord, ServiceRecord,
@@ -456,7 +457,11 @@ impl DesktopState {
     /// The parts this device has and this person may see.
     pub fn device_parts(&self, node: &NodeRecord) -> Vec<DevicePart> {
         let shown = |part: &DevicePart| {
-            let offered = *part == DevicePart::Overview || Self::device_can(node, part.area());
+            // An agent measures a device. A server that the Hub asks says only that it is there.
+            let offered = match part {
+                DevicePart::Overview => ConnectionKind::parse(&node.platform).is_none(),
+                part => Self::device_can(node, part.area()),
+            };
             offered && self.can(&format!("{}:read", part.area()))
         };
         DevicePart::ALL.into_iter().filter(shown).collect()

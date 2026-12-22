@@ -22,6 +22,13 @@ pub enum HubFailure {
     UnknownAnswer,
     /// Somebody else changed the group that this app tried to change.
     GroupChanged,
+    /// The same for anything else that a form changes.
+    RecordChanged,
+    /// The Hub refused one field, by its own name for it, and said why.
+    Refused {
+        field: String,
+        why: String,
+    },
     /// The Hub said why, in a sentence.
     Said(String),
 }
@@ -41,7 +48,8 @@ impl HubFailure {
             Self::GroupChanged => {
                 "Someone else changed this group. Check it and save again.".to_owned()
             }
-            Self::Said(sentence) => sentence.clone(),
+            Self::RecordChanged => "Someone else changed this. Check it and save again.".to_owned(),
+            Self::Said(sentence) | Self::Refused { why: sentence, .. } => sentence.clone(),
         }
     }
 }

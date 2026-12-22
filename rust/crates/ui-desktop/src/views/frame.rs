@@ -231,6 +231,6 @@ fn shortcuts(root: Div, cx: &Context<DesktopShell>) -> Div {
         PaletteDown => |shell, window, cx| shell.move_in_palette(1, window, cx),
         PaletteConfirm => DesktopShell::confirm_palette,
         SubmitConnection => |shell, _, cx| shell.submit_connection(cx),
-        SubmitForm => |shell, _, cx| shell.submit_form(cx),
+        SubmitForm => |shell, window, cx| shell.enter_in_form(window, cx),
     )
 }

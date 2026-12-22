@@ -12,13 +12,14 @@ use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
 use labtether_pq_crypto::{native_root_cert_store, pq_client_config, root_cert_store_from_pem};
-use rustls::RootCertStore;
+use rustls::{ClientConfig, RootCertStore};
 use serde::Deserialize;
 use thiserror::Error;
 use url::{Url, form_urlencoded};
 
 use crate::models::{
-    GuestKind, PowerAction, ProxmoxGuest, ProxmoxNode, ProxmoxSnapshot, ProxmoxStorage,
+    ClusterResource, GuestKind, PowerAction, ProxmoxGuest, ProxmoxNode, ProxmoxSnapshot,
+    ProxmoxStorage, ProxmoxVersion, TaskStatus,
 };
 
 /// Maximum JSON response body accepted by [`ProxmoxClient`] (4 MiB).
@@ -104,7 +105,6 @@ impl ProxmoxClient {
     /// preferred, or enforced when `config.strict_pq` is `true`).
     pub fn new(config: ProxmoxConfig) -> Result<Self, ProxmoxError> {
         let base_url = parse_base_url(&config.base_url)?;
-        let auth_header = build_auth_header(&config.token_id, &config.token_secret)?;
         let roots = match config
             .ca_pem
             .as_deref()
@@ -123,6 +123,23 @@ impl ProxmoxClient {
         };
         let tls_config = pq_client_config(roots, config.strict_pq)
             .map_err(|err| ProxmoxError::Tls(err.to_string()))?;
+        Self::with_tls_config(
+            &config.base_url,
+            &config.token_id,
+            &config.token_secret,
+            tls_config,
+        )
+    }
+
+    /// Creates a client that trusts what `tls_config` trusts.
+    pub fn with_tls_config(
+        base_url: &str,
+        token_id: &str,
+        token_secret: &str,
+        tls_config: ClientConfig,
+    ) -> Result<Self, ProxmoxError> {
+        let base_url = parse_base_url(base_url)?;
+        let auth_header = build_auth_header(token_id, token_secret)?;
         let connector = HttpsConnectorBuilder::new()
             .with_tls_config(tls_config)
             .https_or_http()
@@ -139,6 +156,17 @@ impl ProxmoxClient {
     /// Returns the normalized Proxmox API base URL.
     pub fn base_url(&self) -> &Url {
         &self.base_url
+    }
+
+    /// Returns the version of the server (`GET /api2/json/version`).
+    pub async fn version(&self) -> Result<ProxmoxVersion, ProxmoxError> {
+        self.get_one("/api2/json/version").await
+    }
+
+    /// Lists every node, guest and storage of the cluster that the token may see
+    /// (`GET /api2/json/cluster/resources`).
+    pub async fn cluster_resources(&self) -> Result<Vec<ClusterResource>, ProxmoxError> {
+        self.get_list("/api2/json/cluster/resources").await
     }
 
     /// Lists nodes in the Proxmox cluster (`GET /api2/json/nodes`).
@@ -182,6 +210,14 @@ impl ProxmoxClient {
             action.as_path_segment(),
         );
         self.send_task(Method::POST, &path, None).await
+    }
+
+    /// How the task `upid` stands, from `GET /nodes/{node}/tasks/{upid}/status`.
+    pub async fn task_status(&self, node: &str, upid: &str) -> Result<TaskStatus, ProxmoxError> {
+        let node = validate_segment("node", node)?;
+        let upid = validate_upid(upid)?;
+        let path = format!("/api2/json/nodes/{node}/tasks/{upid}/status");
+        self.get_one(&path).await
     }
 
     /// Lists snapshots for a QEMU VM or LXC container.
@@ -259,6 +295,15 @@ impl ProxmoxClient {
             guest_kind.as_path_segment(),
         );
         self.send_task(Method::DELETE, &path, None).await
+    }
+
+    async fn get_one<T: for<'de> Deserialize<'de>>(
+        &self,
+        api_path: &str,
+    ) -> Result<T, ProxmoxError> {
+        let bytes = self.send_raw(Method::GET, api_path, None).await?;
+        let envelope: DataEnvelope<T> = serde_json::from_slice(&bytes)?;
+        Ok(envelope.data)
     }
 
     async fn get_list<T: for<'de> Deserialize<'de>>(
@@ -382,6 +427,18 @@ fn parse_base_url(raw: &str) -> Result<Url, ProxmoxError> {
         ));
     }
     Ok(parsed)
+}
+
+/// A task ID such as `UPID:pve01:0003B2F1:0A1B2C3D:65F0A1B2:qmstart:101:root@pam!hub:`.
+fn validate_upid(upid: &str) -> Result<&str, ProxmoxError> {
+    let is_plain = |b: u8| b.is_ascii_alphanumeric() || b":@!._-".contains(&b);
+    if upid.starts_with("UPID:") && upid.len() <= 256 && upid.bytes().all(is_plain) {
+        return Ok(upid);
+    }
+    Err(ProxmoxError::InvalidSegment {
+        field: "upid",
+        reason: "is not a task ID",
+    })
 }
 
 fn build_auth_header(token_id: &str, token_secret: &str) -> Result<HeaderValue, ProxmoxError> {

@@ -11,8 +11,6 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Uri};
 use labtether_client_core::device_details::MetricHistoryRecord;
-use labtether_hub_core::HubEngine;
-use labtether_hub_core::alerting::MetricSample;
 use labtether_hub_core::device_details::DeviceMetrics;
 use labtether_hub_core::telemetry::{MetricPoint, TelemetryWindow};
 use labtether_hub_db::unix_now;
@@ -85,21 +83,6 @@ async fn write_once(state: &AppState, since: i64) -> Result<(), String> {
         memory.ingest(point).map_err(|err| err.to_string())?;
     }
     Ok(())
-}
-
-/// What the alert rules look at: every measurement made at `since` or later.
-pub(crate) fn rule_samples(engine: Option<&HubEngine>, since: i64) -> Vec<MetricSample> {
-    let measured = engine.map(|engine| engine.details().metrics_since(since));
-    let mut samples = Vec::new();
-    for (asset_id, metrics) in measured.into_iter().flatten() {
-        samples.extend(metrics.values().map(|(metric, value)| MetricSample {
-            asset_id: asset_id.clone(),
-            metric: metric.to_owned(),
-            value,
-            timestamp_unix: metrics.updated_unix,
-        }));
-    }
-    samples
 }
 
 /// The memory store has its own limit.

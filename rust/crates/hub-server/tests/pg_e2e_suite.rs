@@ -24,6 +24,13 @@ mod fake_docker;
 #[path = "suite/pg_docker_hosts.rs"]
 mod pg_docker_hosts;
 
+#[path = "suite/fake_servers.rs"]
+#[expect(dead_code, reason = "the tests of the API need more of the servers")]
+mod fake_servers;
+
+#[path = "suite/pg_connections.rs"]
+mod pg_connections;
+
 #[path = "suite/pg_restore_route.rs"]
 mod pg_restore_route;
 
@@ -38,6 +45,13 @@ mod pg_last_seen;
 
 #[path = "suite/pg_group_edit.rs"]
 mod pg_group_edit;
+
+#[path = "suite/record_kinds.rs"]
+#[expect(dead_code, reason = "the tests of the API need more of each example")]
+mod record_kinds;
+
+#[path = "suite/pg_record_edit.rs"]
+mod pg_record_edit;
 
 #[path = "suite/pg_removal.rs"]
 mod pg_removal;

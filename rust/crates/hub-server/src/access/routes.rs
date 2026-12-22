@@ -71,6 +71,9 @@ fn needed_v2(method: &Method, segments: &[&str]) -> Need {
         {
             Need::Admin
         }
+        ["connections", ..] => Need::Admin,
+        ["storage"] => scope("assets", "read"),
+        ["guests", _, _] => scope("assets", "run"),
         ["containers", ..] | ["connectors", "docker", ..] => read_or_write("docker", method),
         ["synthetic-checks", ..] => read_or_write("services", method),
         ["assets", _, rest @ ..] => needed_asset(method, rest),

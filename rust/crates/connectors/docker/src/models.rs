@@ -186,6 +186,39 @@ pub struct PortainerEndpoint {
     pub url: String,
     #[serde(rename = "Status", default)]
     pub status: i64,
+    /// Whether an edge agent has checked in lately. `status` says nothing about those.
+    #[serde(rename = "Heartbeat", default)]
+    pub heartbeat: bool,
+    /// Unix time of the last check-in of an edge agent.
+    #[serde(rename = "LastCheckInDate", default)]
+    pub last_check_in_unix: i64,
+}
+
+impl PortainerEndpoint {
+    /// Whether an edge agent on the machine calls Portainer, instead of Portainer calling it.
+    pub const fn is_edge(&self) -> bool {
+        matches!(self.endpoint_type, 4 | 7)
+    }
+
+    /// Whether Portainer passes on the Docker API of this environment.
+    pub const fn is_docker(&self) -> bool {
+        matches!(self.endpoint_type, 1 | 2 | 4)
+    }
+
+    pub const fn is_up(&self) -> bool {
+        if self.is_edge() {
+            self.heartbeat
+        } else {
+            self.status == 1
+        }
+    }
+}
+
+/// Answer of `GET /api/system/status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PortainerStatus {
+    #[serde(rename = "Version")]
+    pub version: String,
 }
 
 /// Repository metadata attached to a Git-backed Portainer stack.

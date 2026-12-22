@@ -9,13 +9,13 @@ use axum::http::HeaderMap;
 use labtether_client_core::hub_records::{AlertRecord, NodeMetrics, NodeRecord, RuleBreach};
 use labtether_client_core::{AlertAckResponse, AlertSummary, HeartbeatAck, NodeSummary};
 use labtether_hub_core::HubError;
-use labtether_hub_core::alerting::Breach;
+use labtether_hub_core::alerting::{Breach, Standing};
 use labtether_hub_core::device_alerts::AlertKind;
 use labtether_hub_db::unix_now;
 use labtether_protocol::HeartbeatData;
 use serde::Serialize;
 
-use crate::daemons::alert_evaluator::DEFAULT_HEARTBEAT_TIMEOUT_SECS;
+use crate::daemons::alert_rules::FRESH_SECS;
 use crate::http_util::{ApiError, extract_bearer};
 use crate::sign_in_limit::Client;
 use crate::ws_broker::HubEvent;
@@ -73,7 +73,7 @@ pub(crate) async fn list_nodes(
             source: asset.source,
             agent_version: details.agent_version,
             breaches: details.metrics.as_ref().map_or_else(Vec::new, |metrics| {
-                let fresh = now - metrics.updated_unix <= DEFAULT_HEARTBEAT_TIMEOUT_SECS;
+                let fresh = now - metrics.updated_unix <= FRESH_SECS;
                 let alerting = fresh.then(|| alerting.breaches(&asset.asset_id, now));
                 alerting.into_iter().flatten().map(rule_breach).collect()
             }),
@@ -121,9 +121,13 @@ pub(crate) async fn list_alerts(
     let records = alerts.into_iter().map(|alert| {
         let kind = AlertKind::of_summary(&alert.summary);
         let suppression = state.engine().suppression();
+        let severity = match kind {
+            AlertKind::Rule if alert.active => rule_severity(&state, &alert.asset_id, now),
+            _ => None,
+        };
         AlertRecord {
             kind: kind.as_str().to_owned(),
-            severity: kind.severity().to_owned(),
+            severity: severity.unwrap_or(kind.severity()).to_owned(),
             started_unix: alert.started_unix,
             acknowledged_unix: alert.acknowledged_unix,
             resolved_unix: alert.resolved_unix,
@@ -139,6 +143,16 @@ pub(crate) async fn list_alerts(
         }
     });
     Ok(Json(records.collect()))
+}
+
+/// The severity of the rule that a device breaks now.
+fn rule_severity(state: &AppState, asset_id: &str, now: i64) -> Option<&'static str> {
+    let rules = state.alerting().read();
+    let rules = rules.unwrap_or_else(PoisonError::into_inner);
+    match rules.standing(asset_id, now) {
+        Standing::Firing { severity, .. } => Some(severity.as_str()),
+        _ => None,
+    }
 }
 
 pub(crate) async fn ack_alert(

@@ -270,25 +270,28 @@ pub(super) fn fill_live_groups(live: &RwLock<GroupManager>, data: &FleetData) {
     }
 }
 
+pub(super) fn live_schedule(record: &ScheduleRecord) -> ScheduledTask {
+    ScheduledTask {
+        id: record.id.clone(),
+        name: record.name.clone(),
+        spec: ScheduleSpec::Cron(record.cron_expr.clone()),
+        action_id: record.action_id.clone(),
+        command: record.command.clone(),
+        targets: record.targets.clone(),
+        group_id: None,
+        enabled: record.enabled,
+        created_by: record.created_by.clone(),
+        created_unix: record.created_unix,
+        updated_unix: record.created_unix,
+        last_run_unix: record.last_run_unix,
+        next_run_unix: None,
+        last_run_job_id: None,
+    }
+}
+
 pub(super) fn fill_live_schedules(live: &mut ScheduleManager, data: &FleetData) {
     for record in &data.schedules {
-        let task = ScheduledTask {
-            id: record.id.clone(),
-            name: record.name.clone(),
-            spec: ScheduleSpec::Cron(record.cron_expr.clone()),
-            action_id: record.action_id.clone(),
-            command: record.command.clone(),
-            targets: record.targets.clone(),
-            group_id: None,
-            enabled: record.enabled,
-            created_by: record.created_by.clone(),
-            created_unix: record.created_unix,
-            updated_unix: record.created_unix,
-            last_run_unix: record.last_run_unix,
-            next_run_unix: None,
-            last_run_job_id: None,
-        };
-        if let Err(err) = live.import(task, unix_now()) {
+        if let Err(err) = live.import(live_schedule(record), unix_now()) {
             eprintln!("labtether-hub: schedule {} not loaded: {err}", record.id);
         }
     }

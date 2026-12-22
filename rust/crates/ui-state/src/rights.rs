@@ -2,6 +2,8 @@
 //!
 //! This only decides which controls to show. The Hub checks every request itself.
 
+use labtether_client_core::record_edits::RecordKind;
+
 use crate::hub_action::HubAction;
 
 /// Areas that an operator and a viewer cannot open at all.
@@ -58,7 +60,8 @@ impl Rights {
         self.can(scope) && (self.kind == SignInKind::HubToken || !is_viewer)
     }
 
-    /// Whether the Hub lets this caller manage users, API keys and Docker hosts.
+    /// Whether the Hub lets this caller manage users, API keys, Docker hosts and
+    /// connections.
     pub fn is_full_admin(&self) -> bool {
         match self.kind {
             SignInKind::HubToken => true,
@@ -73,12 +76,32 @@ impl Rights {
             .any(|own| own == "*" || own == scope || own.strip_suffix(":*").unwrap_or(own) == area)
     }
 
+    /// Whether this caller may add and change records of this kind. Commands need the right to
+    /// run commands, and a schedule that is on needs the right to run it.
+    pub fn may_save(&self, kind: RecordKind) -> bool {
+        let all = |scopes: &[&str]| scopes.iter().all(|scope| self.can(scope));
+        match kind {
+            RecordKind::Action => all(&["actions:write", "shell:run"]),
+            RecordKind::Schedule => all(&["schedules:write", "schedules:run"]),
+            RecordKind::Webhook => self.can("webhooks:write"),
+            RecordKind::Service => self.can("web-services:write"),
+            RecordKind::HealthCheck => self.can("services:write"),
+            RecordKind::AlertRule => self.can("alerts:write"),
+            RecordKind::Link => self.can("topology:write"),
+            RecordKind::Connection => self.is_full_admin(),
+        }
+    }
+
     pub fn allows(&self, action: &HubAction) -> bool {
         match action {
-            HubAction::AcknowledgeAlert(_) | HubAction::EndSilence { .. } => {
-                self.can("alerts:write")
+            HubAction::AcknowledgeAlert(_)
+            | HubAction::EndSilence { .. }
+            | HubAction::DeleteAlertRule(_) => self.can("alerts:write"),
+            HubAction::DeleteService(_) => self.can("web-services:write"),
+            HubAction::SetHealthCheckEnabled(..) | HubAction::DeleteHealthCheck(_) => {
+                self.can("services:write")
             }
-            HubAction::Power(..) => self.can("assets:run"),
+            HubAction::Power(..) | HubAction::Guest(..) => self.can("assets:run"),
             HubAction::Container { .. } => self.can("docker:write"),
             HubAction::RunAction(_) => self.can("actions:run"),
             HubAction::DeleteLink(_) => self.can("topology:write"),
@@ -101,7 +124,9 @@ impl Rights {
             HubAction::SetUserEnabled(..)
             | HubAction::RevokeApiKey(_)
             | HubAction::TestDockerHost(_)
-            | HubAction::RemoveDockerHost(_) => self.is_full_admin(),
+            | HubAction::RemoveDockerHost(_)
+            | HubAction::TestConnection(_)
+            | HubAction::RemoveConnection(_) => self.is_full_admin(),
             HubAction::SignOut(_) => self.kind == SignInKind::Person,
             HubAction::Device(action) => self.can(action.scope()),
         }

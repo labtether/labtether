@@ -56,7 +56,7 @@ cargo xtask cutover-audit
 
 ## Database Migrations, Backup, and Restore
 
-`labtether-hub-rs` reads `DATABASE_URL` and applies SQLx migrations `0001` through `0010` before running `migrate`, `backup`, or `restore`:
+`labtether-hub-rs` reads `DATABASE_URL` and applies SQLx migrations `0001` through `0011` before running `migrate`, `backup`, or `restore`:
 
 ```bash
 export DATABASE_URL="postgres://labtether:replace-with-password@192.0.2.10:5432/labtether"
@@ -73,13 +73,13 @@ cargo run --release -p labtether-hub-rs -- restore --input /var/lib/labtether/ba
 
 In containers, call `/usr/local/bin/labtether-hub-rs` with the same flags (`-o` and `-i` are aliases for `--output` and `--input`).
 
-The JSON snapshot (`HubSnapshot` format version 2) exports and restores all 35 tables from migrations `0001` through `0010` in foreign-key dependency order with atomic `0600` writes. Older format version 1 snapshots (`assets` and `alerts`) remain supported on restore.
+The JSON snapshot (`HubSnapshot` format version 2) exports and restores all 36 tables from migrations `0001` through `0011` in foreign-key dependency order with atomic `0600` writes. Older format version 1 snapshots (`assets` and `alerts`) remain supported on restore.
 
 An admin can also do this over the API, without stopping the Hub first: `GET /api/v2/backup/export` and `POST /api/v2/backup/restore`. After that restore the Hub disconnects all devices and answers every request with "A backup was restored. Restart the Hub to use it.", until you run `docker compose restart labtether-hub-rs`.
 
 ### The encryption key
 
-The database holds the client keys of Docker hosts and the secrets of webhooks only in encrypted form. The key for them is not in the database, so a backup needs both. The Hub makes the key on its first start and keeps it in `encryption.key` in its data folder. It never replaces that file. `LABTETHER_ENCRYPTION_KEY` (32 random bytes in base64) is used instead when the Hub gets it.
+The database holds the client keys of Docker hosts, the tokens of connections (Proxmox VE, Portainer, TrueNAS, Proxmox Backup Server) and the secrets of webhooks only in encrypted form. The key for them is not in the database, so a backup needs both. The Hub makes the key on its first start and keeps it in `encryption.key` in its data folder. It never replaces that file. `LABTETHER_ENCRYPTION_KEY` (32 random bytes in base64) is used instead when the Hub gets it.
 
 With Docker Compose, save both:
 
@@ -98,7 +98,7 @@ docker compose run --rm --no-deps -T --entrypoint sh labtether-hub-rs \
 docker compose up -d
 ```
 
-Without the right key the Hub still starts. Its log, the Docker host and the webhook say that the saved secret cannot be read, and the webhook sends nothing. Put the key back, or remove the host or webhook and add it again.
+Without the right key the Hub still starts. Its log, the Docker host, the connection and the webhook say that the saved secret cannot be read, and the webhook sends nothing. Put the key back, enter the token of the connection again, or remove the host or webhook and add it again.
 
 ### Upgrading from PostgreSQL 18 to PostgreSQL 19
 

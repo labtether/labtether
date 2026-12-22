@@ -27,6 +27,12 @@ mod group_targets;
 #[path = "suite/group_edit.rs"]
 mod group_edit;
 
+#[path = "suite/record_kinds.rs"]
+mod record_kinds;
+
+#[path = "suite/record_edit.rs"]
+mod record_edit;
+
 #[path = "suite/removal.rs"]
 mod removal;
 
@@ -47,6 +53,12 @@ mod fake_docker;
 
 #[path = "suite/docker_hosts.rs"]
 mod docker_hosts;
+
+#[path = "suite/fake_servers.rs"]
+mod fake_servers;
+
+#[path = "suite/connections.rs"]
+mod connections;
 
 #[path = "suite/sign_in_limit.rs"]
 mod sign_in_limit;

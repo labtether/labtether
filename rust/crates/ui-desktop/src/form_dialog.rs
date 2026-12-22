@@ -2,8 +2,8 @@
 
 use std::collections::HashMap;
 
-use gpui::{AppContext, Context, Entity, FocusHandle, Subscription, Window};
-use labtether_ui_kit::{TextInput, TextInputEvent};
+use gpui::{AppContext, Context, Entity, FocusHandle, SharedString, Subscription, Window};
+use labtether_ui_kit::{Icon, TextInput, TextInputEvent};
 use labtether_ui_state::forms::{
     AddDevice, Field, FieldSpec, Form, FormError, FormRequest, GroupForm, OpenForm, device_address,
 };
@@ -11,6 +11,7 @@ use labtether_ui_state::{Dialog, GroupItem, pem_from_text};
 
 use crate::DesktopShell;
 use crate::clock::Clock;
+use crate::record_dialog;
 
 /// The text fields of the open form. They go when the dialog closes, and what was typed, such
 /// as a password, goes with them.
@@ -29,7 +30,7 @@ impl FormInputs {
     }
 
     /// Adds a field unless it is there.
-    fn add(&mut self, spec: FieldSpec, cx: &mut Context<DesktopShell>) {
+    pub(crate) fn add(&mut self, spec: FieldSpec, cx: &mut Context<DesktopShell>) {
         let field = spec.field;
         if self.get(field).is_some() {
             return;
@@ -37,7 +38,11 @@ impl FormInputs {
         let input = cx.new(|cx| {
             let input =
                 TextInput::new(field_id(field), spec.label, cx).placeholder(spec.placeholder);
-            if field.is_secret() {
+            if field == Field::Find {
+                input.leading(Icon::Search)
+            } else if field.is_code() {
+                input.mono()
+            } else if field.is_secret() {
                 input.masked()
             } else {
                 input
@@ -55,8 +60,9 @@ impl FormInputs {
     }
 }
 
-const fn field_id(field: Field) -> &'static str {
-    match field {
+fn field_id(field: Field) -> SharedString {
+    let id = match field {
+        Field::StepCommand(key) => return format!("form-command-{key}").into(),
         Field::Name => "form-name",
         Field::Description => "form-description",
         Field::Username => "form-username",
@@ -66,7 +72,9 @@ const fn field_id(field: Field) -> &'static str {
         Field::CaCertificate => "form-ca-certificate",
         Field::ClientCertificate => "form-client-certificate",
         Field::ClientKey => "form-client-key",
-    }
+        other => record_dialog::field_id(other),
+    };
+    id.into()
 }
 
 impl DesktopShell {
@@ -91,7 +99,7 @@ impl DesktopShell {
     }
 
     /// Fills in a field without a person.
-    fn prefill(&self, field: Field, text: &str, cx: &mut Context<Self>) {
+    pub(crate) fn prefill(&self, field: Field, text: &str, cx: &mut Context<Self>) {
         let inputs = self.form_inputs.as_ref();
         if let Some(input) = inputs.and_then(|inputs| inputs.get(field)) {
             input.update(cx, |input, cx| input.set_text(text, cx));
@@ -163,11 +171,7 @@ impl DesktopShell {
         };
         change(&mut open.form);
         open.error = None;
-        let fields = open.form.fields();
-        let inputs = self.form_inputs.get_or_insert_default();
-        for spec in fields {
-            inputs.add(spec, cx);
-        }
+        self.show_new_fields(cx);
         cx.notify();
     }
 
@@ -188,7 +192,11 @@ impl DesktopShell {
         self.send_form(test, cx);
     }
 
-    fn send_form(&mut self, make: impl FnOnce(FormRequest) -> FormRequest, cx: &mut Context<Self>) {
+    pub(crate) fn send_form(
+        &mut self,
+        make: impl FnOnce(FormRequest) -> FormRequest,
+        cx: &mut Context<Self>,
+    ) {
         let typed = self.typed_texts(cx);
         let Some(open) = self.state.form_mut().filter(|open| !open.sending) else {
             return;
@@ -199,6 +207,9 @@ impl DesktopShell {
         open.error = None;
         if let Form::DockerHost(form) = &mut open.form {
             form.test = None;
+        }
+        if let Form::Record(form) = &mut open.form {
+            form.forget_test();
         }
         let request = typed.and_then(|typed| {
             let text = |field| typed.get(&field).cloned().unwrap_or_default();
@@ -220,7 +231,10 @@ impl DesktopShell {
     }
 
     /// What was typed. For a certificate or a key, the content of the file at the typed path.
-    fn typed_texts(&self, cx: &Context<Self>) -> Result<HashMap<Field, String>, FormError> {
+    pub(crate) fn typed_texts(
+        &self,
+        cx: &Context<Self>,
+    ) -> Result<HashMap<Field, String>, FormError> {
         let Some(inputs) = &self.form_inputs else {
             return Ok(HashMap::new());
         };

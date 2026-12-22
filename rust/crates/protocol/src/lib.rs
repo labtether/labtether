@@ -13,6 +13,7 @@
 //!   ignores it. Neither side writes one.
 
 mod agent_runtime;
+pub mod cron;
 mod device_files;
 mod docker;
 mod docker_endpoint;

@@ -2,6 +2,7 @@
 
 mod access;
 mod admin_ui;
+mod alert_rules;
 mod automation_ui;
 mod connection;
 mod device_action;
@@ -29,6 +30,7 @@ pub use admin_ui::{
     AdminUiState, ApiKeyItem, AuditFilter, AuditLogItem, AuditOutcome, EnrollmentTokenItem,
     SecurityPosture, UserItem,
 };
+pub use alert_rules::{AlertRuleItem, Compare, Measurement, Severity, duration};
 pub use automation_ui::{
     ActionItem, AutomationUiState, DeliveryItem, HealthCheckItem, RunReport, RunStatus, RunStep,
     ScheduleItem, WebhookItem,
@@ -49,9 +51,13 @@ pub use infra::{
     ContainerHostItem, ContainerItem, GroupItem, GroupWindow, InfraState, ListFilter, ServiceItem,
     SilenceItem,
 };
+pub use labtether_client_core::connections::{
+    ConnectionKind, ConnectionRecord, ConnectionTest, GuestAction, StorageVolume,
+};
 pub use labtether_client_core::device_details;
 pub use labtether_client_core::hub_records::{AlertRecord, NodeMetrics, NodeRecord, RuleBreach};
-pub use labtether_client_core::{AlertSummary, NodeSummary};
+pub use labtether_client_core::record_edits::{Percent, StepRecord};
+pub use labtether_client_core::{AlertSummary, NodeSummary, cron};
 pub use logs::{DEFAULT_LOG_MAX_ROWS, LogFilter, LogLevelFilter, LogRow, LogStreamState};
 pub use notifications::{MAX_VISIBLE_TOASTS, NotificationState, ToastItem, ToastLevel};
 pub use palette::{CommandPaletteState, PaletteEntry, PaletteTarget, PaletteUiEvent};
@@ -206,6 +212,8 @@ pub struct FleetCounts {
     pub offline: usize,
     /// Devices that have not checked in yet.
     pub unknown: usize,
+    /// Guests that are turned off.
+    pub stopped: usize,
     /// Alerts that nobody has acknowledged.
     pub active_alerts: usize,
 }
@@ -421,6 +429,11 @@ impl DesktopState {
             .is_none_or(|me| me.can_look_inside(scope))
     }
 
+    /// Whether to offer the form for a new or saved record of this kind.
+    pub fn may_save(&self, kind: labtether_client_core::record_edits::RecordKind) -> bool {
+        self.rights.as_ref().is_none_or(|me| me.may_save(kind))
+    }
+
     pub fn is_full_admin(&self) -> bool {
         self.rights.as_ref().is_none_or(Rights::is_full_admin)
     }
@@ -463,6 +476,7 @@ impl DesktopState {
                 DeviceStatus::Degraded => self.counts.degraded += 1,
                 DeviceStatus::Offline => self.counts.offline += 1,
                 DeviceStatus::Unknown => self.counts.unknown += 1,
+                DeviceStatus::Stopped => self.counts.stopped += 1,
             }
         }
         self.nodes.set_items(nodes);
@@ -494,6 +508,15 @@ impl DesktopState {
             .map(|node| node.name.trim())
             .filter(|name| !name.is_empty())
             .unwrap_or(asset_id)
+    }
+
+    /// The name of a device or a group, or the ID when the Hub does not list it.
+    pub fn target_name<'a>(&'a self, id: &'a str) -> &'a str {
+        let mut groups = self.infra.groups.iter();
+        match groups.find(|group| group.id == id) {
+            Some(group) => &group.name,
+            None => self.device_name(id),
+        }
     }
 
     pub fn selected_node(&self) -> Option<&NodeRecord> {

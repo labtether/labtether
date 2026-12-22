@@ -1,6 +1,7 @@
 //! Alert rules, silences, stateful evaluation, incidents, and notification intents.
 
 mod engine;
+mod firing;
 mod open_incidents;
 #[cfg(test)]
 mod tests;
@@ -12,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use engine::AlertingEngine;
+pub use firing::{MEASUREMENTS, Standing, is_rule_summary, measurement_word};
 pub use open_incidents::Breach;
 
 #[derive(Debug, Error, PartialEq, Eq)]

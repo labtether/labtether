@@ -4,20 +4,24 @@ use std::sync::{Arc, RwLock};
 
 use labtether_hub_db::{HubStore, NEVER_SEEN, StoreError, StoredAlert, StoredAsset};
 
-use crate::alerting::AlertingEngine;
+use crate::alerting::{AlertingEngine, Standing, is_rule_summary};
 use crate::groups::GroupManager;
 
-/// Whether an alert says that the device is gone or that it reported a problem.
+/// Whether an alert says that the device is gone, that it reported a problem, or that it
+/// broke an alert rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AlertKind {
     Offline,
     Status,
+    Rule,
 }
 
 impl AlertKind {
     /// Reads the kind from the stored summary, including summaries of older Hubs.
     pub fn of_summary(summary: &str) -> Self {
-        if summary.to_ascii_lowercase().contains("offline") {
+        if is_rule_summary(summary) {
+            Self::Rule
+        } else if summary.to_ascii_lowercase().contains("offline") {
             Self::Offline
         } else {
             Self::Status
@@ -28,13 +32,15 @@ impl AlertKind {
         match self {
             Self::Offline => "offline",
             Self::Status => "status",
+            Self::Rule => "rule",
         }
     }
 
+    /// A rule has a severity of its own, so this is only what counts without it.
     pub fn severity(self) -> &'static str {
         match self {
             Self::Offline => "critical",
-            Self::Status => "warning",
+            Self::Status | Self::Rule => "warning",
         }
     }
 }
@@ -141,7 +147,10 @@ pub async fn apply_device_status(
             },
         }
     } else if status == "online" {
-        let Some(mut alert) = open else {
+        // An online device can still break a rule. See `apply_rules`.
+        let by_status =
+            |alert: &StoredAlert| AlertKind::of_summary(&alert.summary) != AlertKind::Rule;
+        let Some(mut alert) = open.filter(by_status) else {
             return Ok(None);
         };
         alert.asset_name = display_name(asset);
@@ -151,6 +160,60 @@ pub async fn apply_device_status(
         alert
     } else {
         return Ok(None);
+    };
+    store.upsert_alert(changed.clone()).await?;
+    Ok(Some(changed))
+}
+
+/// Opens, changes or closes the alert of an online device to match the alert rules.
+///
+/// `measured` is whether the device sent measurements that count now. Without them nothing
+/// opens, and an open alert stays as long as a rule applies.
+pub async fn apply_rules(
+    store: &dyn HubStore,
+    asset: &StoredAsset,
+    standing: Standing,
+    measured: bool,
+    suppressed: bool,
+    now: i64,
+) -> Result<Option<StoredAlert>, StoreError> {
+    let open = store.get_alert(&asset.asset_id).await?;
+    let open = open.filter(|alert| alert.active);
+    if let Some(alert) = &open
+        && AlertKind::of_summary(&alert.summary) != AlertKind::Rule
+    {
+        return Ok(None);
+    }
+    let changed = match (standing, open) {
+        (Standing::Firing { summary, .. }, Some(alert)) if measured && alert.summary != summary => {
+            StoredAlert {
+                asset_name: display_name(asset),
+                summary,
+                updated_unix: now,
+                ..alert
+            }
+        }
+        (Standing::Firing { summary, .. }, None) if measured && !suppressed => StoredAlert {
+            asset_id: asset.asset_id.clone(),
+            asset_name: display_name(asset),
+            summary,
+            active: true,
+            updated_unix: now,
+            started_unix: Some(now),
+            ..StoredAlert::default()
+        },
+        (standing @ (Standing::Clear | Standing::NoRules), Some(alert))
+            if measured || standing == Standing::NoRules =>
+        {
+            StoredAlert {
+                asset_name: display_name(asset),
+                active: false,
+                updated_unix: now,
+                resolved_unix: Some(now),
+                ..alert
+            }
+        }
+        _ => return Ok(None),
     };
     store.upsert_alert(changed.clone()).await?;
     Ok(Some(changed))

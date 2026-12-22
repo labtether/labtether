@@ -4,16 +4,20 @@ use gpui::{
     Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
+use labtether_client_core::record_edits::RecordKind as Kind;
 use labtether_ui_kit::{
     clickable, detail_panel, empty_state, key_value, list_row, primary_button, quiet_button,
     segment, segments, small,
 };
-use labtether_ui_state::{ListFilter, ServiceItem, title_case};
+use labtether_ui_state::forms::records::{RecordKind, ServiceForm};
+use labtether_ui_state::{HubAction, ListFilter, ServiceItem, Target, title_case};
 
 use super::long_list::{Row, equal_rows};
 use super::parts::{
-    close_panel, device_link, health_tone, no_rows, on_click, one_line, row_dot, state_word,
+    ActionMenu, close_panel, device_link, health_tone, moment, no_rows, on_click, one_line,
+    row_dot, state_word,
 };
+use super::record_buttons::{edit_item, with_new_button};
 use super::{PageView, Ui};
 use crate::DesktopShell;
 
@@ -43,23 +47,26 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
         0 => PageView::new(no_rows(ui, empty, cx)),
         count => equal_rows("services", count, None, service_row, cx),
     };
-    page.toolbar(
-        div().flex().child(
-            segments()
-                .child(choice("services-filter-all", "All", ListFilter::All))
-                .child(choice(
-                    "services-filter-problems",
-                    "Problems",
-                    ListFilter::Narrow,
-                )),
-        ),
-    )
-    .panel(
-        infra.selected_service_id.clone().unwrap_or_default(),
-        infra
-            .selected_service()
-            .map(|service| details(ui, service, cx)),
-    )
+    let page = page
+        .toolbar(
+            div().flex().child(
+                segments()
+                    .child(choice("services-filter-all", "All", ListFilter::All))
+                    .child(choice(
+                        "services-filter-problems",
+                        "Problems",
+                        ListFilter::Narrow,
+                    )),
+            ),
+        )
+        .panel(
+            infra.selected_service_id.clone().unwrap_or_default(),
+            infra
+                .selected_service()
+                .map(|service| details(ui, service, cx)),
+        );
+    let new = || RecordKind::Service(ServiceForm::default());
+    with_new_button(page, ui, Kind::Service, "New service", new, cx)
 }
 
 fn row(ui: &Ui, service: &ServiceItem, cx: &Context<DesktopShell>) -> impl IntoElement {
@@ -98,15 +105,31 @@ fn web_address(service: &ServiceItem) -> Option<String> {
 
 fn details(ui: &Ui, service: &ServiceItem, cx: &Context<DesktopShell>) -> Div {
     let tone = health_tone(service.status);
+    let menu = ActionMenu::new(ui, "service-menu", &service.name, cx);
+    let menu = edit_item(menu, ui, Kind::Service, &service.id)
+        .hub(HubAction::DeleteService(Target::new(
+            &*service.id,
+            &*service.name,
+        )))
+        .build();
+    let open = web_address(service).map(|url| {
+        small(primary_button("service-open", "Open"))
+            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
+    });
     detail_panel(service.name.clone(), close_panel(cx))
         .debug_selector(|| "service-detail".to_owned())
         .child(state_word(tone, service.status.label()))
-        .children(web_address(service).map(|url| {
-            div().flex().child(
-                small(primary_button("service-open", "Open"))
-                    .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))),
+        .when(open.is_some() || menu.is_some(), |panel| {
+            panel.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .children(open)
+                    .children(menu),
             )
-        }))
+        })
         .child(
             div()
                 .flex()
@@ -120,6 +143,11 @@ fn details(ui: &Ui, service: &ServiceItem, cx: &Context<DesktopShell>) -> Div {
                 })
                 .when(!service.category.trim().is_empty(), |rows| {
                     rows.child(key_value("Category", title_case(&service.category)))
-                }),
+                })
+                .children(
+                    service
+                        .checked_unix
+                        .map(|unix| key_value("Checked", moment(ui, unix))),
+                ),
         )
 }

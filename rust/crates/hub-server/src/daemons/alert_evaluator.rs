@@ -16,7 +16,6 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::{self, MissedTickBehavior};
 
-use crate::metric_history::rule_samples;
 use crate::ws_broker::{HubEvent, RealtimeEventBus};
 
 /// Default interval between periodic heartbeat and alert evaluation sweeps.
@@ -55,11 +54,11 @@ pub struct EvaluationCycleReport {
 pub struct AlertEvaluatorDaemon {
     config: AlertEvaluatorConfig,
     store: Arc<dyn HubStore>,
-    alerting: Arc<RwLock<AlertingEngine>>,
-    suppression: AlertSuppression,
-    events: RealtimeEventBus,
-    /// Where the devices' own measurements are.
-    engine: Option<Arc<HubEngine>>,
+    pub(super) alerting: Arc<RwLock<AlertingEngine>>,
+    pub(super) suppression: AlertSuppression,
+    pub(super) events: RealtimeEventBus,
+    /// Where the measurements of the devices are. Without it only given samples count.
+    pub(super) measured_by: Option<Arc<HubEngine>>,
 }
 
 impl AlertEvaluatorDaemon {
@@ -76,13 +75,13 @@ impl AlertEvaluatorDaemon {
             suppression: AlertSuppression::new(groups, Arc::clone(&alerting)),
             alerting,
             events,
-            engine: None,
+            measured_by: None,
         }
     }
 
-    /// Checks the rules against what the devices measure.
+    /// Checks the alert rules against what the devices measured last.
     pub fn with_measurements(mut self, engine: Arc<HubEngine>) -> Self {
-        self.engine = Some(engine);
+        self.measured_by = Some(engine);
         self
     }
 
@@ -136,16 +135,9 @@ impl AlertEvaluatorDaemon {
                 status_summary(&asset.status)
             };
             let store = self.store.as_ref();
-            if let Some(alert) = apply_device_status(store, &asset, &summary, suppressed, now_unix)
-                .await
-                .map_err(|err| err.to_string())?
-            {
-                self.events.publish(HubEvent::AlertChanged {
-                    asset_id: alert.asset_id,
-                    active: alert.active,
-                    acknowledged: alert.acknowledged,
-                    summary: alert.summary,
-                });
+            let changed = apply_device_status(store, &asset, &summary, suppressed, now_unix).await;
+            if let Some(alert) = changed.map_err(|err| err.to_string())? {
+                self.tell(alert);
             }
         }
 
@@ -171,6 +163,12 @@ impl AlertEvaluatorDaemon {
             .unwrap_or_else(PoisonError::into_inner)
             .close_orphans(now_unix, |asset_id| known.contains(asset_id));
 
+        report.metric_notifications = intents.len();
+        if let Some(engine) = &self.measured_by {
+            // The alert of the device says what the rules found.
+            self.apply_rules(engine, now_unix).await?;
+            return Ok(report);
+        }
         for intent in intents {
             let active = intent.event == NotificationEventKind::Fired;
             let summary = format!("{}: {}", intent.title, intent.summary);
@@ -180,7 +178,6 @@ impl AlertEvaluatorDaemon {
                 acknowledged: false,
                 summary,
             });
-            report.metric_notifications += 1;
         }
 
         Ok(report)
@@ -208,10 +205,9 @@ impl AlertEvaluatorDaemon {
                             break;
                         }
                         let now = unix_now();
-                        // A device that stopped sending breaks no rule.
-                        let since = now.saturating_sub(self.config.heartbeat_timeout_secs);
-                        let samples = rule_samples(self.engine.as_deref(), since);
-                        let _ = self.evaluate_once(&samples, now).await;
+                        if let Err(err) = self.evaluate_once(&self.samples(now).await, now).await {
+                            eprintln!("labtether-hub: alerts not checked: {err}");
+                        }
                     }
                 }
             }

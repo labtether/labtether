@@ -124,7 +124,7 @@ async fn postgres_all_table_backup_wipe_restore_survives_hub_restart() {
         &format!("{base}/api/v2/alerts/rules"),
         Some(json!({
             "name": "High CPU",
-            "metric": "cpu_pct",
+            "metric": "cpu_percent",
             "comparator": "gt",
             "threshold": 90.0,
             "severity": "critical"

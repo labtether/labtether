@@ -3,9 +3,10 @@
 use gpui::Context;
 use labtether_client_core::docker_hosts::DockerHostTest;
 use labtether_client_core::people::SignedIn;
-use labtether_ui_state::forms::{FormAnswer, FormError};
+use labtether_ui_state::forms::{Form, FormAnswer, FormError};
 use labtether_ui_state::{HubAction, HubFailure, RunStatus, ToastLevel};
 
+use crate::connection_form::test_words;
 use crate::live::ActionAnswer;
 use crate::session::NextDialog;
 use crate::{DesktopShell, hub_map};
@@ -32,13 +33,6 @@ impl DesktopShell {
                     _ => failed(&action, &reason),
                 }
             }
-            Ok(ActionAnswer::StillRunning) => {
-                let message = match &action {
-                    HubAction::Device(action) => action.running_message(),
-                    _ => format!("{} is still running.", action.target()),
-                };
-                (ToastLevel::Info, message)
-            }
             Ok(ActionAnswer::Done) => {
                 if matches!(action, HubAction::SignOut(_)) {
                     self.signed_out(cx);
@@ -58,6 +52,14 @@ impl DesktopShell {
             Ok(ActionAnswer::HostTest(test)) => {
                 failed(&action, test.error.as_deref().unwrap_or_default())
             }
+            Ok(ActionAnswer::ConnectionTest(test)) if test.ok => (
+                ToastLevel::Success,
+                test_words(&action.target().name, &test),
+            ),
+            Ok(ActionAnswer::ConnectionTest(test)) => {
+                failed(&action, test.error.as_deref().unwrap_or_default())
+            }
+            Ok(ActionAnswer::StillRunning(words)) => (ToastLevel::Info, words),
             Ok(ActionAnswer::Run { status, steps }) => {
                 let target = action.target();
                 match hub_map::run_report(&status, steps, &self.state, now) {
@@ -117,7 +119,7 @@ impl DesktopShell {
                 let shows_more = self
                     .form_with_id(id)
                     .is_some_and(|form| form.take_answer(&answer));
-                if !shows_more {
+                if !shows_more && !self.tested_without_form(id, &answer, cx) {
                     self.form_is_finished(id, cx);
                 }
                 return;
@@ -128,8 +130,18 @@ impl DesktopShell {
         if failure == HubFailure::GroupChanged && self.form_with_id(id).is_some() {
             self.catch_up_group(cx);
         }
+        if failure == HubFailure::RecordChanged && self.form_with_id(id).is_some() {
+            self.catch_up_record(cx);
+        }
         if let Some(open) = self.form_with_id(id) {
-            open.fail(FormError::of_form(message));
+            let place = match (&open.form, &failure) {
+                (Form::Record(form), HubFailure::Refused { field, .. }) => form.place_of(field),
+                _ => None,
+            };
+            open.fail(place.map_or_else(
+                || FormError::of_form(message.clone()),
+                |field| FormError::at(field, message.clone()),
+            ));
         }
     }
 

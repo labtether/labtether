@@ -14,6 +14,14 @@ pub enum Relation {
 }
 
 impl Relation {
+    /// The ones that a person can choose.
+    pub const CHOICES: [Self; 4] = [
+        Self::HostedOn,
+        Self::DependsOn,
+        Self::ConnectsTo,
+        Self::ReplicatesTo,
+    ];
+
     pub fn parse(raw: &str) -> Self {
         match raw.trim().to_ascii_lowercase().as_str() {
             "depends_on" => Self::DependsOn,
@@ -24,8 +32,18 @@ impl Relation {
         }
     }
 
+    /// The Hub's word.
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::DependsOn => "depends_on",
+            Self::HostedOn => "hosted_on",
+            Self::ReplicatesTo => "replicates_to",
+            Self::ConnectsTo | Self::Other => "connects_to",
+        }
+    }
+
     /// Reads as a sentence with the other device after it, seen from the source.
-    const fn source_word(self) -> &'static str {
+    pub const fn source_word(self) -> &'static str {
         match self {
             Self::DependsOn => "Depends on",
             Self::HostedOn => "Runs on",
@@ -59,6 +77,8 @@ pub struct TopologyEdge {
     pub source_id: String,
     pub target_id: String,
     pub relation: Relation,
+    /// The Hub read it from a hypervisor, so nobody changes it here.
+    pub is_read_only: bool,
 }
 
 /// One relation of a device, in words.
@@ -91,6 +111,10 @@ impl Topology {
 
     pub fn is_empty(&self) -> bool {
         self.edges.is_empty()
+    }
+
+    pub fn edge(&self, id: &str) -> Option<&TopologyEdge> {
+        self.edges.iter().find(|edge| edge.id == id)
     }
 
     pub fn links_of(&self, id: &str) -> Vec<Link<'_>> {
@@ -199,6 +223,7 @@ mod tests {
             source_id: source.to_owned(),
             target_id: target.to_owned(),
             relation,
+            is_read_only: false,
         }
     }
 

@@ -41,8 +41,11 @@ pub(super) fn render(
             div()
                 .track_focus(focus)
                 .tab_group()
+                .flex()
+                .flex_col()
                 .w(px(width))
                 .max_w_full()
+                .max_h_full()
                 .child(panel),
         ),
     )

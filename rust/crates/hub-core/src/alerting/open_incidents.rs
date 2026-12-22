@@ -1,5 +1,6 @@
 //! What breaks a rule now, and closing incidents that no measurement can close any more.
 
+use super::firing::measurement_name;
 use super::{AlertingEngine, Comparator, IncidentState, Severity};
 
 /// Closed incidents kept in memory. The oldest go first.
@@ -30,7 +31,7 @@ impl AlertingEngine {
                 let incident = self.incidents.get(incident_id)?;
                 (!self.is_silenced(rule_id, asset_id, now)).then(|| Breach {
                     rule: rule.name.clone(),
-                    metric: rule.metric.clone(),
+                    metric: measurement_name(&rule.metric).to_owned(),
                     comparator: rule.comparator,
                     threshold: rule.threshold,
                     severity: rule.severity,

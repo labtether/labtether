@@ -39,9 +39,12 @@ pub struct TopologyEdgeSummary {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServiceSummary {
+    #[serde(default)]
     pub id: String,
     pub name: String,
+    #[serde(default)]
     pub category: String,
+    #[serde(default)]
     pub status: String,
     pub host_asset_id: String,
     #[serde(default)]
@@ -186,6 +189,7 @@ pub struct AuditEventSummary {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HealthCheckSummary {
+    #[serde(default)]
     pub id: String,
     pub name: String,
     pub check_type: String,

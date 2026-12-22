@@ -5,9 +5,11 @@ pub mod accounts;
 pub mod agent_access;
 mod app_state;
 pub mod audit_log;
+pub mod connections;
 pub mod daemons;
 pub mod data_key;
 pub mod devices;
+mod edits;
 pub mod healthcheck;
 pub mod http_util;
 pub mod mcp;
@@ -42,6 +44,7 @@ use labtether_hub_db::{MIGRATIONS, MigrationError, plan_migrations};
 
 use access::AccessGate;
 pub use app_state::AppState;
+pub use connections::{Connections, connections_router};
 pub use healthcheck::{
     HealthcheckConfig, HealthcheckReport, parse_healthcheck_args, run_healthcheck,
 };
@@ -91,6 +94,7 @@ pub fn router(state: AppState) -> Router {
     let admin = state.admin().clone();
     let auth = state.auth().clone();
     let connectors = state.connectors().clone();
+    let connections = state.connections().clone();
     let realtime = state.realtime().clone();
     let remote_view = state.remote_view().clone();
     let ops_control = state.ops_control().clone();
@@ -127,6 +131,7 @@ pub fn router(state: AppState) -> Router {
         .merge(admin_router(admin))
         .merge(auth_router(auth))
         .merge(connectors_router(connectors))
+        .merge(connections_router(connections))
         .merge(realtime_router(realtime))
         .merge(remote_view_router(remote_view))
         .merge(ops_control_router(ops_control))

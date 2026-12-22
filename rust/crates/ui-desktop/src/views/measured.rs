@@ -4,6 +4,7 @@ use labtether_ui_kit::Tone;
 use labtether_ui_state::{DeviceStatus, NodeMetrics, NodeRecord, RuleBreach, title_case};
 
 use super::Ui;
+use super::connected_devices::is_connected;
 
 /// What an agent measures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,7 +105,8 @@ fn rate(bytes: f64) -> String {
     format!("{value:.digits$} {}", units[unit])
 }
 
-/// The latest value, or why there is none. Nothing for a device that is offline.
+/// The latest value, or why there is none. Nothing for a device that is offline or that no
+/// agent measures.
 pub(super) fn latest(node: &NodeRecord, measure: Measure) -> Option<String> {
     let is_offline = DeviceStatus::parse(&node.status) == DeviceStatus::Offline;
     let words = match &node.metrics {
@@ -113,7 +115,8 @@ pub(super) fn latest(node: &NodeRecord, measure: Measure) -> Option<String> {
             .map_or_else(|| "Not measured".to_owned(), |value| measure.write(value)),
         None => "No data".to_owned(),
     };
-    (!is_offline).then_some(words)
+    let has_no_agent = node.metrics.is_none() && is_connected(node);
+    (!is_offline && !has_no_agent).then_some(words)
 }
 
 pub(super) fn breach_tone(breach: &RuleBreach) -> Tone {

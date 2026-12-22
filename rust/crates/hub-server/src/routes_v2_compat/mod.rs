@@ -6,9 +6,11 @@
 
 mod containers;
 mod handlers;
+mod health_check_edit;
 mod health_checks;
 mod pg_sync;
 mod validation;
+mod web_services;
 
 #[cfg(test)]
 mod tests;
@@ -18,14 +20,16 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use axum::body::Body;
 use axum::http::{HeaderMap, StatusCode};
-use axum::routing::get;
+use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use labtether_client_core::endpoints::{ContainerSummary, HealthCheckSummary, ServiceSummary};
 use labtether_hub_core::TokenRegistry;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use tokio::sync::Mutex as AsyncMutex;
 
 use crate::audit_log::AuditLog;
+use crate::devices::Devices;
 use crate::http_util;
 pub(super) use crate::http_util::ApiError;
 pub use crate::http_util::ErrorBody;
@@ -35,11 +39,14 @@ use crate::topology_edges::TopologyEdges;
 
 use containers::{list_container_hosts, list_containers, upsert_container};
 use handlers::{
-    append_audit_event, get_security_posture, list_audit_events, list_edges, list_web_services,
-    upsert_edge, upsert_web_service,
+    append_audit_event, get_security_posture, list_audit_events, list_edges, upsert_edge,
+};
+use health_check_edit::{
+    delete_health_check, disable_health_check, enable_health_check, list_synthetic_checks,
+    update_health_check, upsert_synthetic_check,
 };
 pub use health_checks::CheckResult;
-use health_checks::{list_synthetic_checks, upsert_synthetic_check};
+use web_services::{delete_web_service, list_web_services, update_web_service, upsert_web_service};
 
 /// Hybrid post-quantum TLS 1.3 key exchange group identifier.
 pub const PQ_KEY_EXCHANGE_GROUP: &str = "X25519MLKEM768"; // gitleaks:allow
@@ -108,6 +115,10 @@ pub struct V2CompatState {
     pub(super) audit: AuditLog,
     pub(super) edges: TopologyEdges,
     pub(super) connectors: ConnectorsApiState,
+    /// The devices that a service can run on. `None` outside a whole Hub.
+    devices: Option<Devices>,
+    /// Services and health checks change one at a time.
+    changes: Arc<AsyncMutex<()>>,
     inner: Arc<RwLock<CompatRecords>>,
 }
 
@@ -161,6 +172,12 @@ impl V2CompatState {
     /// Reads and writes the Hub's shared audit log instead of a private one.
     pub fn with_audit(mut self, audit: AuditLog) -> Self {
         self.audit = audit;
+        self
+    }
+
+    /// Refuses a service on a device that is not one of these.
+    pub fn with_devices(mut self, devices: Devices) -> Self {
+        self.devices = Some(devices);
         self
     }
 
@@ -252,6 +269,10 @@ pub fn v2_compat_router(state: V2CompatState) -> Router {
             get(list_web_services).post(upsert_web_service),
         )
         .route(
+            "/api/v2/web-services/{id}",
+            patch(update_web_service).delete(delete_web_service),
+        )
+        .route(
             "/api/v2/containers",
             get(list_containers).post(upsert_container),
         )
@@ -263,6 +284,18 @@ pub fn v2_compat_router(state: V2CompatState) -> Router {
         .route(
             "/api/v2/synthetic-checks",
             get(list_synthetic_checks).post(upsert_synthetic_check),
+        )
+        .route(
+            "/api/v2/synthetic-checks/{id}",
+            patch(update_health_check).delete(delete_health_check),
+        )
+        .route(
+            "/api/v2/synthetic-checks/{id}/enable",
+            post(enable_health_check),
+        )
+        .route(
+            "/api/v2/synthetic-checks/{id}/disable",
+            post(disable_health_check),
         )
         .route("/api/v2/security/posture", get(get_security_posture))
         .with_state(state)

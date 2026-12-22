@@ -56,6 +56,77 @@ impl fmt::Display for PowerAction {
     }
 }
 
+/// Answer of `GET /api2/json/nodes/{node}/tasks/{upid}/status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskStatus {
+    /// `running` or `stopped`.
+    pub status: String,
+    /// `OK`, a warning, or why it failed. Only on a task that has stopped.
+    #[serde(default)]
+    pub exitstatus: Option<String>,
+}
+
+impl TaskStatus {
+    pub fn is_running(&self) -> bool {
+        self.status == "running"
+    }
+
+    pub fn succeeded(&self) -> bool {
+        let exit = self.exitstatus.as_deref().unwrap_or_default();
+        !self.is_running() && (exit == "OK" || exit.starts_with("WARNINGS"))
+    }
+}
+
+/// Answer of `GET /api2/json/version`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProxmoxVersion {
+    /// For example `9.1.4`.
+    pub version: String,
+}
+
+/// What an entry of `GET /api2/json/cluster/resources` is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ResourceKind {
+    Node,
+    Qemu,
+    Lxc,
+    Storage,
+    /// A pool, a network zone, or something newer.
+    #[serde(other)]
+    Other,
+}
+
+/// Entry of `GET /api2/json/cluster/resources`, which also lists what is on a node that does
+/// not answer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClusterResource {
+    #[serde(rename = "type")]
+    pub kind: ResourceKind,
+    #[serde(default)]
+    pub node: String,
+    /// `online` or `offline` for a node, `running` or `stopped` for a guest, `available` for a
+    /// storage, and `unknown` for what is on a node that does not answer.
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub vmid: Option<u64>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_optional_flag")]
+    pub template: Option<bool>,
+    #[serde(default)]
+    pub cpu: Option<f64>,
+    #[serde(default)]
+    pub storage: Option<String>,
+    #[serde(default)]
+    pub plugintype: Option<String>,
+    #[serde(default)]
+    pub disk: Option<u64>,
+    #[serde(default)]
+    pub maxdisk: Option<u64>,
+}
+
 /// Node entry returned from `GET /api2/json/nodes`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProxmoxNode {

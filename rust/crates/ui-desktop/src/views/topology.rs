@@ -4,17 +4,20 @@ use gpui::{
     AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
+use labtether_client_core::record_edits::RecordKind as Kind;
 use labtether_ui_kit::{
-    Icon, TextStyles, clickable, detail_panel, empty_state, icon, icon_button, key_value, list_row,
+    Icon, TextStyles, clickable, detail_panel, empty_state, icon, key_value, list_row,
     secondary_button, small, solid, theme,
 };
+use labtether_ui_state::forms::records::{LinkForm, RecordKind};
 use labtether_ui_state::{DeviceStatus, HubAction, NodeSummary, Target};
 
 use super::long_list::{Row, equal_rows};
 use super::parts::{
-    close_panel, device_link, device_state, device_tone, link_list, no_rows, on_click, row_dot,
-    state_word,
+    ActionMenu, close_panel, device_link, device_state, device_tone, link_list, no_rows, on_click,
+    row_dot, state_word,
 };
+use super::record_buttons::{edit_item, opens_new};
 use super::{PageView, Ui};
 use crate::DesktopShell;
 
@@ -79,17 +82,24 @@ fn details(ui: &Ui, node: &NodeSummary, cx: &Context<DesktopShell>) -> Div {
         .into_iter()
         .map(|other| device_link(ui, format!("affected-{other}"), other, "", cx))
         .collect();
-    let opened = node.asset_id.clone();
+    let (opened, linked) = (node.asset_id.clone(), node.asset_id.clone());
     detail_panel(name.clone(), close_panel(cx))
         .debug_selector(|| "topology-detail".to_owned())
         .child(state_word(tone, device_state(ui.clock, node)))
         .child(
-            div().flex().child(
-                small(secondary_button("topology-open-device", "Open device"))
-                    .on_click(on_click(cx, move |shell, _, cx| {
-                        shell.open_device(&opened, cx)
-                    })),
-            ),
+            div()
+                .flex()
+                .flex_row()
+                .gap(px(8.0))
+                .child(
+                    small(secondary_button("topology-open-device", "Open device")).on_click(
+                        on_click(cx, move |shell, _, cx| shell.open_device(&opened, cx)),
+                    ),
+                )
+                .children(ui.state.may_save(Kind::Link).then(|| {
+                    let form = move || RecordKind::Link(LinkForm::of(&linked));
+                    opens_new(small(secondary_button("new-link", "New link")), form, cx)
+                })),
         )
         .child(if relations.is_empty() {
             div().text_meta().child("Not linked to another device")
@@ -112,22 +122,20 @@ fn details(ui: &Ui, node: &NodeSummary, cx: &Context<DesktopShell>) -> Div {
         })
 }
 
-/// "Runs on pve01": one line for each link, with a button that deletes the link.
+/// "Runs on pve01": one line for each link, with a menu to change or delete the link.
 fn relations(ui: &Ui, id: &str, cx: &Context<DesktopShell>) -> Vec<Div> {
     let links = ui.state.infra.topology.links_of(id);
     let line = |link: labtether_ui_state::Link| {
         let name = ui.state.device_name(link.other_id);
-        let delete =
-            HubAction::DeleteLink(Target::new(link.edge_id, format!("the link to {name}")));
-        let label = format!("Delete the link to {name}");
-        let may_delete = ui.state.allows(&delete) && !ui.state.is_pending(&delete);
-        let button = may_delete.then(|| {
-            icon_button(format!("delete-link-{}", link.edge_id), Icon::Close, label)
-                .mt(px(-4.0))
-                .on_click(on_click(cx, move |shell, window, cx| {
-                    shell.ask(delete.clone(), window, cx);
-                }))
-        });
+        let what = format!("the link to {name}");
+        let menu = ActionMenu::new(ui, format!("link-menu-{}", link.edge_id), &what, cx);
+        let edge = ui.state.infra.topology.edge(link.edge_id);
+        let menu = menu
+            .when(edge.is_some_and(|edge| !edge.is_read_only), |menu| {
+                edit_item(menu, ui, Kind::Link, link.edge_id)
+                    .hub(HubAction::DeleteLink(Target::new(link.edge_id, what)))
+            })
+            .build();
         let device = device_link(
             ui,
             format!("topology-link-{}", link.edge_id),
@@ -142,7 +150,7 @@ fn relations(ui: &Ui, id: &str, cx: &Context<DesktopShell>) -> Vec<Div> {
                 .flex_row()
                 .items_start()
                 .child(div().flex().flex_1().min_w(px(0.0)).child(device))
-                .children(button),
+                .children(menu.map(|menu| div().flex_none().mt(px(-4.0)).child(menu))),
         )
     };
     links.into_iter().map(line).collect()

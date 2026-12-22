@@ -1,6 +1,7 @@
 //! Authenticated fleet API sub-router for groups, topology, services, actions,
 //! schedules, webhooks, update plans, and Hub backup export/restore.
 
+mod actions;
 mod group_edit;
 mod handlers_infra;
 mod handlers_ops;
@@ -9,10 +10,13 @@ mod pg_sync;
 mod pg_webhooks;
 mod plan_actions;
 mod runs;
+mod schedule_edit;
 mod schedules;
 mod target_changes;
 mod targets;
+mod topology;
 mod validation;
+mod webhook_edit;
 mod webhooks;
 
 #[cfg(test)]
@@ -42,15 +46,13 @@ use crate::restore_hold::RestoreHold;
 use crate::routes_admin::highest_suffix;
 use crate::topology_edges::TopologyEdges;
 
+use actions::{create_action, delete_action, list_actions, update_action};
 use group_edit::{delete_group, update_group};
 use handlers_infra::{
-    add_group_maintenance, create_group, create_service, create_topology_edge,
-    delete_topology_edge, end_group_maintenance, get_topology, list_groups, list_services,
+    add_group_maintenance, create_group, create_service, end_group_maintenance, list_groups,
+    list_services,
 };
-use handlers_ops::{
-    create_action, create_update_plan, delete_action, export_backup, list_actions,
-    list_update_plans, restore_backup,
-};
+use handlers_ops::{create_update_plan, export_backup, list_update_plans, restore_backup};
 pub use models::{
     ActionRunRecord, ActionStep, BackupRestoreResponse, CreateGroupRequest,
     CreateSavedActionRequest, CreateScheduleRequest, CreateServiceRequest,
@@ -63,13 +65,12 @@ use plan_actions::{
     get_update_plan,
 };
 use runs::run_action;
-use schedules::{
-    create_schedule, delete_schedule, disable_schedule, enable_schedule, list_schedules,
-    run_schedule_now,
-};
-use webhooks::{
-    create_webhook, delete_webhook, disable_webhook, enable_webhook, list_webhooks, test_webhook,
-};
+use schedule_edit::{create_schedule, delete_schedule, list_schedules, update_schedule};
+use schedules::{disable_schedule, enable_schedule, run_schedule_now};
+use topology::{create_topology_edge, delete_topology_edge, get_topology, update_topology_edge};
+pub(crate) use validation::validate_http_url;
+use webhook_edit::{create_webhook, delete_webhook, list_webhooks, update_webhook};
+use webhooks::{disable_webhook, enable_webhook, test_webhook};
 
 pub(super) use crate::http_util::{ApiError, read_json_body};
 
@@ -271,21 +272,33 @@ pub fn fleet_router(state: FleetApiState) -> Router {
         )
         .route("/api/v2/topology", get(get_topology))
         .route("/api/v2/topology/edges", post(create_topology_edge))
-        .route("/api/v2/topology/edges/{id}", delete(delete_topology_edge))
+        .route(
+            "/api/v2/topology/edges/{id}",
+            patch(update_topology_edge).delete(delete_topology_edge),
+        )
         .route("/api/v2/services", get(list_services).post(create_service))
         .route("/api/v2/actions", get(list_actions).post(create_action))
-        .route("/api/v2/actions/{id}", delete(delete_action))
+        .route(
+            "/api/v2/actions/{id}",
+            patch(update_action).delete(delete_action),
+        )
         .route("/api/v2/actions/{id}/run", post(run_action))
         .route(
             "/api/v2/schedules",
             get(list_schedules).post(create_schedule),
         )
-        .route("/api/v2/schedules/{id}", delete(delete_schedule))
+        .route(
+            "/api/v2/schedules/{id}",
+            patch(update_schedule).delete(delete_schedule),
+        )
         .route("/api/v2/schedules/{id}/enable", post(enable_schedule))
         .route("/api/v2/schedules/{id}/disable", post(disable_schedule))
         .route("/api/v2/schedules/{id}/run", post(run_schedule_now))
         .route("/api/v2/webhooks", get(list_webhooks).post(create_webhook))
-        .route("/api/v2/webhooks/{id}", delete(delete_webhook))
+        .route(
+            "/api/v2/webhooks/{id}",
+            patch(update_webhook).delete(delete_webhook),
+        )
         .route("/api/v2/webhooks/{id}/enable", post(enable_webhook))
         .route("/api/v2/webhooks/{id}/disable", post(disable_webhook))
         .route("/api/v2/webhooks/{id}/test", post(test_webhook))

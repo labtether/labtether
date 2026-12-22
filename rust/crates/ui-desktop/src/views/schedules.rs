@@ -4,10 +4,13 @@ use gpui::{
     Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder,
 };
+use labtether_client_core::record_edits::RecordKind as Kind;
 use labtether_ui_kit::{clickable, detail_panel, empty_state, key_value, tall_row, two_lines};
+use labtether_ui_state::forms::records::{RecordKind, ScheduleForm};
 use labtether_ui_state::{HubAction, ScheduleItem, Target};
 
 use super::parts::{ActionMenu, DOT, close_panel, list_sheet, on_click, row_end};
+use super::record_buttons::{edit_item, with_new_button};
 use super::runs::{last_run, last_run_time, report};
 use super::words::cron_words;
 use super::{PageView, Ui};
@@ -25,7 +28,7 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
         .schedules
         .iter()
         .find(|schedule| Some(&*schedule.id) == chosen);
-    PageView::new(list_sheet(
+    let page = PageView::new(list_sheet(
         ui,
         rows,
         || empty_state("No schedules yet", ""),
@@ -34,7 +37,9 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     .panel(
         chosen.unwrap_or_default().to_owned(),
         schedule.map(|schedule| details(ui, schedule, cx)),
-    )
+    );
+    let new = || RecordKind::Schedule(ScheduleForm::default());
+    with_new_button(page, ui, Kind::Schedule, "New schedule", new, cx)
 }
 
 fn row(ui: &Ui, schedule: &ScheduleItem, cx: &Context<DesktopShell>) -> impl IntoElement {
@@ -47,7 +52,8 @@ fn row(ui: &Ui, schedule: &ScheduleItem, cx: &Context<DesktopShell>) -> impl Int
     let selected = ui.state.automation.selected_schedule_id.as_deref() == Some(&*id);
     let target = Target::new(&*id, &*schedule.name);
     let menu = ActionMenu::new(ui, format!("schedule-menu-{id}"), &schedule.name, cx)
-        .hub(HubAction::RunSchedule(target.clone()))
+        .hub(HubAction::RunSchedule(target.clone()));
+    let menu = edit_item(menu, ui, Kind::Schedule, &id)
         .hub(HubAction::SetScheduleEnabled(
             target.clone(),
             !schedule.enabled,

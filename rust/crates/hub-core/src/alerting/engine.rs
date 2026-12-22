@@ -22,7 +22,7 @@ pub struct AlertingEngine {
     silences: BTreeMap<String, AlertSilence>,
     pub(super) incidents: BTreeMap<String, Incident>,
     pub(super) active_incidents: BTreeMap<RuleAssetKey, String>,
-    pending_since: BTreeMap<RuleAssetKey, i64>,
+    pub(super) pending_since: BTreeMap<RuleAssetKey, i64>,
     pub(super) notified_incidents: BTreeSet<String>,
     pub(super) notes: BTreeMap<String, Vec<IncidentNote>>,
     next_incident_seq: u64,
@@ -80,6 +80,7 @@ impl AlertingEngine {
         normalized.created_unix = existing.created_unix;
         if reset_pending {
             self.clear_pending_for_rule(&normalized.id);
+            self.close_incidents_of(&normalized.id, normalized.updated_unix);
         }
         self.rules.insert(normalized.id.clone(), normalized.clone());
         Ok(normalized)
