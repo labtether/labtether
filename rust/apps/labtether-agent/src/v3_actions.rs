@@ -21,6 +21,7 @@ const MAX_COMMAND_BYTES: usize = 16 * 1024;
 const MAX_NAME_BYTES: usize = 256;
 /// Below the transport's frame limit, with room for the reply around it.
 const MAX_LIST_BYTES: usize = 200 * 1024;
+const MAX_REASON_CHARS: usize = 300;
 /// The end of a program's output, which holds its error, is kept.
 const MAX_OUTPUT_CHARS: usize = 16 * 1024;
 
@@ -275,8 +276,28 @@ fn action_reply(answer: Map<String, Value>, mut result: Value) -> AgentCommandRe
         .into_iter()
         .find(|text| !text.is_empty())
         .unwrap_or("The device gave no reason.");
-    result["error"] = json!(error);
+    let said = error
+        .starts_with("exit status")
+        .then(|| program_reason(output, result.get("service").is_some()))
+        .flatten();
+    result["error"] = json!(said.as_deref().unwrap_or(error));
     failed(result)
+}
+
+/// The line in which the program says why it failed: the first one from
+/// systemctl, the last one from a package manager.
+fn program_reason(output: &str, service: bool) -> Option<String> {
+    let mut lines = output
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
+    let line = if service { lines.next() } else { lines.last() }?;
+    // "Failed to restart x.service: Unit x.service not found."
+    let reason = line
+        .strip_prefix("Failed to ")
+        .and_then(|rest| rest.split_once(": "))
+        .map_or(line, |(_, reason)| reason);
+    Some(reason.chars().take(MAX_REASON_CHARS).collect())
 }
 
 fn ok(output: Value) -> AgentCommandReply {
@@ -317,7 +338,8 @@ mod tests {
             |req: &ServiceActionData| &req.request_id,
             |req: ServiceActionData| {
                 let ok = req.service == "nginx.service" && req.action == "restart";
-                json!({ "request_id": req.request_id, "ok": ok, "error": if ok { "" } else { "Unit not found." } })
+                json!({ "request_id": req.request_id, "ok": ok, "error": if ok { "" } else { "exit status 5" },
+                    "output": if ok { "" } else { "Failed to restart nope.service: Unit nope.service not found.\n" } })
             },
         );
         features.on_message_with_context(MSG_POWER_ACTION, |message, context| {
@@ -350,7 +372,7 @@ mod tests {
 
         let bad = actions.run("sysop.service.restart:nope.service").unwrap();
         assert_eq!((bad.status.as_str(), bad.exit_code), ("error", Some(1)));
-        assert_eq!(output(&bad)["error"], "Unit not found.");
+        assert_eq!(output(&bad)["error"], "Unit nope.service not found.");
 
         let power = actions.run("sysop.power.reboot").unwrap();
         assert_eq!(power.status, "ok");
