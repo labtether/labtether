@@ -133,8 +133,11 @@ jobs:
           for pkg in ${PACKAGES}; do
             pkg_args+=(-p "${pkg}")
           done
-          cargo clippy --locked --no-deps --all-targets "${pkg_args[@]}" -- -D warnings
-          cargo nextest run --locked --profile gate --no-tests=pass "${pkg_args[@]}"
+          # One run names every fault: the tests run after a clippy finding, too.
+          lint=0
+          cargo clippy --locked --keep-going --no-deps --all-targets "${pkg_args[@]}" -- -D warnings || lint=1
+          cargo nextest run --locked --profile gate --no-fail-fast --no-tests=pass "${pkg_args[@]}"
+          exit "${lint}"
       - name: Verify UniFFI Swift binding generation
         if: needs.select.outputs.run_mobile_bindings == 'true'
         run: |
@@ -251,12 +254,15 @@ jobs:
               has_ui_desktop=true
             fi
           done
-          cargo clippy --locked --no-deps --all-targets "${pkg_args[@]}" -- -D warnings
+          # One run names every fault: the tests run after a clippy finding, too.
+          lint=0
+          cargo clippy --locked --keep-going --no-deps --all-targets "${pkg_args[@]}" -- -D warnings || lint=1
           test_args=("${pkg_args[@]}")
           if [[ "${has_ui_desktop}" != "true" ]]; then
             test_args+=(-p labtether-ui-desktop)
           fi
-          cargo nextest run --locked --profile gate --no-tests=pass "${test_args[@]}"
+          cargo nextest run --locked --profile gate --no-fail-fast --no-tests=pass "${test_args[@]}"
+          exit "${lint}"
 
   macos-check:
     name: macOS platform check
@@ -278,7 +284,7 @@ jobs:
           cache_key: ci-macos-arm64-stable
           save_cache: ${{ github.event_name == 'workflow_dispatch' }}
       - name: Check macOS crates
-        run: cargo check --locked -p labtether-agent-macos-sys -p labtether-agent-platform -p labtether-agent-rs -p labtether-mobile-ffi -p labtether-desktop
+        run: cargo check --locked --keep-going -p labtether-agent-macos-sys -p labtether-agent-platform -p labtether-agent-rs -p labtether-mobile-ffi -p labtether-desktop
 
   windows-check:
     name: Windows platform check
@@ -315,7 +321,7 @@ jobs:
             command -v cygpath >/dev/null 2>&1 && rust_lld="$(cygpath -w "${rust_lld}")"
             export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="${rust_lld}"
           fi
-          cargo check --locked -p labtether-agent-platform -p labtether-agent-rs -p labtether-cli-platform -p labtether-cli-rs -p labtether-desktop
+          cargo check --locked --keep-going -p labtether-agent-platform -p labtether-agent-rs -p labtether-cli-platform -p labtether-cli-rs -p labtether-desktop
           cargo test --locked -p labtether-cli-rs --lib
 
   rust-ci-result:
