@@ -115,7 +115,7 @@ pub struct DockerHostForm {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GroupForm {
     /// The group as the person saw it. `None` for a new one.
-    pub saved: Option<GroupItem>,
+    pub saved: Option<Box<GroupItem>>,
     pub members: Vec<String>,
 }
 
@@ -145,7 +145,7 @@ impl GroupForm {
             }
         }
         self.members = members;
-        self.saved = Some(now);
+        self.saved = Some(Box::new(now));
     }
 }
 

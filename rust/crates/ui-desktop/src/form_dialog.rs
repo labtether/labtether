@@ -114,7 +114,7 @@ impl DesktopShell {
         cx: &mut Context<Self>,
     ) {
         let form = GroupForm {
-            saved: Some(group.clone()),
+            saved: Some(Box::new(group.clone())),
             members: group.member_ids.clone(),
         };
         self.open_form(Form::Group(form), window, cx);
