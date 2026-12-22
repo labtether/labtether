@@ -116,6 +116,7 @@ pub fn router(state: AppState) -> Router {
     let mcp = state.mcp().clone();
     let parity = state.parity().clone();
     let notifications = state.notifications().clone();
+    let api_tokens = state.api_tokens().clone();
     let agent_updates = state.agent_updates().clone();
     let incidents = state.incidents().clone();
     let recordings = state.recordings().clone();
@@ -157,7 +158,7 @@ pub fn router(state: AppState) -> Router {
         .merge(ws_router(ws))
         .merge(mcp_router(mcp))
         .merge(parity_router(parity))
-        .merge(notifications::router(notifications))
+        .merge(notifications::router(notifications, api_tokens))
         .merge(agent_updates_router(agent_updates))
         .merge(incidents::router(incidents))
         .merge(recordings::router(recordings))

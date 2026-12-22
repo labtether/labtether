@@ -112,6 +112,43 @@ async fn api_key_is_limited_to_its_scopes_until_deleted() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
+/// Risk: somebody who can reach the Hub, without a sign-in, reads where its alerts go, sends
+/// them to a server of their own, or stops them. The check in front of the routes leaves it
+/// to each router to refuse a caller it does not know.
+#[tokio::test]
+async fn notifications_need_a_sign_in() {
+    let hub = TestHub::start(HUB_TOKEN, "agent-token").await;
+    let area = "/api/v2/notifications";
+    let channels = "/api/v2/notifications/channels";
+    let body = json!({
+        "name": "ntfy",
+        "kind": "ntfy",
+        "settings": {"server": "https://ntfy.example.com", "topic": "homelab"},
+    });
+    let (status, added) = call(&hub, HUB_TOKEN, Method::POST, channels, Some(body.clone())).await;
+    assert_eq!(status, StatusCode::CREATED, "{added}");
+    let one = format!("{channels}/{}", added["id"].as_str().expect("id"));
+    for token in ["", "made-up", "agent-token"] {
+        for (method, path, body) in [
+            (Method::GET, area.to_owned(), None),
+            (Method::POST, channels.to_owned(), Some(body.clone())),
+            (Method::POST, format!("{channels}/test"), Some(body.clone())),
+            (Method::PUT, one.clone(), Some(body.clone())),
+            (Method::POST, format!("{one}/disable"), None),
+            (Method::POST, format!("{one}/enable"), None),
+            (Method::POST, format!("{one}/test"), None),
+            (Method::DELETE, one.clone(), None),
+        ] {
+            let (status, answer) = call(&hub, token, method.clone(), &path, body).await;
+            let case = format!("{method} {path} with {token:?}: {answer}");
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{case}");
+        }
+    }
+    let (_, seen) = call(&hub, HUB_TOKEN, Method::GET, area, None).await;
+    assert_eq!(seen["channels"].as_array().map(Vec::len), Some(1));
+    assert_eq!(seen["channels"][0]["enabled"], true);
+}
+
 /// Risk: a limited key or a viewer makes a stronger key or account for itself.
 #[tokio::test]
 async fn only_a_full_admin_makes_accounts_and_keys() {
