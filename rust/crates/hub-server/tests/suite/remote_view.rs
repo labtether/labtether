@@ -177,9 +177,11 @@ async fn a_ticket_opens_one_screen_for_one_person() {
     let stolen = ticket(&hub, &alice, "control").await;
     let refused = watch(&hub, &bob, &stolen).await.expect_err("not Bob's");
     assert_eq!(refused, StatusCode::FORBIDDEN);
-    let body = json!({"asset_id": "nas01", "mode": "control"});
-    let (status, _) = call(&hub, &bob, Method::POST, TICKETS, Some(body)).await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "a viewer gets no control");
+    for mode in ["control", "view"] {
+        let body = json!({"asset_id": "nas01", "mode": mode});
+        let (status, _) = call(&hub, &bob, Method::POST, TICKETS, Some(body)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "a viewer gets no {mode}");
+    }
 
     let once = ticket(&hub, &alice, "control").await;
     let mut screen = watch(&hub, &alice, &once).await.expect("open");
@@ -200,8 +202,8 @@ async fn a_ticket_opens_one_screen_for_one_person() {
     assert_eq!(goodbye(&mut device).await, "Disconnected.");
     audited(&hub, "remote_view.close").await;
 
-    let watching = ticket(&hub, &bob, "view").await;
-    let mut screen = watch(&hub, &bob, &watching).await.expect("open");
+    let watching = ticket(&hub, &alice, "view").await;
+    let mut screen = watch(&hub, &alice, &watching).await.expect("open");
     let mut device = agent.show(&hub).await;
     send(&mut screen, &[SIGN_IN, PRESS_A, ASK].concat()).await;
     assert_eq!(next_bytes(&mut device).await, [SIGN_IN, ASK].concat());
