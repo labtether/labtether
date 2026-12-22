@@ -7,7 +7,7 @@ use gpui::{Context, Task, Window};
 use labtether_client_core::people::SignedIn;
 use labtether_ui_state::forms::{Form, OpenForm};
 use labtether_ui_state::{
-    ConnectionState, DeviceStatus, Dialog, HubAction, HubFailure, NodeRecord, ToastLevel,
+    ConnectionState, DeviceStatus, Dialog, HubAction, HubFailure, NodeRecord, Page, ToastLevel,
     sort_devices,
 };
 use tokio::sync::mpsc;
