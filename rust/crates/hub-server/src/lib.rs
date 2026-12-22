@@ -5,6 +5,7 @@ pub mod accounts;
 pub mod agent_access;
 mod app_state;
 pub mod audit_log;
+mod browser;
 pub mod daemons;
 pub mod data_key;
 pub mod devices;
@@ -39,6 +40,7 @@ use labtether_hub_db::{MIGRATIONS, MigrationError, plan_migrations};
 
 use access::AccessGate;
 pub use app_state::AppState;
+pub use browser::{WebApp, WebFile};
 pub use healthcheck::{
     HealthcheckConfig, HealthcheckReport, parse_healthcheck_args, run_healthcheck,
 };
@@ -92,6 +94,7 @@ pub fn router(state: AppState) -> Router {
     let ws = state.ws().clone();
     let mcp = state.mcp().clone();
     let parity = state.parity().clone();
+    let tls = v2_compat.tls_enabled();
     let gate = AccessGate::new(
         state.api_tokens().clone(),
         state.auth().auth().clone(),
@@ -123,7 +126,7 @@ pub fn router(state: AppState) -> Router {
         .merge(mcp_router(mcp))
         .merge(parity_router(parity))
         .layer(axum::middleware::from_fn(not_modified::answer));
-    gate.protect(routes)
+    browser::with_cookie_sessions(gate.protect(routes), tls)
 }
 
 #[cfg(test)]

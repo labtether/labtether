@@ -176,6 +176,7 @@ pub fn auth_router(state: AuthApiState) -> Router {
         .route("/api/v2/auth/login", post(login))
         .route("/api/v2/auth/logout", post(logout))
         .route("/api/v2/auth/me", get(me))
+        .route("/api/v2/auth/start", get(setup::before_sign_in))
         .route(
             "/api/v2/auth/setup",
             get(setup::setup_status).post(setup::create_owner),

@@ -5,6 +5,7 @@ mod auto_certs;
 mod encryption_key;
 mod env_bootstrap;
 mod first_start;
+mod web;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -205,7 +206,7 @@ async fn main() {
         let _ = workers.send(true);
     });
 
-    let app = router(state);
+    let app = web::PAGES.in_front_of(router(state));
     let server_result = if let Some(tls) = tls_material {
         eprintln!(
             "labtether-hub: listening on https://{addr} (PQ TLS 1.3, strict_pq={})",

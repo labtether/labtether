@@ -44,6 +44,7 @@ fn needed_v1(method: &Method, segments: &[&str]) -> Need {
 fn needed_v2(method: &Method, segments: &[&str]) -> Need {
     match segments {
         ["auth", "login"]
+        | ["auth", "start"]
         | ["agents", "ws"]
         | ["agents", "heartbeat"]
         | ["enrollment", "enroll"] => Need::Public,
