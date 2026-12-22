@@ -88,8 +88,9 @@ pub fn decide(layout: &Layout, mut record: Record) -> Decision {
         return Decision::WentBack(problem.to_owned());
     }
     // Counted first: a program that is in place was counted.
-    let swapped = count_start(layout, &mut record)
-        .and_then(|count| disk::put_in_place(&new, layout.program()).map(|()| count));
+    let swapped = count_start(layout, &mut record).and_then(|count| {
+        disk::swap_program(&new, layout.program(), layout.folder()).map(|()| count)
+    });
     match swapped {
         Ok(count) => Decision::StartNew(count),
         Err(err) => {
@@ -115,7 +116,7 @@ fn go_back(layout: &Layout, mut record: Record, problem: String) -> Decision {
             eprintln!("labtether-agent-rs: the earlier agent is damaged, so it stays aside");
             return Decision::LeftAlone;
         }
-        if let Err(err) = disk::put_in_place(&previous, layout.program()) {
+        if let Err(err) = disk::swap_program(&previous, layout.program(), layout.folder()) {
             eprintln!(
                 "labtether-agent-rs: {}",
                 disk::explain(&err, layout.program())

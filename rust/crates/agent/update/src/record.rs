@@ -86,6 +86,7 @@ pub fn clean(layout: &Layout) {
             log::warn!("cannot remove {}: {err}", path.display());
         }
     }
+    disk::remove_aside(layout.folder());
 }
 
 pub fn now_unix() -> i64 {
