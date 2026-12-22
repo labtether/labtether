@@ -17,6 +17,10 @@ use crate::keybindings::{self as keys, KEY_CONTEXT};
 
 const CONTENT_MAX_WIDTH: f32 = 1200.0;
 
+/// Below this the sidebar and a page do not fit next to each other. The desktop window stops here.
+/// A browser window or a phone can be narrower, and then the whole view moves sideways.
+pub const MIN_WIDTH: f32 = 900.0;
+
 /// Space left and right of the page. It shrinks with the window.
 fn gutter(window: &Window) -> f32 {
     match f32::from(window.viewport_size().width) {
@@ -71,18 +75,30 @@ impl Render for DesktopShell {
                 .child(page(&ui, gutter, cx))
         };
 
+        let view = div()
+            .flex()
+            .flex_row()
+            .size_full()
+            .when(!full_screen, |view| {
+                view.min_w(px(MIN_WIDTH)).child(sidebar::render(&ui, cx))
+            })
+            .child(content);
         let root = div()
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
             .relative()
-            .flex()
-            .flex_row()
             .size_full()
             .bg(solid(theme().canvas))
             .font_family(self.font.clone())
             .text_body()
-            .when(!full_screen, |root| root.child(sidebar::render(&ui, cx)))
-            .child(content)
+            .child(
+                div()
+                    .id("view")
+                    .size_full()
+                    .overflow_x_scroll()
+                    .restrict_scroll_to_axis()
+                    .child(view),
+            )
             .child(toasts(&ui, cx))
             .children(dialogs::render(
                 &ui,
@@ -171,6 +187,7 @@ fn scroll_area(id: String) -> Stateful<Div> {
         .flex_col()
         .h_full()
         .overflow_y_scroll()
+        .restrict_scroll_to_axis()
         .pb(px(24.0))
 }
 
