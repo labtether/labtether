@@ -86,6 +86,9 @@ pub enum HubAction {
     SetWebhookEnabled(Target, bool),
     TestWebhook(Target),
     DeleteWebhook(Target),
+    SetChannelEnabled(Target, bool),
+    TestChannel(Target),
+    DeleteChannel(Target),
     SetScheduleEnabled(Target, bool),
     RunSchedule(Target),
     DeleteSchedule(Target),
@@ -143,14 +146,15 @@ impl HubAction {
             Self::EndGroupWindow { .. } => "End maintenance",
             Self::SetWebhookEnabled(_, on)
             | Self::SetScheduleEnabled(_, on)
-            | Self::SetHealthCheckEnabled(_, on) => {
+            | Self::SetHealthCheckEnabled(_, on)
+            | Self::SetChannelEnabled(_, on) => {
                 if *on {
                     "Turn on"
                 } else {
                     "Turn off"
                 }
             }
-            Self::TestWebhook(_) => "Send test",
+            Self::TestWebhook(_) | Self::TestChannel(_) => "Send test",
             Self::DeleteGroup(_)
             | Self::DeleteLink(_)
             | Self::DeleteAction(_)
@@ -158,7 +162,8 @@ impl HubAction {
             | Self::DeleteSchedule(_)
             | Self::DeleteService(_)
             | Self::DeleteHealthCheck(_)
-            | Self::DeleteAlertRule(_) => "Delete",
+            | Self::DeleteAlertRule(_)
+            | Self::DeleteChannel(_) => "Delete",
             Self::SetUserEnabled(_, true) => "Enable",
             Self::SetUserEnabled(_, false) => "Disable",
             Self::RevokeApiKey(_) | Self::RevokeEnrollmentToken(_) => "Revoke",
@@ -199,7 +204,8 @@ impl HubAction {
             | Self::DeleteSchedule(_)
             | Self::DeleteService(_)
             | Self::DeleteHealthCheck(_)
-            | Self::DeleteAlertRule(_) => "Deleting",
+            | Self::DeleteAlertRule(_)
+            | Self::DeleteChannel(_) => "Deleting",
             Self::SignOut(_) => "Signing out",
             Self::Device(action) => action.busy_label(),
             Self::SignIn(action) => action.busy_label(),
@@ -233,6 +239,7 @@ impl HubAction {
                 | Self::DeleteLink(_)
                 | Self::DeleteAction(_)
                 | Self::DeleteWebhook(_)
+                | Self::DeleteChannel(_)
                 | Self::DeleteSchedule(_)
                 | Self::DeleteService(_)
                 | Self::DeleteHealthCheck(_)
@@ -309,7 +316,7 @@ impl HubAction {
                 ContainerAction::Restart => format!("Restarted {target}."),
             },
             Self::RunAction(_) | Self::RunSchedule(_) => format!("Ran {target}."),
-            Self::TestWebhook(_) => format!("{target} took the test."),
+            Self::TestWebhook(_) | Self::TestChannel(_) => format!("{target} took the test."),
             Self::EndSilence { .. }
             | Self::EndGroupWindow {
                 kind: GroupWindowKind::Silence,
@@ -318,7 +325,8 @@ impl HubAction {
             Self::EndGroupWindow { .. } => format!("Maintenance ended on {target}."),
             Self::SetWebhookEnabled(_, on)
             | Self::SetScheduleEnabled(_, on)
-            | Self::SetHealthCheckEnabled(_, on) => {
+            | Self::SetHealthCheckEnabled(_, on)
+            | Self::SetChannelEnabled(_, on) => {
                 let word = if *on { "on" } else { "off" };
                 format!("{target} is {word}.")
             }
@@ -335,7 +343,8 @@ impl HubAction {
             | Self::DeleteSchedule(_)
             | Self::DeleteService(_)
             | Self::DeleteHealthCheck(_)
-            | Self::DeleteAlertRule(_) => {
+            | Self::DeleteAlertRule(_)
+            | Self::DeleteChannel(_) => {
                 format!("Deleted {target}.")
             }
             Self::SignOut(_) => "Signed out.".to_owned(),
@@ -349,7 +358,7 @@ impl HubAction {
         let target = self.target();
         match self {
             Self::Power(_, PowerAction::Wake) => format!("Could not wake {target}."),
-            Self::TestWebhook(_) => format!("The test to {target} failed."),
+            Self::TestWebhook(_) | Self::TestChannel(_) => format!("The test to {target} failed."),
             Self::RevokeDeviceAccess(_) => format!("Could not revoke access of {target}."),
             Self::EndSilence { .. }
             | Self::EndGroupWindow {
@@ -359,7 +368,8 @@ impl HubAction {
             Self::EndGroupWindow { .. } => format!("Could not end maintenance on {target}."),
             Self::SetWebhookEnabled(_, on)
             | Self::SetScheduleEnabled(_, on)
-            | Self::SetHealthCheckEnabled(_, on) => {
+            | Self::SetHealthCheckEnabled(_, on)
+            | Self::SetChannelEnabled(_, on) => {
                 let word = if *on { "on" } else { "off" };
                 format!("Could not turn {target} {word}.")
             }
@@ -395,6 +405,9 @@ impl HubAction {
             | Self::DeleteLink(target)
             | Self::DeleteAction(target)
             | Self::DeleteWebhook(target)
+            | Self::SetChannelEnabled(target, _)
+            | Self::TestChannel(target)
+            | Self::DeleteChannel(target)
             | Self::DeleteSchedule(target)
             | Self::DeleteService(target)
             | Self::SetHealthCheckEnabled(target, _)

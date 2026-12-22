@@ -14,7 +14,7 @@ struct BackupTableSpec {
     order_by: &'static str,
 }
 
-/// All tables of the migrations in FK dependency order (parents first).
+/// Every table of the migrations in FK dependency order (parents first).
 const BACKUP_TABLES: &[BackupTableSpec] = &[
     BackupTableSpec {
         name: "assets",
@@ -171,6 +171,18 @@ const BACKUP_TABLES: &[BackupTableSpec] = &[
     BackupTableSpec {
         name: "runtime_settings",
         order_by: "setting_key ASC",
+    },
+    BackupTableSpec {
+        name: "notification_channels",
+        order_by: "id ASC",
+    },
+    BackupTableSpec {
+        name: "notification_deliveries",
+        order_by: "id ASC",
+    },
+    BackupTableSpec {
+        name: "push_phones",
+        order_by: "device_id ASC",
     },
 ];
 

@@ -1,4 +1,4 @@
-//! Settings: the Hub, its connections to other servers, and the shortcuts.
+//! Settings: the Hub, its connections to other servers, where alerts go, and the shortcuts.
 
 use gpui::{Context, Div, ParentElement, StatefulInteractiveElement, Styled, div, px};
 use labtether_ui_kit::{
@@ -10,7 +10,7 @@ use labtether_ui_state::{HubAction, Target, hub_name};
 
 use super::parts::{connection_words, hub_button, not_set_up, on_click};
 use super::security::encryption_words;
-use super::{PageView, Ui};
+use super::{PageView, Ui, channels};
 use crate::DesktopShell;
 
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
@@ -22,6 +22,7 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
             .gap(px(28.0))
             .child(section(section_title("Hub connection"), hub(ui, cx)))
             .children(super::connections::list(ui, cx))
+            .children(channels::sections(ui, cx))
             .child(section(section_title("Keyboard shortcuts"), shortcuts()))
             .child(section(
                 section_title("About"),

@@ -54,6 +54,9 @@ pub const ALL_BACKUP_TABLES: &[&str] = &[
     "update_targets",
     "power_requests",
     "runtime_settings",
+    "notification_channels",
+    "notification_deliveries",
+    "push_phones",
 ];
 
 /// Point-in-time JSON backup snapshot of Hub storage.
@@ -170,21 +173,39 @@ impl HubSnapshot {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
 
     use serde_json::json;
 
     use super::{
         ALL_BACKUP_TABLES, HubSnapshot, SNAPSHOT_FORMAT_VERSION, SNAPSHOT_FORMAT_VERSION_V1,
     };
+    use crate::postgres::MIGRATOR;
     use crate::store::StoreError;
 
-    /// Risk: dropping tables from the backup registry or breaking v1 restore compatibility
-    /// would cause silent data loss on disaster recovery or upgrades.
+    /// Risk: a migration adds a table that nobody adds to the backup, so its rows are
+    /// missing after a restore.
     #[test]
-    fn snapshot_validates_all_tables_and_preserves_v1_restore() {
-        assert_eq!(ALL_BACKUP_TABLES.len(), 39);
+    fn backup_holds_every_table_the_migrations_create() {
+        const CREATE: &str = "CREATE TABLE IF NOT EXISTS ";
+        let created: BTreeSet<&str> = MIGRATOR
+            .iter()
+            .flat_map(|migration| migration.sql.as_str().lines())
+            .filter_map(|line| line.strip_prefix(CREATE)?.split([' ', '(']).next())
+            .collect();
+        let saved: BTreeSet<&str> = ALL_BACKUP_TABLES.iter().copied().collect();
+        assert_eq!(created, saved);
+        assert_eq!(
+            saved.len(),
+            ALL_BACKUP_TABLES.len(),
+            "a table is listed twice"
+        );
+    }
 
+    /// Risk: breaking v1 restore compatibility would cause silent data loss on disaster
+    /// recovery or upgrades.
+    #[test]
+    fn snapshot_rejects_unknown_tables_and_preserves_v1_restore() {
         let v1_json = br#"{
             "format_version": 1,
             "exported_unix": 1700000000,

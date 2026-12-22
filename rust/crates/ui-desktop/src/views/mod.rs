@@ -12,6 +12,8 @@ mod audit_log;
 mod audit_records;
 mod audit_sign_in;
 mod audit_words;
+mod channel_form;
+mod channels;
 mod connect_form;
 mod connected_devices;
 mod connections;

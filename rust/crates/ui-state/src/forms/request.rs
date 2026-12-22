@@ -5,6 +5,7 @@ use labtether_client_core::docker_hosts::{DockerHostTest, NewDockerHost};
 use labtether_client_core::enrollment::{CreatedEnrollmentToken, NewEnrollmentToken};
 use labtether_client_core::fleet_calls::{GroupDraft, NewGroupWindow};
 use labtether_client_core::hub_calls::{CreatedApiKey, FirstAccount, GroupEdit, NewApiKey};
+use labtether_client_core::notifications::{ChannelDraft, ChannelTest};
 use labtether_client_core::people::{NewUser, SignedIn};
 use labtether_client_core::record_edits::{RecordDraft, SavedRecord};
 use labtether_client_core::v3_mutations::CreateAlertSilencePayload;
@@ -47,6 +48,16 @@ pub enum FormRequest {
         id: Option<String>,
         draft: ConnectionDraft,
     },
+    /// Sends a test message without saving anything.
+    TestChannel {
+        id: Option<String>,
+        draft: Box<ChannelDraft>,
+    },
+    /// Adds a channel, or changes the one with `id`.
+    SaveChannel {
+        id: Option<String>,
+        draft: Box<ChannelDraft>,
+    },
     SilenceDevice {
         device: Target,
         silence: CreateAlertSilencePayload,
@@ -70,6 +81,7 @@ pub enum FormAnswer {
     ConnectionTest(ConnectionTest),
     Saved(SavedRecord),
     SignIn(SignInAnswer),
+    ChannelTest(ChannelTest),
 }
 
 impl Form {
@@ -151,6 +163,7 @@ impl Form {
             }
             Self::Record(form) => return form.request(Typed(&typed)),
             Self::SignIn(form) => FormRequest::SignIn(form.request(&typed)?),
+            Self::Channel(form) => form.request(&typed)?,
             Self::Silence { subject, hours } => silence(subject, hours * HOUR, now_unix),
         })
     }
@@ -239,7 +252,8 @@ impl FormRequest {
             Self::CreateEnrollmentToken(_)
             | Self::CreateApiKey(_)
             | Self::TestDockerHost(_)
-            | Self::TestConnection { .. } => String::new(),
+            | Self::TestConnection { .. }
+            | Self::TestChannel { .. } => String::new(),
             Self::SignIn(request) => request.done_message(),
             Self::AddUser(user) => format!("Added {}.", user.username),
             Self::AddDockerHost(host) => format!("Added {}.", host.name),
@@ -253,6 +267,8 @@ impl FormRequest {
             Self::ChangeGroup { name, .. } | Self::SaveRecord { name, .. } => {
                 format!("Saved {name}.")
             }
+            Self::SaveChannel { id: None, draft } => format!("Added {}.", draft.name),
+            Self::SaveChannel { draft, .. } => format!("Saved {}.", draft.name),
             Self::OpenGroupWindow { group, window } if window.block_actions => {
                 format!("Maintenance started on {group}.")
             }

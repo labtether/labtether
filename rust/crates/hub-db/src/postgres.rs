@@ -12,7 +12,7 @@ use crate::backup::HubSnapshot;
 use crate::pg_backup::{export_all_tables, restore_snapshot_tx};
 use crate::store::{HubStore, StoreError, StoreFuture, StoredAlert, StoredAsset, unix_now};
 
-static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+pub(crate) static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
 /// Maximum time to wait when acquiring a pooled PostgreSQL connection.
 pub const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);

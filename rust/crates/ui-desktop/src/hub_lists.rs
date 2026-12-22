@@ -15,6 +15,7 @@ use labtether_client_core::hub_records::{
     ContainerHostRecord, ContainerRecord, EdgeRecord, HealthCheckRecord, WebServiceRecord,
     WebhookRecord,
 };
+use labtether_client_core::notifications::{NOTIFICATIONS_PATH, Notifications};
 use labtether_client_core::record_edits::AlertRuleRecord;
 use labtether_client_core::sso::SsoSettings;
 use labtether_client_core::two_factor::{SessionSummary, TwoFactorStatus};
@@ -143,7 +144,13 @@ impl ListSet {
                 List::SingleSignOn,
             ],
             Page::AuditLog => &[List::Audit],
-            Page::Settings => &[List::WhoAmI, List::Posture, List::Connections],
+            Page::Settings => &[
+                List::WhoAmI,
+                List::Posture,
+                List::Connections,
+                List::Notifications,
+                List::Groups,
+            ],
             Page::Dashboard | Page::Terminal | Page::Files | Page::RemoteView => &[],
         })
     }
@@ -238,6 +245,7 @@ lists! {
     device_access, DeviceAccess: Vec<DeviceCredentialSummary> = "api/v2/enrollment/devices", None;
     silences, Silences: Vec<AlertSilenceSummary> = "api/v2/alerts/silences", None;
     alert_rules, AlertRules: Vec<AlertRuleRecord> = "api/v2/alerts/rules", None;
+    notifications, Notifications: Notifications = NOTIFICATIONS_PATH, Some(Page::Settings);
     posture, Posture: SecurityPostureDto = "api/v2/security/posture", Some(Page::Security);
     whoami, WhoAmI: WhoAmIResponse = "api/v2/whoami", None;
     account_status, AccountStatus: SetupStatus = "api/v2/auth/setup", None;

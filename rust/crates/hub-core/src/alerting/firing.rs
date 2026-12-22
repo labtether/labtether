@@ -76,6 +76,18 @@ impl AlertingEngine {
         })
     }
 
+    /// The severity of the rule that an alert text comes from. `None` when no rule says this
+    /// any more. It does not depend on what was measured since the Hub started.
+    pub fn severity_of_summary(&self, asset_id: &str, text: &str) -> Option<Severity> {
+        let asset = canonical_enrollment_asset_id(asset_id);
+        let applies = |rule: &&AlertRule| {
+            let scope = rule.scope_asset_id.as_deref();
+            scope.is_none_or(|scope| scope == asset) && summary(rule) == text
+        };
+        let rules = self.rules.values().filter(applies);
+        rules.map(|rule| rule.severity).max()
+    }
+
     /// How many devices break a rule now.
     pub fn firing_count(&self, rule_id: &str) -> usize {
         let active = self.active_incidents.keys();
@@ -168,6 +180,11 @@ mod tests {
         assert_eq!(severity, Severity::Critical);
         assert_eq!(summary, "CPU above 90% for 2 minutes (Limit 90)");
         assert!(is_rule_summary(&summary));
+        // An open alert keeps its severity while a restarted Hub waits for the limit again.
+        assert_eq!(
+            engine.severity_of_summary("nas01", &summary),
+            Some(Severity::Critical)
+        );
 
         measure(&mut engine, 60.0, 1_130);
         let raised = AlertRule {

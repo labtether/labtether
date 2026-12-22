@@ -6,9 +6,10 @@ use gpui::{AppContext, Context, Entity, FocusHandle, SharedString, Subscription,
 use labtether_ui_kit::{Icon, TextInput, TextInputEvent};
 use labtether_ui_state::forms::sign_in::{SignInField, SignInForm};
 use labtether_ui_state::forms::{
-    AddDevice, Field, FieldSpec, Form, FormError, FormRequest, GroupForm, OpenForm, device_address,
+    AddDevice, ChannelForm, Field, FieldSpec, Form, FormError, FormRequest, GroupForm, OpenForm,
+    device_address,
 };
-use labtether_ui_state::{Dialog, GroupItem, pem_from_text};
+use labtether_ui_state::{ChannelRecord, Dialog, GroupItem, pem_from_text};
 
 use crate::DesktopShell;
 use crate::clock::Clock;
@@ -85,6 +86,11 @@ fn field_id(field: Field) -> SharedString {
             SignInField::AdminValues => "form-admin-values",
             SignInField::OperatorValues => "form-operator-values",
         },
+        Field::Port => "form-port",
+        Field::Sender => "form-from",
+        Field::Recipients => "form-to",
+        Field::Topic => "form-topic",
+        Field::Token => "form-token",
         other => record_dialog::field_id(other),
     };
     id.into()
@@ -116,6 +122,20 @@ impl DesktopShell {
         let inputs = self.form_inputs.as_ref();
         if let Some(input) = inputs.and_then(|inputs| inputs.get(field)) {
             input.update(cx, |input, cx| input.set_text(text, cx));
+        }
+    }
+
+    pub(crate) fn edit_channel(
+        &mut self,
+        channel: &ChannelRecord,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let form = ChannelForm::edit(channel);
+        let texts = form.saved_texts();
+        self.open_form(Form::Channel(Box::new(form)), window, cx);
+        for (field, text) in texts {
+            self.prefill(field, &text, cx);
         }
     }
 
@@ -196,11 +216,13 @@ impl DesktopShell {
         self.send_form(|request| request, cx);
     }
 
-    /// Asks a Docker host or a sign-in provider whether it answers, without saving anything.
+    /// Asks a Docker host or a sign-in provider whether it answers, or sends a test message,
+    /// without saving anything.
     pub(crate) fn test_form(&mut self, cx: &mut Context<Self>) {
         let test = |request| match request {
             FormRequest::AddDockerHost(host) => FormRequest::TestDockerHost(host),
             FormRequest::SignIn(request) => FormRequest::SignIn(as_test(request)),
+            FormRequest::SaveChannel { id, draft } => FormRequest::TestChannel { id, draft },
             other => other,
         };
         self.send_form(test, cx);
@@ -219,8 +241,10 @@ impl DesktopShell {
             return;
         }
         open.error = None;
-        if let Form::DockerHost(form) = &mut open.form {
-            form.test = None;
+        match &mut open.form {
+            Form::DockerHost(form) => form.test = None,
+            Form::Channel(form) => form.test = None,
+            _ => {}
         }
         if let Form::Record(form) = &mut open.form {
             form.forget_test();

@@ -67,6 +67,9 @@ pub fn apply_full_sync_snapshot(state: &mut DesktopState, snapshot: FullSyncSnap
     if let Some(rules) = rows(snapshot.alert_rules, hub_records::alert_rule) {
         automation.set_alert_rules(rules.into_iter().flatten().collect());
     }
+    if let Some(channels) = snapshot.notifications.into_new() {
+        state.channels = Some(channels);
+    }
     let admin = &mut state.admin;
     if let Some(audit) = rows(snapshot.audit, hub_map::audit_entry) {
         admin.set_audit_logs(audit);

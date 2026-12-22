@@ -43,7 +43,7 @@ impl AppState {
         Ok(OwnerSetup::Created)
     }
 
-    /// Starts the schedules, the webhooks and the health checks.
+    /// Starts the schedules, the webhooks, the health checks and the messages about alerts.
     pub fn spawn_workers(&self, shutdown: watch::Receiver<bool>) -> Vec<JoinHandle<()>> {
         let mut workers = vec![
             webhook_events::spawn(
@@ -54,6 +54,8 @@ impl AppState {
             ),
             health_checks::spawn(self.v2_compat().clone(), shutdown.clone()),
             metric_history::spawn(self.clone(), shutdown.clone()),
+            self.notifications()
+                .spawn(self.events().subscribe(), shutdown.clone()),
         ];
         let scheduler = SchedulerDaemon::from_config(
             SchedulerConfig::default(),

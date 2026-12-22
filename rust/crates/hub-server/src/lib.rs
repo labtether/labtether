@@ -17,6 +17,7 @@ pub mod import_v2;
 pub mod mcp;
 mod metric_history;
 mod not_modified;
+pub mod notifications;
 pub mod pg_backing;
 pub mod remote_view;
 mod restore_hold;
@@ -105,6 +106,7 @@ pub fn router(state: AppState) -> Router {
     let ws = state.ws().clone();
     let mcp = state.mcp().clone();
     let parity = state.parity().clone();
+    let notifications = state.notifications().clone();
     let gate = AccessGate::new(
         state.api_tokens().clone(),
         state.auth().auth().clone(),
@@ -142,6 +144,7 @@ pub fn router(state: AppState) -> Router {
         .merge(ws_router(ws))
         .merge(mcp_router(mcp))
         .merge(parity_router(parity))
+        .merge(notifications::router(notifications))
         .layer(axum::middleware::from_fn(not_modified::answer));
     gate.protect(routes)
 }

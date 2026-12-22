@@ -6,6 +6,7 @@
 use labtether_client_core::connections::ConnectionDraft;
 use labtether_client_core::device_details::DeviceAnswer;
 use labtether_client_core::hub_calls::Switchable;
+use labtether_client_core::notifications::ChannelTest;
 use labtether_client_core::people::SignIn;
 use labtether_client_core::record_edits::{RecordDraft, RecordKind};
 use labtether_client_core::v3_mutations::PowerActionRequestDto;
@@ -74,6 +75,16 @@ pub(crate) async fn send(
             });
         }
         HubAction::DeleteWebhook(_) => client.delete_webhook(id).await?,
+        HubAction::SetChannelEnabled(_, on) => {
+            client
+                .set_enabled(Switchable::NotificationChannel, id, *on)
+                .await?;
+        }
+        HubAction::TestChannel(_) => {
+            let ChannelTest { ok, error } = client.test_channel(id).await?;
+            return Ok(ActionAnswer::Delivery { ok, error });
+        }
+        HubAction::DeleteChannel(_) => client.delete_channel(id).await?,
         HubAction::SetScheduleEnabled(_, on) => {
             client.set_enabled(Switchable::Schedule, id, *on).await?;
         }
@@ -185,6 +196,19 @@ pub(crate) async fn submit(
             return saved.map(FormAnswer::Saved);
         }
         FormRequest::SignIn(request) => return sign_in_calls::submit(client, request).await,
+        FormRequest::TestChannel { id, draft } => {
+            let test = client.test_channel_draft(id.as_deref(), &draft).await;
+            return test.map(FormAnswer::ChannelTest);
+        }
+        FormRequest::SaveChannel {
+            id: Some(id),
+            draft,
+        } => {
+            client.change_channel(&id, &draft).await.map(drop)?;
+        }
+        FormRequest::SaveChannel { id: None, draft } => {
+            client.add_channel(&draft).await.map(drop)?;
+        }
         FormRequest::AddUser(user) => client.create_user(&user).await.map(drop)?,
         FormRequest::AddDockerHost(host) => client.add_docker_host(&host).await.map(drop)?,
         FormRequest::AddGroup(group) => client.add_group(&group).await.map(drop)?,
