@@ -1,95 +1,149 @@
-//! GPUI desktop shell for LabTether wired to `labtether-ui-state` and `labtether-ui-kit`.
+//! GPUI desktop shell for LabTether, on top of `labtether-ui-state` and `labtether-ui-kit`.
+//!
+//! - `views` draws the pages. They read the state and never talk to the Hub.
+//! - `session` keeps the state in step with the Hub and sends what a person asks for, and
+//!   `answers` says how it went.
+//! - `live`, `live_sync` and `live_events` talk to the Hub on a thread of their own.
+//! - `hub_lists` names the lists of the Hub, and `hub_map` turns them into rows.
+//! - `launch` opens the window first and then finds the Hub.
+//! - `connect` sets up the Hub, and `store` remembers it.
+//! - `form_dialog` runs the forms, and `hub_calls` sends every change.
 
+mod answers;
+mod clock;
+mod connect;
+mod form_dialog;
+mod hub_calls;
+mod hub_lists;
+mod hub_map;
+pub mod hub_sync;
+mod inputs;
 pub mod keybindings;
+mod launch;
 mod live;
-pub mod live_actions;
-pub mod live_full;
-pub mod live_ws;
+mod live_events;
+mod live_sync;
 pub mod services;
+mod session;
+mod store;
 mod views;
 
 use std::sync::Arc;
 
-use gpui::{Context, IntoElement, ParentElement, Render, Styled, Task, Window, div, px};
-use labtether_client_core::ClientError;
-use labtether_ui_kit::{DARK_PALETTE, to_gpui_rgb};
+use gpui::{
+    ClipboardItem, Context, FocusHandle, ScrollHandle, SharedString, Subscription, Task, Window,
+    WindowAppearance,
+};
+use labtether_ui_kit::{ui_font, use_light_theme};
 use labtether_ui_state::{
-    AccessUiEvent, AdminUiEvent, AutomationUiEvent, DesktopState, InfraUiEvent, ModalSubmission,
-    ModalUiEvent, NotificationUiEvent, Page, PaletteTarget, PaletteUiEvent,
+    DesktopState, Dialog, Page, PaletteTarget, PaletteUiEvent, Target, ToastLevel,
 };
 use tokio::sync::mpsc;
 
-pub use live::{HubUpdate, LiveHubConfig};
-pub use services::{LivePlatformServices, PlatformServices};
-use views::{connection_status_label, render_error_banner, render_sidebar, scroll_page};
-
-struct LiveHubSession {
-    _task: Task<()>,
-    services: Arc<dyn PlatformServices>,
-}
+pub use clock::Clock;
+use form_dialog::FormInputs;
+pub use hub_lists::{FullSyncSnapshot, ListAnswer};
+use inputs::Inputs;
+pub use launch::{Environment, Startup};
+pub use live::{ActionAnswer, DEFAULT_POLL_INTERVAL, HubUpdate, LiveHubConfig};
+pub use services::{LivePlatformServices, LogQuery, PlatformServices, Watch};
+use session::{Candidate, HubSession, NextDialog};
+pub use store::{HubStore, SavedHub};
+use views::long_list::LongList;
 
 pub struct DesktopShell {
     state: DesktopState,
-    live: Option<LiveHubSession>,
-    #[cfg(test)]
-    render_count: usize,
+    inputs: Inputs,
+    /// While a form is open.
+    form_inputs: Option<FormInputs>,
+    forms_opened: u64,
+    /// The form the Hub has not answered yet, and what to say when it worked.
+    sent_form: Option<(u64, String)>,
+    next_dialog: Option<NextDialog>,
+    font: SharedString,
+    /// Holds the keyboard when nothing else does, so that the shortcuts always work.
+    focus: FocusHandle,
+    dialog_focus: FocusHandle,
+    cancel_focus: FocusHandle,
+    palette_scroll: ScrollHandle,
+    logs_list: LongList,
+    audit_list: LongList,
+    /// The Hub on screen.
+    session: Option<HubSession>,
+    /// How `session` was set up, so that editing the connection can keep the token.
+    session_config: Option<LiveHubConfig>,
+    /// A Hub from the connection form that has not answered yet.
+    candidate: Option<Candidate>,
+    sessions_started: u64,
+    store: Option<HubStore>,
+    version: String,
+    _subscriptions: Vec<Subscription>,
+    _fresh_times: Task<()>,
 }
 
 impl DesktopShell {
-    pub fn new(state: DesktopState) -> Self {
+    /// A shell without a Hub.
+    pub fn new(state: DesktopState, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        let mut subscriptions = vec![
+            cx.on_focus_lost(window, |shell, window, cx| {
+                window.focus(&shell.focus, cx);
+            }),
+            cx.observe_window_appearance(window, |_, window, cx| {
+                follow_system_theme(window);
+                cx.notify();
+            }),
+        ];
+        follow_system_theme(window);
+        let inputs = Inputs::new(&state, &mut subscriptions, cx);
         Self {
             state,
-            live: None,
-            #[cfg(test)]
-            render_count: 0,
+            inputs,
+            form_inputs: None,
+            forms_opened: 0,
+            sent_form: None,
+            next_dialog: None,
+            font: ui_font(cx),
+            focus,
+            dialog_focus: cx.focus_handle(),
+            cancel_focus: cx.focus_handle(),
+            palette_scroll: ScrollHandle::new(),
+            logs_list: LongList::new(),
+            audit_list: LongList::new(),
+            session: None,
+            session_config: None,
+            candidate: None,
+            sessions_started: 0,
+            store: None,
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            _subscriptions: subscriptions,
+            _fresh_times: Self::keep_times_fresh(cx),
         }
     }
 
     pub fn with_live_hub(
-        mut state: DesktopState,
+        state: DesktopState,
         config: LiveHubConfig,
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<Self, ClientError> {
-        let has_token = config
-            .api_token
-            .as_deref()
-            .is_some_and(|token| !token.trim().is_empty());
-        let hub_url = config.hub_url.clone();
-        let (services, updates) = LivePlatformServices::start(config)?;
-        state.configure_settings(hub_url, has_token);
-        state.clear_error();
-        state.begin_connect();
-
-        Ok(Self::with_services(state, services, updates, cx))
+    ) -> Self {
+        let mut shell = Self::new(state, window, cx);
+        shell.connect_to(config, cx);
+        shell
     }
 
-    /// Mounts the desktop shell against any [`PlatformServices`] transport implementation.
+    /// Mounts the shell on any [`PlatformServices`], such as a stand-in for a Hub in a test.
     pub fn with_services(
         state: DesktopState,
         services: Arc<dyn PlatformServices>,
-        mut updates: mpsc::UnboundedReceiver<HubUpdate>,
+        updates: mpsc::UnboundedReceiver<HubUpdate>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let task = cx.spawn(async move |weak, cx| {
-            while let Some(update) = updates.recv().await {
-                let updated = weak.update(cx, |shell, cx| {
-                    shell.apply_hub_update(update, cx);
-                });
-                if updated.is_err() {
-                    break;
-                }
-            }
-        });
-
-        Self {
-            state,
-            live: Some(LiveHubSession {
-                _task: task,
-                services,
-            }),
-            #[cfg(test)]
-            render_count: 0,
-        }
+        let mut shell = Self::new(state, window, cx);
+        shell.session = Some(shell.listen_to(services, updates, cx));
+        shell
     }
 
     pub fn state(&self) -> &DesktopState {
@@ -101,440 +155,190 @@ impl DesktopShell {
         cx.notify();
     }
 
-    pub fn status_label(&self) -> String {
-        connection_status_label(&self.state.connection)
-    }
-
     pub(crate) fn select_page(&mut self, page: Page, cx: &mut Context<Self>) {
         self.state.select_page(page);
         cx.notify();
     }
 
-    pub(crate) fn select_node(&mut self, asset_id: Option<String>, cx: &mut Context<Self>) {
-        self.state.select_node(asset_id);
-        cx.notify();
-    }
-
-    pub(crate) fn acknowledge_alert(&mut self, asset_id: &str, cx: &mut Context<Self>) {
-        if self.state.acknowledge_alert_local(asset_id) {
-            if let Some(live) = &self.live {
-                live.services.acknowledge_alert(asset_id.to_owned());
-            }
-            cx.notify();
+    /// A page shortcut. It does nothing behind a dialog.
+    fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        if self.state.dialog.is_none() {
+            self.state.palette.close();
+            self.select_page(page, cx);
         }
     }
 
-    pub(crate) fn toggle_show_acknowledged(&mut self, cx: &mut Context<Self>) {
-        self.state.toggle_show_acknowledged();
+    /// Opens a device on the Devices page. Every device name in the app leads here.
+    pub(crate) fn open_device(&mut self, asset_id: &str, cx: &mut Context<Self>) {
+        self.state.select_page(Page::Devices);
+        self.state.select_node(Some(asset_id.to_owned()));
         cx.notify();
     }
 
-    pub(crate) fn request_reconnect(&mut self, cx: &mut Context<Self>) {
-        self.state.clear_error();
-        self.state.begin_connect();
-        if let Some(live) = &self.live {
-            live.services.request_refresh();
+    /// Opens the logs with only the lines of one device.
+    pub(crate) fn open_logs_of(&mut self, device: Target, cx: &mut Context<Self>) {
+        self.state.access.logs.set_device(Some(device));
+        self.select_page(Page::Logs, cx);
+    }
+
+    /// Copies `text` and says so in a word, such as "Copied the command."
+    pub(crate) fn copy(&mut self, text: String, what: &str, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.notify_person(ToastLevel::Info, format!("Copied {what}."), cx);
+    }
+
+    pub(crate) fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.dialog.is_some() {
+            return;
         }
-        cx.notify();
+        self.palette_event(PaletteUiEvent::Open, window, cx);
+        self.inputs.palette.update(cx, |input, cx| {
+            input.set_text("", cx);
+            input.focus(window, cx);
+        });
     }
 
-    pub(crate) fn dismiss_error(&mut self, cx: &mut Context<Self>) {
-        self.state.clear_error();
-        cx.notify();
-    }
-
-    pub(crate) fn handle_infra_event(&mut self, event: InfraUiEvent, cx: &mut Context<Self>) {
-        if self.state.infra.apply_event(event) {
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn handle_access_event(&mut self, event: AccessUiEvent, cx: &mut Context<Self>) {
-        if self.state.access.apply_event(event) {
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn handle_automation_event(
+    pub(crate) fn palette_event(
         &mut self,
-        event: AutomationUiEvent,
+        event: PaletteUiEvent,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.state.automation.apply_event(&event) {
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn handle_admin_event(&mut self, event: AdminUiEvent, cx: &mut Context<Self>) {
-        if self.state.admin.apply_event(event) {
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn handle_palette_event(&mut self, event: PaletteUiEvent, cx: &mut Context<Self>) {
-        if let Some(target) = self
+        let was_open = self.state.palette.open;
+        let target = self
             .state
             .palette
-            .apply_event(event, &Page::ALL, &self.state.nodes)
-        {
-            match target {
-                PaletteTarget::Page(page) => self.state.select_page(page),
-                PaletteTarget::Device(asset_id) => {
-                    self.state.select_page(Page::Devices);
-                    self.state.select_node(Some(asset_id));
-                }
-            }
+            .apply_event(event, &Page::ALL, &self.state.nodes);
+        match target {
+            Some(PaletteTarget::Page(page)) => self.select_page(page, cx),
+            Some(PaletteTarget::Device(asset_id)) => self.open_device(&asset_id, cx),
+            None => {}
+        }
+        if self.state.palette.open {
+            self.palette_scroll
+                .scroll_to_item(views::palette::scroll_index(&self.state));
+        } else if was_open {
+            window.focus(&self.focus, cx);
         }
         cx.notify();
     }
 
-    pub(crate) fn handle_modal_event(&mut self, event: ModalUiEvent, cx: &mut Context<Self>) {
-        if let Some(ModalSubmission::SaveConnection { hub_url, .. }) =
-            self.state.modals.apply_event(event)
-        {
-            let has_token = self.state.settings.has_token;
-            self.state.configure_settings(hub_url, has_token);
+    fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.palette.open {
+            self.palette_event(PaletteUiEvent::Close, window, cx);
+        } else {
+            self.open_palette(window, cx);
         }
-        cx.notify();
     }
 
-    pub(crate) fn handle_notification_event(
+    fn move_in_palette(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette_event(PaletteUiEvent::MoveSelection(by), window, cx);
+    }
+
+    /// Enter in the palette opens the marked entry.
+    fn confirm_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = self.state.palette.chosen();
+        if let Some(target) = chosen.map(|entry| entry.target.clone()) {
+            self.palette_event(PaletteUiEvent::Select(target), window, cx);
+        }
+    }
+
+    /// Opens a dialog and moves the keyboard into it.
+    pub(crate) fn open_dialog(
         &mut self,
-        event: NotificationUiEvent,
+        dialog: Dialog,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.state.notifications.apply_event(event) {
-            cx.notify();
+        let first = match dialog {
+            // Enter must not carry out something a person has not read yet.
+            Dialog::Confirm(_) => &self.cancel_focus,
+            Dialog::Connection | Dialog::Form(_) => &self.dialog_focus,
+        };
+        window.focus(first, cx);
+        self.state.dialog = Some(dialog);
+        cx.notify();
+    }
+
+    /// A form that was sent stays until the Hub has answered: the answer may hold a key that is
+    /// shown only once.
+    pub(crate) fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.form_mut().is_some_and(|form| form.sending) {
+            return;
+        }
+        if self.state.dialog.take() == Some(Dialog::Connection) {
+            self.cancel_connect(cx);
+        }
+        self.form_inputs = None;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// Escape: closes whatever is on top.
+    fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.palette.open {
+            self.palette_event(PaletteUiEvent::Close, window, cx);
+        } else if self.state.dialog.is_some() {
+            self.close_dialog(window, cx);
+        } else {
+            self.close_panel(cx);
+            window.focus(&self.focus, cx);
         }
     }
 
-    fn open_palette(&mut self, cx: &mut Context<Self>) {
-        self.handle_palette_event(PaletteUiEvent::Open, cx);
-    }
-
-    fn open_alerts(&mut self, cx: &mut Context<Self>) {
-        self.select_page(Page::Alerts, cx);
-    }
-
-    fn apply_hub_update(&mut self, update: HubUpdate, cx: &mut Context<Self>) {
-        match update {
-            HubUpdate::Synced {
-                nodes,
-                alerts,
-                full,
-            } => {
-                self.state.mark_connected();
-                self.state.clear_error();
-                self.state.set_nodes(nodes);
-                self.state.set_alerts(alerts);
-                live_full::apply_full_sync_snapshot(&mut self.state, *full);
-                cx.notify();
-            }
-            HubUpdate::SyncFailed { message } => {
-                self.state.record_disconnect(message.as_str());
-                self.state.set_error(message);
-                cx.notify();
-            }
-            HubUpdate::AlertAckFailed { asset_id, message } => {
-                let target = self
-                    .state
-                    .alerts
-                    .iter()
-                    .find(|alert| alert.asset_id == asset_id)
-                    .map(|alert| alert.asset_name.as_str())
-                    .or_else(|| {
-                        self.state
-                            .nodes
-                            .iter()
-                            .find(|node| node.asset_id == asset_id)
-                            .map(|node| node.name.as_str())
-                    });
-                let banner = match target {
-                    Some(name) if !name.trim().is_empty() => format!("{name}: {message}"),
-                    _ => message,
-                };
-                self.state.set_error(banner);
-                if let Some(live) = &self.live {
-                    live.services.request_refresh();
-                }
-                cx.notify();
-            }
+    /// Closes the detail panel of the page.
+    pub(crate) fn close_panel(&mut self, cx: &mut Context<Self>) {
+        let infra = &mut self.state.infra;
+        match self.state.active_page {
+            Page::Devices => self.state.selected_asset_id = None,
+            Page::Topology => infra.selected_topology_node_id = None,
+            Page::Services => infra.selected_service_id = None,
+            Page::Groups => infra.selected_group_id = None,
+            Page::Containers => infra.show_container_hosts = false,
+            Page::Actions => self.state.automation.selected_action_id = None,
+            Page::Schedules => self.state.automation.selected_schedule_id = None,
+            _ => {}
         }
+        cx.notify();
+    }
+
+    /// Tab and Shift-Tab. A dialog keeps the keyboard inside.
+    fn move_focus(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.palette.open {
+            return;
+        }
+        if forward {
+            window.focus_next(cx);
+        } else {
+            window.focus_prev(cx);
+        }
+        if self.state.dialog.is_some() && !self.dialog_focus.contains_focused(window, cx) {
+            window.focus(&self.dialog_focus, cx);
+            window.focus_next(cx);
+        }
+        labtether_ui_kit::select_focused_text(window, cx);
+    }
+
+    fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = match self.state.active_page {
+            Page::Devices => &self.inputs.devices_filter,
+            Page::Logs => &self.inputs.logs_filter,
+            _ => return,
+        };
+        input.update(cx, |input, cx| input.focus(window, cx));
     }
 }
 
-impl Render for DesktopShell {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        #[cfg(test)]
-        {
-            self.render_count = self.render_count.saturating_add(1);
-        }
-
-        let palette = DARK_PALETTE;
-        let sidebar = render_sidebar(&self.state, cx);
-        let page_view = match self.state.active_page {
-            Page::Dashboard => views::dashboard::render(&self.state, cx),
-            Page::Devices => views::devices::render(&self.state, cx),
-            Page::Topology => {
-                views::topology::render(&self.state.infra, cx, Self::handle_infra_event)
-            }
-            Page::Services => {
-                views::services::render(&self.state.infra, cx, Self::handle_infra_event)
-            }
-            Page::Containers => {
-                views::containers::render(&self.state.infra, cx, Self::handle_infra_event)
-            }
-            Page::Terminal => {
-                views::terminal::render(&self.state.access, cx, Self::handle_access_event)
-            }
-            Page::Files => views::files::render(&self.state.access, cx, Self::handle_access_event),
-            Page::RemoteView => {
-                views::remote_view::render(&self.state.access, cx, Self::handle_access_event)
-            }
-            Page::Logs => views::logs::render(&self.state.access, cx, Self::handle_access_event),
-            Page::Alerts => views::alerts::render(&self.state, cx),
-            Page::Actions => {
-                views::actions::render(&self.state.automation, cx, Self::handle_automation_event)
-            }
-            Page::Webhooks => {
-                views::webhooks::render(&self.state.automation, cx, Self::handle_automation_event)
-            }
-            Page::Schedules => {
-                views::schedules::render(&self.state.automation, cx, Self::handle_automation_event)
-            }
-            Page::Groups => views::groups::render(&self.state.infra, cx, Self::handle_infra_event),
-            Page::Health => {
-                views::health::render(&self.state.automation, cx, Self::handle_automation_event)
-            }
-            Page::Users => views::users::render(&self.state.admin, cx, Self::handle_admin_event),
-            Page::Security => {
-                views::security::render(&self.state.admin, cx, Self::handle_admin_event)
-            }
-            Page::AuditLog => {
-                views::audit_log::render(&self.state.admin, cx, Self::handle_admin_event)
-            }
-            Page::Settings => views::settings::render(&self.state, cx),
-        };
-
-        let header = views::status_bar::render_header_bar(
-            &self.state,
-            cx,
-            Self::open_palette,
-            Self::open_alerts,
-        );
-        let mut content = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w(px(0.0))
-            .p(px(24.0))
-            .gap(px(16.0))
-            .child(header.flex_none());
-        if let Some(err) = &self.state.last_error {
-            content = content.child(render_error_banner(err, cx));
-        }
-
-        let palette_entries = if self.state.palette.open {
-            self.state
-                .palette
-                .filter_entries(&Page::ALL, &self.state.nodes)
-        } else {
-            Vec::new()
-        };
-        let toast_stack = views::status_bar::render_toast_stack(
-            &self.state.notifications,
-            cx,
-            Self::handle_notification_event,
-        );
-        let modal_overlay = views::modals::render(&self.state.modals, cx, Self::handle_modal_event);
-        let palette_overlay = views::command_palette::render(
-            &self.state.palette,
-            &palette_entries,
-            cx,
-            Self::handle_palette_event,
-        );
-
-        div()
-            .relative()
-            .flex()
-            .flex_row()
-            .size_full()
-            .bg(to_gpui_rgb(palette.canvas))
-            .text_color(to_gpui_rgb(palette.text_primary))
-            .child(sidebar)
-            .child(content.child(scroll_page(self.state.active_page, page_view)))
-            .child(toast_stack)
-            .child(modal_overlay)
-            .child(palette_overlay)
+/// GPUI says "light" on Linux even when the desktop does not say anything, so there the app
+/// stays dark.
+fn follow_system_theme(window: &Window) {
+    if cfg!(any(target_os = "macos", target_os = "windows")) {
+        use_light_theme(matches!(
+            window.appearance(),
+            WindowAppearance::Light | WindowAppearance::VibrantLight
+        ));
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use gpui::{Modifiers, TestAppContext, VisualTestContext};
-    use labtether_client_core::{AlertSummary, NodeSummary};
-    use labtether_ui_state::{ConnectionState, DesktopState, Page};
-
-    use super::DesktopShell;
-
-    fn node(id: &str, name: &str, status: &str, platform: &str, caps: &[&str]) -> NodeSummary {
-        NodeSummary {
-            asset_id: id.to_owned(),
-            name: name.to_owned(),
-            status: status.to_owned(),
-            platform: platform.to_owned(),
-            capabilities: caps.iter().copied().map(str::to_owned).collect(),
-            last_seen_unix: 1_797_781_735,
-        }
-    }
-
-    fn alert(id: &str, name: &str, summary: &str, updated_unix: i64) -> AlertSummary {
-        AlertSummary {
-            asset_id: id.to_owned(),
-            asset_name: name.to_owned(),
-            summary: summary.to_owned(),
-            active: true,
-            acknowledged: false,
-            updated_unix,
-        }
-    }
-
-    fn click_selector(cx: &mut VisualTestContext, selector: &'static str) {
-        let bounds = cx
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("expected rendered bounds for selector `{selector}`"));
-        cx.simulate_click(bounds.center(), Modifiers::none());
-        cx.run_until_parked();
-    }
-
-    /// Risk: GPUI click handlers, sidebar navigation, device selection, alert acknowledgement,
-    /// or reconnect controls fail to mutate state and trigger redraws across the 4 pages.
-    #[gpui::test]
-    fn desktop_shell_handles_navigation_selection_alerts_and_reconnect_clicks(
-        cx: &mut TestAppContext,
-    ) {
-        let mut initial = DesktopState::default();
-        assert!(initial.configure_settings("http://192.0.2.10:8080", true));
-        initial.mark_connected();
-        initial.set_nodes(vec![
-            node("node-pve01", "pve01", "degraded", "linux", &["terminal"]),
-            node(
-                "node-nas01",
-                "nas01",
-                "online",
-                "linux",
-                &["terminal", "files"],
-            ),
-            node("node-mac01", "mac01", "offline", "macos", &[]),
-        ]);
-        initial.set_alerts(vec![
-            alert("node-pve01", "pve01", "CPU temperature high", 1_797_781_740),
-            alert("node-nas01", "nas01", "ZFS scrub warning", 1_797_781_738),
-        ]);
-
-        let (view, cx) = cx.add_window_view(|_window, _cx| DesktopShell::new(initial));
-        let mut renders = view.read_with(cx, |shell, _| {
-            let counts = shell.state().fleet_counts();
-            assert_eq!(shell.state().active_page, Page::Dashboard);
-            assert_eq!(shell.status_label(), "Online");
-            assert_eq!((counts.online, counts.degraded, counts.offline), (1, 1, 1));
-            assert_eq!(counts.active_alerts, 2);
-            assert!(shell.render_count >= 1, "initial mount must render");
-            shell.render_count
-        });
-
-        click_selector(cx, "nav-devices");
-        renders = view.read_with(cx, |shell, _| {
-            assert_eq!(shell.state().active_page, Page::Devices);
-            assert!(shell.state().selected_node().is_none());
-            assert!(shell.render_count > renders);
-            shell.render_count
-        });
-
-        click_selector(cx, "device-row-node-nas01");
-        renders = view.read_with(cx, |shell, _| {
-            assert_eq!(
-                shell.state().selected_node().map(|n| n.asset_id.as_str()),
-                Some("node-nas01")
-            );
-            assert!(shell.render_count > renders);
-            shell.render_count
-        });
-
-        click_selector(cx, "nav-alerts");
-        click_selector(cx, "ack-alert-node-nas01");
-        renders = view.read_with(cx, |shell, _| {
-            assert_eq!(shell.state().active_page, Page::Alerts);
-            assert_eq!(shell.state().active_alerts().len(), 1);
-            assert_eq!(shell.state().fleet_counts().active_alerts, 1);
-            assert!(shell.render_count > renders);
-            shell.render_count
-        });
-
-        click_selector(cx, "toggle-acknowledged-alerts");
-        renders = view.read_with(cx, |shell, _| {
-            assert!(shell.state().show_acknowledged_alerts);
-            assert_eq!(shell.state().active_alerts().len(), 2);
-            assert!(shell.render_count > renders);
-            shell.render_count
-        });
-
-        click_selector(cx, "nav-settings");
-        click_selector(cx, "reconnect-button");
-        renders = view.read_with(cx, |shell, _| {
-            assert_eq!(shell.state().active_page, Page::Settings);
-            assert_eq!(shell.state().connection, ConnectionState::Connecting);
-            assert_eq!(shell.status_label(), "Connecting");
-            assert!(shell.render_count > renders);
-            shell.render_count
-        });
-
-        click_selector(cx, "nav-dashboard");
-        view.read_with(cx, |shell, _| {
-            assert_eq!(shell.state().active_page, Page::Dashboard);
-            assert!(shell.render_count > renders);
-        });
-    }
-
-    /// Risk: empty inventory, invalid settings URL, reconnecting backoff, or error banners
-    /// cause panics or leave stale error banners un-dismissible in GPUI views.
-    #[gpui::test]
-    fn desktop_shell_renders_empty_error_and_reconnecting_states(cx: &mut TestAppContext) {
-        let (view, cx) =
-            cx.add_window_view(|_window, _cx| DesktopShell::new(DesktopState::default()));
-
-        view.update(cx, |shell, cx| {
-            shell.update_state(
-                |state| {
-                    assert!(!state.configure_settings("http:///", false));
-                    state.record_disconnect("hub restarted");
-                    state.set_error("Hub request timed out");
-                },
-                cx,
-            );
-        });
-        cx.run_until_parked();
-
-        view.read_with(cx, |shell, _| {
-            assert_eq!(shell.status_label(), "Reconnecting in 1s");
-            assert!(shell.state().settings.validation_error.is_some());
-            assert_eq!(
-                shell.state().last_error.as_deref(),
-                Some("Hub request timed out")
-            );
-        });
-
-        for selector in ["nav-devices", "nav-alerts", "nav-settings"] {
-            click_selector(cx, selector);
-        }
-
-        click_selector(cx, "dismiss-error");
-        view.read_with(cx, |shell, _| assert!(shell.state().last_error.is_none()));
-
-        click_selector(cx, "reconnect-button");
-        view.read_with(cx, |shell, _| {
-            assert_eq!(shell.state().connection, ConnectionState::Connecting);
-            assert_eq!(shell.status_label(), "Connecting");
-        });
-    }
-}
+mod tests;

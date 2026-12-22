@@ -3,42 +3,57 @@
 mod access;
 mod admin_ui;
 mod automation_ui;
+mod connection;
+pub mod forms;
+mod hub_action;
 mod infra;
-mod modals;
+mod logs;
 mod notifications;
 mod palette;
+mod rights;
+mod rows;
 mod settings;
+mod status;
+mod topology;
+
+use std::collections::HashMap;
+
+use forms::OpenForm;
 
 pub use access::{
-    AccessState, AccessUiEvent, DEFAULT_LOG_MAX_ROWS, DEFAULT_TERMINAL_MAX_LINES, FileBreadcrumb,
-    FileBrowserState, FileEntry, LogLevelFilter, LogRow, LogStreamState, RemoteProtocol,
-    RemoteSessionSummary, RemoteViewState, TerminalBuffer, TerminalSessionSummary,
+    AccessState, DEFAULT_TERMINAL_MAX_LINES, FileBreadcrumb, FileBrowserState, FileEntry,
+    RemoteProtocol, RemoteSessionSummary, RemoteViewState, TerminalBuffer, TerminalSessionSummary,
     format_byte_size, normalize_posix_path, safe_parent_path,
 };
 pub use admin_ui::{
-    AdminUiEvent, AdminUiState, ApiKeyItem, AuditCounts, AuditLogItem, AuditOutcome,
-    AuditOutcomeFilter, EnrollmentTokenItem, SecurityPosture, UserItem, UserRole,
+    AdminUiState, ApiKeyItem, AuditFilter, AuditLogItem, AuditOutcome, EnrollmentTokenItem,
+    SecurityPosture, UserItem,
 };
 pub use automation_ui::{
-    ActionItem, ActionRunStatus, AutomationUiEvent, AutomationUiState, DeliveryStatus,
-    HealthCheckItem, HealthStatus, HealthSummary, ScheduleItem, ScheduleKind, WebhookItem,
+    ActionItem, AutomationUiState, DeliveryItem, HealthCheckItem, RunReport, RunStatus, RunStep,
+    ScheduleItem, WebhookItem,
+};
+pub use connection::{
+    ConnectError, ConnectField, ConnectForm, ConnectionState, HubFailure, complete_hub_address,
+    hub_address, hub_name, pem_from_text,
+};
+pub use hub_action::{
+    Confirmation, ContainerAction, GroupWindowKind, HubAction, PowerAction, Target,
 };
 pub use infra::{
-    ContainerAction, ContainerCounts, ContainerItem, GroupItem, InfraState, InfraUiEvent,
-    ServiceItem, StatusCounts, TopologyEdgeItem, TopologyNodeItem,
+    ContainerHostItem, ContainerItem, GroupItem, GroupWindow, InfraState, ListFilter, ServiceItem,
+    SilenceItem,
 };
+pub use labtether_client_core::hub_records::{AlertRecord, NodeRecord};
 pub use labtether_client_core::{AlertSummary, NodeSummary};
-pub use modals::{
-    ActiveModal, MAX_GROUP_NAME_CHARS, ModalState, ModalSubmission, ModalUiEvent, PowerActionKind,
-    SILENCE_DURATION_PRESETS,
-};
-pub use notifications::{
-    MAX_VISIBLE_TOASTS, NotificationState, NotificationUiEvent, ToastItem, ToastLevel,
-};
+pub use logs::{DEFAULT_LOG_MAX_ROWS, LogFilter, LogLevelFilter, LogRow, LogStreamState};
+pub use notifications::{MAX_VISIBLE_TOASTS, NotificationState, ToastItem, ToastLevel};
 pub use palette::{CommandPaletteState, PaletteEntry, PaletteTarget, PaletteUiEvent};
+pub use rights::{Rights, SignInKind};
+pub use rows::{RowFilter, Rows};
 pub use settings::{SettingsDraft, validate_hub_url};
-
-const MAX_RECONNECT_BACKOFF_SECS: u32 = 30;
+pub use status::{ContainerStatus, DeviceStatus, HealthStatus, platform_label, title_case};
+pub use topology::{Link, Relation, Topology, TopologyEdge, TreeRow};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
@@ -63,7 +78,48 @@ pub enum Page {
     Settings,
 }
 
+/// A block of pages in the sidebar.
+pub struct PageGroup {
+    /// `None` for the first block, which needs no heading.
+    pub title: Option<&'static str>,
+    pub pages: &'static [Page],
+}
+
 impl Page {
+    /// The sidebar, top to bottom.
+    pub const GROUPS: [PageGroup; 6] = [
+        PageGroup {
+            title: None,
+            pages: &[Page::Dashboard, Page::Alerts],
+        },
+        PageGroup {
+            title: Some("Infrastructure"),
+            pages: &[
+                Page::Devices,
+                Page::Services,
+                Page::Containers,
+                Page::Topology,
+                Page::Groups,
+            ],
+        },
+        PageGroup {
+            title: Some("Access"),
+            pages: &[Page::Terminal, Page::Files, Page::RemoteView],
+        },
+        PageGroup {
+            title: Some("Monitoring"),
+            pages: &[Page::Logs, Page::Health],
+        },
+        PageGroup {
+            title: Some("Automation"),
+            pages: &[Page::Actions, Page::Schedules, Page::Webhooks],
+        },
+        PageGroup {
+            title: Some("Admin"),
+            pages: &[Page::Users, Page::Security, Page::AuditLog, Page::Settings],
+        },
+    ];
+
     pub const ALL: [Page; 19] = [
         Page::Dashboard,
         Page::Devices,
@@ -109,18 +165,31 @@ impl Page {
             Page::Settings => "Settings",
         }
     }
-}
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ConnectionState {
-    Disconnected,
-    Connecting,
-    Connected,
-    Reconnecting {
-        attempt: u32,
-        delay_secs: u32,
-        reason: String,
-    },
+    /// Name used in element ids, such as `nav-audit-log`.
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Page::Dashboard => "dashboard",
+            Page::Devices => "devices",
+            Page::Topology => "topology",
+            Page::Services => "services",
+            Page::Containers => "containers",
+            Page::Terminal => "terminal",
+            Page::Files => "files",
+            Page::RemoteView => "remote-view",
+            Page::Logs => "logs",
+            Page::Alerts => "alerts",
+            Page::Actions => "actions",
+            Page::Webhooks => "webhooks",
+            Page::Schedules => "schedules",
+            Page::Groups => "groups",
+            Page::Health => "health",
+            Page::Users => "users",
+            Page::Security => "security",
+            Page::AuditLog => "audit-log",
+            Page::Settings => "settings",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -129,48 +198,126 @@ pub struct FleetCounts {
     pub online: usize,
     pub degraded: usize,
     pub offline: usize,
+    /// Devices that have not checked in yet.
+    pub unknown: usize,
+    /// Alerts that nobody has acknowledged.
     pub active_alerts: usize,
 }
 
+/// Which devices the Devices page shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DeviceFilter {
+    pub list: ListFilter,
+    /// Text that the name, ID or platform must hold.
+    pub query: String,
+}
+
+impl RowFilter<NodeRecord> for DeviceFilter {
+    fn shows(&self, node: &NodeRecord) -> bool {
+        let query = self.query.trim();
+        (self.list == ListFilter::All || DeviceStatus::parse(&node.status).is_problem())
+            && (query.is_empty()
+                || [&node.name, &node.asset_id, &node.platform]
+                    .into_iter()
+                    .any(|text| logs::contains_ignoring_case(text, query)))
+    }
+}
+
+/// Which alerts the Alerts page shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AlertFilter {
+    /// Alerts that nobody has acknowledged.
+    #[default]
+    Open,
+    WithAcknowledged,
+}
+
+impl RowFilter<AlertRecord> for AlertFilter {
+    fn shows(&self, alert: &AlertRecord) -> bool {
+        alert.active && (*self == Self::WithAcknowledged || !alert.acknowledged)
+    }
+}
+
+/// The dialog that is open.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Dialog {
+    /// Asks before `HubAction` is sent.
+    Confirm(HubAction),
+    /// Sets up or changes the Hub, using [`DesktopState::connect_form`].
+    Connection,
+    Form(Box<OpenForm>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct DesktopState {
     pub active_page: Page,
     pub connection: ConnectionState,
-    pub nodes: Vec<NodeSummary>,
-    pub alerts: Vec<AlertSummary>,
-    pub show_acknowledged_alerts: bool,
-    pub search_query: String,
+    /// When the Hub last answered.
+    pub last_sync_unix: Option<i64>,
+    /// Pages whose list the Hub did not return in the last sync.
+    pub failed_pages: Vec<Page>,
+    /// Pages that this person or key may not see.
+    pub closed_pages: Vec<Page>,
+    /// Whether the lists other than devices and alerts have arrived.
+    pub lists_loaded: bool,
+    /// The app is still looking up which Hub to use.
+    pub starting: bool,
+    /// Problems first, then by name.
+    pub nodes: Rows<NodeRecord, DeviceFilter>,
+    /// Open ones first, then the newest.
+    pub alerts: Rows<AlertRecord, AlertFilter>,
+    device_places: HashMap<String, usize>,
+    alert_places: HashMap<String, usize>,
+    counts: FleetCounts,
     pub selected_asset_id: Option<String>,
     pub settings: SettingsDraft,
+    pub connect_form: ConnectForm,
+    /// Who the app is signed in as, in words such as "alice (Admin)".
+    pub signed_in_as: Option<String>,
+    /// `None` until the Hub has said it.
+    pub rights: Option<Rights>,
     pub infra: InfraState,
     pub access: AccessState,
     pub automation: AutomationUiState,
     pub admin: AdminUiState,
     pub palette: CommandPaletteState,
-    pub modals: ModalState,
+    pub dialog: Option<Dialog>,
+    /// Actions the Hub has not answered yet.
+    pub pending: Vec<HubAction>,
     pub notifications: NotificationState,
-    pub last_error: Option<String>,
+    /// Why the app could not start the connection it was set up with.
+    pub setup_error: Option<String>,
 }
 
 impl Default for DesktopState {
     fn default() -> Self {
         Self {
             active_page: Page::Dashboard,
-            connection: ConnectionState::Disconnected,
-            nodes: Vec::new(),
-            alerts: Vec::new(),
-            show_acknowledged_alerts: false,
-            search_query: String::new(),
+            connection: ConnectionState::default(),
+            last_sync_unix: None,
+            failed_pages: Vec::new(),
+            closed_pages: Vec::new(),
+            lists_loaded: false,
+            starting: false,
+            nodes: Rows::default(),
+            alerts: Rows::default(),
+            device_places: HashMap::new(),
+            alert_places: HashMap::new(),
+            counts: FleetCounts::default(),
             selected_asset_id: None,
             settings: SettingsDraft::default(),
+            connect_form: ConnectForm::default(),
+            signed_in_as: None,
+            rights: None,
             infra: InfraState::default(),
             access: AccessState::default(),
             automation: AutomationUiState::default(),
             admin: AdminUiState::default(),
             palette: CommandPaletteState::default(),
-            modals: ModalState::default(),
+            dialog: None,
+            pending: Vec::new(),
             notifications: NotificationState::default(),
-            last_error: None,
+            setup_error: None,
         }
     }
 }
@@ -184,77 +331,152 @@ impl DesktopState {
         self.connection = ConnectionState::Connecting;
     }
 
-    pub fn mark_connected(&mut self) {
+    pub fn mark_connected(&mut self, now_unix: i64) {
         self.connection = ConnectionState::Connected;
+        self.last_sync_unix = Some(now_unix);
+        self.setup_error = None;
     }
 
-    /// Transitions into capped exponential reconnect backoff (1, 2, 4, 8, 16, 30s).
-    pub fn record_disconnect(&mut self, reason: impl Into<String>) {
-        let next_attempt = match self.connection {
-            ConnectionState::Reconnecting { attempt, .. } => attempt.saturating_add(1),
-            _ => 1,
-        };
-        let shift = next_attempt.saturating_sub(1).min(5);
-        let delay_secs = (1_u32 << shift).min(MAX_RECONNECT_BACKOFF_SECS);
-        self.connection = ConnectionState::Reconnecting {
-            attempt: next_attempt,
-            delay_secs,
-            reason: reason.into(),
-        };
+    pub fn mark_offline(&mut self, failure: HubFailure) {
+        self.connection = ConnectionState::Offline(failure);
     }
 
-    pub fn fleet_counts(&self) -> FleetCounts {
-        let mut counts = FleetCounts {
-            total: self.nodes.len(),
-            active_alerts: self
-                .alerts
-                .iter()
-                .filter(|alert| alert.active && !alert.acknowledged)
-                .count(),
-            ..FleetCounts::default()
-        };
-        for node in &self.nodes {
-            match node.status.trim().to_ascii_lowercase().as_str() {
-                "online" | "healthy" => counts.online += 1,
-                "degraded" | "warning" | "warn" => counts.degraded += 1,
-                _ => counts.offline += 1,
+    /// Whether the lists hold what a Hub sent, even if that was a while ago.
+    pub const fn has_synced(&self) -> bool {
+        self.last_sync_unix.is_some()
+    }
+
+    /// Whether the app knows which Hub to use.
+    pub fn has_hub(&self) -> bool {
+        !self.settings.hub_url.is_empty()
+    }
+
+    /// Whether the list of `page` has arrived. Devices and alerts come before the others.
+    pub const fn has_loaded(&self, page: Page) -> bool {
+        match page {
+            Page::Dashboard | Page::Devices | Page::Alerts => self.has_synced(),
+            _ => self.has_synced() && self.lists_loaded,
+        }
+    }
+
+    /// Forgets everything the last Hub sent. The open page stays.
+    pub fn clear_hub_data(&mut self) {
+        let fresh = Self::default();
+        self.connection = fresh.connection;
+        self.last_sync_unix = None;
+        self.failed_pages.clear();
+        self.closed_pages.clear();
+        self.lists_loaded = false;
+        self.set_nodes(Vec::<NodeRecord>::new());
+        self.set_alerts(Vec::<AlertRecord>::new());
+        self.selected_asset_id = None;
+        self.signed_in_as = None;
+        self.rights = None;
+        self.infra = fresh.infra;
+        self.access = fresh.access;
+        self.automation = fresh.automation;
+        self.admin = fresh.admin;
+        self.pending.clear();
+        self.setup_error = None;
+    }
+
+    pub fn is_pending(&self, action: &HubAction) -> bool {
+        self.pending.contains(action)
+    }
+
+    /// Whether to show the control for `action`. The Hub has the last word.
+    pub fn allows(&self, action: &HubAction) -> bool {
+        let is_me = |id: &str| self.rights.as_ref().is_some_and(|me| me.user_id == id);
+        if let HubAction::SetUserEnabled(user, false) = action
+            && (is_me(&user.id) || self.admin.is_last_admin(&user.id))
+        {
+            return false;
+        }
+        self.rights.as_ref().is_none_or(|me| me.allows(action))
+    }
+
+    /// Whether the Hub accepts a change that needs `scope`.
+    pub fn can(&self, scope: &str) -> bool {
+        self.rights.as_ref().is_none_or(|me| me.can(scope))
+    }
+
+    pub fn is_full_admin(&self) -> bool {
+        self.rights.as_ref().is_none_or(Rights::is_full_admin)
+    }
+
+    /// The form in the open dialog.
+    pub fn form_mut(&mut self) -> Option<&mut OpenForm> {
+        match &mut self.dialog {
+            Some(Dialog::Form(form)) => Some(form),
+            _ => None,
+        }
+    }
+
+    pub const fn fleet_counts(&self) -> FleetCounts {
+        self.counts
+    }
+
+    pub fn set_nodes(&mut self, nodes: Vec<impl Into<NodeRecord>>) {
+        let mut nodes: Vec<NodeRecord> = nodes.into_iter().map(Into::into).collect();
+        sort_devices(&mut nodes);
+        self.device_places = places(nodes.iter().map(|node| &node.asset_id));
+        for slot in [
+            &mut self.selected_asset_id,
+            &mut self.infra.selected_topology_node_id,
+        ] {
+            if slot
+                .as_ref()
+                .is_some_and(|id| !self.device_places.contains_key(id))
+            {
+                *slot = None;
             }
         }
-        counts
-    }
-
-    pub fn set_nodes(&mut self, mut nodes: Vec<NodeSummary>) {
-        nodes.sort_by(|a, b| {
-            a.name
-                .cmp(&b.name)
-                .then_with(|| a.asset_id.cmp(&b.asset_id))
-        });
-        if let Some(selected) = &self.selected_asset_id
-            && !nodes.iter().any(|n| &n.asset_id == selected)
-        {
-            self.selected_asset_id = None;
+        self.counts = FleetCounts {
+            total: nodes.len(),
+            active_alerts: self.counts.active_alerts,
+            ..FleetCounts::default()
+        };
+        for node in &nodes {
+            match DeviceStatus::parse(&node.status) {
+                DeviceStatus::Online => self.counts.online += 1,
+                DeviceStatus::Degraded => self.counts.degraded += 1,
+                DeviceStatus::Offline => self.counts.offline += 1,
+                DeviceStatus::Unknown => self.counts.unknown += 1,
+            }
         }
-        self.nodes = nodes;
+        self.nodes.set_items(nodes);
+        self.infra.tree = self.infra.topology.tree(&self.nodes);
     }
 
-    pub fn filtered_nodes(&self) -> Vec<&NodeSummary> {
-        let needle = self.search_query.trim().to_ascii_lowercase();
-        if needle.is_empty() {
-            return self.nodes.iter().collect();
-        }
-        self.nodes
-            .iter()
-            .filter(|node| {
-                node.name.to_ascii_lowercase().contains(&needle)
-                    || node.asset_id.to_ascii_lowercase().contains(&needle)
-                    || node.platform.to_ascii_lowercase().contains(&needle)
-            })
-            .collect()
+    pub fn set_topology(&mut self, topology: Topology) {
+        self.infra.tree = topology.tree(&self.nodes);
+        self.infra.topology = topology;
     }
 
-    pub fn selected_node(&self) -> Option<&NodeSummary> {
-        let selected = self.selected_asset_id.as_deref()?;
-        self.nodes.iter().find(|node| node.asset_id == selected)
+    pub fn filter_devices(&mut self, list: ListFilter) {
+        let query = self.nodes.filter().query.clone();
+        self.nodes.set_filter(DeviceFilter { list, query });
+    }
+
+    pub fn search_devices(&mut self, query: impl Into<String>) {
+        let (list, query) = (self.nodes.filter().list, query.into());
+        self.nodes.set_filter(DeviceFilter { list, query });
+    }
+
+    pub fn node(&self, asset_id: &str) -> Option<&NodeRecord> {
+        self.nodes.get(*self.device_places.get(asset_id)?)
+    }
+
+    /// The name of a device, or its ID when the Hub does not list it.
+    pub fn device_name<'a>(&'a self, asset_id: &'a str) -> &'a str {
+        self.node(asset_id)
+            .map(|node| node.name.trim())
+            .filter(|name| !name.is_empty())
+            .unwrap_or(asset_id)
+    }
+
+    pub fn selected_node(&self) -> Option<&NodeRecord> {
+        self.node(self.selected_asset_id.as_deref()?)
     }
 
     pub fn select_node(&mut self, asset_id: Option<String>) {
@@ -263,59 +485,54 @@ impl DesktopState {
             .filter(|id| !id.is_empty());
     }
 
-    pub fn set_alerts(&mut self, mut alerts: Vec<AlertSummary>) {
+    pub fn set_alerts(&mut self, alerts: Vec<impl Into<AlertRecord>>) {
+        let mut alerts: Vec<AlertRecord> = alerts.into_iter().map(Into::into).collect();
         sort_alerts(&mut alerts);
-        self.alerts = alerts;
+        self.alert_places = places(alerts.iter().map(|alert| &alert.asset_id));
+        self.counts.active_alerts = alerts.iter().filter(|alert| is_open(alert)).count();
+        self.alerts.set_items(alerts);
     }
 
-    pub fn active_alerts(&self) -> Vec<&AlertSummary> {
+    /// The alert of a device that nobody has acknowledged.
+    pub fn open_alert_of(&self, asset_id: &str) -> Option<&AlertRecord> {
         self.alerts
-            .iter()
-            .filter(|alert| alert.active && (self.show_acknowledged_alerts || !alert.acknowledged))
-            .collect()
+            .get(*self.alert_places.get(asset_id)?)
+            .filter(|alert| is_open(alert))
     }
 
-    pub fn unacknowledged_alerts(&self) -> Vec<&AlertSummary> {
-        self.alerts
-            .iter()
-            .filter(|alert| alert.active && !alert.acknowledged)
-            .collect()
-    }
-
-    pub fn acknowledge_alert_local(&mut self, asset_id: &str) -> bool {
-        let mut changed = false;
-        for alert in &mut self.alerts {
-            if alert.asset_id == asset_id && alert.active && !alert.acknowledged {
-                alert.acknowledged = true;
-                changed = true;
-            }
-        }
-        if changed {
-            sort_alerts(&mut self.alerts);
-        }
-        changed
-    }
-
-    pub fn toggle_show_acknowledged(&mut self) {
-        self.show_acknowledged_alerts = !self.show_acknowledged_alerts;
+    /// Alerts that nobody has acknowledged.
+    pub fn open_alerts(&self) -> impl Iterator<Item = &AlertRecord> {
+        self.alerts.iter().take_while(|alert| is_open(alert))
     }
 
     pub fn configure_settings(&mut self, hub_url: impl Into<String>, has_token: bool) -> bool {
         self.settings.has_token = has_token;
         self.settings.set_hub_url(hub_url)
     }
-
-    pub fn set_error(&mut self, message: impl Into<String>) {
-        let trimmed = message.into().trim().to_owned();
-        self.last_error = (!trimmed.is_empty()).then_some(trimmed);
-    }
-
-    pub fn clear_error(&mut self) {
-        self.last_error = None;
-    }
 }
 
-fn sort_alerts(alerts: &mut [AlertSummary]) {
+fn is_open(alert: &AlertSummary) -> bool {
+    alert.active && !alert.acknowledged
+}
+
+/// Where each ID stands. The first one counts when an ID is there twice.
+fn places<'a>(ids: impl Iterator<Item = &'a String>) -> HashMap<String, usize> {
+    let mut places = HashMap::with_capacity(ids.size_hint().0);
+    for (index, id) in ids.enumerate() {
+        places.entry(id.clone()).or_insert(index);
+    }
+    places
+}
+
+/// Problems first, then by name.
+pub fn sort_devices(nodes: &mut [NodeRecord]) {
+    nodes.sort_by(|a, b| {
+        let status = |node: &NodeSummary| DeviceStatus::parse(&node.status);
+        (status(a), &a.name, &a.asset_id).cmp(&(status(b), &b.name, &b.asset_id))
+    });
+}
+
+fn sort_alerts(alerts: &mut [AlertRecord]) {
     alerts.sort_by(|a, b| {
         b.active
             .cmp(&a.active)
@@ -327,191 +544,4 @@ fn sort_alerts(alerts: &mut [AlertSummary]) {
 }
 
 #[cfg(test)]
-mod tests {
-    use labtether_client_core::{AlertSummary, NodeSummary};
-
-    use super::{ConnectionState, DesktopState, FleetCounts};
-
-    fn node(asset_id: &str, name: &str, status: &str, platform: &str) -> NodeSummary {
-        NodeSummary {
-            asset_id: asset_id.to_owned(),
-            name: name.to_owned(),
-            status: status.to_owned(),
-            platform: platform.to_owned(),
-            capabilities: Vec::new(),
-            last_seen_unix: 1,
-        }
-    }
-
-    fn alert(
-        asset_id: &str,
-        asset_name: &str,
-        active: bool,
-        acknowledged: bool,
-        updated_unix: i64,
-    ) -> AlertSummary {
-        AlertSummary {
-            asset_id: asset_id.to_owned(),
-            asset_name: asset_name.to_owned(),
-            summary: format!("{asset_name} disk usage high"),
-            active,
-            acknowledged,
-            updated_unix,
-        }
-    }
-
-    /// Risk: unbounded reconnect backoff or failure to reset after a clean reconnect
-    /// leaves desktop users stuck offline during transient hub restarts.
-    #[test]
-    fn reconnect_backoff_caps_and_resets_after_connect() {
-        let mut state = DesktopState::default();
-        let expected = [1, 2, 4, 8, 16, 30, 30];
-        for (idx, delay) in expected.into_iter().enumerate() {
-            state.record_disconnect("connection refused");
-            assert_eq!(
-                state.connection,
-                ConnectionState::Reconnecting {
-                    attempt: (idx + 1) as u32,
-                    delay_secs: delay,
-                    reason: "connection refused".to_owned(),
-                }
-            );
-        }
-
-        state.mark_connected();
-        assert_eq!(state.connection, ConnectionState::Connected);
-        state.record_disconnect("hub restarted");
-        assert_eq!(
-            state.connection,
-            ConnectionState::Reconnecting {
-                attempt: 1,
-                delay_secs: 1,
-                reason: "hub restarted".to_owned(),
-            }
-        );
-    }
-
-    /// Risk: stale asset selection or inconsistent sorting causes actions to target
-    /// a removed node after refresh while losing valid selections on live nodes.
-    #[test]
-    fn set_nodes_sorts_retains_live_selection_and_clears_removed_selection() {
-        let mut state = DesktopState {
-            selected_asset_id: Some("removed-node".to_owned()),
-            ..DesktopState::default()
-        };
-        state.set_nodes(vec![
-            node("b-id", "pve02", "online", "linux"),
-            node("a-id", "nas01", "online", "linux"),
-        ]);
-        assert!(state.selected_asset_id.is_none());
-        assert!(state.selected_node().is_none());
-        let names: Vec<&str> = state.nodes.iter().map(|n| n.name.as_str()).collect();
-        assert_eq!(names, vec!["nas01", "pve02"]);
-
-        state.select_node(Some("a-id".to_owned()));
-        assert_eq!(
-            state.selected_node().map(|n| n.name.as_str()),
-            Some("nas01")
-        );
-
-        state.set_nodes(vec![
-            node("c-id", "pve03", "degraded", "linux"),
-            node("a-id", "nas01", "online", "linux"),
-        ]);
-        assert_eq!(state.selected_asset_id.as_deref(), Some("a-id"));
-        assert_eq!(
-            state.selected_node().map(|n| n.asset_id.as_str()),
-            Some("a-id")
-        );
-
-        state.search_query = "NAS".to_owned();
-        let filtered = state.filtered_nodes();
-        assert_eq!(filtered.len(), 1);
-        assert_eq!(filtered[0].asset_id, "a-id");
-    }
-
-    /// Risk: misclassifying node states or counting acknowledged/inactive alerts as active
-    /// produces misleading fleet totals on the Dashboard.
-    #[test]
-    fn fleet_counts_aggregates_node_statuses_and_unacknowledged_active_alerts() {
-        let mut state = DesktopState::default();
-        state.set_nodes(vec![
-            node("n1", "nas01", "online", "linux"),
-            node("n2", "pve01", "healthy", "linux"),
-            node("n3", "pve02", "degraded", "linux"),
-            node("n4", "mac01", "offline", "macos"),
-        ]);
-        state.set_alerts(vec![
-            alert("n3", "pve02", true, false, 200),
-            alert("n4", "mac01", true, true, 150),
-            alert("n1", "nas01", false, false, 100),
-        ]);
-
-        assert_eq!(
-            state.fleet_counts(),
-            FleetCounts {
-                total: 4,
-                online: 2,
-                degraded: 1,
-                offline: 1,
-                active_alerts: 1,
-            }
-        );
-    }
-
-    /// Risk: acknowledging an alert fails to hide it by default or breaks visibility when
-    /// toggling acknowledged alerts back into view.
-    #[test]
-    fn alert_acknowledge_and_filter_toggle_update_visible_alerts() {
-        let mut state = DesktopState::default();
-        state.set_alerts(vec![
-            alert("n1", "nas01", true, false, 100),
-            alert("n2", "pve01", true, false, 200),
-            alert("n3", "pve02", false, false, 300),
-        ]);
-
-        let initial_ids: Vec<&str> = state
-            .active_alerts()
-            .iter()
-            .map(|item| item.asset_id.as_str())
-            .collect();
-        assert_eq!(initial_ids, vec!["n2", "n1"]);
-
-        assert!(state.acknowledge_alert_local("n2"));
-        assert!(!state.acknowledge_alert_local("n2"));
-        assert!(!state.acknowledge_alert_local("missing"));
-
-        let after_ack: Vec<&str> = state
-            .active_alerts()
-            .iter()
-            .map(|item| item.asset_id.as_str())
-            .collect();
-        assert_eq!(after_ack, vec!["n1"]);
-        assert_eq!(state.fleet_counts().active_alerts, 1);
-
-        state.toggle_show_acknowledged();
-        let with_ack: Vec<&str> = state
-            .active_alerts()
-            .iter()
-            .map(|item| item.asset_id.as_str())
-            .collect();
-        assert_eq!(with_ack, vec!["n1", "n2"]);
-    }
-
-    /// Risk: blank errors stay stuck in the error banner or clear_error fails to dismiss them.
-    #[test]
-    fn error_state_trims_and_clears() {
-        let mut state = DesktopState::default();
-        state.set_error("   ");
-        assert!(state.last_error.is_none());
-
-        state.set_error(" Hub connection timed out ");
-        assert_eq!(
-            state.last_error.as_deref(),
-            Some("Hub connection timed out")
-        );
-
-        state.clear_error();
-        assert!(state.last_error.is_none());
-    }
-}
+mod tests;

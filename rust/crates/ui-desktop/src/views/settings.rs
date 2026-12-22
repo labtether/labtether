@@ -1,172 +1,162 @@
-//! Settings view: Hub URL, token status, validation state, and connection controls.
+//! Settings: the Hub connection and the shortcuts.
 
-use gpui::{
-    ClickEvent, Context, Div, FontWeight, InteractiveElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
+use gpui::{Context, Div, ParentElement, StatefulInteractiveElement, Styled, div, px};
+use labtether_ui_kit::{
+    ButtonKind, TextStyles, key_value, note, quiet_button, secondary_button, section,
+    section_title, sheet, small,
 };
-use labtether_ui_kit::{DARK_PALETTE, action_button, status_badge, to_gpui_rgb};
-use labtether_ui_state::{ConnectionState, DesktopState};
 
+use labtether_ui_state::{HubAction, Target, hub_name};
+
+use super::parts::{connection_words, hub_button, not_set_up, on_click};
+use super::security::encryption_words;
+use super::{PageView, Ui};
 use crate::DesktopShell;
-use crate::views::{connection_status_color, connection_status_label};
 
-pub(crate) fn render(state: &DesktopState, cx: &Context<DesktopShell>) -> Div {
-    let palette = DARK_PALETTE;
-    let hub_url = if state.settings.hub_url.is_empty() {
-        SharedString::from("Not configured")
-    } else {
-        SharedString::from(state.settings.hub_url.as_str())
-    };
-    let (token_label, token_color) = if state.settings.has_token {
-        ("Configured", palette.status_online)
-    } else {
-        ("Not set", palette.status_warn)
-    };
-    let status_label = connection_status_label(&state.connection);
-    let status_color = connection_status_color(&state.connection);
-
-    let mut validation_row = div().flex().flex_col().gap(px(4.0)).child(
+pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
+    PageView::new(
         div()
-            .text_xs()
-            .text_color(to_gpui_rgb(palette.text_secondary))
-            .child("Validation"),
-    );
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(px(28.0))
+            .child(section(section_title("Hub connection"), hub(ui, cx)))
+            .child(section(section_title("Keyboard shortcuts"), shortcuts()))
+            .child(section(
+                section_title("About"),
+                facts().child(key_value("App version", ui.version.to_owned())),
+            )),
+    )
+}
 
-    if let Some(err) = &state.settings.validation_error {
-        validation_row = validation_row.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(10.0))
-                .child(status_badge("Invalid", palette.status_error))
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(to_gpui_rgb(palette.status_error))
-                        .child(SharedString::from(err.as_str())),
-                ),
+fn facts() -> Div {
+    sheet().px(px(16.0)).py(px(10.0))
+}
+
+fn hub(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
+    let state = ui.state;
+    if !state.has_hub() {
+        return sheet().child(not_set_up(cx));
+    }
+    let (_, status) = connection_words(state, ui.clock);
+    let token = match (&state.settings.username, state.settings.has_token) {
+        (Some(_), _) => None,
+        (None, true) => Some("Set"),
+        (None, false) => Some("Not set"),
+    };
+    let sign_out = state.settings.username.as_ref().and_then(|_| {
+        let hub = Target::new("", hub_name(&state.settings.hub_url));
+        hub_button(
+            ui,
+            "sign-out",
+            HubAction::SignOut(hub),
+            ButtonKind::Secondary,
+            cx,
+        )
+    });
+    let reconnect = small(secondary_button("reconnect-button", "Reconnect"))
+        .on_click(on_click(cx, |shell, _, cx| shell.refresh(cx)));
+    let sheet = facts()
+        .child(key_value("Hub address", state.settings.hub_url.clone()))
+        .child(key_value("Status", status))
+        .children(
+            state
+                .signed_in_as
+                .clone()
+                .map(|who| key_value("Signed in as", who)),
+        )
+        .children(token.map(|token| key_value("API token", token)))
+        .children(
+            state
+                .admin
+                .security_posture
+                .as_ref()
+                .map(|posture| key_value("Encryption", encryption_words(posture))),
+        )
+        .children(
+            state
+                .admin
+                .ca_fingerprint
+                .clone()
+                .map(|fingerprint| ca_fingerprint(fingerprint, cx)),
         );
-    } else if !state.settings.hub_url.is_empty() {
-        validation_row = validation_row.child(
-            div()
-                .flex()
-                .flex_row()
-                .child(status_badge("Valid", palette.status_online)),
-        );
+    if state.settings.from_environment {
+        return sheet
+            .child(note("Set by LABTETHER_HUB_URL on this computer.").px(px(0.0)))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(8.0))
+                    .pt(px(6.0))
+                    .child(reconnect)
+                    .children(sign_out),
+            );
+    }
+    sheet.child(
+        div()
+            .flex()
+            .flex_row()
+            .gap(px(8.0))
+            .pt(px(8.0))
+            .child(
+                small(secondary_button("edit-connection", "Edit"))
+                    .on_click(on_click(cx, |shell, window, cx| {
+                        shell.edit_connection(window, cx)
+                    })),
+            )
+            .child(reconnect)
+            .children(sign_out),
+    )
+}
+
+/// The agent and the mobile app ask for this, to be sure that they talk to this Hub.
+fn ca_fingerprint(fingerprint: String, cx: &Context<DesktopShell>) -> Div {
+    let copied = fingerprint.clone();
+    key_value(
+        "CA fingerprint",
+        div()
+            .flex()
+            .flex_row()
+            .items_start()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .pt(px(1.0))
+                    .text_mono()
+                    .child(fingerprint),
+            )
+            .child(
+                small(quiet_button("copy-ca-fingerprint", "Copy"))
+                    .mt(px(-4.0))
+                    .on_click(on_click(cx, move |shell, _, cx| {
+                        shell.copy(copied.clone(), "the CA fingerprint", cx);
+                    })),
+            ),
+    )
+}
+
+fn shortcuts() -> Div {
+    let main = if cfg!(target_os = "macos") {
+        "\u{2318}"
     } else {
-        validation_row = validation_row.child(
-            div()
-                .flex()
-                .flex_row()
-                .child(status_badge("Not configured", palette.text_secondary)),
-        );
-    }
-
-    let mut connection_info = div()
-        .flex()
-        .flex_col()
-        .gap(px(4.0))
-        .child(
-            div()
-                .text_xs()
-                .text_color(to_gpui_rgb(palette.text_secondary))
-                .child("Connection"),
+        "Ctrl "
+    };
+    let rows = [
+        ("Search", "K"),
+        ("Filter this page", "F"),
+        ("Refresh", "R"),
+        ("Dashboard", "1"),
+        ("Alerts", "2"),
+        ("Devices", "3"),
+        ("Settings", ","),
+    ];
+    facts()
+        .children(
+            rows.into_iter()
+                .map(|(what, key)| key_value(what, format!("{main}{key}"))),
         )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .child(status_badge(status_label, status_color)),
-        );
-    if let ConnectionState::Reconnecting { reason, .. } = &state.connection
-        && !reason.trim().is_empty()
-    {
-        connection_info = connection_info.child(
-            div()
-                .text_xs()
-                .text_color(to_gpui_rgb(palette.status_warn))
-                .child(SharedString::from(reason.as_str())),
-        );
-    }
-
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .gap(px(16.0))
-        .child(
-            div()
-                .text_xl()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(to_gpui_rgb(palette.text_primary))
-                .child("Settings"),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .p(px(16.0))
-                .gap(px(14.0))
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(to_gpui_rgb(palette.border))
-                .bg(to_gpui_rgb(palette.panel))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.0))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(to_gpui_rgb(palette.text_secondary))
-                                .child("Hub URL"),
-                        )
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(to_gpui_rgb(palette.text_primary))
-                                .child(hub_url),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.0))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(to_gpui_rgb(palette.text_secondary))
-                                .child("API Token"),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .child(status_badge(token_label, token_color)),
-                        ),
-                )
-                .child(validation_row)
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(12.0))
-                        .child(connection_info)
-                        .child(
-                            action_button("reconnect-button", "Reconnect")
-                                .debug_selector(|| "reconnect-button".to_owned())
-                                .on_click(cx.listener(
-                                    |shell, _event: &ClickEvent, _window, cx| {
-                                        shell.request_reconnect(cx);
-                                    },
-                                )),
-                        ),
-                ),
-        )
+        .child(key_value("Close", "Esc"))
 }

@@ -164,20 +164,16 @@ fn strict_pq(ctx: &Ctx) -> Result<bool, CliError> {
 }
 
 fn hub_error(err: ClientError, host: &str) -> CliError {
+    let sentence = err.hub_sentence();
     match err {
         ClientError::Unauthorized => CliError::Hub {
             status: 401,
             message: String::new(),
         },
-        ClientError::HttpStatus { status, message } => {
-            let sentence = serde_json::from_str::<serde_json::Value>(&message)
-                .ok()
-                .and_then(|body| Some(body.get("error")?.as_str()?.to_owned()));
-            CliError::Hub {
-                status,
-                message: sentence.unwrap_or_default(),
-            }
-        }
+        ClientError::HttpStatus { status, .. } => CliError::Hub {
+            status,
+            message: sentence.unwrap_or_default(),
+        },
         ClientError::InvalidUrl(message) => CliError::Config(message),
         // hyper's own text for a failed connection says nothing more.
         ClientError::Transport(detail) if detail.starts_with("client error") => {

@@ -3671,6 +3671,7 @@ dependencies = [
  "rustls-pki-types",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
@@ -3760,7 +3761,6 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "labtether-ui-desktop",
- "labtether-ui-state",
 ]
 
 [[package]]
@@ -3886,6 +3886,7 @@ dependencies = [
  "futures-util",
  "gpui",
  "http",
+ "jiff",
  "labtether-client-core",
  "labtether-hub-db",
  "labtether-hub-server",
@@ -3909,6 +3910,7 @@ name = "labtether-ui-kit"
 version = "3.0.0-alpha.1"
 dependencies = [
  "gpui",
+ "unicode-segmentation",
 ]
 
 [[package]]

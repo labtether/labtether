@@ -4,6 +4,8 @@
 //! Each one holds the older summary type and adds the newer fields, so a client can
 //! move to it without losing anything. The Hub serializes these same types.
 
+use std::ops::Deref;
+
 use serde::{Deserialize, Serialize};
 
 use crate::endpoints::{
@@ -41,6 +43,28 @@ pub struct NodeRecord {
     pub metrics: Option<NodeMetrics>,
 }
 
+impl From<NodeSummary> for NodeRecord {
+    fn from(summary: NodeSummary) -> Self {
+        Self {
+            summary,
+            device_type: None,
+            source: None,
+            connected: false,
+            agent_version: None,
+            metrics: None,
+        }
+    }
+}
+
+/// A record reads like its summary.
+impl Deref for NodeRecord {
+    type Target = NodeSummary;
+
+    fn deref(&self) -> &NodeSummary {
+        &self.summary
+    }
+}
+
 /// An alert from `GET /api/v2/alerts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlertRecord {
@@ -61,6 +85,29 @@ pub struct AlertRecord {
     /// Whether a silence covers this device now.
     #[serde(default)]
     pub silenced: bool,
+}
+
+impl From<AlertSummary> for AlertRecord {
+    fn from(summary: AlertSummary) -> Self {
+        Self {
+            summary,
+            kind: String::new(),
+            severity: String::new(),
+            started_unix: None,
+            acknowledged_unix: None,
+            resolved_unix: None,
+            silenced: false,
+        }
+    }
+}
+
+/// A record reads like its summary.
+impl Deref for AlertRecord {
+    type Target = AlertSummary;
+
+    fn deref(&self) -> &AlertSummary {
+        &self.summary
+    }
 }
 
 /// A container from `GET /api/v2/containers`.

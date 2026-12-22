@@ -1,9 +1,13 @@
-//! Hub connection settings draft and URL validation for desktop state.
+//! The Hub this app is set up for, and the check of its address.
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SettingsDraft {
     pub hub_url: String,
     pub has_token: bool,
+    /// The person who signed in with a password. `None` with an API token.
+    pub username: Option<String>,
+    /// The address comes from `LABTETHER_HUB_URL`, which wins over anything set in the app.
+    pub from_environment: bool,
     pub validation_error: Option<String>,
 }
 
@@ -32,30 +36,30 @@ impl SettingsDraft {
 /// Validates and normalizes a Hub HTTP/HTTPS base URL without network or URL crate I/O.
 pub fn validate_hub_url(raw: &str) -> Result<String, String> {
     if raw.chars().any(char::is_control) {
-        return Err("Hub URL cannot contain control characters".to_owned());
+        return Err("The Hub address cannot contain control characters.".to_owned());
     }
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err("Hub URL is required".to_owned());
+        return Err("Enter the Hub address.".to_owned());
     }
     if trimmed.chars().any(char::is_whitespace) {
-        return Err("Hub URL cannot contain whitespace".to_owned());
+        return Err("The Hub address cannot contain spaces.".to_owned());
     }
 
     let Some((raw_scheme, rest)) = trimmed.split_once("://") else {
-        return Err("Hub URL must start with http:// or https://".to_owned());
+        return Err("The Hub address must start with https://.".to_owned());
     };
     let scheme = raw_scheme.to_ascii_lowercase();
     if scheme != "http" && scheme != "https" {
-        return Err("Hub URL must use http or https".to_owned());
+        return Err("The Hub address must start with https://.".to_owned());
     }
 
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
     if authority.is_empty() {
-        return Err("Hub URL must include a host".to_owned());
+        return Err("The Hub address needs a host name.".to_owned());
     }
     if authority.contains('@') {
-        return Err("Hub URL cannot include embedded credentials".to_owned());
+        return Err("The Hub address cannot include a user name or password.".to_owned());
     }
     validate_authority(authority)?;
 
@@ -70,7 +74,7 @@ pub fn validate_hub_url(raw: &str) -> Result<String, String> {
 fn validate_authority(authority: &str) -> Result<(), String> {
     if let Some(after_open) = authority.strip_prefix('[') {
         let Some((host, remainder)) = after_open.split_once(']') else {
-            return Err("Hub URL has an unclosed IPv6 host".to_owned());
+            return Err("The IPv6 address is missing its closing bracket.".to_owned());
         };
         if host.is_empty()
             || !host.contains(':')
@@ -78,18 +82,18 @@ fn validate_authority(authority: &str) -> Result<(), String> {
                 .bytes()
                 .all(|b| b.is_ascii_hexdigit() || b == b':' || b == b'.')
         {
-            return Err("Hub URL has an invalid IPv6 host".to_owned());
+            return Err("This is not a valid IPv6 address.".to_owned());
         }
         if let Some(port) = remainder.strip_prefix(':') {
             validate_port(port)?;
         } else if !remainder.is_empty() {
-            return Err("Hub URL has invalid characters after host".to_owned());
+            return Err("The Hub address has extra characters after the host.".to_owned());
         }
         return Ok(());
     }
 
     if authority.contains(['[', ']']) {
-        return Err("Hub URL has an invalid host".to_owned());
+        return Err("This is not a valid host name.".to_owned());
     }
 
     let (host, port) = match authority.split_once(':') {
@@ -104,7 +108,7 @@ fn validate_authority(authority: &str) -> Result<(), String> {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
     {
-        return Err("Hub URL has an invalid host".to_owned());
+        return Err("This is not a valid host name.".to_owned());
     }
     if let Some(port) = port {
         validate_port(port)?;
@@ -114,11 +118,11 @@ fn validate_authority(authority: &str) -> Result<(), String> {
 
 fn validate_port(port: &str) -> Result<(), String> {
     if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
-        return Err("Hub URL has an invalid port".to_owned());
+        return Err("The port must be a number.".to_owned());
     }
     match port.parse::<u16>() {
         Ok(value) if value > 0 => Ok(()),
-        _ => Err("Hub URL port must be between 1 and 65535".to_owned()),
+        _ => Err("The port must be between 1 and 65535.".to_owned()),
     }
 }
 
@@ -126,7 +130,7 @@ fn validate_port(port: &str) -> Result<(), String> {
 mod tests {
     use super::{SettingsDraft, validate_hub_url};
 
-    /// Risk: accepting malformed, hostless, or control-character Hub URLs lets settings save
+    /// Risk: accepting malformed, hostless, or control-character Hub addresses lets settings save
     /// broken or header-injectable endpoints instead of reporting a validation error up front.
     #[test]
     fn validate_hub_url_accepts_valid_and_rejects_malformed_inputs() {
@@ -161,12 +165,12 @@ mod tests {
         ] {
             assert!(
                 validate_hub_url(invalid).is_err(),
-                "expected invalid Hub URL to fail: {invalid:?}"
+                "expected invalid Hub address to fail: {invalid:?}"
             );
         }
     }
 
-    /// Risk: stale validation errors remain visible after the user supplies a valid Hub URL.
+    /// Risk: stale validation errors remain visible after the user supplies a valid Hub address.
     #[test]
     fn settings_draft_updates_and_clears_validation_error() {
         let mut draft = SettingsDraft::default();

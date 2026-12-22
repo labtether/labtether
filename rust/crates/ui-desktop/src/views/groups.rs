@@ -1,303 +1,212 @@
-//! Groups view: host groups list, maintenance badges, and member/profile detail panel.
+//! Groups of devices.
 
 use gpui::{
-    ClickEvent, Context, Div, FontWeight, InteractiveElement, ParentElement, Role, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
-use labtether_ui_kit::{DARK_PALETTE, action_button, metric_cell, status_badge, to_gpui_rgb};
-use labtether_ui_state::{GroupItem, InfraState, InfraUiEvent};
+use labtether_ui_kit::{
+    ButtonKind, TextStyles, Tone, clickable, detail_panel, empty_state, list_row, note,
+    primary_button, secondary_button, small, solid, tall_row, theme, two_lines,
+};
+use labtether_ui_state::forms::{Form, GroupForm, SILENCE_HOURS, SilenceSubject};
+use labtether_ui_state::{DeviceStatus, GroupItem, GroupWindowKind, HubAction, Target};
 
-use crate::views::{detail_pane_id, format_unix_timestamp, split_page, split_panes};
+use super::parts::{
+    ActionMenu, DOT, close_panel, device_state, device_tone, form_button, hub_button, list_sheet,
+    on_click, row_dot, row_end, state_word,
+};
+use super::{PageView, Ui};
+use crate::DesktopShell;
 
-pub(crate) fn render<V: 'static>(
-    state: &InfraState,
-    cx: &Context<V>,
-    on_event: fn(&mut V, InfraUiEvent, &mut Context<V>),
-) -> Div {
-    let palette = DARK_PALETTE;
-
-    split_page()
-        .child(
-            div()
-                .text_xl()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(to_gpui_rgb(palette.text_primary))
-                .child("Groups"),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .gap(px(12.0))
-                .child(metric_cell("Groups", state.groups.len().to_string()))
-                .child(metric_cell(
-                    "Maintenance",
-                    state.maintenance_group_count().to_string(),
-                ))
-                .child(metric_cell(
-                    "Affected Hosts",
-                    state.maintenance_member_count().to_string(),
-                )),
-        )
-        .child(split_panes(
-            "groups-list",
-            render_groups_list(state, cx, on_event),
-            detail_pane_id("groups", state.selected_group_id.as_deref()),
-            render_detail(state.selected_group(), cx, on_event),
+pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
+    let infra = &ui.state.infra;
+    let rows = infra
+        .groups
+        .iter()
+        .map(|group| row(ui, group, cx).into_any_element())
+        .collect();
+    let page = PageView::new(list_sheet(
+        ui,
+        rows,
+        || empty_state("No groups yet", ""),
+        cx,
+    ));
+    let page = if may_change(ui) && ui.state.has_loaded(ui.state.active_page) {
+        page.action(form_button(
+            primary_button("new-group", "New group"),
+            || Form::Group(GroupForm::default()),
+            cx,
         ))
+    } else {
+        page
+    };
+    page.panel(
+        infra.selected_group_id.clone().unwrap_or_default(),
+        infra.selected_group().map(|group| details(ui, group, cx)),
+    )
 }
 
-fn render_groups_list<V: 'static>(
-    state: &InfraState,
-    cx: &Context<V>,
-    on_event: fn(&mut V, InfraUiEvent, &mut Context<V>),
-) -> Div {
-    let palette = DARK_PALETTE;
-    let selected_id = state.selected_group_id.as_deref();
-    let mut column = div().flex().flex_col().flex_1().gap(px(8.0));
-
-    if state.groups.is_empty() {
-        return column.child(
-            div()
-                .p(px(16.0))
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(to_gpui_rgb(palette.border))
-                .bg(to_gpui_rgb(palette.panel))
-                .text_sm()
-                .text_color(to_gpui_rgb(palette.text_secondary))
-                .child("No groups"),
-        );
-    }
-
-    column = column.children(state.groups.iter().enumerate().map(|(idx, group)| {
-        let is_selected = selected_id == Some(group.id.as_str());
-        let (bg, border, hover_bg) = if is_selected {
-            (
-                palette.surface_selected,
-                palette.accent,
-                palette.surface_selected,
-            )
-        } else {
-            (palette.panel, palette.border, palette.surface_hover)
-        };
-        let click_id = group.id.clone();
-        let selector_id = group.id.clone();
-        let row_id = SharedString::from(format!("group-row-{idx}-{}", group.id));
-        let count = group.member_ids.len();
-        let member_word = if count == 1 { "member" } else { "members" };
-        let meta = format!("{} | {count} {member_word}", group.profile);
-        let (badge_label, badge_color) = if group.maintenance {
-            ("Maintenance", palette.status_warn)
-        } else {
-            ("Active", palette.status_online)
-        };
-
-        div()
-            .id(row_id)
-            .role(Role::Button)
-            .debug_selector(move || format!("group-row-{selector_id}"))
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .p(px(12.0))
-            .gap(px(12.0))
-            .rounded(px(6.0))
-            .border_1()
-            .border_color(to_gpui_rgb(border))
-            .bg(to_gpui_rgb(bg))
-            .cursor_pointer()
-            .hover(move |style| style.bg(to_gpui_rgb(hover_bg)))
-            .on_click(cx.listener(move |view, _event: &ClickEvent, _window, cx| {
-                on_event(view, InfraUiEvent::SelectGroup(Some(click_id.clone())), cx);
-            }))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(to_gpui_rgb(palette.text_primary))
-                            .child(SharedString::from(group.name.as_str())),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(to_gpui_rgb(palette.text_secondary))
-                            .child(meta),
-                    ),
-            )
-            .child(status_badge(badge_label, badge_color))
-    }));
-
-    column
+fn may_change(ui: &Ui) -> bool {
+    ui.state.can("groups:write")
 }
 
-fn render_detail<V: 'static>(
-    selected: Option<&GroupItem>,
-    cx: &Context<V>,
-    on_event: fn(&mut V, InfraUiEvent, &mut Context<V>),
-) -> Div {
-    let palette = DARK_PALETTE;
-    let panel = div()
-        .flex()
-        .flex_col()
-        .w(px(340.0))
-        .p(px(16.0))
-        .gap(px(12.0))
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(to_gpui_rgb(palette.border))
-        .bg(to_gpui_rgb(palette.panel));
-
-    let Some(group) = selected else {
-        return panel.child(
-            div()
-                .text_sm()
-                .text_color(to_gpui_rgb(palette.text_secondary))
-                .child("Select a group"),
-        );
+/// "Alerts silenced until 21:00" and "Maintenance until 21:00", while a window is open.
+/// Maintenance silences alerts, too.
+fn window_words(ui: &Ui, group: &GroupItem) -> Option<String> {
+    let until = |kind| {
+        let window = group.open_window(kind, ui.clock.now_unix())?;
+        Some(ui.clock.short(window.end_unix))
     };
-
-    let (badge_label, badge_color, toggle_label) = if group.maintenance {
-        ("Maintenance", palette.status_warn, "End Maintenance")
-    } else {
-        ("Active", palette.status_online, "Start Maintenance")
-    };
-    let description = if group.description.trim().is_empty() {
-        SharedString::from("None")
-    } else {
-        SharedString::from(group.description.as_str())
-    };
-    let toggle_id = group.id.clone();
-
-    let members = if group.member_ids.is_empty() {
-        div()
-            .text_sm()
-            .text_color(to_gpui_rgb(palette.text_secondary))
-            .child("None")
-    } else {
-        div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(px(6.0))
-            .children(group.member_ids.iter().map(|member_id| {
-                div()
-                    .px(px(8.0))
-                    .py(px(2.0))
-                    .rounded(px(4.0))
-                    .border_1()
-                    .border_color(to_gpui_rgb(palette.border))
-                    .bg(to_gpui_rgb(palette.canvas))
-                    .text_xs()
-                    .text_color(to_gpui_rgb(palette.text_primary))
-                    .child(SharedString::from(member_id.as_str()))
-            }))
-    };
-
-    let mut detail = panel
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .text_lg()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(to_gpui_rgb(palette.text_primary))
-                        .child(SharedString::from(group.name.as_str())),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(status_badge(badge_label, badge_color))
-                        .child(
-                            action_button("group-clear-selection", "Clear")
-                                .debug_selector(|| "group-clear-selection".to_owned())
-                                .on_click(cx.listener(
-                                    move |view, _event: &ClickEvent, _window, cx| {
-                                        on_event(view, InfraUiEvent::SelectGroup(None), cx);
-                                    },
-                                )),
-                        ),
-                ),
-        )
-        .child(detail_field(
-            "Group ID",
-            SharedString::from(group.id.as_str()),
-        ))
-        .child(detail_field(
-            "Profile",
-            SharedString::from(group.profile.as_str()),
-        ))
-        .child(detail_field("Description", description));
-
-    if group.maintenance {
-        let until = group
-            .maintenance_until_unix
-            .map(format_unix_timestamp)
-            .unwrap_or_else(|| "Until cleared".to_owned());
-        detail = detail.child(detail_field("Maintenance Until", SharedString::from(until)));
+    if let Some(until) = until(GroupWindowKind::Maintenance) {
+        return Some(format!("Maintenance until {until}"));
     }
+    until(GroupWindowKind::Silence).map(|until| format!("Alerts silenced until {until}"))
+}
 
-    detail
-        .child(
-            div().flex().flex_row().child(
-                action_button("group-toggle-maintenance", toggle_label)
-                    .debug_selector(|| "group-toggle-maintenance".to_owned())
-                    .on_click(cx.listener(move |view, _event: &ClickEvent, _window, cx| {
-                        on_event(
-                            view,
-                            InfraUiEvent::ToggleGroupMaintenance(toggle_id.clone()),
-                            cx,
-                        );
-                    })),
-            ),
-        )
+/// Ends the open window of this kind, or opens one for some hours.
+fn window_change(ui: &Ui, group: &GroupItem, kind: GroupWindowKind) -> Result<HubAction, Form> {
+    let target = Target::new(&*group.id, &*group.name);
+    match group.open_window(kind, ui.clock.now_unix()) {
+        Some(window) => Ok(HubAction::EndGroupWindow {
+            group: target,
+            window_id: window.id.clone(),
+            kind,
+        }),
+        None => Err(Form::Silence {
+            subject: SilenceSubject::Group(target, kind),
+            hours: SILENCE_HOURS[0],
+        }),
+    }
+}
+
+fn row(ui: &Ui, group: &GroupItem, cx: &Context<DesktopShell>) -> impl IntoElement {
+    let id = group.id.clone();
+    let selected = ui.state.infra.selected_group_id.as_deref() == Some(id.as_str());
+    let members = match group.member_ids.len() {
+        0 => "No devices".to_owned(),
+        1 => "1 device".to_owned(),
+        count => format!("{count} devices"),
+    };
+    let detail = if group.description.is_empty() {
+        members
+    } else {
+        format!("{members}{DOT}{}", group.description)
+    };
+    clickable(tall_row(format!("group-row-{id}")), selected)
+        .child(two_lines(SharedString::from(group.name.clone()), detail))
+        .children(window_words(ui, group).map(row_end))
+        .on_click(on_click(cx, move |shell, _, cx| {
+            shell.state.infra.selected_group_id = Some(id.clone());
+            cx.notify();
+        }))
+}
+
+fn details(ui: &Ui, group: &GroupItem, cx: &Context<DesktopShell>) -> Div {
+    let open = window_words(ui, group);
+    let has_problem = |id: &String| {
+        let node = ui.state.node(id);
+        node.is_some_and(|node| DeviceStatus::parse(&node.status).is_problem())
+    };
+    // Room for a dot in every row, so that the names line up, or in none.
+    let dots = group.member_ids.iter().any(has_problem);
+    let members: Vec<AnyElement> = group
+        .member_ids
+        .iter()
+        .map(|id| member(ui, id, dots, cx))
+        .collect();
+    detail_panel(group.name.clone(), close_panel(cx))
+        .debug_selector(|| "group-detail".to_owned())
+        .when(!group.description.is_empty(), |panel| {
+            panel.child(
+                div()
+                    .text_body()
+                    .text_color(solid(theme().text2))
+                    .child(group.description.clone()),
+            )
+        })
+        .children(open.map(|words| div().text_meta().child(words)))
+        .children(may_change(ui).then(|| controls(ui, group, cx)))
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(to_gpui_rgb(palette.text_secondary))
-                        .child("Members"),
-                )
-                .child(members),
+                .gap(px(2.0))
+                .child(div().text_micro().child("Devices"))
+                .when(members.is_empty(), |list| {
+                    list.child(note("No devices in this group").px(px(0.0)))
+                })
+                .children(members),
         )
 }
 
-fn detail_field(label: &'static str, value: SharedString) -> Div {
-    let palette = DARK_PALETTE;
+fn controls(ui: &Ui, group: &GroupItem, cx: &Context<DesktopShell>) -> Div {
+    let silence = match window_change(ui, group, GroupWindowKind::Silence) {
+        Ok(action) => hub_button(ui, "group-silence", action, ButtonKind::Secondary, cx),
+        Err(form) => Some(form_button(
+            small(secondary_button("group-silence", "Silence alerts")),
+            move || form.clone(),
+            cx,
+        )),
+    };
+    let menu = ActionMenu::new(ui, "group-menu", &group.name, cx);
+    let menu = match window_change(ui, group, GroupWindowKind::Maintenance) {
+        Ok(action) => menu.hub(action),
+        Err(form) => menu.item("Start maintenance", move |shell, window, cx| {
+            shell.open_form(form.clone(), window, cx);
+        }),
+    };
+    let menu = menu.hub(HubAction::DeleteGroup(Target::new(
+        &*group.id,
+        &*group.name,
+    )));
+    let edited = group.clone();
     div()
         .flex()
-        .flex_col()
-        .gap(px(2.0))
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .children(silence)
         .child(
-            div()
-                .text_xs()
-                .text_color(to_gpui_rgb(palette.text_secondary))
-                .child(label),
+            small(secondary_button("group-edit", "Edit"))
+                .on_click(on_click(cx, move |shell, window, cx| {
+                    shell.edit_group(&edited, window, cx)
+                })),
         )
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(to_gpui_rgb(palette.text_primary))
-                .child(value),
-        )
+        .child(div().flex_1())
+        .children(menu.build())
+}
+
+fn member(ui: &Ui, id: &str, dots: bool, cx: &Context<DesktopShell>) -> AnyElement {
+    let name = SharedString::from(ui.state.device_name(id).to_owned());
+    let label = div()
+        .flex_1()
+        .min_w(px(0.0))
+        .text_name()
+        .truncate()
+        .child(name);
+    let Some(node) = ui.state.node(id) else {
+        return div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(12.0))
+            .py(px(8.0))
+            .when(dots, |row| row.child(row_dot(Tone::Neutral)))
+            .child(label)
+            .into_any_element();
+    };
+    let status = DeviceStatus::parse(&node.status);
+    let tone = device_tone(status);
+    let opened = id.to_owned();
+    clickable(list_row(format!("group-member-{id}")), false)
+        .mx(px(-12.0))
+        .when(dots, |row| row.child(row_dot(tone)))
+        .child(label)
+        .when(status.is_problem(), |row| {
+            row.child(state_word(tone, device_state(ui.clock, node)))
+        })
+        .on_click(on_click(cx, move |shell, _, cx| {
+            shell.open_device(&opened, cx)
+        }))
+        .into_any_element()
 }

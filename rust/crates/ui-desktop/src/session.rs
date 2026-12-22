@@ -1,0 +1,331 @@
+//! Keeps the state in step with the Hub, and sends what a person asks for.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui::{Context, Task, Window};
+use labtether_client_core::people::SignedIn;
+use labtether_ui_state::forms::{Form, OpenForm};
+use labtether_ui_state::{
+    ConnectionState, DeviceStatus, Dialog, HubAction, HubFailure, NodeRecord, Page, ToastLevel,
+    sort_devices,
+};
+use tokio::sync::mpsc;
+
+use crate::clock::Clock;
+use crate::services::{LivePlatformServices, LogQuery, PlatformServices, Watch};
+use crate::{DesktopShell, HubUpdate, LiveHubConfig, hub_sync};
+
+/// How long good news stays in the corner. Errors stay until they are closed.
+const TOAST_TIME: Duration = Duration::from_secs(5);
+/// "2 min ago" and "Expires 21:12" need a new look now and then.
+const REDRAW_TIME: Duration = Duration::from_secs(60);
+
+/// One connection to a Hub. Dropping it ends the connection.
+pub(crate) struct HubSession {
+    /// Tells answers of this connection from answers of one that was replaced.
+    id: u64,
+    pub services: Arc<dyn PlatformServices>,
+    /// What the Hub side knows about the screen.
+    watched: Option<Watch>,
+    _updates: Task<()>,
+}
+
+/// A connection that takes over from the current one once its Hub has answered.
+pub(crate) struct Candidate {
+    pub config: LiveHubConfig,
+    pub session: HubSession,
+}
+
+/// A dialog that an answer of the Hub asks for. It opens with the next frame, because an answer
+/// does not know the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NextDialog {
+    CreateOwner,
+    SignIn,
+}
+
+impl LiveHubConfig {
+    /// From now on the app is this person.
+    pub(crate) fn continue_as(&mut self, who: SignedIn) {
+        self.sign_in = None;
+        self.api_token = Some(who.token);
+        self.username = Some(who.username);
+    }
+}
+
+impl DesktopShell {
+    /// Uses `config` right away. The pages fill when the Hub answers.
+    pub(crate) fn connect_to(&mut self, config: LiveHubConfig, cx: &mut Context<Self>) {
+        self.show_config(&config);
+        self.session = Some(self.start_session(config.clone(), cx));
+        self.session_config = Some(config);
+        self.state.begin_connect();
+        cx.notify();
+    }
+
+    pub(crate) fn show_config(&mut self, config: &LiveHubConfig) {
+        self.state
+            .configure_settings(config.hub_url.clone(), config.api_token.is_some());
+        self.state.settings.username = config.username.clone();
+    }
+
+    pub(crate) fn start_session(
+        &mut self,
+        config: LiveHubConfig,
+        cx: &mut Context<Self>,
+    ) -> HubSession {
+        let (services, updates) = LivePlatformServices::start(config);
+        self.listen_to(services, updates, cx)
+    }
+
+    pub(crate) fn listen_to(
+        &mut self,
+        services: Arc<dyn PlatformServices>,
+        mut updates: mpsc::UnboundedReceiver<HubUpdate>,
+        cx: &mut Context<Self>,
+    ) -> HubSession {
+        self.sessions_started += 1;
+        let id = self.sessions_started;
+        let task = cx.spawn(async move |shell, cx| {
+            while let Some(update) = updates.recv().await {
+                let handled = shell.update(cx, |shell, cx| shell.hub_answered(id, update, cx));
+                if handled.is_err() {
+                    break;
+                }
+            }
+        });
+        HubSession {
+            id,
+            services,
+            watched: None,
+            _updates: task,
+        }
+    }
+
+    /// Draws once a minute, so that relative times stay right.
+    pub(crate) fn keep_times_fresh(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |shell, cx| {
+            loop {
+                cx.background_executor().timer(REDRAW_TIME).await;
+                if shell.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        })
+    }
+
+    /// Tells the Hub side what is on screen, so that it asks for that first and most.
+    pub(crate) fn say_what_is_on_screen(&mut self) {
+        let logs = &self.state.access.logs;
+        let filter = logs.rows().filter();
+        let watch = Watch {
+            page: self.state.active_page,
+            logs: (!logs.is_paused()).then(|| LogQuery {
+                asset_id: filter.device.as_ref().map(|device| device.id.clone()),
+                level: filter.level,
+            }),
+            adding_device: matches!(
+                &self.state.dialog,
+                Some(Dialog::Form(open))
+                    if matches!(&open.form, Form::AddDevice(form) if form.token.is_some())
+            ),
+        };
+        if let Some(session) = &mut self.session
+            && session.watched.as_ref() != Some(&watch)
+        {
+            session.services.watch(watch.clone());
+            session.watched = Some(watch);
+        }
+    }
+
+    /// Opens the dialog that an answer of the Hub asked for.
+    pub(crate) fn open_next_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(next) = self.next_dialog.take() else {
+            return;
+        };
+        cx.defer_in(window, move |shell, window, cx| match next {
+            // Not on top of what a person has open. The Users page offers it, too.
+            NextDialog::CreateOwner if shell.state.dialog.is_none() => {
+                shell.open_form(Form::Owner, window, cx);
+            }
+            NextDialog::CreateOwner => {}
+            NextDialog::SignIn => shell.sign_in_again(window, cx),
+        });
+    }
+
+    fn hub_answered(&mut self, session: u64, update: HubUpdate, cx: &mut Context<Self>) {
+        if let Some(candidate) = &mut self.candidate
+            && candidate.session.id == session
+        {
+            match update {
+                HubUpdate::SignedIn(who) => {
+                    candidate.config.continue_as(who);
+                    return;
+                }
+                HubUpdate::SyncFailed(failure) => {
+                    self.candidate_refused(failure);
+                    cx.notify();
+                    return;
+                }
+                HubUpdate::ActionDone { .. } | HubUpdate::FormDone { .. } => return,
+                _ => self.candidate_accepted(cx),
+            }
+        }
+        if self.session.as_ref().is_some_and(|live| live.id == session) {
+            self.apply_hub_update(update, cx);
+        }
+    }
+
+    fn apply_hub_update(&mut self, update: HubUpdate, cx: &mut Context<Self>) {
+        let state = &mut self.state;
+        let clock = Clock::system();
+        let now = clock.now_unix();
+        let connection = state.connection.clone();
+        let mut changed = false;
+        match update {
+            HubUpdate::SignedIn(_) => {}
+            HubUpdate::Fleet { nodes, alerts } => {
+                state.mark_connected(now);
+                if let Some(mut nodes) = nodes {
+                    // The pages keep them in this order, too.
+                    sort_devices(&mut nodes);
+                    changed |= !look_same(&state.nodes, &nodes, &clock);
+                    state.set_nodes(nodes);
+                    state.palette.refresh(&Page::ALL, &state.nodes);
+                }
+                if let Some(alerts) = alerts {
+                    let old = state.alerts.to_vec();
+                    state.set_alerts(alerts);
+                    changed |= *state.alerts != *old;
+                }
+            }
+            HubUpdate::Lists(lists) => {
+                state.mark_connected(now);
+                let had_accounts = state.admin.account_exists;
+                changed |= hub_sync::apply_full_sync_snapshot(state, *lists);
+                if state.admin.account_exists == Some(false) && had_accounts.is_none() {
+                    self.next_dialog = Some(NextDialog::CreateOwner);
+                }
+            }
+            HubUpdate::Unchanged => state.mark_connected(now),
+            HubUpdate::SyncFailed(failure) => state.mark_offline(failure),
+            HubUpdate::ActionDone { action, result } => {
+                self.action_done(action, result, now, cx);
+                changed = true;
+            }
+            HubUpdate::FormDone { id, result } => {
+                self.form_done(id, result, cx);
+                changed = true;
+            }
+        }
+        if changed || self.state.connection != connection {
+            cx.notify();
+        }
+    }
+
+    /// Asks the Hub for everything again.
+    pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = &self.session else {
+            return;
+        };
+        session.services.request_refresh();
+        if self.state.connection != ConnectionState::Connected {
+            self.state.begin_connect();
+        }
+        cx.notify();
+    }
+
+    /// What a button or menu item calls. Asks first when the action interrupts something.
+    pub(crate) fn ask(&mut self, action: HubAction, window: &mut Window, cx: &mut Context<Self>) {
+        if action.confirmation().is_some() {
+            self.open_dialog(Dialog::Confirm(action), window, cx);
+        } else {
+            self.perform(action, cx);
+        }
+    }
+
+    /// Sends `action`. The pages change only when the Hub says that it is done.
+    pub(crate) fn perform(&mut self, action: HubAction, cx: &mut Context<Self>) {
+        if !self.state.allows(&action) || self.state.is_pending(&action) {
+            return;
+        }
+        let Some(session) = &self.session else {
+            let message = format!("{} Not connected to a Hub.", action.failed_message());
+            self.notify_person(ToastLevel::Error, message, cx);
+            return;
+        };
+        session.services.run(action.clone());
+        let automation = &mut self.state.automation;
+        // The panel shows how the run goes.
+        match &action {
+            HubAction::RunAction(target) => {
+                automation.reports.remove(&target.id);
+                automation.selected_action_id = Some(target.id.clone());
+            }
+            HubAction::RunSchedule(target) => {
+                automation.reports.remove(&target.id);
+                automation.selected_schedule_id = Some(target.id.clone());
+            }
+            _ => {}
+        }
+        self.state.pending.push(action);
+        cx.notify();
+    }
+
+    /// Shows a message in the corner. Good news leaves by itself.
+    pub(crate) fn notify_person(
+        &mut self,
+        level: ToastLevel,
+        message: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self.state.notifications.push(level, message) else {
+            return;
+        };
+        if !level.stays() {
+            cx.spawn(async move |shell, cx| {
+                cx.background_executor().timer(TOAST_TIME).await;
+                let _ = shell.update(cx, |shell, cx| shell.dismiss_toast(id, cx));
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn dismiss_toast(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.state.notifications.dismiss(id) {
+            cx.notify();
+        }
+    }
+
+    /// The reason in words for a person, with the address of the Hub in it.
+    pub(crate) fn reason(&self, failure: &HubFailure) -> String {
+        failure.message(&self.state.settings.hub_url)
+    }
+
+    /// The open form, if it is still the one with this ID.
+    pub(crate) fn form_with_id(&mut self, id: u64) -> Option<&mut OpenForm> {
+        self.state.form_mut().filter(|form| form.id == id)
+    }
+}
+
+/// Devices check in all the time. A newer check-in that reads the same, such as "just now", is
+/// no reason to draw. The redraw once a minute keeps "2 min ago" right.
+fn look_same(old: &[NodeRecord], new: &[NodeRecord], clock: &Clock) -> bool {
+    let same_but_seen_later = |old: &NodeRecord, new: &NodeRecord| {
+        let mut old_now = old.clone();
+        let (old_seen, new_seen) = (old.last_seen_unix, new.last_seen_unix);
+        old_now.summary.last_seen_unix = new_seen;
+        // No page shows these measurements yet.
+        old_now.metrics = new.metrics.clone();
+        old_now == *new
+            && DeviceStatus::parse(&new.status) != DeviceStatus::Offline
+            && clock.ago(old_seen) == clock.ago(new_seen)
+    };
+    old.len() == new.len()
+        && old
+            .iter()
+            .zip(new)
+            .all(|(old, new)| old == new || same_but_seen_later(old, new))
+}

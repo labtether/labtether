@@ -1,9 +1,10 @@
-//! Pure GPUI-free state models for Terminal, Files, Remote View, and Logs.
+//! Pure GPUI-free state models for Terminal, Files and Remote View.
 
 use std::collections::VecDeque;
 
+use crate::logs::LogStreamState;
+
 pub const DEFAULT_TERMINAL_MAX_LINES: usize = 2_000;
-pub const DEFAULT_LOG_MAX_ROWS: usize = 2_000;
 
 fn push_bounded<T>(buf: &mut VecDeque<T>, max: usize, item: T) -> bool {
     if max == 0 {
@@ -324,139 +325,11 @@ impl RemoteViewState {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct LogRow {
-    pub id: String,
-    pub asset_name: String,
-    pub source: String,
-    pub level: String,
-    pub message: String,
-    pub recorded_unix: i64,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum LogLevelFilter {
-    #[default]
-    All,
-    Warn,
-    Error,
-}
-
-impl LogLevelFilter {
-    pub const ALL: [LogLevelFilter; 3] = [Self::All, Self::Warn, Self::Error];
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::All => "All",
-            Self::Warn => "Warn",
-            Self::Error => "Error",
-        }
-    }
-
-    /// Returns true when `level` meets the filter threshold (`Warn` includes warn and error).
-    pub fn matches(self, level: &str) -> bool {
-        let n = level.trim().to_ascii_lowercase();
-        let err = matches!(n.as_str(), "error" | "err" | "fatal" | "critical" | "crit");
-        match self {
-            Self::All => true,
-            Self::Warn => err || matches!(n.as_str(), "warn" | "warning"),
-            Self::Error => err,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LogStreamState {
-    rows: VecDeque<LogRow>,
-    max_rows: usize,
-    pub paused: bool,
-    pub level_filter: LogLevelFilter,
-}
-
-impl Default for LogStreamState {
-    fn default() -> Self {
-        Self::new(DEFAULT_LOG_MAX_ROWS)
-    }
-}
-
-impl LogStreamState {
-    pub fn new(max_rows: usize) -> Self {
-        Self {
-            rows: VecDeque::new(),
-            max_rows,
-            paused: false,
-            level_filter: LogLevelFilter::All,
-        }
-    }
-
-    pub fn rows(&self) -> &VecDeque<LogRow> {
-        &self.rows
-    }
-
-    pub fn push_row(&mut self, row: LogRow) -> bool {
-        !self.paused && push_bounded(&mut self.rows, self.max_rows, row)
-    }
-
-    pub fn clear(&mut self) {
-        self.rows.clear();
-    }
-
-    pub fn filtered_rows(&self) -> Vec<&LogRow> {
-        self.rows
-            .iter()
-            .filter(|r| self.level_filter.matches(&r.level))
-            .collect()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AccessUiEvent {
-    SelectTerminalSession(Option<String>),
-    ClearTerminal,
-    ReconnectTerminal,
-    NavigateParentDir,
-    NavigatePath(String),
-    SelectFile(String),
-    OpenDirectory(String),
-    DownloadFile(String),
-    OpenRemoteConsole {
-        asset_id: String,
-        protocol: RemoteProtocol,
-    },
-    DisconnectRemoteConsole,
-    SetLogLevelFilter(LogLevelFilter),
-    ToggleLogsPaused,
-    ClearLogs,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AccessState {
     pub terminal: TerminalBuffer,
     pub files: FileBrowserState,
     pub remote: RemoteViewState,
     pub logs: LogStreamState,
-}
-
-impl AccessState {
-    /// Applies local state changes; returns `false` for live I/O events or missing targets.
-    pub fn apply_event(&mut self, event: AccessUiEvent) -> bool {
-        use AccessUiEvent::*;
-        match event {
-            SelectTerminalSession(id) => return self.terminal.select_session(id),
-            ClearTerminal => self.terminal.clear(),
-            ReconnectTerminal | DownloadFile(_) => return false,
-            NavigateParentDir => return self.files.navigate_parent(),
-            NavigatePath(p) | OpenDirectory(p) => self.files.set_path(p),
-            SelectFile(p) => return self.files.select_entry(Some(p)),
-            OpenRemoteConsole { asset_id, protocol } => {
-                return self.remote.open_console(&asset_id, protocol);
-            }
-            DisconnectRemoteConsole => return self.remote.disconnect(),
-            SetLogLevelFilter(f) => self.logs.level_filter = f,
-            ToggleLogsPaused => self.logs.paused = !self.logs.paused,
-            ClearLogs => self.logs.clear(),
-        }
-        true
-    }
 }
 
 #[cfg(test)]
@@ -509,53 +382,20 @@ mod tests {
         assert!(f.navigate_parent() && f.current_path == "/" && !f.navigate_parent());
     }
 
-    /// Risk: Warn filter drops errors, pause misses freezing rows, or log grows unbounded.
+    /// Risk: stale remote consoles stay active after their device is gone.
     #[test]
-    fn logs_filter_pause_and_bound() {
-        let lr = |id: &str, level: &str| LogRow {
-            id: id.into(),
-            level: level.into(),
-            ..Default::default()
-        };
-        fn ids(s: &LogStreamState) -> Vec<&str> {
-            s.filtered_rows().iter().map(|r| r.id.as_str()).collect()
-        }
-        let mut l = LogStreamState::new(3);
-        assert!(l.push_row(lr("1", "info")) && l.push_row(lr("2", "warn")));
-        assert!(l.push_row(lr("3", "error")) && l.push_row(lr("4", "info")));
-        l.level_filter = LogLevelFilter::Warn;
-        assert_eq!(ids(&l), ["2", "3"]);
-        l.level_filter = LogLevelFilter::Error;
-        assert_eq!(ids(&l), ["3"]);
-        l.paused = true;
-        assert!(!l.push_row(lr("5", "error")) && l.rows().len() == 3);
-        l.paused = false;
-        assert!(l.push_row(lr("6", "error")) && ids(&l) == ["3", "6"]);
-        l.clear();
-        assert!(l.rows().is_empty());
-    }
-
-    /// Risk: stale remote consoles stay active after removal or events fail to apply.
-    #[test]
-    fn remote_and_apply_event_validate_targets() {
-        use AccessUiEvent::*;
-        let mut st = AccessState::default();
-        st.remote.set_sessions(vec![RemoteSessionSummary {
+    fn remote_console_closes_when_its_device_is_gone() {
+        let mut remote = RemoteViewState::default();
+        remote.set_sessions(vec![RemoteSessionSummary {
             asset_id: "pve01".into(),
             asset_name: "pve01".into(),
             protocol: RemoteProtocol::Spice,
             status: "connected".into(),
             resolution: "1920x1080".into(),
         }]);
-        assert!(!st.remote.open_console("pve01", RemoteProtocol::Vnc));
-        assert!(st.apply_event(OpenRemoteConsole {
-            asset_id: "pve01".into(),
-            protocol: RemoteProtocol::Spice,
-        }));
-        assert!(st.remote.is_connected() && st.apply_event(DisconnectRemoteConsole));
-        assert!(st.remote.active_session().is_none() && !st.apply_event(ReconnectTerminal));
-        st.remote.open_console("pve01", RemoteProtocol::Spice);
-        st.remote.set_sessions(Vec::new());
-        assert!(st.remote.active_session().is_none());
+        assert!(!remote.open_console("pve01", RemoteProtocol::Vnc));
+        assert!(remote.open_console("pve01", RemoteProtocol::Spice) && remote.is_connected());
+        remote.set_sessions(Vec::new());
+        assert!(remote.active_session().is_none());
     }
 }

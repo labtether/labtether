@@ -1,141 +1,104 @@
-//! Audit Log view: outcome filter pills, hash-chain verification badge, and audit rows.
+//! Audit Log: who did what, by day.
 
 use gpui::{
-    ClickEvent, Context, Div, FontWeight, InteractiveElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
+    Context, Div, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div,
+    prelude::FluentBuilder, px,
 };
-use labtether_ui_kit::components::{empty_panel, filter_pill, page_title};
-use labtether_ui_kit::{DARK_PALETTE, status_badge, to_gpui_rgb};
-use labtether_ui_state::{
-    AdminUiEvent, AdminUiState, AuditLogItem, AuditOutcome, AuditOutcomeFilter,
-};
+use labtether_ui_kit::{TextStyles, Tone, empty_state, list_row, segment, segments};
+use labtether_ui_state::{AuditFilter, AuditLogItem, AuditOutcome};
 
-use crate::views::format_unix_timestamp;
+use super::audit_words::sentence;
+use super::long_list::{Row, different_rows};
+use super::parts::{no_rows, on_click, row_dot, state_word};
+use super::{PageView, Ui};
+use crate::DesktopShell;
 
-const HASH_DISPLAY_LEN: usize = 12;
-
-pub(crate) fn render<V: 'static>(
-    state: &AdminUiState,
-    cx: &Context<V>,
-    on_event: fn(&mut V, AdminUiEvent, &mut Context<V>),
-) -> Div {
-    let palette = DARK_PALETTE;
-    let (chain_label, chain_color) = match state.audit_chain_verified {
-        Some(true) => ("Chain verified", palette.status_online),
-        Some(false) => ("Chain broken", palette.status_error),
-        None => ("Chain unverified", palette.text_secondary),
-    };
-
-    let filters = div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap(px(8.0))
-        .children(AuditOutcomeFilter::ALL.into_iter().map(|filter| {
-            filter_pill(
-                filter.debug_id(),
-                filter.label(),
-                state.audit_filter == filter,
-            )
-            .debug_selector(move || filter.debug_id().to_owned())
-            .on_click(cx.listener(move |view, _event: &ClickEvent, _window, cx| {
-                on_event(view, AdminUiEvent::SetAuditFilter { filter }, cx);
-            }))
-        }));
-
-    let entries = state.filtered_audit_logs();
-    let mut list = div().flex().flex_col().gap(px(8.0));
-    if entries.is_empty() {
-        let message = if state.audit_logs.is_empty() {
-            "No audit events"
-        } else {
-            "No matching audit events"
+pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
+    let admin = &ui.state.admin;
+    let audit_row: Row = |ui, index, _| Some(entry_with_day(ui, index)?.into_any_element());
+    let page = if admin.audit_logs.shown_count() == 0 {
+        let empty = || {
+            if admin.audit_logs.is_empty() {
+                empty_state("Nothing recorded yet", "")
+            } else {
+                empty_state("No matches", "")
+            }
         };
-        list = list.child(empty_panel(message));
+        PageView::new(no_rows(ui, empty, cx))
     } else {
-        list = list.children(entries.into_iter().map(render_audit_row));
+        different_rows(ui, ui.audit_list, &admin.audit_logs, audit_row, cx)
+    };
+    if ui.state.closed_pages.contains(&ui.state.active_page) {
+        return page;
     }
-
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .gap(px(16.0))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(12.0))
-                .child(page_title("Audit Log"))
-                .child(status_badge(chain_label, chain_color)),
-        )
-        .child(filters)
-        .child(list)
+    let choices = AuditFilter::ALL.into_iter().map(|filter| {
+        let id = format!("audit-filter-{}", filter.label().to_lowercase());
+        segment(id, filter.label(), *admin.audit_logs.filter() == filter).on_click(on_click(
+            cx,
+            move |shell, _, cx| {
+                shell.state.admin.audit_logs.set_filter(filter);
+                cx.notify();
+            },
+        ))
+    });
+    page.toolbar(div().flex().child(segments().children(choices)))
 }
 
-fn render_audit_row(entry: &AuditLogItem) -> Div {
-    let palette = DARK_PALETTE;
-    let outcome_color = match entry.outcome {
-        AuditOutcome::Allowed => palette.status_online,
-        AuditOutcome::Denied => palette.status_error,
-    };
+/// The entry, below the name of its day when it is the first of that day.
+fn entry_with_day(ui: &Ui, index: usize) -> Option<Div> {
+    let entries = &ui.state.admin.audit_logs;
+    let entry = entries.shown_at(index)?;
+    let day_of = |entry: &AuditLogItem| ui.clock.day(entry.timestamp_unix);
+    let day = day_of(entry);
+    let above = index
+        .checked_sub(1)
+        .and_then(|above| entries.shown_at(above));
+    let is_first = above.map(day_of).as_ref() != Some(&day);
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .when(is_first, |block| {
+                let top = if index == 0 { 8.0 } else { 16.0 };
+                block.child(
+                    div()
+                        .px(px(12.0))
+                        .pt(px(top))
+                        .pb(px(4.0))
+                        .text_micro()
+                        .child(day),
+                )
+            })
+            .child(row(ui, entry)),
+    )
+}
 
-    let mut title_row = div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap(px(8.0))
+fn row(ui: &Ui, entry: &AuditLogItem) -> impl IntoElement {
+    // Only what did not go through gets a word. The Hub says nothing about most entries.
+    let refused = match entry.outcome {
+        Some(AuditOutcome::Denied) => Some("Denied"),
+        Some(AuditOutcome::Failed) => Some("Failed"),
+        Some(AuditOutcome::Allowed) | None => None,
+    };
+    let time: Div = div()
+        .flex_none()
+        .w(px(44.0))
+        .text_meta()
+        .child(ui.clock.time_of_day(entry.timestamp_unix));
+    list_row(format!("audit-row-{}", entry.id))
+        .child(row_dot(if refused.is_some() {
+            Tone::Bad
+        } else {
+            Tone::Ok
+        }))
+        .child(time)
         .child(
             div()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(to_gpui_rgb(palette.text_primary))
-                .child(SharedString::from(entry.action.as_str())),
-        );
-    if !entry.target.trim().is_empty() {
-        title_row = title_row.child(
-            div()
-                .text_sm()
-                .text_color(to_gpui_rgb(palette.text_secondary))
-                .child(SharedString::from(entry.target.as_str())),
-        );
-    }
-
-    let hash_short: String = entry
-        .entry_hash
-        .trim()
-        .chars()
-        .take(HASH_DISPLAY_LEN)
-        .collect();
-    let timestamp = format_unix_timestamp(entry.timestamp_unix);
-    let meta = if hash_short.is_empty() {
-        format!("{} | {timestamp}", entry.actor)
-    } else {
-        format!("{} | {timestamp} | {hash_short}", entry.actor)
-    };
-
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .p(px(12.0))
-        .gap(px(12.0))
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(to_gpui_rgb(palette.border))
-        .bg(to_gpui_rgb(palette.panel))
-        .child(
-            div().flex().flex_col().gap(px(4.0)).child(title_row).child(
-                div()
-                    .text_xs()
-                    .text_color(to_gpui_rgb(palette.text_secondary))
-                    .child(meta),
-            ),
+                .flex_1()
+                .min_w(px(0.0))
+                .text_body()
+                .truncate()
+                .child(sentence(ui.state, entry)),
         )
-        .child(status_badge(entry.outcome.label(), outcome_color))
+        .children(refused.map(|word| state_word(Tone::Bad, word)))
 }

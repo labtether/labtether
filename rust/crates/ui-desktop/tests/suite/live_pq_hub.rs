@@ -3,14 +3,15 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{AppContext, Modifiers, TestAppContext, VisualTestContext};
-use labtether_client_core::{AlertSummary, ClientError, HubClient};
+use gpui::{Modifiers, TestAppContext, VisualTestContext};
+use labtether_client_core::hub_calls::FirstAccount;
+use labtether_client_core::{AlertSummary, HubClient};
 use labtether_hub_db::MemoryStore;
 use labtether_hub_server::TestHub;
 use labtether_pq_crypto::root_cert_store_from_pem;
 use labtether_protocol::HeartbeatData;
 use labtether_ui_desktop::{DesktopShell, LiveHubConfig};
-use labtether_ui_state::{ConnectionState, DesktopState, Page};
+use labtether_ui_state::{ConnectionState, DesktopState, HubFailure, Page};
 use tokio::runtime::{Builder as RuntimeBuilder, Runtime};
 
 use crate::pki::shared_test_pki;
@@ -80,6 +81,20 @@ impl RunningPqHub {
             ca_pem,
             admin_client,
         }
+    }
+
+    /// Without an owner the app opens the dialog that creates one.
+    fn create_owner(&self) {
+        let owner = FirstAccount {
+            username: "demo".to_owned(),
+            password: "correct horse 1".to_owned(),
+            display_name: "demo".to_owned(),
+        };
+        self.rt
+            .as_ref()
+            .expect("test runtime active")
+            .block_on(self.admin_client.create_first_account(&owner))
+            .expect("create the owner on the live PQ Hub");
     }
 
     fn list_alerts(&self) -> Vec<AlertSummary> {
@@ -171,17 +186,17 @@ fn wait_until(
 fn desktop_shell_syncs_acknowledges_and_reconnects_against_live_pq_hub(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let mut hub = RunningPqHub::start();
+    hub.create_owner();
     let config = LiveHubConfig {
         hub_url: hub.base_url.clone(),
         api_token: Some(API_TOKEN.to_owned()),
         ca_pem: Some(hub.ca_pem.clone()),
-        strict_pq: true,
         poll_interval: Duration::from_secs(30),
+        ..LiveHubConfig::default()
     };
 
-    let (view, cx) = cx.add_window_view(|_window, cx| {
-        DesktopShell::with_live_hub(DesktopState::default(), config, cx)
-            .expect("mount DesktopShell against live PQ HTTPS Hub")
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        DesktopShell::with_live_hub(DesktopState::default(), config, window, cx)
     });
 
     assert!(
@@ -198,13 +213,11 @@ fn desktop_shell_syncs_acknowledges_and_reconnects_against_live_pq_hub(cx: &mut 
     view.read_with(cx, |shell, _| {
         let counts = shell.state().fleet_counts();
         assert_eq!(shell.state().active_page, Page::Dashboard);
-        assert_eq!(shell.status_label(), "Online");
         assert_eq!(counts.total, 2);
         assert_eq!(counts.online, 1);
         assert_eq!(counts.degraded, 1);
         assert_eq!(counts.offline, 0);
         assert_eq!(counts.active_alerts, 1);
-        assert!(shell.state().last_error.is_none());
     });
 
     // Acknowledge the active alert from the Alerts page and confirm the Hub persists it.
@@ -250,40 +263,77 @@ fn desktop_shell_syncs_acknowledges_and_reconnects_against_live_pq_hub(cx: &mut 
         "timed out waiting for reconnect-button to sync recovered node status"
     );
 
-    // Stop the Hub and verify Reconnect surfaces a plain disconnect state and error banner.
+    // Stop the Hub and verify Reconnect says that there is no answer.
     hub.stop();
     click_selector(cx, "reconnect-button");
 
     assert!(
         wait_until(cx, SYNC_TIMEOUT, |cx| {
             view.read_with(cx, |shell, _| {
-                matches!(
-                    shell.state().connection,
-                    ConnectionState::Reconnecting { .. }
-                ) && shell.state().last_error.as_deref() == Some("Could not reach Hub")
+                let state = shell.state();
+                state.connection == ConnectionState::Offline(HubFailure::NoAnswer)
+                    // The last known devices stay on screen.
+                    && state.nodes.len() == 2
             })
         }),
         "timed out waiting for reconnect error state after Hub shutdown"
     );
 }
 
-/// Risk: malformed CA PEM config could spawn a broken background worker instead of failing
-/// cleanly during shell construction.
+/// Risk: a new Hub leaves a person without an account, or the app goes on as the Hub API token
+/// after a person has made one.
 #[gpui::test]
-fn desktop_shell_rejects_malformed_ca_pem_upfront(cx: &mut TestAppContext) {
-    let bad_config = LiveHubConfig {
+fn the_first_person_creates_the_owner_and_is_signed_in(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(labtether_ui_desktop::keybindings::register_keybindings);
+    let hub = RunningPqHub::start();
+    let config = LiveHubConfig {
+        hub_url: hub.base_url.clone(),
+        api_token: Some(API_TOKEN.to_owned()),
+        ca_pem: Some(hub.ca_pem.clone()),
+        ..LiveHubConfig::default()
+    };
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        DesktopShell::with_live_hub(DesktopState::default(), config, window, cx)
+    });
+    assert!(wait_until(cx, SYNC_TIMEOUT, |cx| {
+        cx.debug_bounds("form-dialog").is_some()
+    }));
+    cx.simulate_input("demo");
+    cx.simulate_keystrokes("tab");
+    cx.simulate_input("correct horse 1");
+    cx.simulate_keystrokes("tab");
+    cx.simulate_input("correct horse 1");
+    cx.simulate_keystrokes("enter");
+    assert!(
+        wait_until(cx, SYNC_TIMEOUT, |cx| {
+            view.read_with(cx, |shell, _| {
+                shell.state().signed_in_as.as_deref() == Some("demo (Admin)")
+                    && shell.state().nodes.len() == 2
+            })
+        }),
+        "the app did not go on as the owner"
+    );
+    assert!(cx.debug_bounds("form-dialog").is_none());
+}
+
+/// Risk: a CA file that is not a certificate leaves the app on "Connecting" for ever, or it
+/// connects without checking who answers.
+#[gpui::test]
+fn a_malformed_ca_certificate_is_named_as_the_problem(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let config = LiveHubConfig {
         hub_url: "https://127.0.0.1:8443".to_owned(),
         api_token: Some(API_TOKEN.to_owned()),
         ca_pem: Some(b"not valid pem".to_vec()),
-        strict_pq: true,
-        poll_interval: Duration::from_secs(5),
+        ..LiveHubConfig::default()
     };
-
-    let _shell = cx.new(|cx| {
-        let err = DesktopShell::with_live_hub(DesktopState::default(), bad_config, cx)
-            .err()
-            .expect("malformed CA PEM must fail upfront");
-        assert!(matches!(err, ClientError::Transport(_)));
-        DesktopShell::new(DesktopState::default())
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        DesktopShell::with_live_hub(DesktopState::default(), config, window, cx)
     });
+    assert!(wait_until(cx, SYNC_TIMEOUT, |cx| {
+        view.read_with(cx, |shell, _| {
+            shell.state().connection == ConnectionState::Offline(HubFailure::BadCertificate)
+        })
+    }));
 }

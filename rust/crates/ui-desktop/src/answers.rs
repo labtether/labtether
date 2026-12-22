@@ -1,0 +1,167 @@
+//! What happens when the Hub has answered a button or a form.
+
+use gpui::Context;
+use labtether_client_core::docker_hosts::DockerHostTest;
+use labtether_client_core::people::SignedIn;
+use labtether_ui_state::forms::{FormAnswer, FormError};
+use labtether_ui_state::{HubAction, HubFailure, RunStatus, ToastLevel};
+
+use crate::live::ActionAnswer;
+use crate::session::NextDialog;
+use crate::{DesktopShell, hub_map};
+
+impl DesktopShell {
+    pub(crate) fn action_done(
+        &mut self,
+        action: HubAction,
+        result: Result<ActionAnswer, HubFailure>,
+        now: i64,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.pending.retain(|pending| *pending != action);
+        let (level, message) = match result {
+            Err(failure) => {
+                let reason = self.reason(&failure);
+                failed(&action, &reason)
+            }
+            Ok(ActionAnswer::Done) => {
+                if matches!(action, HubAction::SignOut(_)) {
+                    self.signed_out(cx);
+                }
+                (ToastLevel::Success, action.done_message())
+            }
+            Ok(ActionAnswer::Delivery { ok: true, .. }) => {
+                (ToastLevel::Success, action.done_message())
+            }
+            Ok(ActionAnswer::Delivery { error, .. }) => {
+                failed(&action, error.as_deref().unwrap_or_default())
+            }
+            Ok(ActionAnswer::HostTest(test)) if test.ok => {
+                let target = action.target();
+                (ToastLevel::Success, host_test_words(&target.name, &test))
+            }
+            Ok(ActionAnswer::HostTest(test)) => {
+                failed(&action, test.error.as_deref().unwrap_or_default())
+            }
+            Ok(ActionAnswer::Run { status, steps }) => {
+                let target = action.target();
+                match hub_map::run_report(&status, steps, &self.state, now) {
+                    None => (
+                        ToastLevel::Warning,
+                        format!("The Hub did not say how {target} went."),
+                    ),
+                    Some(report) => {
+                        let news = match report.status {
+                            RunStatus::Succeeded => (ToastLevel::Success, action.done_message()),
+                            RunStatus::Failed => {
+                                let reason = report.failure().unwrap_or_default();
+                                let message = format!("{target} failed. {reason}");
+                                (ToastLevel::Error, message)
+                            }
+                            RunStatus::Queued | RunStatus::Running => {
+                                (ToastLevel::Info, format!("{target} is still running."))
+                            }
+                        };
+                        let reports = &mut self.state.automation.reports;
+                        reports.insert(target.id.clone(), report);
+                        news
+                    }
+                }
+            }
+        };
+        self.notify_person(level, message, cx);
+    }
+
+    /// The Hub ended the session. The app forgets it and asks who is there.
+    fn signed_out(&mut self, cx: &mut Context<Self>) {
+        self.session = None;
+        self.state.clear_hub_data();
+        self.state.settings.has_token = false;
+        if let Some(mut config) = self.session_config.take() {
+            config.api_token = None;
+            self.save_hub(&config, cx);
+            self.session_config = Some(config);
+        }
+        self.next_dialog = Some(NextDialog::SignIn);
+    }
+
+    pub(crate) fn form_done(
+        &mut self,
+        id: u64,
+        result: Result<FormAnswer, HubFailure>,
+        cx: &mut Context<Self>,
+    ) {
+        let failure = match result {
+            Ok(FormAnswer::SignedIn(who)) => return self.owner_created(who, cx),
+            Ok(answer) => {
+                let shows_more = self
+                    .form_with_id(id)
+                    .is_some_and(|form| form.take_answer(&answer));
+                if !shows_more {
+                    self.form_is_finished(id, cx);
+                }
+                return;
+            }
+            Err(failure) => failure,
+        };
+        let message = self.reason(&failure);
+        if failure == HubFailure::GroupChanged && self.form_with_id(id).is_some() {
+            self.catch_up_group(cx);
+        }
+        if let Some(open) = self.form_with_id(id) {
+            open.fail(FormError::of_form(message));
+        }
+    }
+
+    fn form_is_finished(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.form_with_id(id).is_some() {
+            self.state.dialog = None;
+            self.form_inputs = None;
+        }
+        if let Some((_, message)) = self.sent_form.take_if(|(sent, _)| *sent == id) {
+            self.notify_person(ToastLevel::Success, message, cx);
+        }
+    }
+
+    /// The first account exists and is signed in. From now on the app is that person.
+    fn owner_created(&mut self, who: SignedIn, cx: &mut Context<Self>) {
+        self.state.dialog = None;
+        self.form_inputs = None;
+        if let Some((_, message)) = self.sent_form.take() {
+            self.notify_person(ToastLevel::Success, message, cx);
+        }
+        let Some(mut config) = self.session_config.clone() else {
+            return;
+        };
+        config.continue_as(who);
+        self.state.clear_hub_data();
+        self.save_hub(&config, cx);
+        self.connect_to(config, cx);
+    }
+}
+
+fn failed(action: &HubAction, reason: &str) -> (ToastLevel, String) {
+    let message = format!("{} {reason}", action.failed_message());
+    (ToastLevel::Error, message)
+}
+
+/// "docker01 answered. Docker 28.5.1, 12 containers."
+pub(crate) fn host_test_words(name: &str, test: &DockerHostTest) -> String {
+    let version = test.docker_version.as_deref().map(str::trim);
+    let version = version.filter(|version| !version.is_empty());
+    let details: Vec<String> = [
+        version.map(|version| format!("Docker {version}")),
+        test.container_count.map(|count| match count {
+            1 => "1 container".to_owned(),
+            count => format!("{count} containers"),
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if details.is_empty() {
+        format!("{name} answered.")
+    } else {
+        format!("{name} answered. {}.", details.join(", "))
+    }
+}

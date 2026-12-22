@@ -1,307 +1,181 @@
-//! Security view: Post-Quantum TLS posture summary, API Keys, and Enrollment Tokens.
+//! Security: keys, tokens for new devices, and encryption.
 
-use gpui::{
-    ClickEvent, Context, Div, FontWeight, InteractiveElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
+use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, SharedString, Styled, div, px};
+use labtether_ui_kit::{
+    ButtonKind, empty_state, key_value, note, secondary_button, section, section_title, sheet,
+    small, tall_row, two_lines,
 };
-use labtether_ui_kit::components::{key_value_row, page_title, section_card};
-use labtether_ui_kit::{DARK_PALETTE, Rgb, action_button, status_badge, to_gpui_rgb};
+use labtether_ui_state::forms::{Form, KeyForm};
 use labtether_ui_state::{
-    AdminUiEvent, AdminUiState, ApiKeyItem, EnrollmentTokenItem, SecurityPosture, UserRole,
+    ApiKeyItem, EnrollmentTokenItem, HubAction, SecurityPosture, Target, title_case,
 };
 
-use crate::views::format_unix_timestamp;
+use super::parts::{DOT, form_button, hub_button, no_rows, row_end};
+use super::{PageView, Ui};
+use crate::DesktopShell;
 
-pub(crate) fn render<V: 'static>(
-    state: &AdminUiState,
-    cx: &Context<V>,
-    on_event: fn(&mut V, AdminUiEvent, &mut Context<V>),
-) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .gap(px(16.0))
-        .child(page_title("Security"))
-        .child(render_posture(&state.security_posture))
-        .child(render_api_keys(&state.api_keys, cx, on_event))
-        .child(render_enrollment_tokens(
-            &state.enrollment_tokens,
-            cx,
-            on_event,
-        ))
-}
-
-fn render_posture(posture: &SecurityPosture) -> Div {
-    let palette = DARK_PALETTE;
-    let (badge_label, badge_color) = if posture.is_pq_compliant() {
-        ("Active", palette.status_online)
-    } else if posture.pq_tls_enabled {
-        ("Partial", palette.status_warn)
-    } else {
-        ("Disabled", palette.status_error)
-    };
-    let protocol = if posture.pq_tls_enabled {
-        "TLS 1.3"
-    } else {
-        "Not enabled"
-    };
-    let strict_label = if posture.strict_pq_enforced {
-        "Enforced"
-    } else {
-        "Not enforced"
-    };
-
-    section_card("Post-Quantum TLS")
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(12.0))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(to_gpui_rgb(palette.text_secondary))
-                        .child("Posture"),
-                )
-                .child(status_badge(badge_label, badge_color)),
-        )
-        .child(key_value_row("Protocol", protocol))
-        .child(key_value_row("Strict Mode", strict_label))
-        .child(key_value_row(
-            "Key Exchange",
-            reported_value(&posture.key_exchange_group),
-        ))
-        .child(key_value_row(
-            "Data at Rest",
-            reported_value(&posture.at_rest_cipher),
-        ))
-}
-
-fn render_api_keys<V: 'static>(
-    keys: &[ApiKeyItem],
-    cx: &Context<V>,
-    on_event: fn(&mut V, AdminUiEvent, &mut Context<V>),
-) -> Div {
-    let card = section_card("API Keys");
-    if keys.is_empty() {
-        return card.child(
-            div()
-                .text_sm()
-                .text_color(to_gpui_rgb(DARK_PALETTE.text_secondary))
-                .child("No API keys"),
-        );
+pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
+    let page = ui.state.active_page;
+    if !ui.state.has_loaded(page) || ui.state.closed_pages.contains(&page) {
+        return PageView::new(no_rows(ui, || empty_state("", ""), cx));
     }
-
-    card.children(
-        keys.iter()
-            .enumerate()
-            .map(|(idx, key)| render_api_key_row(idx, key, cx, on_event)),
+    let admin = &ui.state.admin;
+    let keys = admin
+        .api_keys
+        .iter()
+        .map(|key| api_key(ui, key, cx).into_any_element());
+    let tokens = admin
+        .enrollment_tokens
+        .iter()
+        .map(|token| enrollment_token(ui, token, cx).into_any_element());
+    PageView::new(
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(px(28.0))
+            .children(ui.state.is_full_admin().then(|| {
+                let new_key = form_button(
+                    small(secondary_button("new-api-key", "New API key")),
+                    || Form::ApiKey(KeyForm::default()),
+                    cx,
+                );
+                section(
+                    section_title("API keys").child(new_key),
+                    rows_or(keys.collect(), "No API keys yet"),
+                )
+            }))
+            .children(ui.state.can("credentials:read").then(|| {
+                section(
+                    section_title("Enrollment tokens"),
+                    rows_or(tokens.collect(), "No enrollment tokens yet"),
+                )
+            }))
+            .child(section(
+                section_title("Encryption"),
+                encryption(admin.security_posture.as_ref()),
+            )),
     )
 }
 
-fn render_api_key_row<V: 'static>(
-    idx: usize,
-    key: &ApiKeyItem,
-    cx: &Context<V>,
-    on_event: fn(&mut V, AdminUiEvent, &mut Context<V>),
-) -> Div {
-    let palette = DARK_PALETTE;
-    let status_color = if key.revoked {
-        palette.text_secondary
+fn rows_or(rows: Vec<AnyElement>, empty: &'static str) -> Div {
+    if rows.is_empty() {
+        sheet().child(note(empty))
     } else {
-        palette.status_online
-    };
-    let meta = format!(
-        "{} | Created {} | Last used {}",
-        key.key_prefix,
-        format_unix_timestamp(key.created_unix),
-        format_unix_timestamp(key.last_used_unix)
+        sheet().children(rows)
+    }
+}
+
+fn api_key(ui: &Ui, key: &ApiKeyItem, cx: &Context<DesktopShell>) -> impl IntoElement {
+    let mut detail = vec![title_case(&key.role)];
+    if !key.scopes.iter().any(|scope| scope == "*") {
+        detail.push(key.scopes.join(", "));
+    }
+    detail.extend(
+        key.created_unix
+            .map(|unix| format!("Created {}", ui.clock.short(unix))),
     );
-
-    let mut actions = div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap(px(8.0))
-        .child(status_badge(key.role.label(), role_color(key.role)))
-        .child(status_badge(key.status_label(), status_color));
-
-    if !key.revoked {
-        let button_id = SharedString::from(format!("revoke-api-key-{idx}-{}", key.id));
-        let selector_id = key.id.clone();
-        let click_id = key.id.clone();
-        actions = actions.child(
-            action_button(button_id, "Revoke")
-                .debug_selector(move || format!("revoke-api-key-{selector_id}"))
-                .on_click(cx.listener(move |view, _event: &ClickEvent, _window, cx| {
-                    on_event(
-                        view,
-                        AdminUiEvent::RevokeApiKey {
-                            key_id: click_id.clone(),
-                        },
-                        cx,
-                    );
-                })),
-        );
-    }
-
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .p(px(12.0))
-        .gap(px(12.0))
-        .rounded(px(4.0))
-        .border_1()
-        .border_color(to_gpui_rgb(palette.border))
-        .bg(to_gpui_rgb(palette.canvas))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.0))
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(to_gpui_rgb(palette.text_primary))
-                        .child(SharedString::from(key.name.as_str())),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(to_gpui_rgb(palette.text_secondary))
-                        .child(meta),
-                ),
-        )
-        .child(actions)
+    detail.push(match key.last_used_unix {
+        Some(unix) => format!("Last used {}", ui.clock.short(unix)),
+        None => "Never used".to_owned(),
+    });
+    detail.retain(|words| !words.is_empty());
+    let id = &key.id;
+    let expired = key
+        .expires_unix
+        .is_some_and(|unix| unix <= ui.clock.now_unix());
+    let state = match (key.revoked, key.expires_unix) {
+        (true, _) => Some("Revoked".to_owned()),
+        (false, Some(unix)) if expired => Some(format!("Expired {}", ui.clock.short(unix))),
+        (false, Some(unix)) => Some(format!("Expires {}", ui.clock.short(unix))),
+        (false, None) => None,
+    };
+    let revoke = (!key.revoked && !expired)
+        .then(|| {
+            hub_button(
+                ui,
+                format!("revoke-api-key-{id}"),
+                HubAction::RevokeApiKey(Target::new(&**id, &*key.name)),
+                ButtonKind::Secondary,
+                cx,
+            )
+        })
+        .flatten();
+    tall_row(format!("api-key-row-{id}"))
+        .child(two_lines(
+            SharedString::from(key.name.clone()),
+            detail.join(DOT),
+        ))
+        .children(state.map(row_end))
+        .children(revoke)
 }
 
-fn render_enrollment_tokens<V: 'static>(
-    tokens: &[EnrollmentTokenItem],
-    cx: &Context<V>,
-    on_event: fn(&mut V, AdminUiEvent, &mut Context<V>),
-) -> Div {
-    let card = section_card("Enrollment Tokens");
-    if tokens.is_empty() {
-        return card.child(
-            div()
-                .text_sm()
-                .text_color(to_gpui_rgb(DARK_PALETTE.text_secondary))
-                .child("No enrollment tokens"),
-        );
-    }
-
-    card.children(
-        tokens
-            .iter()
-            .enumerate()
-            .map(|(idx, token)| render_enrollment_token_row(idx, token, cx, on_event)),
-    )
-}
-
-fn render_enrollment_token_row<V: 'static>(
-    idx: usize,
+fn enrollment_token(
+    ui: &Ui,
     token: &EnrollmentTokenItem,
-    cx: &Context<V>,
-    on_event: fn(&mut V, AdminUiEvent, &mut Context<V>),
-) -> Div {
-    let palette = DARK_PALETTE;
-    let status_color = if token.revoked {
-        palette.text_secondary
-    } else {
-        palette.status_online
+    cx: &Context<DesktopShell>,
+) -> impl IntoElement {
+    let id = &token.id;
+    let short = |unix| ui.clock.short(unix);
+    let detail = match (&token.used_by, token.used_unix) {
+        (Some(device), Some(unix)) => format!("Used by {device} {}", short(unix)),
+        (Some(device), None) => format!("Used by {device}"),
+        (None, Some(unix)) => format!("Used {}", short(unix)),
+        (None, None) if token.revoked => "Never used".to_owned(),
+        (None, None) if token.is_open(ui.clock.now_unix()) => {
+            format!("Expires {}", short(token.expires_unix))
+        }
+        (None, None) => format!("Expired {}", short(token.expires_unix)),
     };
-    let max_uses = match token.max_uses {
-        Some(limit) => limit.to_string(),
-        None => "unlimited".to_owned(),
-    };
-    let meta = format!(
-        "{} | Uses {}/{} | Expires {}",
-        token.token_prefix,
-        token.uses,
-        max_uses,
-        format_unix_timestamp(token.expires_unix)
-    );
-
-    let mut actions = div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap(px(8.0))
-        .child(status_badge(token.status_label(), status_color));
-
-    if !token.revoked {
-        let button_id = SharedString::from(format!("revoke-enrollment-token-{idx}-{}", token.id));
-        let selector_id = token.id.clone();
-        let click_id = token.id.clone();
-        actions = actions.child(
-            action_button(button_id, "Revoke")
-                .debug_selector(move || format!("revoke-enrollment-token-{selector_id}"))
-                .on_click(cx.listener(move |view, _event: &ClickEvent, _window, cx| {
-                    on_event(
-                        view,
-                        AdminUiEvent::RevokeEnrollmentToken {
-                            token_id: click_id.clone(),
-                        },
-                        cx,
-                    );
-                })),
-        );
-    }
-
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .p(px(12.0))
-        .gap(px(12.0))
-        .rounded(px(4.0))
-        .border_1()
-        .border_color(to_gpui_rgb(palette.border))
-        .bg(to_gpui_rgb(palette.canvas))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.0))
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(to_gpui_rgb(palette.text_primary))
-                        .child(SharedString::from(token.label.as_str())),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(to_gpui_rgb(palette.text_secondary))
-                        .child(meta),
-                ),
-        )
-        .child(actions)
+    let revoke = token
+        .is_open(ui.clock.now_unix())
+        .then(|| {
+            hub_button(
+                ui,
+                format!("revoke-token-{id}"),
+                HubAction::RevokeEnrollmentToken(Target::new(&**id, &*token.label)),
+                ButtonKind::Secondary,
+                cx,
+            )
+        })
+        .flatten();
+    tall_row(format!("enrollment-token-row-{id}"))
+        .child(two_lines(SharedString::from(token.label.clone()), detail))
+        .children(token.revoked.then(|| row_end("Revoked")))
+        .children(revoke)
 }
 
-fn reported_value(value: &str) -> SharedString {
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
-        SharedString::from("Not reported")
-    } else {
-        SharedString::from(trimmed)
+fn encryption(posture: Option<&SecurityPosture>) -> Div {
+    let Some(posture) = posture else {
+        return sheet().child(note("Checking"));
+    };
+    let connection = encryption_words(posture);
+    sheet().px(px(16.0)).py(px(10.0)).child(
+        div()
+            .flex()
+            .flex_col()
+            .child(key_value("Connection", connection))
+            .children(
+                filled(&posture.key_exchange_group)
+                    .filter(|_| posture.pq_tls_enabled)
+                    .map(|group| key_value("Key exchange", group.to_owned())),
+            )
+            .children(
+                filled(&posture.at_rest_cipher)
+                    .map(|cipher| key_value("Stored data", cipher.to_owned())),
+            ),
+    )
+}
+
+/// "Post-quantum TLS 1.3, required".
+pub(super) fn encryption_words(posture: &SecurityPosture) -> &'static str {
+    match (posture.pq_tls_enabled, posture.strict_pq_enforced) {
+        (true, true) => "Post-quantum TLS 1.3, required",
+        (true, false) => "Post-quantum TLS 1.3, optional",
+        (false, _) => "No post-quantum TLS",
     }
 }
 
-fn role_color(role: UserRole) -> Rgb {
-    match role {
-        UserRole::Admin => DARK_PALETTE.accent,
-        UserRole::Operator => DARK_PALETTE.text_primary,
-        UserRole::Viewer => DARK_PALETTE.text_secondary,
-    }
+fn filled(text: &str) -> Option<&str> {
+    Some(text.trim()).filter(|text| !text.is_empty())
 }

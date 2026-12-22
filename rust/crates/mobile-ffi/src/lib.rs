@@ -44,7 +44,10 @@ impl From<ClientError> for MobileError {
     fn from(value: ClientError) -> Self {
         match value {
             ClientError::InvalidUrl(msg) => Self::InvalidUrl(msg),
-            ClientError::Unauthorized => Self::Unauthorized,
+            // The iOS app has one answer for a wrong token and for a missing right.
+            ClientError::Unauthorized | ClientError::HttpStatus { status: 403, .. } => {
+                Self::Unauthorized
+            }
             ClientError::Transport(msg) => Self::Network(msg),
             ClientError::HttpStatus { status, message } => {
                 Self::Hub(format!("status {status}: {message}"))

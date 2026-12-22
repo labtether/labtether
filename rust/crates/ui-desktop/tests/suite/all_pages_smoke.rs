@@ -1,261 +1,271 @@
-//! Headless GPUI click-through test covering all 19 official LabTether pages.
+//! Clicks through all 19 pages with data on each of them.
 
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
+use labtether_client_core::{AlertSummary, NodeSummary};
 use labtether_ui_desktop::DesktopShell;
 use labtether_ui_state::{
-    ActionItem, ActionRunStatus, ApiKeyItem, AuditLogItem, AuditOutcome, ContainerItem,
-    DeliveryStatus, DesktopState, EnrollmentTokenItem, FileEntry, GroupItem, HealthCheckItem,
-    HealthStatus, LogRow, Page, RemoteProtocol, RemoteSessionSummary, ScheduleItem, ScheduleKind,
-    SecurityPosture, ServiceItem, TerminalSessionSummary, TopologyEdgeItem, TopologyNodeItem,
-    UserItem, UserRole, WebhookItem,
+    ActionItem, ApiKeyItem, AuditFilter, AuditLogItem, AuditOutcome, ContainerItem,
+    ContainerStatus, DesktopState, EnrollmentTokenItem, GroupItem, HealthCheckItem, HealthStatus,
+    ListFilter, LogLevelFilter, LogRow, Page, Relation, RunStatus, ScheduleItem, SecurityPosture,
+    ServiceItem, Topology, TopologyEdge, UserItem, WebhookItem,
 };
 
-fn click_selector(cx: &mut VisualTestContext, selector: &'static str) {
+const NOW: i64 = 1_797_781_740;
+
+fn click(cx: &mut VisualTestContext, selector: &'static str) {
     let bounds = cx
         .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("expected rendered bounds for selector `{selector}`"));
+        .unwrap_or_else(|| panic!("nothing on screen is called `{selector}`"));
     cx.simulate_click(bounds.center(), Modifiers::none());
     cx.run_until_parked();
 }
 
+fn node(id: &str, name: &str, status: &str) -> NodeSummary {
+    NodeSummary {
+        asset_id: id.to_owned(),
+        name: name.to_owned(),
+        status: status.to_owned(),
+        platform: "linux".to_owned(),
+        capabilities: vec!["terminal".to_owned(), "heartbeat".to_owned()],
+        last_seen_unix: NOW,
+    }
+}
+
 fn seeded_state() -> DesktopState {
     let mut state = DesktopState::default();
-    state.mark_connected();
-    state.infra.set_topology(
-        vec![
-            TopologyNodeItem {
-                id: "node-pve01".to_owned(),
-                name: "pve01".to_owned(),
-                role: "hypervisor".to_owned(),
-                status: "online".to_owned(),
-                address: "192.0.2.10".to_owned(),
-                group_id: Some("grp-core".to_owned()),
-            },
-            TopologyNodeItem {
-                id: "node-nas01".to_owned(),
-                name: "nas01".to_owned(),
-                role: "storage".to_owned(),
-                status: "online".to_owned(),
-                address: "192.0.2.20".to_owned(),
-                group_id: Some("grp-core".to_owned()),
-            },
-        ],
-        vec![TopologyEdgeItem {
-            source_id: "node-pve01".to_owned(),
-            target_id: "node-nas01".to_owned(),
-            kind: "depends_on".to_owned(),
-            latency_ms: Some(1),
-            degraded: false,
-        }],
-    );
+    assert!(state.configure_settings("https://hub01:8443", true));
+    state.mark_connected(NOW);
+    state.lists_loaded = true;
+    state.set_nodes(vec![
+        node("node-pve01", "pve01", "online"),
+        node("node-nas01", "nas01", "degraded"),
+    ]);
+    state.set_alerts(vec![AlertSummary {
+        asset_id: "node-nas01".to_owned(),
+        asset_name: "nas01".to_owned(),
+        summary: "nas01 reported status degraded".to_owned(),
+        active: true,
+        acknowledged: false,
+        updated_unix: NOW,
+    }]);
+    seed_infra(&mut state);
+    seed_automation(&mut state);
+    seed_admin(&mut state);
+    state
+}
+
+fn seed_infra(state: &mut DesktopState) {
+    state.set_topology(Topology::new(vec![TopologyEdge {
+        id: "edge-1".to_owned(),
+        source_id: "node-nas01".to_owned(),
+        target_id: "node-pve01".to_owned(),
+        relation: Relation::HostedOn,
+    }]));
     state.infra.set_services(vec![ServiceItem {
         id: "svc-dns".to_owned(),
         name: "CoreDNS".to_owned(),
+        category: "network".to_owned(),
         host_id: "node-pve01".to_owned(),
         host_name: "pve01".to_owned(),
-        protocol: "udp".to_owned(),
-        port: 53,
-        status: "online".to_owned(),
-        latency_ms: Some(2),
-        last_check_unix: 1_797_781_740,
-        endpoint: "192.0.2.10:53".to_owned(),
+        status: HealthStatus::Up,
+        url: Some("https://dns.example.test".to_owned()),
     }]);
     state.infra.set_containers(vec![ContainerItem {
         id: "ctr-proxy".to_owned(),
         name: "traefik".to_owned(),
         host_id: "node-pve01".to_owned(),
         host_name: "pve01".to_owned(),
-        image: "traefik:latest".to_owned(),
-        status: "running".to_owned(),
+        image: "traefik:3".to_owned(),
+        status: ContainerStatus::Running,
+        detail: "Up 10 days".to_owned(),
         ports: vec!["443/tcp".to_owned()],
-        uptime_secs: 3_600,
+        controlled_by: Some("docker-01".to_owned()),
     }]);
     state.infra.set_groups(vec![GroupItem {
         id: "grp-core".to_owned(),
         name: "Core".to_owned(),
-        profile: "production".to_owned(),
+        description: "Hosts in the rack".to_owned(),
         member_ids: vec!["node-pve01".to_owned(), "node-nas01".to_owned()],
-        maintenance: false,
-        maintenance_until_unix: None,
-        description: "Primary homelab hosts".to_owned(),
+        ..GroupItem::default()
     }]);
-    state
-        .access
-        .terminal
-        .set_sessions(vec![TerminalSessionSummary {
-            session_id: "term-1".to_owned(),
-            asset_id: "node-pve01".to_owned(),
-            asset_name: "pve01".to_owned(),
-            shell: "/bin/bash".to_owned(),
-            status: "connected".to_owned(),
-            started_unix: 1_797_781_740,
-        }]);
-    state.access.files.set_path("/srv/data");
-    state.access.files.set_entries(vec![FileEntry {
-        name: "backup.tar.zst".to_owned(),
-        path: "/srv/data/backup.tar.zst".to_owned(),
-        is_dir: false,
-        size_bytes: 1_048_576,
-        modified_unix: 1_797_781_740,
-    }]);
-    state.access.remote.set_sessions(vec![RemoteSessionSummary {
+    let line = |id: &str, level: &str| LogRow {
+        id: id.to_owned(),
         asset_id: "node-pve01".to_owned(),
         asset_name: "pve01".to_owned(),
-        protocol: RemoteProtocol::Vnc,
-        status: "ready".to_owned(),
-        resolution: "1920x1080".to_owned(),
-    }]);
-    state.access.logs.push_row(LogRow {
-        id: "log-1".to_owned(),
-        asset_name: "pve01".to_owned(),
-        source: "agent".to_owned(),
-        level: "warn".to_owned(),
-        message: "SMART temperature elevated".to_owned(),
-        recorded_unix: 1_797_781_740,
-    });
+        source: "smartd".to_owned(),
+        level: level.to_owned(),
+        message: "Temperature is 58 C".to_owned(),
+        recorded_unix: NOW,
+    };
+    state
+        .access
+        .logs
+        .set_rows(vec![line("log-1", "warn"), line("log-2", "info")]);
+}
+
+fn seed_automation(state: &mut DesktopState) {
+    let targets = || vec!["nas01".to_owned()];
     state.automation.set_actions(vec![ActionItem {
         id: "act-1".to_owned(),
         name: "Restart proxy".to_owned(),
-        target_scope: "pve01".to_owned(),
-        last_run_status: ActionRunStatus::Never,
-        last_run_at: None,
+        step_count: 1,
+        targets: targets(),
+        last_run_unix: Some(NOW),
+        last_run_status: Some(RunStatus::Failed),
+        last_error: Some("The agent did not answer.".to_owned()),
     }]);
     state.automation.set_webhooks(vec![WebhookItem {
         id: "wh-1".to_owned(),
-        name: "Alerts".to_owned(),
-        url: "https://hooks.example.test/lab".to_owned(),
+        name: "Chat".to_owned(),
+        url: "https://hooks.example.test/secret".to_owned(),
+        events: vec!["alert.created".to_owned()],
         enabled: true,
-        last_delivery_status: DeliveryStatus::Delivered,
-        last_delivery_at: Some("2026-12-21 03:00 UTC".to_owned()),
+        last_delivery: None,
     }]);
     state.automation.set_schedules(vec![ScheduleItem {
         id: "sch-1".to_owned(),
         name: "Nightly scrub".to_owned(),
-        kind: ScheduleKind::Cron("0 3 * * *".to_owned()),
-        target_scope: "nas01".to_owned(),
-        next_run_at: Some("2026-12-22 03:00 UTC".to_owned()),
+        cron: "0 3 * * *".to_owned(),
+        job: Some("zpool scrub tank".to_owned()),
+        targets: targets(),
         enabled: true,
-        last_run_status: ActionRunStatus::Succeeded,
+        next_run_unix: Some(NOW + 3_600),
+        ..ScheduleItem::default()
     }]);
     state.automation.set_health_checks(vec![HealthCheckItem {
         id: "hc-1".to_owned(),
-        name: "Hub HTTPS".to_owned(),
-        target: "https://hub.example.test/healthz".to_owned(),
-        status: HealthStatus::Healthy,
+        name: "Hub".to_owned(),
+        target: "https://hub01:8443/healthz".to_owned(),
+        status: HealthStatus::Up,
+        last_checked_unix: Some(NOW),
         latency_ms: Some(12),
-        uptime_bps: 9_995,
-        last_checked_at: Some("2026-12-21 03:05 UTC".to_owned()),
+        last_error: None,
     }]);
+}
+
+fn seed_admin(state: &mut DesktopState) {
     state.admin.set_users(vec![UserItem {
         id: "u-1".to_owned(),
         username: "alice".to_owned(),
-        email: "alice@example.com".to_owned(),
-        role: UserRole::Admin,
-        disabled: false,
-        last_login_unix: 1_797_781_740,
+        role: "admin".to_owned(),
+        sign_in: "local".to_owned(),
+        created_unix: Some(NOW),
+        ..UserItem::default()
     }]);
     state.admin.set_api_keys(vec![ApiKeyItem {
         id: "k-1".to_owned(),
         name: "cli".to_owned(),
-        key_prefix: "lt_live_abc1".to_owned(),
-        role: UserRole::Operator,
-        created_unix: 1_797_781_700,
-        last_used_unix: 1_797_781_740,
-        revoked: false,
+        role: "operator".to_owned(),
+        created_unix: Some(NOW),
+        scopes: vec!["*".to_owned()],
+        ..ApiKeyItem::default()
     }]);
     state.admin.set_enrollment_tokens(vec![EnrollmentTokenItem {
         id: "et-1".to_owned(),
         label: "rack-a".to_owned(),
-        token_prefix: "lt_enr_1234".to_owned(),
-        expires_unix: 1_797_868_100,
-        uses: 0,
-        max_uses: Some(1),
+        expires_unix: i64::from(u32::MAX),
+        used_unix: None,
+        used_by: None,
         revoked: false,
     }]);
-    state.admin.set_security_posture(SecurityPosture {
+    state.admin.security_posture = Some(SecurityPosture {
         pq_tls_enabled: true,
         strict_pq_enforced: true,
         key_exchange_group: "X25519MLKEM768".to_owned(), // gitleaks:allow
         at_rest_cipher: "AES-256-GCM".to_owned(),
     });
-    state.admin.set_audit_logs(
-        vec![AuditLogItem {
-            id: "aud-1".to_owned(),
-            timestamp_unix: 1_797_781_740,
-            actor: "alice".to_owned(),
-            action: "alert.ack".to_owned(),
-            target: "nas01".to_owned(),
-            outcome: AuditOutcome::Allowed,
-            entry_hash: "0123456789abcdef".to_owned(),
-        }],
-        Some(true),
-    );
-    state
+    let entry = |id: &str, outcome| AuditLogItem {
+        id: id.to_owned(),
+        timestamp_unix: NOW,
+        actor: "alice".to_owned(),
+        event: "alert.ack".to_owned(),
+        target: "nas01".to_owned(),
+        outcome,
+        summary: String::new(),
+    };
+    state.admin.set_audit_logs(vec![
+        entry("aud-1", Some(AuditOutcome::Denied)),
+        entry("aud-2", None),
+    ]);
 }
 
-/// Risk: any of the 19 official LabTether pages could fail to render, overflow sidebar
-/// click bounds, or fail to dispatch domain click events inside GPUI.
+/// What only this page shows when it draws its data.
+const PAGES: [(&str, Page, &str); 19] = [
+    ("nav-dashboard", Page::Dashboard, "stat-online"),
+    ("nav-devices", Page::Devices, "device-row-node-nas01"),
+    ("nav-topology", Page::Topology, "topology-node-node-pve01"),
+    ("nav-services", Page::Services, "service-row-svc-dns"),
+    (
+        "nav-containers",
+        Page::Containers,
+        "container-row-ctr-proxy",
+    ),
+    ("nav-terminal", Page::Terminal, "header-bar"),
+    ("nav-files", Page::Files, "header-bar"),
+    ("nav-remote-view", Page::RemoteView, "header-bar"),
+    ("nav-logs", Page::Logs, "log-row-log-1"),
+    ("nav-alerts", Page::Alerts, "alert-row-node-nas01"),
+    ("nav-actions", Page::Actions, "action-row-act-1"),
+    ("nav-webhooks", Page::Webhooks, "webhook-row-wh-1"),
+    ("nav-schedules", Page::Schedules, "schedule-row-sch-1"),
+    ("nav-groups", Page::Groups, "group-row-grp-core"),
+    ("nav-health", Page::Health, "health-check-row-hc-1"),
+    ("nav-users", Page::Users, "user-row-u-1"),
+    ("nav-security", Page::Security, "api-key-row-k-1"),
+    ("nav-audit-log", Page::AuditLog, "audit-row-aud-1"),
+    ("nav-settings", Page::Settings, "edit-connection"),
+];
+
+/// Risk: a page cannot be opened from the sidebar, or fails to draw what the Hub sent.
 #[gpui::test]
-fn desktop_shell_navigates_and_interacts_across_all_19_pages(cx: &mut TestAppContext) {
-    let (view, cx) = cx.add_window_view(|_window, _cx| DesktopShell::new(seeded_state()));
-
-    let nav_cases = [
-        ("nav-dashboard", Page::Dashboard),
-        ("nav-devices", Page::Devices),
-        ("nav-topology", Page::Topology),
-        ("nav-services", Page::Services),
-        ("nav-containers", Page::Containers),
-        ("nav-terminal", Page::Terminal),
-        ("nav-files", Page::Files),
-        ("nav-remote-view", Page::RemoteView),
-        ("nav-logs", Page::Logs),
-        ("nav-alerts", Page::Alerts),
-        ("nav-actions", Page::Actions),
-        ("nav-webhooks", Page::Webhooks),
-        ("nav-schedules", Page::Schedules),
-        ("nav-groups", Page::Groups),
-        ("nav-health", Page::Health),
-        ("nav-users", Page::Users),
-        ("nav-security", Page::Security),
-        ("nav-audit-log", Page::AuditLog),
-        ("nav-settings", Page::Settings),
-    ];
-
-    for (selector, expected_page) in nav_cases {
-        click_selector(cx, selector);
-        view.read_with(cx, |shell, _| {
-            assert_eq!(shell.state().active_page, expected_page);
-        });
+fn every_page_opens_and_shows_its_data(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|window, cx| DesktopShell::new(seeded_state(), window, cx));
+    for (link, page, content) in PAGES {
+        click(cx, link);
+        view.read_with(cx, |shell, _| assert_eq!(shell.state().active_page, page));
+        assert!(cx.debug_bounds(content).is_some(), "{page:?} is empty");
     }
+}
 
-    // Spot-check interactive mutations across each new domain group.
-    click_selector(cx, "nav-actions");
-    click_selector(cx, "run-action-act-1");
+/// Risk: a filter does nothing, or a device name does not lead to its device.
+#[gpui::test]
+fn filters_and_device_links_work(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|window, cx| DesktopShell::new(seeded_state(), window, cx));
+    click(cx, "nav-devices");
+    click(cx, "devices-filter-attention");
+    assert!(cx.debug_bounds("device-row-node-pve01").is_none());
+
+    click(cx, "nav-logs");
+    click(cx, "logs-filter-warn");
+    assert!(cx.debug_bounds("log-row-log-2").is_none());
+    click(cx, "logs-toggle-pause");
+
+    click(cx, "nav-audit-log");
+    click(cx, "audit-filter-denied");
+    assert!(cx.debug_bounds("audit-row-aud-2").is_none());
     view.read_with(cx, |shell, _| {
+        let state = shell.state();
+        assert_eq!(state.nodes.filter().list, ListFilter::Narrow);
         assert_eq!(
-            shell.state().automation.actions[0].last_run_status,
-            ActionRunStatus::Queued
+            state.access.logs.rows().filter().level,
+            LogLevelFilter::Warn
+        );
+        assert!(state.access.logs.is_paused());
+        assert_eq!(state.admin.audit_logs.filter(), &AuditFilter::Denied);
+    });
+
+    click(cx, "nav-containers");
+    click(cx, "container-host-ctr-proxy");
+    view.read_with(cx, |shell, _| {
+        assert_eq!(shell.state().active_page, Page::Devices);
+        assert_eq!(
+            shell.state().selected_asset_id.as_deref(),
+            Some("node-pve01")
         );
     });
 
-    click_selector(cx, "nav-logs");
-    click_selector(cx, "logs-toggle-pause");
-    view.read_with(cx, |shell, _| {
-        assert!(shell.state().access.logs.paused);
-    });
-
-    click_selector(cx, "nav-security");
-    click_selector(cx, "revoke-api-key-k-1");
-    view.read_with(cx, |shell, _| {
-        assert!(shell.state().admin.api_keys[0].revoked);
-    });
-
-    // Verify command palette opens from the sidebar button and navigates to a selected page.
-    click_selector(cx, "open-command-palette");
-    view.read_with(cx, |shell, _| {
-        assert!(shell.state().palette.open);
-    });
-    click_selector(cx, "palette-item-page-dashboard");
+    click(cx, "open-command-palette");
+    click(cx, "palette-item-page-dashboard");
     view.read_with(cx, |shell, _| {
         assert!(!shell.state().palette.open);
         assert_eq!(shell.state().active_page, Page::Dashboard);

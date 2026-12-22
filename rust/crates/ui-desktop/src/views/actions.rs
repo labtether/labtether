@@ -1,136 +1,102 @@
-//! Actions view: saved actions list with target scope, last run status, and Run control.
+//! Saved actions, and how the last run went.
 
 use gpui::{
-    ClickEvent, Context, Div, FontWeight, InteractiveElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
+    Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder,
 };
-use labtether_ui_kit::{DARK_PALETTE, Rgb, action_button, status_badge, to_gpui_rgb};
-use labtether_ui_state::{ActionItem, ActionRunStatus, AutomationUiEvent, AutomationUiState};
+use labtether_ui_kit::{
+    ButtonKind, clickable, detail_panel, empty_state, key_value, tall_row, two_lines,
+};
+use labtether_ui_state::{ActionItem, HubAction, Target};
 
-pub(crate) fn render<V: 'static>(
-    state: &AutomationUiState,
-    cx: &Context<V>,
-    on_event: fn(&mut V, AutomationUiEvent, &mut Context<V>),
-) -> Div {
-    let palette = DARK_PALETTE;
-    let mut list = div().flex().flex_col().gap(px(8.0));
+use super::parts::{ActionMenu, DOT, close_panel, hub_button, list_sheet, on_click};
+use super::runs::{last_run, last_run_time, report};
+use super::{PageView, Ui};
+use crate::DesktopShell;
 
-    if state.actions.is_empty() {
-        list = list.child(
-            div()
-                .p(px(16.0))
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(to_gpui_rgb(palette.border))
-                .bg(to_gpui_rgb(palette.panel))
-                .text_sm()
-                .text_color(to_gpui_rgb(palette.text_secondary))
-                .child("No actions"),
-        );
-    } else {
-        list = list.children(
-            state
-                .actions
-                .iter()
-                .enumerate()
-                .map(|(idx, action)| render_action_row(idx, action, cx, on_event)),
-        );
-    }
-
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .gap(px(16.0))
-        .child(
-            div()
-                .text_xl()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(to_gpui_rgb(palette.text_primary))
-                .child("Actions"),
-        )
-        .child(list)
+pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
+    let automation = &ui.state.automation;
+    let rows = automation
+        .actions
+        .iter()
+        .map(|action| row(ui, action, cx).into_any_element())
+        .collect();
+    let chosen = automation.selected_action_id.as_deref();
+    let action = automation
+        .actions
+        .iter()
+        .find(|action| Some(&*action.id) == chosen);
+    PageView::new(list_sheet(
+        ui,
+        rows,
+        || empty_state("No saved actions yet", ""),
+        cx,
+    ))
+    .panel(
+        chosen.unwrap_or_default().to_owned(),
+        action.map(|action| details(ui, action, cx)),
+    )
 }
 
-fn render_action_row<V: 'static>(
-    idx: usize,
-    action: &ActionItem,
-    cx: &Context<V>,
-    on_event: fn(&mut V, AutomationUiEvent, &mut Context<V>),
-) -> Div {
-    let palette = DARK_PALETTE;
-    let meta = match action.last_run_at.as_deref() {
-        Some(ts) if !ts.trim().is_empty() => {
-            format!("{} | Last run: {ts}", action.target_scope)
-        }
-        _ => action.target_scope.clone(),
+fn row(ui: &Ui, action: &ActionItem, cx: &Context<DesktopShell>) -> impl IntoElement {
+    let steps = match action.step_count {
+        0 => None,
+        1 => Some("1 step".to_owned()),
+        count => Some(format!("{count} steps")),
     };
-    let click_id = action.id.clone();
-    let selector_id = action.id.clone();
-    let button_id = SharedString::from(format!("run-action-{idx}-{}", action.id));
+    let targets = (!action.targets.is_empty()).then(|| action.targets.join(", "));
+    let detail: Vec<String> = steps.into_iter().chain(targets).collect();
+    let id = action.id.clone();
+    let selected = ui.state.automation.selected_action_id.as_deref() == Some(&*id);
+    let target = Target::new(&*id, &*action.name);
+    let menu = ActionMenu::new(ui, format!("action-menu-{id}"), &action.name, cx)
+        .hub(HubAction::DeleteAction(target.clone()));
+    clickable(tall_row(format!("action-row-{id}")), selected)
+        .child(two_lines(
+            SharedString::from(action.name.clone()),
+            detail.join(DOT),
+        ))
+        .child(last_run(
+            ui,
+            action.last_run_status,
+            action.last_run_unix,
+            Some("Not run yet"),
+        ))
+        .children(hub_button(
+            ui,
+            format!("run-action-{id}"),
+            HubAction::RunAction(target),
+            ButtonKind::Secondary,
+            cx,
+        ))
+        .children(menu.build())
+        .on_click(on_click(cx, move |shell, _, cx| {
+            shell.state.automation.selected_action_id = Some(id.clone());
+            cx.notify();
+        }))
+}
 
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .p(px(14.0))
-        .gap(px(12.0))
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(to_gpui_rgb(palette.border))
-        .bg(to_gpui_rgb(palette.panel))
+fn details(ui: &Ui, action: &ActionItem, cx: &Context<DesktopShell>) -> Div {
+    let run = HubAction::RunAction(Target::new(&*action.id, &*action.name));
+    let running = ui.state.is_pending(&run);
+    detail_panel(action.name.clone(), close_panel(cx))
+        .debug_selector(|| "action-detail".to_owned())
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(4.0))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(to_gpui_rgb(palette.text_primary))
-                                .child(SharedString::from(action.name.as_str())),
-                        )
-                        .child(status_badge(
-                            action.last_run_status.label(),
-                            run_status_color(action.last_run_status),
-                        )),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(to_gpui_rgb(palette.text_secondary))
-                        .child(meta),
+                .when(!action.targets.is_empty(), |rows| {
+                    rows.child(key_value("Runs on", action.targets.join(", ")))
+                })
+                .children(
+                    last_run_time(ui, &action.id, action.last_run_unix)
+                        .map(|time| key_value("Last run", time)),
                 ),
         )
-        .child(
-            action_button(button_id, "Run")
-                .debug_selector(move || format!("run-action-{selector_id}"))
-                .on_click(cx.listener(move |view, _event: &ClickEvent, _window, cx| {
-                    on_event(
-                        view,
-                        AutomationUiEvent::RunAction {
-                            id: click_id.clone(),
-                        },
-                        cx,
-                    );
-                })),
-        )
-}
-
-fn run_status_color(status: ActionRunStatus) -> Rgb {
-    match status {
-        ActionRunStatus::Succeeded => DARK_PALETTE.status_online,
-        ActionRunStatus::Queued => DARK_PALETTE.status_warn,
-        ActionRunStatus::Running => DARK_PALETTE.accent,
-        ActionRunStatus::Failed => DARK_PALETTE.status_error,
-        ActionRunStatus::Never => DARK_PALETTE.text_secondary,
-    }
+        .child(report(
+            ui,
+            &action.id,
+            running,
+            action.last_error.as_deref(),
+        ))
 }

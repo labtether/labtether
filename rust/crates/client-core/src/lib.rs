@@ -1,13 +1,20 @@
 //! Shared typed Hub HTTP client for LabTether desktop, CLI, and mobile clients.
 
+pub mod admin;
+mod diagnose;
 pub mod docker_hosts;
 pub mod endpoints;
+pub mod enrollment;
+pub mod fleet_calls;
+pub mod fleet_records;
 pub mod hub_calls;
 pub mod hub_records;
 mod optional_time;
+pub mod people;
 pub mod raw_http;
 pub mod v3_mutations;
 
+pub use diagnose::TransportFailure;
 pub use raw_http::{RawHttpHeader, RawHttpResponse};
 
 use http::header::{AUTHORIZATION, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
@@ -36,6 +43,7 @@ pub enum ClientError {
     InvalidUrl(String),
     #[error("transport failure: {0}")]
     Transport(String),
+    /// The token is not valid, or not any more. A `403` is an [`Self::HttpStatus`].
     #[error("authentication failed")]
     Unauthorized,
     #[error("hub returned status {status}: {message}")]
@@ -44,6 +52,28 @@ pub enum ClientError {
     ResponseTooLarge,
     #[error("invalid json payload: {0}")]
     Decode(#[from] serde_json::Error),
+}
+
+impl ClientError {
+    /// The Hub's own reason, a sentence for a person. `None` when it gave none.
+    pub fn hub_sentence(&self) -> Option<String> {
+        // Older routes send a code in `error` and the sentence in `message`.
+        self.hub_text("message").or_else(|| self.hub_text("error"))
+    }
+
+    /// The Hub's name for the reason, such as `group_changed`. Only some refusals have one.
+    pub fn hub_code(&self) -> Option<String> {
+        self.hub_text("code")
+    }
+
+    fn hub_text(&self, key: &str) -> Option<String> {
+        let Self::HttpStatus { message, .. } = self else {
+            return None;
+        };
+        let body: serde_json::Value = serde_json::from_str(message).ok()?;
+        let text = body.get(key)?.as_str()?.trim();
+        (!text.is_empty()).then(|| text.to_owned())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -308,7 +338,7 @@ impl HubClient {
         if collected.len() > MAX_RESPONSE_BYTES {
             return Err(ClientError::ResponseTooLarge);
         }
-        if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+        if status == StatusCode::UNAUTHORIZED {
             return Err(ClientError::Unauthorized);
         }
         let unchanged = known.is_some() && status == StatusCode::NOT_MODIFIED;
@@ -337,6 +367,25 @@ struct Answer {
 #[cfg(test)]
 mod tests {
     use super::{ClientError, HubClient};
+
+    /// Risk: a person sees a code such as "conflict", or raw JSON, instead of the reason.
+    #[test]
+    fn the_reason_of_a_refusal_is_the_sentence_and_not_the_code() {
+        let refusal = |body: &str| {
+            let message = body.to_owned();
+            let status = 409;
+            ClientError::HttpStatus { status, message }.hub_sentence()
+        };
+        assert_eq!(
+            refusal(r#"{"error":"nas01 is not connected."}"#).as_deref(),
+            Some("nas01 is not connected.")
+        );
+        assert_eq!(
+            refusal(r#"{"error":"conflict","message":"This is the only admin."}"#).as_deref(),
+            Some("This is the only admin.")
+        );
+        assert_eq!(refusal("<html>Bad gateway</html>"), None);
+    }
 
     /// Risk: accepting non-HTTP schemes like `file://`, hostless URLs, or traversal alert IDs
     /// lets callers construct malformed or escaped endpoints instead of failing locally.
