@@ -199,7 +199,8 @@ impl AppState {
             Arc::clone(&agents),
             Arc::clone(&terminals),
         )
-        .with_audit(audit.clone());
+        .with_audit(audit.clone())
+        .with_devices(devices.clone());
         let remote_view =
             RemoteViewState::new(Arc::clone(&api_tokens), Arc::clone(&agents), audit.clone());
         let ops_control = OpsControlState::new(

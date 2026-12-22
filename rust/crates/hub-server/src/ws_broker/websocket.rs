@@ -4,7 +4,6 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use data_encoding::BASE64;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use labtether_protocol::{CommandRequestData, HeartbeatData};
@@ -16,8 +15,7 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
 use super::{
-    AgentBroker, AgentSessionInfo, BrokerError, CommandReply, HubEvent, MAX_TERMINAL_CHUNK_BYTES,
-    TerminalSessionBroker,
+    AgentBroker, AgentSessionInfo, BrokerError, CommandReply, HubEvent, TerminalSessionBroker,
 };
 
 /// Bounded outbound frame queue depth per connected agent WebSocket.
@@ -62,10 +60,24 @@ pub enum BrokerFrame {
         request_id: String,
         reply: CommandReply,
     },
+    /// Opens a shell. Sent only to an agent that offers a terminal.
+    TerminalStart {
+        session_id: String,
+        cols: i64,
+        rows: i64,
+    },
+    TerminalStarted {
+        session_id: String,
+    },
     TerminalChunk {
         session_id: String,
         /// Base64-encoded terminal bytes.
         data: String,
+    },
+    /// The person's app has taken this many more bytes of output.
+    TerminalAck {
+        session_id: String,
+        bytes: u64,
     },
     TerminalResize {
         session_id: String,
@@ -197,6 +209,7 @@ where
         }
     }
 
+    terminals.close_for_agent(session.session_id);
     guard.shutdown().await;
     Ok(session)
 }
@@ -270,34 +283,10 @@ fn handle_client_frame(
                 reply,
             );
         }
-        BrokerFrame::TerminalChunk { session_id, data } => {
-            let bytes = match decode_terminal_chunk(&data) {
-                Ok(bytes) => bytes,
-                Err(err) => {
-                    send_nonblocking_error(outbound_weak, err.to_string());
-                    return;
-                }
-            };
-            if let Err(err) =
-                terminals.broadcast_output_for_asset(&session.asset_id, &session_id, bytes)
-            {
-                send_nonblocking_error(outbound_weak, err.to_string());
-            }
-        }
-        BrokerFrame::TerminalResize {
-            session_id,
-            cols,
-            rows,
-        } => {
-            if let Err(err) = terminals.resize_for_asset(&session.asset_id, &session_id, cols, rows)
-            {
-                send_nonblocking_error(outbound_weak, err.to_string());
-            }
-        }
-        BrokerFrame::TerminalClose { session_id, reason } => {
-            if let Err(err) =
-                terminals.close_session_for_asset(&session.asset_id, &session_id, reason)
-            {
+        frame @ (BrokerFrame::TerminalStarted { .. }
+        | BrokerFrame::TerminalChunk { .. }
+        | BrokerFrame::TerminalClose { .. }) => {
+            if let Err(err) = terminals.receive(session, frame) {
                 send_nonblocking_error(outbound_weak, err.to_string());
             }
         }
@@ -306,7 +295,10 @@ fn handle_client_frame(
         }
         BrokerFrame::Command { .. }
         | BrokerFrame::Registered { .. }
-        | BrokerFrame::DeviceCredential { .. } => {
+        | BrokerFrame::DeviceCredential { .. }
+        | BrokerFrame::TerminalStart { .. }
+        | BrokerFrame::TerminalResize { .. }
+        | BrokerFrame::TerminalAck { .. } => {
             send_nonblocking_error(outbound_weak, "unexpected client frame".to_owned());
         }
         BrokerFrame::Error { .. } => {}
@@ -318,21 +310,6 @@ fn decode_frame(text: &str) -> Result<BrokerFrame, BrokerError> {
         return Err(BrokerError::PayloadTooLarge);
     }
     serde_json::from_str(text).map_err(|err| BrokerError::Protocol(err.to_string()))
-}
-
-fn decode_terminal_chunk(encoded: &str) -> Result<Vec<u8>, BrokerError> {
-    // Reject obviously oversized encoded chunks before allocating the decoded buffer.
-    let max_encoded = MAX_TERMINAL_CHUNK_BYTES.div_ceil(3) * 4;
-    if encoded.len() > max_encoded {
-        return Err(BrokerError::PayloadTooLarge);
-    }
-    let decoded = BASE64
-        .decode(encoded.as_bytes())
-        .map_err(|_| BrokerError::InvalidPayloadEncoding)?;
-    if decoded.len() > MAX_TERMINAL_CHUNK_BYTES {
-        return Err(BrokerError::PayloadTooLarge);
-    }
-    Ok(decoded)
 }
 
 fn send_nonblocking_error(outbound_weak: &mpsc::WeakSender<BrokerFrame>, message: String) {

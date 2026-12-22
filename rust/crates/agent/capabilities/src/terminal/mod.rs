@@ -7,7 +7,9 @@
 //! `tmux_control_*.go`. Advertises `capabilities=["terminal"]` and
 //! `terminal_reports_tmux_detach=true`.
 
+mod hub_link;
 mod session;
+mod shell_end;
 mod stream_input;
 mod tmux_client;
 mod tmux_output;
@@ -22,7 +24,7 @@ mod tests;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread;
 use std::time::Duration;
 
@@ -37,6 +39,8 @@ use labtether_protocol::{
 };
 
 use crate::Commands;
+
+pub use self::hub_link::HubTerminals;
 
 use self::session::{
     TERMINAL_REPORTS_TMUX_DETACH_META, TERMINAL_SHELL_EXITED_REASON, TerminalSession, clamp_u16,
@@ -156,7 +160,8 @@ impl TerminalManager {
             }
         };
 
-        let term_slot: Arc<Mutex<Option<Arc<TerminalSession>>>> = Arc::new(Mutex::new(None));
+        // Weak: the session owns the writer that calls this.
+        let term_slot: Arc<Mutex<Weak<TerminalSession>>> = Arc::default();
         let fail_slot = Arc::clone(&term_slot);
         let input_writer = StreamInputWriter::new(
             started.writer,
@@ -164,7 +169,7 @@ impl TerminalManager {
                 if let Some(sess) = fail_slot
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .as_ref()
+                    .upgrade()
                 {
                     sess.terminate();
                 }
@@ -173,7 +178,7 @@ impl TerminalManager {
         let session = TerminalSession::new(req.session_id.clone(), input_writer, started.backend);
         *term_slot
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::clone(&session));
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Arc::downgrade(&session);
 
         // Promote from pending -> active only if not cancelled or superseded.
         let promoted = {
@@ -206,44 +211,55 @@ impl TerminalManager {
 
         send_terminal_started(sink.as_ref(), &req.session_id, started.tmux_attached);
 
+        // Said once, by whichever comes first: the end of the output, or the
+        // shell when a background program keeps the output open.
+        let finish = {
+            let mgr = self.clone();
+            let session = Arc::clone(&session);
+            let sink = Arc::clone(&sink);
+            let tmux_path = started.attached_tmux_path;
+            let tmux_session = req.tmux_session;
+            Arc::new(move || {
+                if !mgr.cleanup_session(&session) {
+                    return;
+                }
+                let fallback = match tmux_path.as_deref() {
+                    Some(path) => tmux_client_close_reason(
+                        &mgr.inner.policy,
+                        path,
+                        &tmux_session,
+                        &mgr.inner.tmux_env,
+                    ),
+                    None => TERMINAL_SHELL_EXITED_REASON,
+                };
+                let reason = session.input_writer.reason(fallback);
+                send_terminal_closed(sink.as_ref(), &session.session_id, &reason);
+            })
+        };
+
         let output_done = Arc::new((Mutex::new(false), Condvar::new()));
+        let abandoned = Arc::clone(&finish);
         spawn_exit_watcher(
             started.waiter,
             Arc::clone(&session),
             Arc::clone(&output_done),
             started.drain_timeout,
+            move || abandoned(),
         );
 
-        let mgr = self.clone();
-        let out_session = Arc::clone(&session);
-        let out_done = Arc::clone(&output_done);
-        let tmux_path = started.attached_tmux_path;
-        let tmux_session = req.tmux_session;
         let chunk = started.output_chunk;
         let reader = started.reader;
         let _ = thread::Builder::new()
             .name("terminal-output".to_owned())
             .spawn(move || {
-                stream_output(&sink, &out_session.session_id, reader, chunk);
+                stream_output(&sink, &session.session_id, reader, chunk);
                 {
-                    let (lock, cond) = &*out_done;
+                    let (lock, cond) = &*output_done;
                     let mut done = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                     *done = true;
                     cond.notify_all();
                 }
-                if mgr.cleanup_session(&out_session) {
-                    let fallback = match tmux_path.as_deref() {
-                        Some(path) => tmux_client_close_reason(
-                            &mgr.inner.policy,
-                            path,
-                            &tmux_session,
-                            &mgr.inner.tmux_env,
-                        ),
-                        None => TERMINAL_SHELL_EXITED_REASON,
-                    };
-                    let reason = out_session.input_writer.reason(fallback);
-                    send_terminal_closed(sink.as_ref(), &out_session.session_id, &reason);
-                }
+                finish();
             });
     }
 

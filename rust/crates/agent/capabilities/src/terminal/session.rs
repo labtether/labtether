@@ -23,6 +23,7 @@ use labtether_protocol::{
 
 use crate::remote_command::{MAX_COMMAND_OUTPUT_BYTES, remote_command_timeout};
 
+use super::shell_end::Shell;
 use super::stream_input::StreamInputWriter;
 use super::tmux_protocol::tmux_start_args;
 use super::tmux_start::{
@@ -51,6 +52,7 @@ pub enum BackendControl {
     Pty {
         master: PtyMasterHandle,
         killer: PtyKiller,
+        shell: Shell,
     },
     TmuxControl {
         terminal: Arc<TmuxControlTerminal>,
@@ -74,9 +76,22 @@ impl BackendControl {
         }
     }
 
-    pub fn kill(&self) {
+    /// The program in front of the terminal, while its streams are open.
+    fn front_group(&self) -> Option<u32> {
         match self {
-            Self::Pty { killer, .. } => killer.kill(),
+            Self::Pty { master, .. } => master.front_group(),
+            Self::TmuxControl { .. } => None,
+        }
+    }
+
+    fn kill(&self, front: Option<u32>) {
+        match self {
+            Self::Pty { killer, shell, .. } => {
+                if shell.is_running() {
+                    killer.kill();
+                    shell.stop_later(front);
+                }
+            }
             Self::TmuxControl { terminal } => terminal.close(),
         }
     }
@@ -113,8 +128,9 @@ impl TerminalSession {
     }
 
     pub fn terminate(&self) {
+        let front = self.backend.front_group();
         self.close();
-        self.backend.kill();
+        self.backend.kill(front);
     }
 }
 
@@ -229,15 +245,19 @@ fn wrap_pty(
         .into_parts()
         .ok_or_else(|| "failed to start shell: PTY handles missing".to_owned())?;
     let mut child = parts.child;
+    let shell = Shell::new(child.process_id());
+    let waited = shell.clone();
     Ok(StartedBackend {
         reader: parts.reader,
         writer: parts.writer,
         backend: BackendControl::Pty {
             master: parts.master,
             killer: parts.killer,
+            shell,
         },
         waiter: Box::new(move || {
             let _ = child.wait();
+            waited.has_ended();
         }),
         output_chunk: TERMINAL_OUTPUT_CHUNK_BYTES,
         drain_timeout: TERMINAL_OUTPUT_DRAIN_TIMEOUT,
@@ -288,12 +308,14 @@ pub fn stream_output(
 }
 
 /// Waits for process exit then waits up to `drain_timeout` for `output_done`
-/// before closing orphaned streams.
+/// before closing orphaned streams and calling `abandoned`: a program left in
+/// the background still holds the terminal, so its output never ends.
 pub fn spawn_exit_watcher(
     waiter: Box<dyn FnOnce() + Send>,
     session: Arc<TerminalSession>,
     output_done: Arc<(Mutex<bool>, Condvar)>,
     drain_timeout: Duration,
+    abandoned: impl FnOnce() + Send + 'static,
 ) {
     let _ = thread::Builder::new()
         .name("terminal-wait".to_owned())
@@ -310,20 +332,22 @@ pub fn spawn_exit_watcher(
             if !*done {
                 drop(done);
                 session.close();
+                abandoned();
             }
         });
 }
 
-/// Resolves the best available shell on Linux (matching Go's `DetectShell`).
+/// Resolves the best available shell on Linux that the command rules allow.
 pub fn detect_shell(policy: &CommandPolicy) -> String {
     if let Some((_, shell)) = policy.child_env().iter().find(|(key, _)| key == "SHELL")
         && !shell.is_empty()
         && Path::new(shell).exists()
+        && policy.allows_program(shell)
     {
         return shell.clone();
     }
     for candidate in ["/bin/zsh", "/bin/bash", "/bin/sh"] {
-        if Path::new(candidate).exists() {
+        if Path::new(candidate).exists() && policy.allows_program(candidate) {
             return candidate.to_owned();
         }
     }

@@ -1,5 +1,6 @@
 //! The event stream of the Hub, over post-quantum TLS like everything else. It says that
-//! something changed; the lists themselves still come from the usual requests.
+//! something changed; the lists themselves still come from the usual requests. Terminals open
+//! their sockets here, too.
 
 use std::sync::Arc;
 use std::time::Duration;

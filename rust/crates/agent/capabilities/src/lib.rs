@@ -73,8 +73,11 @@ mod windows_pages;
 #[cfg(target_os = "linux")]
 mod wol;
 
+use std::sync::Arc;
+
 use labtether_agent_config::Settings;
 use labtether_agent_core::Features;
+use labtether_agent_core::v3_loop::V3Terminals;
 
 pub use commands::Commands;
 #[cfg(target_os = "linux")]
@@ -145,6 +148,19 @@ pub fn all(settings: &Settings, commands: &Commands) -> Features {
     #[cfg(target_os = "macos")]
     features.monitoring_edition();
     features
+}
+
+/// The shells a v3 Hub may open on this device; `None` where the agent starts
+/// no shell.
+pub fn hub_terminals(commands: &Commands) -> Option<Arc<dyn V3Terminals>> {
+    #[cfg(target_os = "linux")]
+    return terminal::HubTerminals::new(Arc::clone(&commands.policy))
+        .map(|shells| Arc::new(shells) as Arc<dyn V3Terminals>);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = commands;
+        None
+    }
 }
 
 /// The pages behind the commands a v3 Hub sends: the device lists, services,

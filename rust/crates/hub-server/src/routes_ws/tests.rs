@@ -4,7 +4,6 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use data_encoding::BASE64;
 use futures_util::{SinkExt, StreamExt};
 use http::{StatusCode, Uri};
 use labtether_hub_core::TokenRegistry;
@@ -16,8 +15,8 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::{ClientRequestBuilder, Error as WsError, Message as WsMsg};
 
 use crate::ws_broker::{
-    AgentBroker, BrokerFrame, CommandOutcome, CommandReply, HubEvent, MAX_TERMINAL_CHUNK_BYTES,
-    RealtimeEventBus, TerminalEvent, TerminalSessionBroker,
+    AgentBroker, BrokerFrame, CommandOutcome, CommandReply, HubEvent, RealtimeEventBus,
+    TerminalSessionBroker,
 };
 
 use super::{WsApiState, ws_router};
@@ -114,12 +113,6 @@ async fn all_ws_routes_reject_missing_and_invalid_bearer_before_upgrade() {
     let store = Arc::new(MemoryStore::new());
     let server =
         WsTestServer::start(WsApiState::with_tokens(store, "api-secret", "agent-secret")).await;
-    let _term = server
-        .state
-        .terminals()
-        .open_session("term-01", "lab-node-01", 80, 24)
-        .expect("open terminal session");
-
     let cases = [
         ("/api/v2/agents/ws", "Bearer api-secret"),
         ("/api/v2/events/ws", "Bearer agent-secret"),
@@ -308,29 +301,6 @@ async fn agent_ws_register_events_heartbeat_command_and_disconnect() {
         }
     );
 
-    let mut term = server
-        .state
-        .terminals()
-        .open_session("term-01", "lab-node-01", 80, 24)
-        .expect("open terminal session");
-    send_json(
-        &mut agent_ws,
-        &BrokerFrame::TerminalChunk {
-            session_id: "term-01".to_owned(),
-            data: BASE64.encode(b"hello\n"),
-        },
-    )
-    .await;
-    assert_eq!(
-        tokio::time::timeout(Duration::from_secs(2), term.output_rx.recv())
-            .await
-            .expect("terminal chunk timeout")
-            .expect("terminal event"),
-        TerminalEvent::Output {
-            data: b"hello\n".to_vec(),
-        }
-    );
-
     let _ = agent_ws.close(None).await;
     assert_eq!(
         recv_json::<HubEvent>(&mut events_ws).await,
@@ -377,98 +347,4 @@ async fn events_ws_recovers_from_lag_without_disconnecting() {
         }
     }
     let _ = events_ws.close(None).await;
-}
-
-/// Risk: missing terminal sessions upgrading or oversized stdin bypassing chunk limits
-/// exposes invalid PTY streams or unbounded memory usage.
-#[tokio::test]
-async fn terminal_ws_returns_404_for_unknown_session_and_streams_io() {
-    let store = Arc::new(MemoryStore::new());
-    let server = WsTestServer::start(WsApiState::with_tokens(store, "api-tok", "agent-tok")).await;
-
-    let missing = server
-        .connect("/api/v2/terminal/unknown/ws", Some("Bearer api-tok"))
-        .await
-        .expect_err("unknown terminal session");
-    assert_http_status(missing, StatusCode::NOT_FOUND, "unknown terminal");
-
-    let mut handle = server
-        .state
-        .terminals()
-        .open_session("term-01", "lab-node-01", 80, 24)
-        .expect("open terminal session");
-    let mut term_ws = server
-        .connect("/api/v2/terminal/term-01/ws", Some("Bearer api-tok"))
-        .await
-        .expect("connect terminal ws");
-
-    term_ws
-        .send(WsMsg::text("ls\n"))
-        .await
-        .expect("send text stdin");
-    assert_eq!(
-        handle.input_rx.recv().await.as_deref(),
-        Some(b"ls\n".as_slice())
-    );
-    term_ws
-        .send(WsMsg::binary(b"pwd\n".to_vec()))
-        .await
-        .expect("send binary stdin");
-    assert_eq!(
-        handle.input_rx.recv().await.as_deref(),
-        Some(b"pwd\n".as_slice())
-    );
-
-    server
-        .state
-        .terminals()
-        .broadcast_output("term-01", b"README.md\n".to_vec())
-        .expect("broadcast stdout");
-    assert_eq!(
-        recv_json::<TerminalEvent>(&mut term_ws).await,
-        TerminalEvent::Output {
-            data: b"README.md\n".to_vec(),
-        }
-    );
-
-    server
-        .state
-        .terminals()
-        .resize("term-01", 120, 40)
-        .expect("resize terminal");
-    assert_eq!(
-        recv_json::<TerminalEvent>(&mut term_ws).await,
-        TerminalEvent::Resized {
-            cols: 120,
-            rows: 40,
-        }
-    );
-
-    // Oversized input must be rejected with close code 1009 without enqueuing stdin.
-    let mut oversized_ws = server
-        .connect("/api/v2/terminal/term-01/ws", Some("Bearer api-tok"))
-        .await
-        .expect("connect second terminal ws");
-    oversized_ws
-        .send(WsMsg::binary(vec![b'x'; MAX_TERMINAL_CHUNK_BYTES + 1]))
-        .await
-        .expect("send oversized stdin");
-    match tokio::time::timeout(Duration::from_secs(2), oversized_ws.next())
-        .await
-        .expect("close timeout")
-        .expect("oversized stream frame")
-        .expect("valid close frame")
-    {
-        WsMsg::Close(Some(frame)) => assert_eq!(u16::from(frame.code), 1009),
-        other => panic!("expected close 1009 for oversized chunk, got {other:?}"),
-    }
-    assert!(handle.input_rx.try_recv().is_err());
-
-    assert!(server.state.terminals().close_session("term-01", "done"));
-    assert_eq!(
-        recv_json::<TerminalEvent>(&mut term_ws).await,
-        TerminalEvent::Closed {
-            reason: "done".to_owned(),
-        }
-    );
 }

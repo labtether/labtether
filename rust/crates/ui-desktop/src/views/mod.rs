@@ -44,6 +44,7 @@ use crate::clock::Clock;
 use crate::form_dialog::FormInputs;
 use crate::inputs::Inputs;
 use crate::remote_view::RemoteScreen;
+use crate::terminal::Terminals;
 
 /// What a page may read while it draws.
 pub(crate) struct Ui<'a> {
@@ -53,6 +54,7 @@ pub(crate) struct Ui<'a> {
     pub logs_list: &'a LongList,
     pub audit_list: &'a LongList,
     pub remote: &'a Entity<RemoteScreen>,
+    pub terminals: &'a Terminals,
     pub clock: &'a Clock,
     pub version: &'a str,
 }
@@ -114,7 +116,7 @@ fn render_page(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
         Page::Topology => topology::render(ui, cx),
         Page::Services => services::render(ui, cx),
         Page::Containers => containers::render(ui, cx),
-        Page::Terminal => terminal::render(),
+        Page::Terminal => terminal::render(ui, cx),
         Page::Files => files::render(),
         Page::RemoteView => remote_view::render(ui, cx),
         Page::Logs => logs::render(ui, cx),

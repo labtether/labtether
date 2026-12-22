@@ -73,6 +73,7 @@ repository = "https://github.com/labtether/labtether"
 publish = false
 
 [workspace.dependencies]
+alacritty_terminal = { version = "0.26.0", default-features = false }
 # Internal workspace crates (single source, no cross-repo git-rev pins).
 labtether-protocol = { path = "crates/protocol" }
 labtether-pq-crypto = { path = "crates/pq-crypto" }

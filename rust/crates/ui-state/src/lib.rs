@@ -21,9 +21,8 @@ use std::collections::HashMap;
 use forms::OpenForm;
 
 pub use access::{
-    AccessState, DEFAULT_TERMINAL_MAX_LINES, FileBreadcrumb, FileBrowserState, FileEntry,
-    RemoteProtocol, RemoteSessionSummary, RemoteViewState, TerminalBuffer, TerminalSessionSummary,
-    format_byte_size, normalize_posix_path, safe_parent_path,
+    AccessState, FileBreadcrumb, FileBrowserState, FileEntry, RemoteProtocol, RemoteSessionSummary,
+    RemoteViewState, format_byte_size, normalize_posix_path, safe_parent_path,
 };
 pub use admin_ui::{
     AdminUiState, ApiKeyItem, AuditFilter, AuditLogItem, AuditOutcome, EnrollmentTokenItem,

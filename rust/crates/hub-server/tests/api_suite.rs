@@ -33,6 +33,9 @@ mod removal;
 #[path = "suite/access_removal.rs"]
 mod access_removal;
 
+#[path = "suite/terminal.rs"]
+mod terminal;
+
 #[path = "suite/run_scopes.rs"]
 mod run_scopes;
 

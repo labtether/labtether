@@ -8,6 +8,7 @@
 //! - `launch` opens the window first and then finds the Hub.
 //! - `connect` sets up the Hub, and `store` remembers it.
 //! - `remote_view` shows the screen of a device.
+//! - `terminal` is a shell on a device, from the socket to the cells on screen.
 //! - `form_dialog` runs the forms, and `hub_calls` sends every change.
 
 mod answers;
@@ -28,6 +29,7 @@ mod remote_view;
 pub mod services;
 mod session;
 mod store;
+mod terminal;
 mod views;
 
 use std::sync::Arc;
@@ -52,6 +54,8 @@ use remote_view::RemoteScreen;
 pub use services::{LivePlatformServices, LogQuery, PlatformServices, Watch};
 use session::{Candidate, HubSession, NextDialog};
 pub use store::{HubStore, SavedHub};
+pub use terminal::TerminalRequest;
+use terminal::Terminals;
 use views::long_list::LongList;
 
 pub struct DesktopShell {
@@ -72,6 +76,7 @@ pub struct DesktopShell {
     logs_list: LongList,
     audit_list: LongList,
     remote: Entity<RemoteScreen>,
+    terminals: Terminals,
     /// The Hub on screen.
     session: Option<HubSession>,
     /// How `session` was set up, so that editing the connection can keep the token.
@@ -91,13 +96,15 @@ impl DesktopShell {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let mut subscriptions = vec![
-            cx.on_focus_lost(window, |shell, window, cx| {
-                window.focus(&shell.focus, cx);
+            cx.on_focus_lost(window, |_, window, cx| {
+                // Later, because the window is still being drawn here.
+                cx.defer_in(window, Self::focus_page);
             }),
             cx.observe_window_appearance(window, |_, window, cx| {
                 follow_system_theme(window);
                 cx.notify();
             }),
+            Self::return_to_terminal(&focus, window, cx),
         ];
         follow_system_theme(window);
         let inputs = Inputs::new(&state, &mut subscriptions, cx);
@@ -117,6 +124,7 @@ impl DesktopShell {
             logs_list: LongList::new(),
             audit_list: LongList::new(),
             remote,
+            terminals: Terminals::default(),
             session: None,
             session_config: None,
             candidate: None,

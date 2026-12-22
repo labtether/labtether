@@ -22,6 +22,7 @@ use crate::hub_lists::FullSyncSnapshot;
 use crate::live_events::EventStream;
 use crate::live_sync::HubSync;
 use crate::services::Watch;
+use crate::terminal::TerminalRequest;
 
 pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(5);
 const MIN_POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -71,6 +72,7 @@ pub(crate) enum HubCommand {
     Run(HubAction),
     Submit(u64, FormRequest),
     Watch(Watch),
+    OpenTerminal(TerminalRequest),
 }
 
 /// What the Hub sent. Lists come only when something in them changed, so an app that nobody
@@ -153,6 +155,10 @@ impl LiveHubWorker {
         self.send(HubCommand::Watch(watch));
     }
 
+    pub(crate) fn open_terminal(&self, request: TerminalRequest) {
+        self.send(HubCommand::OpenTerminal(request));
+    }
+
     fn send(&self, command: HubCommand) {
         let _ = self.cmd_tx.send(command);
     }
@@ -220,6 +226,10 @@ async fn open_hub(
                 HubCommand::Refresh => break,
                 HubCommand::Watch(now) => {
                     watch = Some(now);
+                    continue;
+                }
+                HubCommand::OpenTerminal(request) => {
+                    request.end(&failure.message(&config.hub_url));
                     continue;
                 }
                 HubCommand::Run(action) => HubUpdate::ActionDone {

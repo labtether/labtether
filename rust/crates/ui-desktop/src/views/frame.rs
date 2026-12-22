@@ -35,6 +35,7 @@ impl DesktopShell {
             logs_list: &self.logs_list,
             audit_list: &self.audit_list,
             remote: &self.remote,
+            terminals: &self.terminals,
             clock,
             version: &self.version,
         }
@@ -45,6 +46,7 @@ impl Render for DesktopShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.say_what_is_on_screen();
         self.open_next_dialog(window, cx);
+        self.focus_new_terminal(window, cx);
         let clock = Clock::system();
         let ui = self.ui(&clock);
         let gutter = gutter(window);

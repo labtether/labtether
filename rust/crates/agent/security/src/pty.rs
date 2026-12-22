@@ -36,6 +36,17 @@ impl PtyMasterHandle {
             .is_ok()
     }
 
+    /// The process group in front of the terminal: the shell, or the program
+    /// it runs. `None` once closed.
+    pub fn front_group(&self) -> Option<u32> {
+        let guard = self
+            .master
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let group = guard.as_ref()?.process_group_leader()?;
+        u32::try_from(group).ok().filter(|group| *group > 0)
+    }
+
     /// Drops the PTY master handle (releasing the master fd).
     pub fn close(&self) {
         let mut guard = self
@@ -140,6 +151,20 @@ impl CommandPolicy {
         self.validate_agent_path(&request.program)?;
         let path = self.resolve(&request.program)?;
         self.spawn_pty(path, request, cols, rows)
+    }
+
+    /// True when the rules let the agent start `program`, a path it chose
+    /// itself.
+    pub fn allows_program(&self, program: &str) -> bool {
+        self.validate_agent_path(program).is_ok()
+    }
+
+    /// True when the agent may start `program` in a terminal and this machine
+    /// gives it one.
+    pub fn offers_pty(&self, program: &str) -> bool {
+        self.allows_program(program)
+            && self.resolve(program).is_ok()
+            && native_pty_system().openpty(PtySize::default()).is_ok()
     }
 
     fn spawn_pty(
