@@ -13,11 +13,12 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use labtether_hub_core::TokenRegistry;
+use labtether_hub_core::{HubEngine, TokenRegistry};
 use labtether_hub_db::HubStore;
 use tokio::sync::broadcast;
 
-use crate::http_util::ErrorBody;
+use crate::agent_access::AgentAccess;
+use crate::http_util::{ApiError, ErrorBody, extract_bearer};
 
 use crate::ws_broker::{
     AgentBroker, BrokerError, HubEvent, MAX_TERMINAL_CHUNK_BYTES, MAX_WS_FRAME_BYTES,
@@ -37,6 +38,8 @@ pub struct WsApiState {
     terminals: Arc<TerminalSessionBroker>,
     events: RealtimeEventBus,
     store: Arc<dyn HubStore>,
+    access: AgentAccess,
+    engine: Arc<HubEngine>,
 }
 
 impl WsApiState {
@@ -54,12 +57,21 @@ impl WsApiState {
     ) -> Self {
         Self {
             api_tokens,
+            access: AgentAccess::shared_only(Arc::clone(&agent_tokens)),
             agent_tokens,
             agents,
             terminals,
             events,
+            engine: Arc::new(HubEngine::with_store(Arc::clone(&store))),
             store,
         }
+    }
+
+    /// Admits enrollment tokens and shares alert handling with the HTTP heartbeat.
+    pub fn with_access_and_engine(mut self, access: AgentAccess, engine: Arc<HubEngine>) -> Self {
+        self.access = access;
+        self.engine = engine;
+        self
     }
 
     /// Builds fresh in-memory brokers sharing one event bus and allowing
@@ -114,9 +126,10 @@ pub fn ws_router(state: WsApiState) -> Router {
 }
 
 async fn agents_ws(State(state): State<WsApiState>, req: Request) -> Response {
-    if let Err(resp) = require_bearer(&state.agent_tokens, req.headers()) {
-        return resp;
-    }
+    let known = extract_bearer(req.headers()).filter(|token| state.access.knows(token));
+    let Some(token) = known.map(str::to_owned) else {
+        return ApiError::unauthorized().into_response();
+    };
     let (mut parts, _body) = req.into_parts();
     let ws = match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
         Ok(ws) => ws,
@@ -124,7 +137,7 @@ async fn agents_ws(State(state): State<WsApiState>, req: Request) -> Response {
     };
     ws.max_message_size(MAX_WS_FRAME_BYTES)
         .max_frame_size(MAX_WS_FRAME_BYTES)
-        .on_upgrade(move |socket| agent_session::handle_agent_socket(socket, state))
+        .on_upgrade(move |socket| agent_session::handle_agent_socket(socket, state, token))
 }
 
 async fn events_ws(State(state): State<WsApiState>, req: Request) -> Response {

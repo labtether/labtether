@@ -133,10 +133,10 @@ async fn delivers_signed_webhook_over_strict_pq_https() {
     ));
 }
 
-/// Risk: due schedules could be missed, enqueued under non-deterministic IDs,
-/// or fail to complete queued webhook deliveries.
+/// Risk: due schedules could be missed, or count as run when nothing ran them,
+/// or queued webhook deliveries fail to complete.
 #[tokio::test]
-async fn schedule_tick_enqueues_due_job_and_delivers_webhook() {
+async fn schedule_tick_runs_due_schedule_and_delivers_webhook() {
     let (addr, _, captured, _stop) = spawn_receiver(StatusCode::OK, false).await;
     let created = 1_700_000_000;
     let mut mgr = ScheduleManager::new(CommandPolicy::new().allow_binary("uptime"));
@@ -166,14 +166,16 @@ async fn schedule_tick_enqueues_due_job_and_delivers_webhook() {
     let daemon = SchedulerDaemon::from_config(config, schedules, Arc::clone(&jobs)).unwrap();
 
     let report = daemon.tick_once(created + 60).await.expect("tick");
+    assert_eq!(report.claimed_schedules, 0, "nothing can run it");
+    let (ran, mut runs) = tokio::sync::mpsc::unbounded_channel();
+    let daemon = daemon.with_runner(move |claim| {
+        let ran = ran.clone();
+        Box::pin(async move { ran.send(claim.job_id).expect("test is waiting") })
+    });
+    let report = daemon.tick_once(created + 60).await.expect("tick");
     assert_eq!(report.claimed_schedules, 1);
-    assert_eq!(report.enqueued_jobs, 1);
-    assert_eq!(report.completed_jobs, 1);
     let expected_id = execution_job_id("sch-1", created + 60);
-    assert_eq!(
-        jobs.read().await.get(&expected_id).unwrap().status,
-        JobStatus::Succeeded
-    );
+    assert_eq!(runs.recv().await, Some(expected_id.clone()));
 
     let wh_payload = serde_json::to_value(WebhookJobPayload {
         url: format!("http://{addr}/webhook"),
@@ -229,6 +231,19 @@ async fn rejects_ssrf_and_insecure_http_targets_before_connecting() {
         assert!(outcome.status_code.is_none());
         assert!(outcome.error.is_some());
     }
+
+    // Risk: alerts are sent across the internet without encryption.
+    let plain = WebhookDispatcher::new(
+        WebhookPolicy::allow_private_http(),
+        Duration::from_secs(2),
+        false,
+        None,
+    )
+    .unwrap();
+    let outcome = plain
+        .deliver("http://203.0.113.10/hook", "", b"{}", 1_700_000_000)
+        .await;
+    assert!(!outcome.delivered);
 
     let private_http = WebhookDispatcher::new(
         WebhookPolicy::allow_private_http(),

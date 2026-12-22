@@ -290,6 +290,20 @@ fn build_asset(
         platform: platform.to_owned(),
         capabilities: vec![platform.to_owned(), capability.to_owned()],
         last_seen_unix,
+        device_type: device_type(platform).map(str::to_owned),
+        source: Some(platform.to_owned()),
+    }
+}
+
+/// The device type names that LabTether 2.x and its Home Assistant integration use.
+fn device_type(platform: &str) -> Option<&'static str> {
+    match platform {
+        "proxmox" => Some("hypervisor-node"),
+        "docker" | "portainer" => Some("container-host"),
+        "truenas" => Some("nas"),
+        "pbs" => Some("storage-controller"),
+        "homeassistant" => Some("connector-cluster"),
+        _ => None,
     }
 }
 

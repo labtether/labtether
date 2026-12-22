@@ -1,0 +1,71 @@
+//! The first admin account. Only the Hub API token can create it, and only once.
+
+use axum::body::Body;
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
+use labtether_hub_core::auth::Role;
+
+use super::models::{AuthKind, OwnerCreated, OwnerSetupStatus, SetupRequest};
+use super::{AuthApiState, MAX_REQUEST_BYTES, auth_err, require_caller};
+use crate::accounts::{AccountError, NewAccount};
+use crate::http_util::{ApiError, no_store_json, read_json_body};
+
+pub(super) async fn setup_status(
+    State(state): State<AuthApiState>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    require_hub_token(&state, &headers)?;
+    let account_exists = state
+        .accounts
+        .service()
+        .has_accounts()
+        .map_err(|err| refused(err.into()))?;
+    Ok(no_store_json(
+        StatusCode::OK,
+        OwnerSetupStatus { account_exists },
+    ))
+}
+
+pub(super) async fn create_owner(
+    State(state): State<AuthApiState>,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response, ApiError> {
+    require_hub_token(&state, &headers)?;
+    let req: SetupRequest = read_json_body(body, MAX_REQUEST_BYTES)
+        .await
+        .map_err(ApiError::with_no_store)?;
+    let owner = state
+        .accounts
+        .create_first_admin(NewAccount {
+            username: req.username,
+            display_name: req.display_name,
+            password: req.password,
+            role: Role::Admin,
+        })
+        .await
+        .map_err(refused)?;
+    Ok(no_store_json(
+        StatusCode::CREATED,
+        OwnerCreated {
+            user_id: owner.id,
+            username: owner.username,
+            role: owner.role,
+        },
+    ))
+}
+
+fn require_hub_token(state: &AuthApiState, headers: &HeaderMap) -> Result<(), ApiError> {
+    let caller = require_caller(state, headers)?;
+    if caller.kind != AuthKind::ApiToken {
+        return Err(auth_err(ApiError::forbidden(
+            "Use the Hub API token to create the first account.",
+        )));
+    }
+    Ok(())
+}
+
+fn refused(err: AccountError) -> ApiError {
+    auth_err(ApiError::new(err.status, err.message))
+}

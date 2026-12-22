@@ -78,6 +78,8 @@ pub struct PgEnrollmentTokenRow {
     pub used_unix: Option<i64>,
     pub used_by_asset_id: Option<String>,
     pub revoked: bool,
+    /// The only device that may use this token.
+    pub asset_id: Option<String>,
 }
 
 impl fmt::Debug for PgEnrollmentTokenRow {
@@ -316,8 +318,8 @@ impl PgSecretsRepo {
         }
 
         sqlx::query::<Postgres>(
-            "INSERT INTO enrollment_tokens (id, token_hash, label, created_by, created_unix, expires_unix, used_unix, used_by_asset_id, revoked) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+            "INSERT INTO enrollment_tokens (id, token_hash, label, created_by, created_unix, expires_unix, used_unix, used_by_asset_id, revoked, asset_id) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         )
         .bind(token.id.as_str())
         .bind(token.token_hash.as_str())
@@ -328,6 +330,7 @@ impl PgSecretsRepo {
         .bind(token.used_unix)
         .bind(token.used_by_asset_id.as_deref())
         .bind(token.revoked)
+        .bind(token.asset_id.as_deref())
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -356,7 +359,7 @@ impl PgSecretsRepo {
 
         let mut tx = self.pool.begin().await?;
         let token = sqlx::query_as::<Postgres, PgEnrollmentTokenRow>(
-            "SELECT id, token_hash, label, created_by, created_unix, expires_unix, used_unix, used_by_asset_id, revoked \
+            "SELECT id, token_hash, label, created_by, created_unix, expires_unix, used_unix, used_by_asset_id, revoked, asset_id \
              FROM enrollment_tokens WHERE token_hash = $1 FOR UPDATE",
         )
         .bind(token_hash)
@@ -417,6 +420,29 @@ impl PgSecretsRepo {
         Ok(cert)
     }
 
+    /// Gives an unused enrollment token to the first device that connects with it.
+    ///
+    /// Returns `false` when the token is unknown, used, revoked, or expired.
+    pub async fn claim_enrollment_token(
+        &self,
+        token_id: &str,
+        asset_id: &str,
+        now_unix: i64,
+    ) -> Result<bool, PgSecretsError> {
+        validate_non_empty(token_id, "token id must not be empty")?;
+        validate_non_empty(asset_id, "asset_id must not be empty")?;
+        let claimed = sqlx::query::<Postgres>(
+            "UPDATE enrollment_tokens SET used_unix = $2, used_by_asset_id = $3 \
+             WHERE id = $1 AND used_unix IS NULL AND NOT revoked AND expires_unix > $2",
+        )
+        .bind(token_id)
+        .bind(now_unix)
+        .bind(asset_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(claimed.rows_affected() == 1)
+    }
+
     /// Marks an enrollment token as revoked and returns the updated row.
     pub async fn revoke_enrollment_token(
         &self,
@@ -425,7 +451,7 @@ impl PgSecretsRepo {
         validate_non_empty(token_id, "token id must not be empty")?;
         let row = sqlx::query_as::<Postgres, PgEnrollmentTokenRow>(
             "UPDATE enrollment_tokens SET revoked = TRUE WHERE id = $1 \
-             RETURNING id, token_hash, label, created_by, created_unix, expires_unix, used_unix, used_by_asset_id, revoked",
+             RETURNING id, token_hash, label, created_by, created_unix, expires_unix, used_unix, used_by_asset_id, revoked, asset_id",
         )
         .bind(token_id)
         .fetch_optional(&self.pool)
@@ -438,7 +464,7 @@ impl PgSecretsRepo {
         &self,
     ) -> Result<Vec<PgEnrollmentTokenRow>, PgSecretsError> {
         let rows = sqlx::query_as::<Postgres, PgEnrollmentTokenRow>(
-            "SELECT id, token_hash, label, created_by, created_unix, expires_unix, used_unix, used_by_asset_id, revoked \
+            "SELECT id, token_hash, label, created_by, created_unix, expires_unix, used_unix, used_by_asset_id, revoked, asset_id \
              FROM enrollment_tokens ORDER BY id ASC",
         )
         .fetch_all(&self.pool)

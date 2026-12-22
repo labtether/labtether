@@ -5,6 +5,7 @@
 mod handlers;
 mod models;
 mod pg_sync;
+mod power;
 mod rollouts;
 
 #[cfg(test)]
@@ -22,25 +23,26 @@ use labtether_hub_core::groups::GroupManager;
 use labtether_hub_core::operations::{
     OperationsError, PowerController, RuntimeSettingsStore, UpdatePlanner,
 };
+use labtether_hub_db::MemoryStore;
 use labtether_protocol::canonical_enrollment_asset_id;
 
+use crate::audit_log::AuditLog;
+use crate::devices::Devices;
 use crate::http_util;
 pub(super) use crate::http_util::{ApiError, read_json_body, read_optional_json_body};
 use crate::pg_backing::PgHubRepos;
-use crate::ws_broker::{AgentBroker, BrokerError};
+use crate::ws_broker::AgentBroker;
 
-use handlers::{
-    list_files, list_power_requests, list_settings, submit_power_action, update_setting,
-};
+use handlers::{list_files, list_settings, update_setting};
 pub use models::{
     AdvanceRolloutRequest, CreateRolloutRequest, ErrorBody, FileListRequest, PowerActionInput,
     PowerActionRequest, RolloutTargetOutcome, SettingEntry, UpdateSettingRequest,
 };
+use power::{list_power_requests, submit_power_action};
 use rollouts::{advance_rollout, create_rollout, list_rollouts};
 
-pub(super) const DEFAULT_ACTOR_ID: &str = "api-token";
 pub(super) const MAINTENANCE_BLOCK_MESSAGE: &str =
-    "Power actions are blocked by an active maintenance window";
+    "A maintenance window blocks power actions on this device.";
 
 /// Shared state backing [`ops_control_router`].
 ///
@@ -54,6 +56,8 @@ pub struct OpsControlState {
     updates: Arc<RwLock<UpdatePlanner>>,
     groups: Arc<RwLock<GroupManager>>,
     agents: Arc<AgentBroker>,
+    devices: Devices,
+    audit: AuditLog,
     pg: Option<Arc<PgHubRepos>>,
 }
 
@@ -86,9 +90,18 @@ impl OpsControlState {
             settings,
             updates,
             groups,
+            devices: Devices::new(Arc::clone(&agents), Arc::new(MemoryStore::new())),
             agents,
+            audit: AuditLog::default(),
             pg: None,
         }
+    }
+
+    /// Names devices from the Hub's own list and writes to its shared audit log.
+    pub fn with_devices_and_audit(mut self, devices: Devices, audit: AuditLog) -> Self {
+        self.devices = devices;
+        self.audit = audit;
+        self
     }
 
     pub fn with_pg(mut self, pg: Option<Arc<PgHubRepos>>) -> Self {
@@ -201,20 +214,6 @@ pub(super) fn map_operations_error(err: OperationsError) -> ApiError {
         OperationsError::Conflict(_) | OperationsError::InvalidTransition { .. } => {
             StatusCode::CONFLICT
         }
-    };
-    ApiError::new(status, err.to_string())
-}
-
-pub(super) fn map_broker_error(err: BrokerError) -> ApiError {
-    let status = match err {
-        BrokerError::InvalidAsset | BrokerError::InvalidTimeout => StatusCode::BAD_REQUEST,
-        BrokerError::AgentNotConnected(_) | BrokerError::AgentDisconnected(_) => {
-            StatusCode::NOT_FOUND
-        }
-        BrokerError::DuplicateRequest(_) => StatusCode::CONFLICT,
-        BrokerError::QueueFull => StatusCode::SERVICE_UNAVAILABLE,
-        BrokerError::CommandTimeout { .. } => StatusCode::GATEWAY_TIMEOUT,
-        _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
     ApiError::new(status, err.to_string())
 }

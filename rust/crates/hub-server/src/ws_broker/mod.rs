@@ -21,8 +21,8 @@ pub use terminal::{
     TerminalSessionHandle, TerminalSessionInfo, TerminalSize,
 };
 pub use websocket::{
-    BrokerFrame, DEFAULT_OUTBOUND_CAPACITY, MAX_WS_FRAME_BYTES, REGISTER_TIMEOUT, WRITE_TIMEOUT,
-    accept_agent_websocket,
+    BrokerFrame, DEFAULT_OUTBOUND_CAPACITY, DeviceSecret, MAX_WS_FRAME_BYTES, REGISTER_TIMEOUT,
+    WRITE_TIMEOUT, accept_agent_websocket,
 };
 
 /// Errors returned by broker operations and WebSocket session handling.

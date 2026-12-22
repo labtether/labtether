@@ -60,6 +60,7 @@ async fn seed_assets(store: &PostgresStore) {
         platform: "linux".to_owned(),
         capabilities: vec!["storage".to_owned()],
         last_seen_unix: 1_700_000_001,
+        ..StoredAsset::default()
     };
     let pve = StoredAsset {
         asset_id: "node-02".to_owned(),
@@ -68,6 +69,7 @@ async fn seed_assets(store: &PostgresStore) {
         platform: "linux".to_owned(),
         capabilities: vec!["vm".to_owned()],
         last_seen_unix: 1_700_000_002,
+        ..StoredAsset::default()
     };
     store.upsert_asset(nas).await.expect("seed nas01");
     store.upsert_asset(pve).await.expect("seed pve01");
@@ -180,6 +182,7 @@ async fn verify_maintenance_windows(repo: &PgGroupsRepo, group_id: &str) {
         ends_unix: 2_000,
         suppress_alerts: true,
         block_power_actions: true,
+        block_updates: Some(false),
         created_by: "admin".to_owned(),
         cancelled: false,
     };
@@ -191,6 +194,7 @@ async fn verify_maintenance_windows(repo: &PgGroupsRepo, group_id: &str) {
         ends_unix: 3_000,
         suppress_alerts: true,
         block_power_actions: false,
+        block_updates: Some(false),
         created_by: "admin".to_owned(),
         cancelled: false,
     };

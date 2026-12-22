@@ -7,6 +7,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
+use labtether_hub_core::TokenRegistry;
 use labtether_hub_db::{HubStore, MemoryStore, StoreError};
 use serde_json::{Map, Value, json};
 
@@ -26,6 +27,7 @@ const ERR_INTERNAL: i64 = -32603;
 #[derive(Clone)]
 pub struct McpState {
     bearer_token: Arc<str>,
+    api_tokens: Option<Arc<TokenRegistry>>,
     store: Arc<dyn HubStore>,
 }
 
@@ -33,8 +35,15 @@ impl McpState {
     pub fn new(store: Arc<dyn HubStore>, bearer_token: impl Into<String>) -> Self {
         Self {
             bearer_token: Arc::from(bearer_token.into()),
+            api_tokens: None,
             store,
         }
+    }
+
+    /// Accepts every token of the shared registry too, so the Hub's own check in front works.
+    pub fn with_tokens(mut self, api_tokens: Arc<TokenRegistry>) -> Self {
+        self.api_tokens = Some(api_tokens);
+        self
     }
 
     pub fn in_memory(bearer_token: impl Into<String>) -> Self {
@@ -48,6 +57,11 @@ impl McpState {
     fn authorize(&self, headers: &HeaderMap) -> bool {
         let expected = self.bearer_token.as_bytes();
         let candidate = extract_bearer(headers);
+        if let (Some(registry), Some(token)) = (&self.api_tokens, candidate)
+            && registry.verify(token).is_ok()
+        {
+            return true;
+        }
         matches!(candidate.map(str::as_bytes), Some(t) if !expected.is_empty() && ct_eq(t, expected))
     }
 }
@@ -112,7 +126,7 @@ fn handle_initialize(id: Value, params: Option<&Value>) -> Response {
         json!({
             "protocolVersion": MCP_PROTOCOL_VERSION,
             "capabilities": { "tools": { "listChanged": false } },
-            "serverInfo": { "name": "LabTether", "version": env!("CARGO_PKG_VERSION") }
+            "serverInfo": { "name": "LabTether", "version": crate::VERSION }
         }),
     )
 }
@@ -382,6 +396,7 @@ mod tests {
                 platform: "linux".into(),
                 capabilities: vec!["metrics".into()],
                 last_seen_unix: unix_now(),
+                ..StoredAsset::default()
             })
             .await
             .unwrap();
@@ -393,6 +408,7 @@ mod tests {
                 active: true,
                 acknowledged: false,
                 updated_unix: unix_now(),
+                ..StoredAlert::default()
             })
             .await
             .unwrap();

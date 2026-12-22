@@ -11,3 +11,9 @@ mod pg_restart_persistence;
 
 #[path = "suite/pg_backup_restore.rs"]
 mod pg_backup_restore;
+
+#[path = "suite/http.rs"]
+mod http_calls;
+
+#[path = "suite/pg_access_restart.rs"]
+mod pg_access_restart;
