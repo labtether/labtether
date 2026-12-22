@@ -8,6 +8,7 @@ use labtether_client_core::people::SignedIn;
 use labtether_ui_state::forms::{Form, OpenForm};
 use labtether_ui_state::{
     ConnectionState, DeviceStatus, Dialog, HubAction, HubFailure, NodeRecord, Page, ToastLevel,
+    sort_devices,
 };
 use tokio::sync::mpsc;
 
@@ -186,7 +187,9 @@ impl DesktopShell {
             HubUpdate::SignedIn(_) => {}
             HubUpdate::Fleet { nodes, alerts } => {
                 state.mark_connected(now);
-                if let Some(nodes) = nodes {
+                if let Some(mut nodes) = nodes {
+                    // The pages keep them in this order, too.
+                    sort_devices(&mut nodes);
                     changed |= !look_same(&state.nodes, &nodes, &clock);
                     state.set_nodes(nodes);
                     state.palette.refresh(&Page::ALL, &state.nodes);

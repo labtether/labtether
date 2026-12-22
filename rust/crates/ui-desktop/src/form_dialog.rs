@@ -2,12 +2,12 @@
 
 use std::collections::HashMap;
 
-use gpui::{AppContext, Context, Entity, Subscription, Window};
+use gpui::{AppContext, Context, Entity, FocusHandle, Subscription, Window};
 use labtether_ui_kit::{TextInput, TextInputEvent};
 use labtether_ui_state::forms::{
     AddDevice, Field, FieldSpec, Form, FormError, FormRequest, GroupForm, OpenForm, device_address,
 };
-use labtether_ui_state::{Dialog, GroupItem, Target, pem_from_text};
+use labtether_ui_state::{Dialog, GroupItem, pem_from_text};
 
 use crate::DesktopShell;
 use crate::clock::Clock;
@@ -17,6 +17,8 @@ use crate::clock::Clock;
 #[derive(Default)]
 pub(crate) struct FormInputs {
     fields: Vec<(Field, Entity<TextInput>)>,
+    /// Has the keyboard first in a form without text fields, so that Enter sends it.
+    pub(crate) submit: Option<FocusHandle>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -80,6 +82,10 @@ impl DesktopShell {
         let first = fields.first().and_then(|spec| inputs.get(spec.field));
         if let Some(first) = first.cloned() {
             first.update(cx, |input, cx| input.focus(window, cx));
+        } else {
+            let submit = cx.focus_handle();
+            window.focus(&submit, cx);
+            inputs.submit = Some(submit);
         }
         self.form_inputs = Some(inputs);
     }
@@ -108,13 +114,46 @@ impl DesktopShell {
         cx: &mut Context<Self>,
     ) {
         let form = GroupForm {
-            group: Some(Target::new(&*group.id, &*group.name)),
-            version: group.version.clone(),
+            saved: Some(group.clone()),
             members: group.member_ids.clone(),
         };
         self.open_form(Form::Group(form), window, cx);
         self.prefill(Field::Name, &group.name, cx);
         self.prefill(Field::Description, &group.description, cx);
+    }
+
+    /// Somebody else saved the group in the meantime. What this person did not touch follows, and
+    /// what they typed stays, so saving again changes only that.
+    pub(crate) fn catch_up_group(&mut self, cx: &mut Context<Self>) {
+        let Some(OpenForm {
+            form: Form::Group(form),
+            ..
+        }) = self.state.form_mut()
+        else {
+            return;
+        };
+        let Some(before) = form.saved.clone() else {
+            return;
+        };
+        let mut groups = self.state.infra.groups.iter();
+        let Some(now) = groups.find(|group| group.id == before.id).cloned() else {
+            return;
+        };
+        for (field, old, new) in [
+            (Field::Name, &before.name, &now.name),
+            (Field::Description, &before.description, &now.description),
+        ] {
+            let inputs = self.form_inputs.as_ref();
+            let input = inputs.and_then(|inputs| inputs.get(field));
+            if input.is_some_and(|input| input.read(cx).text().trim() == old) {
+                self.prefill(field, new, cx);
+            }
+        }
+        if let Some(open) = self.state.form_mut()
+            && let Form::Group(form) = &mut open.form
+        {
+            form.catch_up(now);
+        }
     }
 
     /// A choice in the open form.

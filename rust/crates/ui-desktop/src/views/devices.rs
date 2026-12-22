@@ -152,7 +152,10 @@ fn details(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Div {
         .iter()
         // Every device sends heartbeats. It is not a feature.
         .filter(|name| !name.eq_ignore_ascii_case("heartbeat"))
-        .map(|name| chip(title_case(&name.replace(['_', '-'], " "))))
+        .map(|name| match name.as_str() {
+            "exec" => chip("Commands"),
+            name => chip(title_case(&name.replace(['_', '-'], " "))),
+        })
         .collect();
     detail_panel(name.clone(), close_panel(cx))
         .debug_selector(|| "device-detail".to_owned())

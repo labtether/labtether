@@ -109,6 +109,15 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
     cx.run_until_parked();
 }
 
+/// A whole press: buttons act when the key comes up.
+fn press_enter(cx: &mut VisualTestContext) {
+    cx.simulate_keystrokes("enter");
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    cx.run_until_parked();
+}
+
 /// Risk: an acknowledge that the Hub refused looks done, or its message leaves before a person
 /// has read it.
 #[gpui::test]
@@ -163,7 +172,10 @@ fn only_a_visible_change_draws(cx: &mut TestAppContext) {
     let answer = |status: &str, last_seen_unix| {
         let mut nas = node("node-nas01", "nas01", status);
         nas.last_seen_unix = last_seen_unix;
-        let nodes = Some(vec![nas.into()]);
+        // The Hub sorts by name, the pages show problems first.
+        let mut mac = node("node-mac01", "mac01", "online");
+        mac.last_seen_unix = now - 5;
+        let nodes = Some(vec![mac.into(), nas.into()]);
         let alerts = Some(Vec::new());
         assert!(answers.send(HubUpdate::Fleet { nodes, alerts }).is_ok());
         cx.run_until_parked();
@@ -172,6 +184,7 @@ fn only_a_visible_change_draws(cx: &mut TestAppContext) {
     assert_eq!(answer("online", now - 600), 1);
     assert_eq!(answer("online", now - 9), 2);
     assert_eq!(answer("online", now - 4), 2);
+    assert_eq!(answer("offline", now - 4), 3);
     assert_eq!(answer("offline", now - 4), 3);
     view.read_with(cx, |shell, _| {
         assert_eq!(shell.state().nodes[0].last_seen_unix, now - 4);
@@ -247,13 +260,6 @@ fn a_confirm_dialog_starts_on_cancel_and_keeps_the_keyboard(cx: &mut TestAppCont
         }]);
     let (view, hub, _answers, cx) = mount(state, cx);
     click(cx, "nav-security");
-    let press_enter = |cx: &mut VisualTestContext| {
-        cx.simulate_keystrokes("enter");
-        cx.simulate_event(gpui::KeyUpEvent {
-            keystroke: gpui::Keystroke::parse("enter").unwrap(),
-        });
-        cx.run_until_parked();
-    };
 
     click(cx, "revoke-token-t1");
     assert!(cx.debug_bounds("confirm-dialog").is_some());
@@ -302,18 +308,55 @@ fn the_connection_form_stays_open_until_the_hub_answers(cx: &mut TestAppContext)
     });
 }
 
-/// Risk: two people edit one group, and what one of them typed is lost, or replaces the work of
-/// the other without a word.
+/// Risk: Escape in an open menu also closes the panel behind it, or a form without text fields
+/// cannot be sent with the keyboard.
+#[gpui::test]
+fn escape_closes_only_the_menu_and_enter_sends_a_silence(cx: &mut TestAppContext) {
+    let mut state = connected_state();
+    state.infra.set_groups(vec![GroupItem {
+        id: "g1".to_owned(),
+        name: "Storage".to_owned(),
+        ..GroupItem::default()
+    }]);
+    state.infra.selected_group_id = Some("g1".to_owned());
+    let (view, hub, answers, cx) = mount(state, cx);
+    click(cx, "nav-groups");
+    click(cx, "group-menu");
+    assert!(cx.debug_bounds("group-menu-start-maintenance").is_some());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("group-menu-start-maintenance").is_none());
+    assert!(cx.debug_bounds("group-detail").is_some());
+
+    click(cx, "group-silence");
+    press_enter(cx);
+    let (id, request) = hub.forms.lock().unwrap()[0].clone();
+    assert!(matches!(request, FormRequest::OpenGroupWindow { .. }));
+    let result = Ok(FormAnswer::Done);
+    assert!(answers.send(HubUpdate::FormDone { id, result }).is_ok());
+    cx.run_until_parked();
+    view.read_with(cx, |shell, _| {
+        let said = &shell.state().notifications.visible()[0].message;
+        assert_eq!(said, "Alerts silenced for Storage.");
+    });
+}
+
+/// Risk: two people edit one group, and what one of them typed is lost, or saving it takes back
+/// what the other changed.
 #[gpui::test]
 fn a_group_that_someone_else_changed_keeps_what_was_typed(cx: &mut TestAppContext) {
-    let group = |name: &str, version: &str| GroupItem {
+    let group = |name: &str, words: &str, members: &[&str], version: &str| GroupItem {
         id: "g1".to_owned(),
         name: name.to_owned(),
+        description: words.to_owned(),
+        member_ids: members.iter().map(|&id| id.to_owned()).collect(),
         version: version.to_owned(),
         ..GroupItem::default()
     };
     let mut state = connected_state();
-    state.infra.set_groups(vec![group("Storage", "v1")]);
+    state
+        .infra
+        .set_groups(vec![group("Storage", "Disks", &["node-nas01"], "v1")]);
     state.infra.selected_group_id = Some("g1".to_owned());
     let (view, hub, answers, cx) = mount(state, cx);
     click(cx, "nav-groups");
@@ -328,10 +371,14 @@ fn a_group_that_someone_else_changed_keeps_what_was_typed(cx: &mut TestAppContex
     let (id, edit) = sent(0);
     assert_eq!(edit.name.as_deref(), Some("Rack B"));
     assert_eq!(edit.version, "v1");
+    // Only the name was changed, so only the name is sent.
+    assert_eq!((edit.description, edit.asset_ids), (None, None));
 
     // The new state of the group comes before the answer.
     view.update(cx, |shell, _| {
-        shell.state.infra.set_groups(vec![group("Rack A", "v2")]);
+        let members = ["node-nas01", "node-pve01"];
+        let now = group("Rack A", "All disks", &members, "v2");
+        shell.state.infra.set_groups(vec![now]);
     });
     let result = Err(HubFailure::GroupChanged);
     assert!(answers.send(HubUpdate::FormDone { id, result }).is_ok());
@@ -347,6 +394,8 @@ fn a_group_that_someone_else_changed_keeps_what_was_typed(cx: &mut TestAppContex
     let (id, edit) = sent(1);
     assert_eq!(edit.name.as_deref(), Some("Rack B"));
     assert_eq!(edit.version, "v2");
+    // What the other person changed stays.
+    assert_eq!((edit.description, edit.asset_ids), (None, None));
     let result = Ok(FormAnswer::Done);
     assert!(answers.send(HubUpdate::FormDone { id, result }).is_ok());
     cx.run_until_parked();

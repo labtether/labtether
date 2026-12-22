@@ -39,6 +39,11 @@ actions!(
     ]
 );
 
+/// Selects the text of the field that has the keyboard, as Tab does everywhere.
+pub fn select_focused_text(window: &mut Window, cx: &mut App) {
+    window.dispatch_action(Box::new(SelectAll), cx);
+}
+
 /// Binds the editing keys. Call once when the app starts. The keys work only while a field
 /// has the keyboard.
 pub fn bind_text_input_keys(cx: &mut App) {

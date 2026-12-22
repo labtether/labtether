@@ -121,6 +121,7 @@ pub fn platform_label(raw: &str) -> String {
         "linux" => "Linux".to_owned(),
         "macos" | "darwin" => "macOS".to_owned(),
         "windows" => "Windows".to_owned(),
+        "docker" => "Docker".to_owned(),
         _ => raw.trim().to_owned(),
     }
 }

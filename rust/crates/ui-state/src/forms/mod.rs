@@ -13,6 +13,7 @@ pub use add_device::{AddDevice, DeviceSystem, IssuedToken, install_command};
 pub use api_key::{KeyAccess, KeyForm, KeyLife};
 pub use request::{FormAnswer, FormRequest, device_address};
 
+use crate::GroupItem;
 use crate::hub_action::{GroupWindowKind, Target};
 
 /// A text field of a form.
@@ -113,10 +114,8 @@ pub struct DockerHostForm {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GroupForm {
-    /// `None` for a new group.
-    pub group: Option<Target>,
-    /// Which state of the group the person saw.
-    pub version: String,
+    /// The group as the person saw it. `None` for a new one.
+    pub saved: Option<GroupItem>,
     pub members: Vec<String>,
 }
 
@@ -128,6 +127,25 @@ impl GroupForm {
         if self.members.len() == before {
             self.members.push(asset_id.to_owned());
         }
+    }
+
+    /// Takes over what somebody else saved in the meantime. The devices that this person added
+    /// or took out stay so.
+    pub fn catch_up(&mut self, now: GroupItem) {
+        let Some(before) = &self.saved else {
+            return;
+        };
+        let (old, mine) = (&before.member_ids, &self.members);
+        let theirs = now.member_ids.iter();
+        let kept = theirs.filter(|id| mine.contains(id) || !old.contains(id));
+        let mut members: Vec<String> = kept.cloned().collect();
+        for id in mine {
+            if !old.contains(id) && !members.contains(id) {
+                members.push(id.clone());
+            }
+        }
+        self.members = members;
+        self.saved = Some(now);
     }
 }
 
@@ -158,9 +176,9 @@ impl Form {
             Self::ApiKey(_) => "New API key".to_owned(),
             Self::User(_) => "Add user".to_owned(),
             Self::DockerHost(_) => "Add Docker host".to_owned(),
-            Self::Group(form) => match &form.group {
+            Self::Group(form) => match &form.saved {
                 None => "New group".to_owned(),
-                Some(group) => format!("Edit {group}"),
+                Some(group) => format!("Edit {}", group.name),
             },
             Self::Silence { subject, .. } => match subject {
                 SilenceSubject::Device(target)
@@ -231,7 +249,7 @@ impl Form {
             Self::AddDevice(_) | Self::ApiKey(_) => None,
             Self::User(_) => Some("Add user"),
             Self::DockerHost(_) => Some("Add"),
-            Self::Group(form) if form.group.is_none() => Some("Create group"),
+            Self::Group(form) if form.saved.is_none() => Some("Create group"),
             Self::Group(_) => Some("Save"),
             Self::Silence { subject, .. } => Some(match subject {
                 SilenceSubject::Group(_, GroupWindowKind::Maintenance) => "Start maintenance",

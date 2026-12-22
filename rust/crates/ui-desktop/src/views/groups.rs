@@ -5,8 +5,8 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use labtether_ui_kit::{
-    ButtonKind, TextStyles, clickable, detail_panel, empty_state, list_row, note, primary_button,
-    secondary_button, small, solid, tall_row, theme, two_lines,
+    ButtonKind, TextStyles, Tone, clickable, detail_panel, empty_state, list_row, note,
+    primary_button, secondary_button, small, solid, tall_row, theme, two_lines,
 };
 use labtether_ui_state::forms::{Form, GroupForm, SILENCE_HOURS, SilenceSubject};
 use labtether_ui_state::{DeviceStatus, GroupItem, GroupWindowKind, HubAction, Target};
@@ -103,10 +103,16 @@ fn row(ui: &Ui, group: &GroupItem, cx: &Context<DesktopShell>) -> impl IntoEleme
 
 fn details(ui: &Ui, group: &GroupItem, cx: &Context<DesktopShell>) -> Div {
     let open = window_words(ui, group);
+    let has_problem = |id: &String| {
+        let node = ui.state.node(id);
+        node.is_some_and(|node| DeviceStatus::parse(&node.status).is_problem())
+    };
+    // Room for a dot in every row, so that the names line up, or in none.
+    let dots = group.member_ids.iter().any(has_problem);
     let members: Vec<AnyElement> = group
         .member_ids
         .iter()
-        .map(|id| member(ui, id, cx))
+        .map(|id| member(ui, id, dots, cx))
         .collect();
     detail_panel(group.name.clone(), close_panel(cx))
         .debug_selector(|| "group-detail".to_owned())
@@ -170,7 +176,7 @@ fn controls(ui: &Ui, group: &GroupItem, cx: &Context<DesktopShell>) -> Div {
         .children(menu.build())
 }
 
-fn member(ui: &Ui, id: &str, cx: &Context<DesktopShell>) -> AnyElement {
+fn member(ui: &Ui, id: &str, dots: bool, cx: &Context<DesktopShell>) -> AnyElement {
     let name = SharedString::from(ui.state.device_name(id).to_owned());
     let label = div()
         .flex_1()
@@ -179,14 +185,22 @@ fn member(ui: &Ui, id: &str, cx: &Context<DesktopShell>) -> AnyElement {
         .truncate()
         .child(name);
     let Some(node) = ui.state.node(id) else {
-        return div().py(px(8.0)).child(label).into_any_element();
+        return div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(12.0))
+            .py(px(8.0))
+            .when(dots, |row| row.child(row_dot(Tone::Neutral)))
+            .child(label)
+            .into_any_element();
     };
     let status = DeviceStatus::parse(&node.status);
     let tone = device_tone(status);
     let opened = id.to_owned();
     clickable(list_row(format!("group-member-{id}")), false)
         .mx(px(-12.0))
-        .when(status.is_problem(), |row| row.child(row_dot(tone)))
+        .when(dots, |row| row.child(row_dot(tone)))
         .child(label)
         .when(status.is_problem(), |row| {
             row.child(state_word(tone, device_state(ui.clock, node)))

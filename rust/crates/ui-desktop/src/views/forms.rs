@@ -69,10 +69,10 @@ pub(super) fn render(ui: &Ui, open: &OpenForm, cx: &Context<DesktopShell>) -> Di
         .w(px(width(form)))
         .child(content)
         .children(whole_form.map(|error| problem(error.message.clone())))
-        .child(footer(open, cx))
+        .child(footer(ui, open, cx))
 }
 
-fn footer(open: &OpenForm, cx: &Context<DesktopShell>) -> Div {
+fn footer(ui: &Ui, open: &OpenForm, cx: &Context<DesktopShell>) -> Div {
     let label = open.form.submit_label();
     let close = quiet_button(
         "dialog-cancel",
@@ -96,7 +96,9 @@ fn footer(open: &OpenForm, cx: &Context<DesktopShell>) -> Div {
             if open.sending {
                 return primary_button("form-submit", "Sending").opacity(0.6);
             }
+            let focus = ui.form_inputs.and_then(|inputs| inputs.submit.as_ref());
             primary_button("form-submit", label)
+                .when_some(focus, |button, focus| button.track_focus(focus))
                 .on_click(on_click(cx, |shell, _, cx| shell.submit_form(cx)))
         }))
 }

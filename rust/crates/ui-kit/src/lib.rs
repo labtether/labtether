@@ -44,7 +44,7 @@ pub use layout::{
 #[cfg(feature = "gpui")]
 pub use overlay::{dialog, dialog_footer, field_label, scrim, toast};
 #[cfg(feature = "gpui")]
-pub use row_menu::RowMenu;
+pub use row_menu::{RowMenu, bind_menu_keys};
 #[cfg(feature = "gpui")]
 pub use segmented::{segment, segments};
 #[cfg(feature = "gpui")]
@@ -52,4 +52,4 @@ pub use status::{Tone, stat_cell, stat_row, status, status_dot};
 #[cfg(feature = "gpui")]
 pub use text::{TextStyles, ui_font};
 #[cfg(feature = "gpui")]
-pub use text_input::{TextInput, TextInputEvent, bind_text_input_keys};
+pub use text_input::{TextInput, TextInputEvent, bind_text_input_keys, select_focused_text};

@@ -18,7 +18,7 @@ use gpui::{
     prelude::FluentBuilder, px,
 };
 
-pub use edit::bind_text_input_keys;
+pub use edit::{bind_text_input_keys, select_focused_text};
 
 use crate::buttons::named;
 use crate::color::solid;

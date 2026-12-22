@@ -10,7 +10,7 @@ use labtether_ui_kit::{
 use labtether_ui_state::{ActionItem, HubAction, Target};
 
 use super::parts::{ActionMenu, DOT, close_panel, hub_button, list_sheet, on_click};
-use super::runs::{last_run, report};
+use super::runs::{last_run, last_run_time, report};
 use super::{PageView, Ui};
 use crate::DesktopShell;
 
@@ -89,9 +89,8 @@ fn details(ui: &Ui, action: &ActionItem, cx: &Context<DesktopShell>) -> Div {
                     rows.child(key_value("Runs on", action.targets.join(", ")))
                 })
                 .children(
-                    action
-                        .last_run_unix
-                        .map(|unix| key_value("Last run", ui.clock.short(unix))),
+                    last_run_time(ui, &action.id, action.last_run_unix)
+                        .map(|time| key_value("Last run", time)),
                 ),
         )
         .child(report(

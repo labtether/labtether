@@ -3,9 +3,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    Anchor, App, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement, Styled, Window, anchored, deferred, div, point,
-    prelude::FluentBuilder, px, transparent_black,
+    Anchor, App, Context, FocusHandle, InteractiveElement, IntoElement, KeyBinding, ParentElement,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Window, actions, anchored,
+    deferred, div, point, prelude::FluentBuilder, px, transparent_black,
 };
 
 use crate::buttons::{focus_ring, icon_button, named};
@@ -14,6 +14,10 @@ use crate::icons::Icon;
 use crate::overlay::lift;
 use crate::text::TextStyles;
 use crate::tokens::theme;
+
+const CONTEXT: &str = "LtMenu";
+
+actions!(labtether_menu, [CloseMenu]);
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -31,6 +35,33 @@ struct MenuState {
     /// menu's own button closes it instead of opening it again.
     closed_by_press: bool,
     ignore_click: bool,
+    focus: Option<FocusHandle>,
+    /// What had the keyboard before the menu took it.
+    before: Option<FocusHandle>,
+}
+
+impl MenuState {
+    /// The menu has the keyboard while it is open, so that Escape closes it and nothing else.
+    fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open = true;
+        self.before = window.focused(cx);
+        let focus = self.focus.get_or_insert_with(|| cx.focus_handle());
+        window.focus(focus, cx);
+        cx.notify();
+    }
+
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open = false;
+        if let Some(before) = self.before.take() {
+            window.focus(&before, cx);
+        }
+        cx.notify();
+    }
+}
+
+/// Binds the keys of open menus. Call once when the app starts.
+pub fn bind_menu_keys(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new("escape", CloseMenu, Some(CONTEXT))]);
 }
 
 /// A menu that keeps its own open state. Build it on every render and give it to a row as the
@@ -86,19 +117,24 @@ impl RenderOnce for RowMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| MenuState::default());
         let open = state.read(cx).open;
+        let focus = state.read(cx).focus.clone();
         let (pressed, clicked, outside) = (state.clone(), state.clone(), state.clone());
+        let escaped = state.clone();
 
         let trigger = icon_button(self.id.clone(), Icon::More, self.label)
             .aria_expanded(open)
             .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
                 pressed.update(cx, |menu, _| menu.ignore_click = menu.closed_by_press);
             })
-            .on_click(move |_, _, cx| {
+            .on_click(move |_, window, cx| {
                 cx.stop_propagation();
                 clicked.update(cx, |menu, cx| {
-                    menu.open = !menu.open && !menu.ignore_click;
-                    menu.ignore_click = false;
-                    cx.notify();
+                    let ignored = std::mem::take(&mut menu.ignore_click);
+                    if menu.open {
+                        menu.close(window, cx);
+                    } else if !ignored {
+                        menu.open(window, cx);
+                    }
                 });
             });
 
@@ -128,10 +164,7 @@ impl RenderOnce for RowMenu {
                 .focus_visible(focus_ring)
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
-                    state.update(cx, |menu, cx| {
-                        menu.open = false;
-                        cx.notify();
-                    });
+                    state.update(cx, |menu, cx| menu.close(window, cx));
                     (item.run)(window, cx);
                 })
                 .child(item.label)
@@ -149,11 +182,15 @@ impl RenderOnce for RowMenu {
                 .bg(solid(theme().popover))
                 .shadow(lift())
                 .occlude()
+                .key_context(CONTEXT)
+                .when_some(focus, |panel, focus| panel.track_focus(&focus))
+                .on_action(move |_: &CloseMenu, window, cx| {
+                    escaped.update(cx, |menu, cx| menu.close(window, cx));
+                })
                 .on_mouse_down_out(move |_, window, cx| {
                     outside.update(cx, |menu, cx| {
-                        menu.open = false;
+                        menu.close(window, cx);
                         menu.closed_by_press = true;
-                        cx.notify();
                     });
                     let outside = outside.clone();
                     window.defer(cx, move |_, cx| {

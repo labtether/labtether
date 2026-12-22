@@ -126,11 +126,11 @@ pub(crate) async fn submit(
         FormRequest::ChangeGroup { id, edit, .. } => {
             client.update_group(&id, &edit).await.map(drop)?;
         }
-        FormRequest::SilenceDevice(silence) => {
+        FormRequest::SilenceDevice { silence, .. } => {
             client.create_alert_silence(&silence).await.map(drop)?;
         }
-        FormRequest::OpenGroupWindow { group_id, window } => {
-            client.open_group_window(&group_id, &window).await?;
+        FormRequest::OpenGroupWindow { group, window } => {
+            client.open_group_window(&group.id, &window).await?;
         }
     }
     Ok(FormAnswer::Done)

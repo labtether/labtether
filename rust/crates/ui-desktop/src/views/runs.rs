@@ -34,6 +34,13 @@ pub(super) fn last_run(
     }
 }
 
+/// The time of the last run, unless the report of a run from here says it already.
+pub(super) fn last_run_time(ui: &Ui, id: &str, unix: Option<i64>) -> Option<String> {
+    let has_report = ui.state.automation.reports.contains_key(id);
+    unix.filter(|_| !has_report)
+        .map(|unix| ui.clock.short(unix))
+}
+
 /// The steps of the run that was started here, or why the last one failed.
 pub(super) fn report(ui: &Ui, id: &str, running: bool, last_error: Option<&str>) -> Div {
     let block = div().flex().flex_col().gap(px(8.0));

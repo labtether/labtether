@@ -80,5 +80,6 @@ pub fn default_keybindings() -> Vec<KeyBinding> {
 /// Registers the shortcuts, and the keys of the text fields. Call once when the app starts.
 pub fn register_keybindings(cx: &mut App) {
     labtether_ui_kit::bind_text_input_keys(cx);
+    labtether_ui_kit::bind_menu_keys(cx);
     cx.bind_keys(default_keybindings());
 }

@@ -47,7 +47,7 @@ fn install(ui: &Ui, form: &AddDevice, token: &IssuedToken, cx: &Context<DesktopS
     } else {
         (
             "The command holds a token that works for one device.",
-            "Show the token apart",
+            "Show the token separately",
         )
     };
     column()

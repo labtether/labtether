@@ -3,7 +3,7 @@
 use gpui::Context;
 use labtether_client_core::docker_hosts::DockerHostTest;
 use labtether_client_core::people::SignedIn;
-use labtether_ui_state::forms::{Form, FormAnswer, FormError};
+use labtether_ui_state::forms::{FormAnswer, FormError};
 use labtether_ui_state::{HubAction, HubFailure, RunStatus, ToastLevel};
 
 use crate::live::ActionAnswer;
@@ -105,19 +105,12 @@ impl DesktopShell {
             Err(failure) => failure,
         };
         let message = self.reason(&failure);
-        let groups = std::mem::take(&mut self.state.infra.groups);
+        if failure == HubFailure::GroupChanged && self.form_with_id(id).is_some() {
+            self.catch_up_group(cx);
+        }
         if let Some(open) = self.form_with_id(id) {
-            if let Form::Group(form) = &mut open.form
-                && failure == HubFailure::GroupChanged
-                && let Some(edited) = &form.group
-                && let Some(now) = groups.iter().find(|group| group.id == edited.id)
-            {
-                // What was typed stays. Saving it again replaces what the other person did.
-                form.version = now.version.clone();
-            }
             open.fail(FormError::of_form(message));
         }
-        self.state.infra.groups = groups;
     }
 
     fn form_is_finished(&mut self, id: u64, cx: &mut Context<Self>) {

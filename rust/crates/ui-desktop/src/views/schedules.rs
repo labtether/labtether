@@ -8,7 +8,7 @@ use labtether_ui_kit::{clickable, detail_panel, empty_state, key_value, tall_row
 use labtether_ui_state::{HubAction, ScheduleItem, Target};
 
 use super::parts::{ActionMenu, DOT, close_panel, list_sheet, on_click, row_end};
-use super::runs::{last_run, report};
+use super::runs::{last_run, last_run_time, report};
 use super::words::cron_words;
 use super::{PageView, Ui};
 use crate::DesktopShell;
@@ -84,9 +84,6 @@ fn next_run(ui: &Ui, schedule: &ScheduleItem) -> Option<String> {
 fn details(ui: &Ui, schedule: &ScheduleItem, cx: &Context<DesktopShell>) -> Div {
     let run = HubAction::RunSchedule(Target::new(&*schedule.id, &*schedule.name));
     let running = ui.state.is_pending(&run);
-    let time = |label: &'static str, unix: Option<i64>| {
-        unix.map(|unix| key_value(label, ui.clock.short(unix)))
-    };
     detail_panel(schedule.name.clone(), close_panel(cx))
         .debug_selector(|| "schedule-detail".to_owned())
         .child(
@@ -98,8 +95,15 @@ fn details(ui: &Ui, schedule: &ScheduleItem, cx: &Context<DesktopShell>) -> Div 
                 .when(!schedule.targets.is_empty(), |rows| {
                     rows.child(key_value("Runs on", schedule.targets.join(", ")))
                 })
-                .children(time("Last run", schedule.last_run_unix))
-                .children(time("Next run", schedule.next_run_unix)),
+                .children(
+                    last_run_time(ui, &schedule.id, schedule.last_run_unix)
+                        .map(|time| key_value("Last run", time)),
+                )
+                .children(
+                    schedule
+                        .next_run_unix
+                        .map(|unix| key_value("Next run", ui.clock.short(unix))),
+                ),
         )
         .child(report(
             ui,

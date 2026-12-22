@@ -73,10 +73,12 @@ pub(super) fn row_dot(tone: Tone) -> Div {
     }
 }
 
-/// "Offline since 21:12", "Degraded", "Online".
+/// "Offline since 21:12", "Never online", "Degraded", "Online".
 pub(super) fn device_state(clock: &Clock, node: &NodeSummary) -> String {
     let status = DeviceStatus::parse(&node.status);
     match status {
+        // The Hub has no time for a device that was never online.
+        DeviceStatus::Offline if node.last_seen_unix <= 0 => "Never online".to_owned(),
         DeviceStatus::Offline => clock.since(status.label(), Some(node.last_seen_unix)),
         _ => status.label().to_owned(),
     }
@@ -410,4 +412,20 @@ pub(super) fn state_word(tone: Tone, word: impl Into<SharedString>) -> Div {
         .whitespace_nowrap()
         .text_color(solid(tone.word()))
         .child(word.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Clock, NodeSummary, device_state};
+
+    /// Risk: a device that was never online says "Offline since" with a time nobody measured.
+    #[test]
+    fn a_device_that_was_never_online_has_no_offline_time() {
+        let node: NodeSummary = serde_json::from_str(
+            r#"{"asset_id":"pve02","name":"pve02","status":"offline","platform":"linux",
+                "capabilities":[],"last_seen_unix":null}"#,
+        )
+        .unwrap();
+        assert_eq!(device_state(&Clock::system(), &node), "Never online");
+    }
 }

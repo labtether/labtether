@@ -9,8 +9,8 @@ use labtether_client_core::v3_mutations::CreateAlertSilencePayload;
 
 use super::add_device::check_device_address;
 use super::{Field, Form, FormError, SilenceSubject};
-use crate::complete_hub_address;
-use crate::hub_action::GroupWindowKind;
+use crate::hub_action::{GroupWindowKind, Target};
+use crate::{GroupItem, complete_hub_address};
 
 const MIN_PASSWORD: usize = 8;
 const TOKEN_LIFE_SECONDS: u64 = 15 * 60;
@@ -32,9 +32,12 @@ pub enum FormRequest {
         name: String,
         edit: GroupEdit,
     },
-    SilenceDevice(CreateAlertSilencePayload),
+    SilenceDevice {
+        device: Target,
+        silence: CreateAlertSilencePayload,
+    },
     OpenGroupWindow {
-        group_id: String,
+        group: Target,
         window: NewGroupWindow,
     },
 }
@@ -118,17 +121,12 @@ impl Form {
                     description: text(Field::Description),
                     asset_ids: form.members.clone(),
                 };
-                match &form.group {
+                match &form.saved {
                     None => FormRequest::AddGroup(draft),
-                    Some(group) => FormRequest::ChangeGroup {
-                        id: group.id.clone(),
+                    Some(saved) => FormRequest::ChangeGroup {
+                        id: saved.id.clone(),
                         name: draft.name.clone(),
-                        edit: GroupEdit {
-                            version: form.version.clone(),
-                            name: Some(draft.name),
-                            description: Some(draft.description),
-                            asset_ids: Some(draft.asset_ids),
-                        },
+                        edit: group_edit(saved, draft),
                     },
                 }
             }
@@ -158,18 +156,42 @@ pub fn device_address(typed: &str) -> Result<String, FormError> {
     Ok(url)
 }
 
+/// Only what the person changed, so that the rest stays as it is on the Hub.
+fn group_edit(saved: &GroupItem, typed: GroupDraft) -> GroupEdit {
+    let sorted = |ids: &[String]| {
+        let mut ids = ids.to_vec();
+        ids.sort_unstable();
+        ids
+    };
+    let same_members = sorted(&saved.member_ids) == sorted(&typed.asset_ids);
+    let mut edit = GroupEdit {
+        version: saved.version.clone(),
+        name: Some(typed.name).filter(|name| *name != saved.name),
+        description: Some(typed.description).filter(|words| *words != saved.description),
+        asset_ids: (!same_members).then_some(typed.asset_ids),
+    };
+    if edit.name.is_none() && edit.description.is_none() && edit.asset_ids.is_none() {
+        // The Hub refuses a change of nothing.
+        edit.name = Some(saved.name.clone());
+    }
+    edit
+}
+
 fn silence(subject: &SilenceSubject, seconds: i64, now_unix: i64) -> FormRequest {
     match subject {
-        SilenceSubject::Device(device) => FormRequest::SilenceDevice(CreateAlertSilencePayload {
-            asset_id: Some(device.id.clone()),
-            rule_id: None,
-            reason: String::new(),
-            duration_seconds: seconds.unsigned_abs(),
-        }),
+        SilenceSubject::Device(device) => FormRequest::SilenceDevice {
+            silence: CreateAlertSilencePayload {
+                asset_id: Some(device.id.clone()),
+                rule_id: None,
+                reason: String::new(),
+                duration_seconds: seconds.unsigned_abs(),
+            },
+            device: device.clone(),
+        },
         SilenceSubject::Group(group, kind) => {
             let blocks = *kind == GroupWindowKind::Maintenance;
             FormRequest::OpenGroupWindow {
-                group_id: group.id.clone(),
+                group: group.clone(),
                 window: NewGroupWindow {
                     name: if blocks {
                         "Maintenance"
@@ -200,11 +222,13 @@ impl FormRequest {
             Self::AddDockerHost(host) => format!("Added {}.", host.name),
             Self::AddGroup(group) => format!("Created {}.", group.name),
             Self::ChangeGroup { name, .. } => format!("Saved {name}."),
-            Self::SilenceDevice(_) => "Alerts silenced.".to_owned(),
-            Self::OpenGroupWindow { window, .. } if window.block_actions => {
-                "Maintenance started.".to_owned()
+            Self::OpenGroupWindow { group, window } if window.block_actions => {
+                format!("Maintenance started on {group}.")
             }
-            Self::OpenGroupWindow { .. } => "Alerts silenced.".to_owned(),
+            Self::SilenceDevice { device: target, .. }
+            | Self::OpenGroupWindow { group: target, .. } => {
+                format!("Alerts silenced for {target}.")
+            }
         }
     }
 }
@@ -213,7 +237,6 @@ impl FormRequest {
 mod tests {
     use super::*;
     use crate::forms::{KeyForm, Role};
-    use crate::hub_action::Target;
 
     /// Risk: a typing mistake in a password locks the owner out of a new Hub, or a password that
     /// the Hub refuses only fails after it was sent.

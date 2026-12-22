@@ -1,12 +1,12 @@
 //! Containers on all hosts.
 
 use gpui::{
-    Context, Div, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled,
-    div, px,
+    Context, Div, IntoElement, ParentElement, SharedString, Stateful, StatefulInteractiveElement,
+    Styled, div, px,
 };
 use labtether_ui_kit::{
-    TextStyles, Tone, detail_panel, empty_state, note, secondary_button, segment, segments, small,
-    status_dot, tall_row, two_lines,
+    TextStyles, Tone, detail_panel, empty_state, primary_button, secondary_button, segment,
+    segments, small, status_dot, tall_row, two_lines,
 };
 use labtether_ui_state::forms::{DockerHostForm, Form};
 use labtether_ui_state::{
@@ -77,10 +77,15 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
                     .map(silent_host),
             ),
     );
-    if !ui.state.has_loaded(ui.state.active_page)
-        || !(ui.state.is_full_admin() || !infra.container_hosts.is_empty())
-    {
+    if !ui.state.has_loaded(ui.state.active_page) {
         return page;
+    }
+    if infra.container_hosts.is_empty() {
+        return if ui.state.is_full_admin() {
+            page.action(add_host(primary_button, cx))
+        } else {
+            page
+        };
     }
     page.action(
         secondary_button("docker-hosts", "Docker hosts").on_click(on_click(cx, |shell, _, cx| {
@@ -153,17 +158,20 @@ fn hosts(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
             )
             .children(menu.build())
     });
-    let is_empty = infra.container_hosts.is_empty();
     detail_panel("Docker hosts", close_panel(cx))
         .children(rows)
-        .children(is_empty.then(|| note("No Docker hosts yet").px(px(0.0))))
         .children(ui.state.is_full_admin().then(|| {
-            div().flex().child(form_button(
-                small(secondary_button("add-docker-host", "Add Docker host")),
-                || Form::DockerHost(DockerHostForm::default()),
-                cx,
-            ))
+            let button = |id: &'static str, label: &'static str| small(secondary_button(id, label));
+            div().flex().child(add_host(button, cx))
         }))
+}
+
+fn add_host(
+    button: impl FnOnce(&'static str, &'static str) -> Stateful<Div>,
+    cx: &Context<DesktopShell>,
+) -> Stateful<Div> {
+    let form = || Form::DockerHost(DockerHostForm::default());
+    form_button(button("add-docker-host", "Add Docker host"), form, cx)
 }
 
 fn headings() -> Div {

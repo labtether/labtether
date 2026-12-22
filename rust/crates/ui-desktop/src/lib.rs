@@ -316,6 +316,7 @@ impl DesktopShell {
             window.focus(&self.dialog_focus, cx);
             window.focus_next(cx);
         }
+        labtether_ui_kit::select_focused_text(window, cx);
     }
 
     fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
