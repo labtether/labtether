@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 
 use aws_lc_rs::digest::{SHA256, digest};
 use data_encoding::HEXLOWER;
-use labtether_hub_server::AppState;
+use labtether_hub_server::{AppState, OwnerSetup};
 use labtether_pq_crypto::load_pem_certs;
 
 use crate::env_bootstrap::{TlsMaterial, non_empty_env_with};
@@ -21,18 +21,11 @@ pub async fn create_admin_account(state: &AppState, get: &impl Fn(&str) -> Optio
     };
     let username = non_empty_env_with(get, "LABTETHER_ADMIN_USERNAME")
         .unwrap_or_else(|| DEFAULT_ADMIN_USERNAME.to_owned());
-    let has_account = state
-        .auth()
-        .auth()
-        .read()
-        .ok()
-        .and_then(|accounts| accounts.list_users().ok())
-        .is_none_or(|users| !users.is_empty());
-    if has_account {
-        return;
-    }
-    match state.auth().seed_admin_user(&username, &password) {
-        Ok(_) => eprintln!("labtether-hub: created the admin account {username}"),
+    match state.ensure_owner_account(&username, &password).await {
+        Ok(OwnerSetup::Created) => {
+            eprintln!("labtether-hub: created the admin account {username}");
+        }
+        Ok(OwnerSetup::AlreadyExists) => {}
         Err(err) => {
             eprintln!(
                 "labtether-hub: could not create the admin account from LABTETHER_ADMIN_PASSWORD: {err}"

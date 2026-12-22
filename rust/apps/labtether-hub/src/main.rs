@@ -11,7 +11,6 @@ use labtether_hub_db::cli_migrate::{parse_db_cli_command, run_db_cli_command};
 use labtether_hub_db::{MemoryStore, PostgresStore};
 use labtether_hub_server::daemons::alert_evaluator::{AlertEvaluatorConfig, AlertEvaluatorDaemon};
 use labtether_hub_server::daemons::maintenance::{MaintenanceConfig, MaintenanceDaemon};
-use labtether_hub_server::daemons::scheduler::{SchedulerConfig, SchedulerDaemon};
 use labtether_hub_server::{
     AppState, parse_healthcheck_args, router, run_healthcheck, serve_pq_tls,
 };
@@ -164,14 +163,8 @@ async fn main() {
     );
     daemon_handles.push(alert_daemon.spawn(daemon_shutdown_rx.clone()));
 
-    // Wire SchedulerDaemon to live shared ScheduleManager and JobQueue.
-    if let Ok(scheduler) = SchedulerDaemon::from_config(
-        SchedulerConfig::default(),
-        Arc::clone(state.schedules()),
-        Arc::clone(state.jobs()),
-    ) {
-        daemon_handles.push(scheduler.spawn(daemon_shutdown_rx.clone()));
-    }
+    // Schedules, webhooks and health checks.
+    daemon_handles.extend(state.spawn_workers(daemon_shutdown_rx.clone()));
 
     // Spawn CollectorDaemon sharing HubStore, TelemetryStore, and SyntheticRegistry.
     daemon_handles.push(
