@@ -114,6 +114,10 @@ pub struct Palette {
     pub bad_fill: Rgb,
 }
 
+/// A QR code is black on white in both themes, because cameras expect that.
+pub const QR_LIGHT: Rgb = WHITE;
+pub const QR_DARK: Rgb = BLACK;
+
 const WHITE: Rgb = Rgb::from_hex(0xFFFFFF);
 const INK: Rgb = Rgb::from_hex(0x0F0F14);
 const BLACK: Rgb = Rgb::from_hex(0x000000);

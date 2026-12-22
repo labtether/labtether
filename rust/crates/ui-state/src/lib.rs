@@ -10,9 +10,11 @@ mod infra;
 mod logs;
 mod notifications;
 mod palette;
+mod qr;
 mod rights;
 mod rows;
 mod settings;
+mod sign_in_action;
 mod status;
 mod topology;
 
@@ -34,8 +36,8 @@ pub use automation_ui::{
     ScheduleItem, WebhookItem,
 };
 pub use connection::{
-    ConnectError, ConnectField, ConnectForm, ConnectionState, HubFailure, complete_hub_address,
-    hub_address, hub_name, pem_from_text,
+    ConnectError, ConnectField, ConnectForm, ConnectStep, ConnectionState, HubFailure, SignInWay,
+    complete_hub_address, hub_address, hub_name, pem_from_text,
 };
 pub use hub_action::{
     Confirmation, ContainerAction, GroupWindowKind, HubAction, PowerAction, Target,
@@ -49,9 +51,11 @@ pub use labtether_client_core::{AlertSummary, NodeSummary};
 pub use logs::{DEFAULT_LOG_MAX_ROWS, LogFilter, LogLevelFilter, LogRow, LogStreamState};
 pub use notifications::{MAX_VISIBLE_TOASTS, NotificationState, ToastItem, ToastLevel};
 pub use palette::{CommandPaletteState, PaletteEntry, PaletteTarget, PaletteUiEvent};
+pub use qr::{QrBar, QrPicture, qr_picture};
 pub use rights::{Rights, SignInKind};
 pub use rows::{RowFilter, Rows};
 pub use settings::{SettingsDraft, validate_hub_url};
+pub use sign_in_action::SignInAction;
 pub use status::{ContainerStatus, DeviceStatus, HealthStatus, platform_label, title_case};
 pub use topology::{Link, Relation, Topology, TopologyEdge, TreeRow};
 
@@ -390,6 +394,13 @@ impl DesktopState {
         if let HubAction::SetUserEnabled(user, false) = action
             && (is_me(&user.id) || self.admin.is_last_admin(&user.id))
         {
+            return false;
+        }
+        if let HubAction::SignIn(action) = action
+            && !action.is_own()
+            && is_me(&action.target().id)
+        {
+            // The Security page has these for a person's own account.
             return false;
         }
         self.rights.as_ref().is_none_or(|me| me.allows(action))

@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 labtether-client-core.workspace = true
+qrcodegen.workspace = true
 
 [lints]
 workspace = true

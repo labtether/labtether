@@ -38,6 +38,9 @@ pub trait PlatformServices: Send + Sync {
 
     /// Says what is on screen now.
     fn watch(&self, watch: Watch);
+
+    /// Sends the code of a two-factor sign-in, after [`HubUpdate::CodeNeeded`].
+    fn send_code(&self, _code: String) {}
 }
 
 /// Talks to a Hub over post-quantum HTTPS.
@@ -72,5 +75,9 @@ impl PlatformServices for LivePlatformServices {
 
     fn watch(&self, watch: Watch) {
         self.worker.watch(watch);
+    }
+
+    fn send_code(&self, code: String) {
+        self.worker.send_code(code);
     }
 }

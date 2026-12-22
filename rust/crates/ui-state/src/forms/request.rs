@@ -8,6 +8,7 @@ use labtether_client_core::people::{NewUser, SignedIn};
 use labtether_client_core::v3_mutations::CreateAlertSilencePayload;
 
 use super::add_device::check_device_address;
+use super::sign_in::{SignInAnswer, SignInRequest};
 use super::{Field, Form, FormError, SilenceSubject};
 use crate::hub_action::{GroupWindowKind, Target};
 use crate::{GroupItem, complete_hub_address};
@@ -40,6 +41,7 @@ pub enum FormRequest {
         group: Target,
         window: NewGroupWindow,
     },
+    SignIn(SignInRequest),
 }
 
 /// What the Hub answered to a [`FormRequest`].
@@ -51,6 +53,7 @@ pub enum FormAnswer {
     EnrollmentToken(CreatedEnrollmentToken),
     ApiKey(CreatedApiKey),
     HostTest(DockerHostTest),
+    SignIn(SignInAnswer),
 }
 
 impl Form {
@@ -130,6 +133,7 @@ impl Form {
                     },
                 }
             }
+            Self::SignIn(form) => FormRequest::SignIn(form.request(&typed)?),
             Self::Silence { subject, hours } => silence(subject, hours * HOUR, now_unix),
         })
     }
@@ -218,6 +222,7 @@ impl FormRequest {
             Self::CreateEnrollmentToken(_) | Self::CreateApiKey(_) | Self::TestDockerHost(_) => {
                 String::new()
             }
+            Self::SignIn(request) => request.done_message(),
             Self::AddUser(user) => format!("Added {}.", user.username),
             Self::AddDockerHost(host) => format!("Added {}.", host.name),
             Self::AddGroup(group) => format!("Created {}.", group.name),

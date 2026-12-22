@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use labtether_client_core::docker_hosts::DockerHostTest;
 use labtether_client_core::hub_records::{AlertRecord, NodeRecord, RunStep};
-use labtether_client_core::people::{SignIn, SignedIn};
+use labtether_client_core::people::SignedIn;
 use labtether_client_core::{ClientError, HubClient, TransportFailure};
 use labtether_pq_crypto::{native_root_cert_store, root_cert_store_from_pem};
 use labtether_ui_state::forms::{FormAnswer, FormRequest};
@@ -20,6 +20,7 @@ use tokio::time::timeout;
 
 use crate::hub_lists::FullSyncSnapshot;
 use crate::live_events::EventStream;
+use crate::live_sign_in::{SignInWith, Talk, sign_in};
 use crate::live_sync::HubSync;
 use crate::services::Watch;
 
@@ -34,9 +35,11 @@ pub struct LiveHubConfig {
     /// An API token, or the token of a person who signed in before.
     pub api_token: Option<String>,
     /// Signs in first. The token that comes back takes the place of `api_token`.
-    pub sign_in: Option<SignIn>,
+    pub sign_in: Option<SignInWith>,
     /// Name of the person that `api_token` belongs to.
     pub username: Option<String>,
+    /// That person signs in with single sign-on.
+    pub single_sign_on: bool,
     pub ca_pem: Option<Vec<u8>>,
     pub strict_pq: bool,
     pub poll_interval: Duration,
@@ -49,6 +52,7 @@ impl Default for LiveHubConfig {
             api_token: None,
             sign_in: None,
             username: None,
+            single_sign_on: false,
             ca_pem: None,
             strict_pq: true,
             poll_interval: DEFAULT_POLL_INTERVAL,
@@ -71,12 +75,20 @@ pub(crate) enum HubCommand {
     Run(HubAction),
     Submit(u64, FormRequest),
     Watch(Watch),
+    /// The code for [`HubUpdate::CodeNeeded`].
+    Code(String),
 }
 
 /// What the Hub sent. Lists come only when something in them changed, so an app that nobody
 /// touches has nothing to draw.
 pub enum HubUpdate {
-    /// The name and password were right. Comes before everything else.
+    /// The password was right, and the account has two-factor sign-in.
+    CodeNeeded,
+    /// Another code can be sent.
+    CodeRefused(HubFailure),
+    /// The person signs in on this page of the provider.
+    OpenBrowser(String),
+    /// The sign-in worked. Comes before everything about devices.
     SignedIn(SignedIn),
     /// Devices and alerts, which come first. `None` for the one that did not change.
     Fleet {
@@ -153,6 +165,10 @@ impl LiveHubWorker {
         self.send(HubCommand::Watch(watch));
     }
 
+    pub(crate) fn send_code(&self, code: String) {
+        self.send(HubCommand::Code(code));
+    }
+
     fn send(&self, command: HubCommand) {
         let _ = self.cmd_tx.send(command);
     }
@@ -205,7 +221,12 @@ async fn open_hub(
 ) -> Option<(Hub, Option<Watch>)> {
     let mut watch = None;
     loop {
-        let failure = match Hub::open(config).await {
+        let mut talk = Talk {
+            commands,
+            updates,
+            watch: &mut watch,
+        };
+        let failure = match Hub::open(config, &mut talk).await {
             Ok((hub, signed_in)) => {
                 if let Some(signed_in) = signed_in {
                     updates.send(HubUpdate::SignedIn(signed_in)).ok()?;
@@ -218,6 +239,7 @@ async fn open_hub(
         loop {
             let answer = match commands.recv().await? {
                 HubCommand::Refresh => break,
+                HubCommand::Code(_) => continue,
                 HubCommand::Watch(now) => {
                     watch = Some(now);
                     continue;
@@ -245,7 +267,10 @@ pub(crate) struct Hub {
 }
 
 impl Hub {
-    async fn open(config: &LiveHubConfig) -> Result<(Self, Option<SignedIn>), HubFailure> {
+    async fn open(
+        config: &LiveHubConfig,
+        talk: &mut Talk<'_>,
+    ) -> Result<(Self, Option<SignedIn>), HubFailure> {
         let url = validate_hub_url(&config.hub_url).map_err(|_| HubFailure::UnknownAnswer)?;
         let roots = match &config.ca_pem {
             Some(pem) => root_cert_store_from_pem(pem).map_err(|_| HubFailure::BadCertificate)?,
@@ -261,13 +286,8 @@ impl Hub {
             strict_pq: config.strict_pq,
         };
         let mut signed_in = None;
-        if let Some(who) = &config.sign_in {
-            let answer = match timeout(REQUEST_TIMEOUT, hub.client.sign_in(who)).await {
-                Ok(Ok(answer)) => answer,
-                Ok(Err(ClientError::Unauthorized)) => return Err(HubFailure::WrongPassword),
-                Ok(Err(error)) => return Err(hub.explain(&error).await),
-                Err(_) => return Err(HubFailure::NoAnswer),
-            };
+        if let Some(with) = &config.sign_in {
+            let answer = sign_in(&hub, with, talk).await?;
             hub.client = hub.client.with_token(answer.token.clone());
             token = Some(answer.token.clone());
             signed_in = Some(answer);

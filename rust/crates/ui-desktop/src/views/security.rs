@@ -1,4 +1,4 @@
-//! Security: keys, tokens for new devices, and encryption.
+//! Security: how the person signs in, keys, tokens for new devices, and encryption.
 
 use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, SharedString, Styled, div, px};
 use labtether_ui_kit::{
@@ -11,7 +11,7 @@ use labtether_ui_state::{
 };
 
 use super::parts::{DOT, form_button, hub_button, no_rows, row_end};
-use super::{PageView, Ui};
+use super::{PageView, Ui, sign_in_sections};
 use crate::DesktopShell;
 
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
@@ -34,6 +34,7 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
             .flex_col()
             .flex_none()
             .gap(px(28.0))
+            .children(sign_in_sections::own(ui, cx))
             .children(ui.state.is_full_admin().then(|| {
                 let new_key = form_button(
                     small(secondary_button("new-api-key", "New API key")),
@@ -51,10 +52,13 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
                     rows_or(tokens.collect(), "No enrollment tokens yet"),
                 )
             }))
-            .child(section(
-                section_title("Encryption"),
-                encryption(admin.security_posture.as_ref()),
-            )),
+            .children(sign_in_sections::single_sign_on(ui, cx))
+            .children(ui.state.can("security:read").then(|| {
+                section(
+                    section_title("Encryption"),
+                    encryption(admin.security_posture.as_ref()),
+                )
+            })),
     )
 }
 

@@ -81,8 +81,11 @@ pub fn hub_name(hub_url: &str) -> &str {
 pub enum ConnectField {
     Address,
     Token,
+    /// The choice between the ways to sign in.
+    Way,
     Username,
     Password,
+    Code,
     /// The certificate and encryption step.
     Certificate,
 }
@@ -119,11 +122,32 @@ impl ConnectError {
     }
 }
 
+/// How the app proves to the Hub who it is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SignInWay {
+    Password,
+    SingleSignOn,
+    #[default]
+    ApiToken,
+}
+
+/// What the connection form waits for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ConnectStep {
+    /// An address and a way to sign in.
+    #[default]
+    Details,
+    /// The password was right, and the account has two-factor sign-in.
+    Code,
+    /// The person signs in on this page of the provider.
+    Browser { page: String },
+}
+
 /// The parts of the connection form that are not text. The text lives in the text fields.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectForm {
-    /// Sign in with a name and a password, not with an API token.
-    pub with_password: bool,
+    pub way: SignInWay,
+    pub step: ConnectStep,
     pub require_pq: bool,
     /// Whether the certificate step is open.
     pub show_certificate: bool,
@@ -134,7 +158,8 @@ pub struct ConnectForm {
 impl Default for ConnectForm {
     fn default() -> Self {
         Self {
-            with_password: false,
+            way: SignInWay::default(),
+            step: ConnectStep::default(),
             require_pq: true,
             show_certificate: false,
             connecting: false,
@@ -146,6 +171,9 @@ impl Default for ConnectForm {
 impl ConnectForm {
     pub fn fail(&mut self, error: ConnectError) {
         self.connecting = false;
+        if error.field != ConnectField::Code {
+            self.step = ConnectStep::Details;
+        }
         self.show_certificate |= error.field == ConnectField::Certificate;
         self.error = Some(error);
     }

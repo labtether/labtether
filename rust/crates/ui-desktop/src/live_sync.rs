@@ -199,6 +199,8 @@ impl HubSync {
                 self.due = Self::everything();
             }
             HubCommand::Watch(watch) => self.look_elsewhere(watch),
+            // The sign-in is over.
+            HubCommand::Code(_) => {}
             HubCommand::Run(action) => {
                 let hub = self.hub.clone();
                 self.tasks.spawn(async move {

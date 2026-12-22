@@ -97,7 +97,9 @@ impl DesktopShell {
                 let shows_more = self
                     .form_with_id(id)
                     .is_some_and(|form| form.take_answer(&answer));
-                if !shows_more {
+                if shows_more {
+                    self.show_next_step(cx);
+                } else {
                     self.form_is_finished(id, cx);
                 }
                 return;

@@ -21,6 +21,9 @@ pub struct SavedHub {
     /// Who the saved token belongs to. `None` for an API token.
     #[serde(default)]
     pub username: Option<String>,
+    /// That person signs in with single sign-on.
+    #[serde(default)]
+    pub single_sign_on: bool,
     #[serde(default)]
     pub ca_pem: Option<String>,
 }
@@ -180,6 +183,7 @@ mod tests {
             hub_url: "https://hub01:8443".to_owned(),
             require_pq: true,
             username: None,
+            single_sign_on: false,
             ca_pem: None,
         };
         write_private(&store.hub_file(), &serde_json::to_vec(&hub).unwrap()).unwrap();

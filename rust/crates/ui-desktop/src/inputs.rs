@@ -15,6 +15,7 @@ pub(crate) struct Inputs {
     pub api_token: Entity<TextInput>,
     pub username: Entity<TextInput>,
     pub password: Entity<TextInput>,
+    pub code: Entity<TextInput>,
     pub certificate: Entity<TextInput>,
 }
 
@@ -50,6 +51,7 @@ impl Inputs {
             api_token: cx.new(|cx| TextInput::new("api-token", "API token", cx).masked()),
             username: cx.new(|cx| TextInput::new("username", "Name", cx)),
             password: cx.new(|cx| TextInput::new("password", "Password", cx).masked()),
+            code: cx.new(|cx| TextInput::new("sign-in-code", "Code", cx).placeholder("123456")),
             certificate: cx.new(|cx| {
                 TextInput::new("hub-certificate", "CA certificate", cx)
                     .placeholder("File path, or the certificate itself")
@@ -90,6 +92,9 @@ impl Inputs {
         });
         on_change(&inputs.password, |shell, _, _| {
             shell.clear_connect_error(ConnectField::Password);
+        });
+        on_change(&inputs.code, |shell, _, _| {
+            shell.clear_connect_error(ConnectField::Code);
         });
         on_change(&inputs.certificate, |shell, _, _| {
             shell.clear_connect_error(ConnectField::Certificate);

@@ -5,13 +5,16 @@
 //!   `answers` says how it went.
 //! - `live`, `live_sync` and `live_events` talk to the Hub on a thread of their own.
 //! - `hub_lists` names the lists of the Hub, and `hub_map` turns them into rows.
+//! - `live_sign_in` and `browser_sign_in` sign a person in on that thread.
 //! - `launch` opens the window first and then finds the Hub.
 //! - `connect` sets up the Hub, and `store` remembers it.
 //! - `form_dialog` runs the forms, and `hub_calls` sends every change.
 
 mod answers;
+mod browser_sign_in;
 mod clock;
 mod connect;
+mod connect_steps;
 mod form_dialog;
 mod hub_calls;
 mod hub_lists;
@@ -22,9 +25,12 @@ pub mod keybindings;
 mod launch;
 mod live;
 mod live_events;
+mod live_sign_in;
 mod live_sync;
 pub mod services;
 mod session;
+mod sign_in_calls;
+mod sign_in_dialog;
 mod store;
 mod views;
 
@@ -46,6 +52,7 @@ pub use hub_lists::{FullSyncSnapshot, ListAnswer};
 use inputs::Inputs;
 pub use launch::{Environment, Startup};
 pub use live::{ActionAnswer, DEFAULT_POLL_INTERVAL, HubUpdate, LiveHubConfig};
+pub use live_sign_in::SignInWith;
 pub use services::{LivePlatformServices, LogQuery, PlatformServices, Watch};
 use session::{Candidate, HubSession, NextDialog};
 pub use store::{HubStore, SavedHub};

@@ -2,6 +2,7 @@
 
 use labtether_ui_state::{AuditLogItem, AuditOutcome, DesktopState};
 
+use super::audit_sign_in;
 use super::words::event_words;
 
 /// The actor that the Hub writes for its own API token.
@@ -13,7 +14,8 @@ const SHORT_ID: usize = 12;
 pub(super) fn sentence(state: &DesktopState, entry: &AuditLogItem) -> String {
     let who = actor(state, &entry.actor);
     let target = target(state, entry);
-    if let Some(words) = whole_sentence(entry, &target) {
+    let about_a_sign_in = audit_sign_in::sentence(entry, &who);
+    if let Some(words) = about_a_sign_in.or_else(|| whole_sentence(entry, &target)) {
         return words;
     }
     let Some(Words { did, tried, thing }) = words(entry) else {
@@ -56,14 +58,14 @@ fn whole_sentence(entry: &AuditLogItem, target: &str) -> Option<String> {
 }
 
 /// `{}` is the target, or `thing` when its name is gone.
-struct Words {
+pub(super) struct Words {
     did: &'static str,
     /// Follows "could not".
     tried: &'static str,
     thing: &'static str,
 }
 
-const fn say(did: &'static str, tried: &'static str, thing: &'static str) -> Words {
+pub(super) const fn say(did: &'static str, tried: &'static str, thing: &'static str) -> Words {
     Words { did, tried, thing }
 }
 
@@ -186,7 +188,7 @@ fn words(entry: &AuditLogItem) -> Option<Words> {
         ),
         "backup.restore" => say("restored a backup", "restore a backup", ""),
         "setting.update" => say("changed the setting {}", "change the setting {}", ""),
-        _ => return None,
+        event => return audit_sign_in::words(event),
     })
 }
 
@@ -256,6 +258,7 @@ fn target(state: &DesktopState, entry: &AuditLogItem) -> String {
         | "auth.login"
         | "auth.login.blocked"
         | "auth.token.blocked" => id.to_owned(),
+        event if audit_sign_in::names_its_user(event) => entry.summary.clone(),
         // The Hub stores its own name here.
         "backup.restore" => String::new(),
         "alert.silence.created" | "alert.silence.ended" => match state.node(id) {
