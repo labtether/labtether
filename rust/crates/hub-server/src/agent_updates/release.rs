@@ -120,6 +120,7 @@ impl ReleaseStore {
             version: self.0.version.clone(),
             ready: state.release.is_some(),
             checking: state.checking,
+            can_check: self.can_look(),
             problem: no_key.or_else(|| state.problem.clone()),
             checked_unix: state.checked_unix,
         })

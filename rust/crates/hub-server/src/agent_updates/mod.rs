@@ -35,6 +35,7 @@ use crate::audit_log::AuditLog;
 use crate::devices::Devices;
 use crate::http_util::ApiError;
 use crate::routes_fleet::FleetApiState;
+use crate::routes_ops_control::rollout_store::HUB_RESTARTED;
 use crate::routes_ops_control::{OpsControlState, is_for_agents};
 
 /// Devices that download at the same time.
@@ -207,8 +208,15 @@ fn run_record(
     devices: &[AgentVersion],
     waits: impl Fn(&str) -> Option<UpdateWaits>,
 ) -> AgentUpdateRun {
+    let version = run::version_of(plan);
+    let device_of = |target: &UpdateTarget| devices.iter().find(|d| d.asset_id == target.asset_id);
+    // The device goes on alone while the Hub restarts.
+    let went_on = |target: &UpdateTarget| {
+        let has_it = device_of(target).is_some_and(|device| device.version == version);
+        target.state == UpdateTargetState::Failed && target.summary == HUB_RESTARTED && has_it
+    };
     let step = |target: &UpdateTarget| {
-        let device = devices.iter().find(|d| d.asset_id == target.asset_id);
+        let device = device_of(target);
         let name = device.map_or(&target.asset_id, |device| &device.name);
         let (state, message) = match target.state {
             UpdateTargetState::Pending => (StepState::Waiting, String::new()),
@@ -217,6 +225,9 @@ fn run_record(
                 (StepState::Updating, waits.unwrap_or_default())
             }
             UpdateTargetState::Succeeded => (StepState::Updated, target.summary.clone()),
+            UpdateTargetState::Failed if went_on(target) => {
+                (StepState::Updated, format!("{name} updated to {version}"))
+            }
             UpdateTargetState::Failed => (StepState::Failed, target.summary.clone()),
             UpdateTargetState::Skipped if run::was_busy(target) => {
                 (StepState::Failed, target.summary.clone())
@@ -233,12 +244,17 @@ fn run_record(
             message,
         }
     };
-    let failed = |target: &UpdateTarget| target.state == UpdateTargetState::Failed;
-    let stopped_early = plan.status == UpdatePlanStatus::Halted && !plan.targets.iter().any(failed);
+    let any = |state: UpdateTargetState| plan.targets.iter().any(|target| target.state == state);
+    let problem = if plan.targets.iter().any(went_on) {
+        any(UpdateTargetState::Skipped).then(|| HUB_RESTARTED.to_owned())
+    } else {
+        let stopped = plan.status == UpdatePlanStatus::Halted && !any(UpdateTargetState::Failed);
+        stopped.then(|| plan.halt_reason.clone())
+    };
     AgentUpdateRun {
-        problem: stopped_early.then(|| plan.halt_reason.clone()),
+        problem,
         plan_id: plan.plan_id.clone(),
-        version: run::version_of(plan).to_owned(),
+        version: version.to_owned(),
         started_by: plan.created_by.clone(),
         started_unix: plan.created_unix,
         finished_unix: plan.completed_unix.filter(|_| !run::is_running(plan)),

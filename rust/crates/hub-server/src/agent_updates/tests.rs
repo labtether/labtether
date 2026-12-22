@@ -6,7 +6,10 @@ use std::time::Duration;
 
 use axum::Router;
 use labtether_client_core::agent_updates::{AgentUpdateRun, AgentUpdateStep, StepState};
-use labtether_hub_core::operations::{SettingKey, SettingSource, SettingValue};
+use labtether_hub_core::operations::{
+    CreateUpdatePlanRequest, RolloutStrategy, SettingKey, SettingSource, SettingValue,
+    UpdatePlanner,
+};
 use labtether_protocol::{AGENT_STAYED_BUSY, HeartbeatData};
 use labtether_release_trust::System;
 use labtether_release_trust::release_files::{make_manifest, program_name, sign_folder};
@@ -367,4 +370,39 @@ async fn a_busy_device_does_not_hold_up_the_others() {
     sleep(NEXT_SECOND).await;
     hub.updates.update_by_itself().await.unwrap();
     assert_eq!(hub.finished().await.plan_id, run.plan_id);
+}
+
+/// Risk: the Hub restarts while a device updates, and says for ever that the device failed,
+/// although it has the new version.
+#[tokio::test]
+async fn a_device_that_went_on_alone_counts_as_updated() {
+    let hub = Hub::new(None).await;
+    for (id, version) in [("nas01", NEW), ("nas02", OLD)] {
+        hub.heartbeat(id, version, "on", None).await;
+    }
+    let mut planner = UpdatePlanner::new();
+    let request = CreateUpdatePlanRequest {
+        plan_id: "p1".to_owned(),
+        name: run::plan_name(NEW),
+        strategy: RolloutStrategy::Canary,
+        batch_size: 1,
+        failure_threshold: 1,
+        target_assets: vec!["nas01".to_owned(), "nas02".to_owned()],
+        scopes: Vec::new(),
+        dry_run: false,
+        created_by: "demo".to_owned(),
+    };
+    planner.create_plan(request, 1).unwrap();
+    planner.start_target("p1", "nas01", 2).unwrap();
+    let failed = UpdateTargetState::Failed;
+    let ended = planner.record_target_result("p1", "nas01", failed, HUB_RESTARTED, 3);
+    let run = run_record(
+        ended.unwrap(),
+        &hub.updates.versions().await.unwrap(),
+        |_| None,
+    );
+    let states: Vec<StepState> = run.devices.iter().map(|device| device.state).collect();
+    assert_eq!(states, [StepState::Updated, StepState::Skipped]);
+    assert_eq!(run.devices[0].message, "nas01 updated to 3.0.1");
+    assert_eq!(run.problem.as_deref(), Some(HUB_RESTARTED));
 }

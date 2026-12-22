@@ -32,6 +32,8 @@ pub struct AgentRelease {
     /// Whether the Hub has the signed release and can hand it to devices.
     pub ready: bool,
     pub checking: bool,
+    /// Whether this Hub can look for a release at all. One without a release key never can.
+    pub can_check: bool,
     /// Why there is no release to hand out.
     pub problem: Option<String>,
     pub checked_unix: Option<i64>,
