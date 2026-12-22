@@ -2,8 +2,8 @@
 
 use gpui::{
     App, Bounds, ContentMask, Element, ElementId, ElementInputHandler, Entity, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, PaintQuad, Pixels, ShapedLine, SharedString, Style,
-    TextAlign, TextRun, UnderlineStyle, Window, fill, point, px, relative, size,
+    InspectorElementId, LayoutId, PaintQuad, Pixels, ShapedLine, SharedString, Style, TextAlign,
+    TextRun, UnderlineStyle, Window, fill, point, px, relative, size,
 };
 
 use super::TextInput;
@@ -34,14 +34,6 @@ pub(super) struct DrawnArea {
     caret: PaintQuad,
     scroll_x: Pixels,
     scroll_y: Pixels,
-}
-
-impl IntoElement for AreaElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl Element for AreaElement {

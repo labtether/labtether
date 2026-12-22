@@ -227,10 +227,12 @@ fn container(ui: &Ui, item: &StackContainer, cx: &Context<DesktopShell>) -> Div 
             .into_any_element(),
         None => div().truncate().child(item.name.clone()).into_any_element(),
     };
-    let tone = match () {
-        () if is_running(item) || is_finished(item) => Tone::Ok,
-        () if item.state == "restarting" => Tone::Warn,
-        () => Tone::Neutral,
+    let tone = if is_running(item) || is_finished(item) {
+        Tone::Ok
+    } else if item.state == "restarting" {
+        Tone::Warn
+    } else {
+        Tone::Neutral
     };
     div()
         .flex()

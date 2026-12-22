@@ -50,7 +50,7 @@ pub(super) fn toolbar(ui: &Ui, filter: Option<Div>, cx: &Context<DesktopShell>) 
         .child(view("view-images", "Images", DockerView::Images));
     let running = docker.running_changes().map(|change| {
         let step = match change.step.as_str() {
-            "" => &change.name,
+            "" => change.name.as_str(),
             step => step,
         };
         line(Tone::Neutral, format!("{}: {step}", change.host_name))

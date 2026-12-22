@@ -10,11 +10,10 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
-use axum::extract::{FromRequestParts, Path, Query, Request, State};
+use axum::extract::{FromRequestParts, Path, Request, State};
 use axum::response::{IntoResponse, Response};
 use labtether_client_core::containers::{LogLineRecord, LogMessage, MAX_LOG_TAIL};
 use labtether_connector_docker::{ConnectorError, LogLine, LogRequest, LogStream};
-use serde::Deserialize;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use tokio::time::MissedTickBehavior;
@@ -23,6 +22,7 @@ use super::super::{ConnectorsApiState, require_bearer};
 use super::detail::inspect;
 use super::{ApiError, refusal};
 use crate::access::Standing;
+use crate::http_util::query_value;
 use crate::routes_ws::{ACCESS_CHECK_INTERVAL, access_ended, send_ws};
 
 /// Open logs of all people together.
@@ -38,12 +38,6 @@ const MAX_HELD_BYTES: usize = 2 * 1024 * 1024;
 const MAX_MESSAGE_BYTES: usize = 128 * 1024;
 /// Nothing that a person sends here is needed.
 const MAX_INCOMING_BYTES: usize = 1024;
-
-#[derive(Deserialize)]
-pub(super) struct Wanted {
-    tail: Option<u32>,
-    since: Option<i64>,
-}
 
 /// Lines between the two tasks.
 struct Held {
@@ -134,7 +128,6 @@ async fn read(mut stream: LogStream, held: Shared, host: String) {
 pub(super) async fn open(
     State(state): State<ConnectorsApiState>,
     Path((id, container_id)): Path<(String, String)>,
-    Query(wanted): Query<Wanted>,
     request: Request,
 ) -> Result<Response, ApiError> {
     require_bearer(&state, request.headers())?;
@@ -142,10 +135,11 @@ pub(super) async fn open(
         return Err(ApiError::too_many_requests("Too many logs are open."));
     };
     let (host, client) = state.docker_host(&id)?;
-    let tail = wanted.tail.unwrap_or(DEFAULT_TAIL).min(MAX_LOG_TAIL);
+    let number = |key| query_value(request.uri(), key).and_then(|text| text.parse::<u32>().ok());
+    let tail = number("tail").unwrap_or(DEFAULT_TAIL).min(MAX_LOG_TAIL);
     let ask = LogRequest {
         tail,
-        since_unix: wanted.since.filter(|since| *since > 0),
+        since_unix: number("since").filter(|since| *since > 0).map(i64::from),
         follow: true,
     };
     let (mut parts, _body) = request.into_parts();

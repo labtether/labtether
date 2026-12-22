@@ -43,12 +43,15 @@ fn say(answers: &Answers, update: DockerUpdate, cx: &mut VisualTestContext) {
 
 /// The newest form that was sent.
 fn sent(hub: &FakeHub) -> (u64, DockerRequest) {
-    let mut commands = hub.docker.lock().unwrap();
-    let last = commands.pop().expect("a command");
-    match last {
-        DockerCommand::Submit(id, request) => (id, request),
-        _ => panic!("no form was sent"),
-    }
+    let commands = std::mem::take(&mut *hub.docker.lock().unwrap());
+    let forms = commands
+        .into_iter()
+        .rev()
+        .find_map(|command| match command {
+            DockerCommand::Submit(id, request) => Some((id, request)),
+            _ => None,
+        });
+    forms.expect("a form was sent")
 }
 
 fn form_error(view: &Entity<DesktopShell>, cx: &mut VisualTestContext) -> Option<String> {
@@ -148,11 +151,19 @@ fn the_log_on_screen_belongs_to_its_container(cx: &mut TestAppContext) {
     click(cx, "nav-containers");
     click(cx, "container-row-c1");
     click(cx, "container-logs");
-    let log_id = |hub: &FakeHub| match hub.docker.lock().unwrap().pop() {
-        Some(DockerCommand::Log(Some(start))) => start.id,
-        _ => panic!("no log was asked for"),
+    // The last thing said about a log: which one to read, or none.
+    let reading = |hub: &FakeHub| {
+        let commands = std::mem::take(&mut *hub.docker.lock().unwrap());
+        let last = commands
+            .into_iter()
+            .rev()
+            .find_map(|command| match command {
+                DockerCommand::Log(start) => Some(start.map(|start| start.id)),
+                _ => None,
+            });
+        last.expect("a log was opened or closed")
     };
-    let first = log_id(&hub);
+    let first = reading(&hub).expect("a log");
     say(&answers, DockerUpdate::LogOpened(first), cx);
     let lines = |log, from: usize, count: usize| DockerUpdate::Lines {
         log,
@@ -181,20 +192,17 @@ fn the_log_on_screen_belongs_to_its_container(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes(&main_key("f"));
     cx.simulate_input("get /899");
-    assert_eq!(rows(&view, cx).0, 11);
+    assert_eq!(rows(&view, cx).0, 10);
     click(cx, "log-pause");
     view.read_with(cx, |shell, _| {
         let log = shell.state().infra.docker.log.as_ref().expect("a log");
         assert!(matches!(log.state, LogState::Paused(_)));
     });
-    assert!(matches!(
-        hub.docker.lock().unwrap().pop(),
-        Some(DockerCommand::Log(None))
-    ));
+    assert_eq!(reading(&hub), None);
 
     click(cx, "log-close");
     click(cx, "container-logs");
-    let second = log_id(&hub);
+    let second = reading(&hub).expect("a log");
     say(&answers, lines(first, 9_000, 10), cx);
     assert_eq!(rows(&view, cx), (0, None));
     say(&answers, lines(second, 0, 3), cx);

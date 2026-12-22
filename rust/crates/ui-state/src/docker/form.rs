@@ -226,7 +226,9 @@ fn new_container(
     }
     let name = text(F::Name).trim().to_owned();
     container_name(&name).map_err(|why| DockerFormError::at(F::Name, why))?;
-    let list = |field: F, check: fn(&str) -> Result<(), &'static str>| {
+    let list = |field: F,
+                check: fn(&str) -> Result<(), &'static str>|
+     -> Result<Vec<String>, DockerFormError> {
         let lines = lines(&text(field));
         for line in &lines {
             let shown = line.split_once('=').map_or(line.as_str(), |(name, _)| name);

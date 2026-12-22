@@ -132,7 +132,7 @@ impl DockerState {
     /// Images in the order of the page.
     pub fn shown_images(&self) -> impl Iterator<Item = &ImageRecord> {
         let list = self.images.as_ref().and_then(|images| images.as_ref().ok());
-        let images = list.map_or(&[][..], |list| &list.images);
+        let images = list.map(|list| list.images.as_slice()).unwrap_or_default();
         images
             .iter()
             .filter(|image| !self.unused_images_only || image.used_by.is_empty())

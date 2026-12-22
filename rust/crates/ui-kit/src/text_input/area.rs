@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, Context, Div, InteractiveElement, KeyBinding, Pixels, Point, ScrollWheelEvent,
+    App, Bounds, Context, Div, InteractiveElement, KeyBinding, Pixels, Point, ScrollEvent,
     ShapedLine, Stateful, Window, actions, point, px,
 };
 use unicode_segmentation::UnicodeSegmentation;
@@ -120,7 +120,7 @@ pub(super) fn on_area_actions(field: Stateful<Div>, cx: &mut Context<TextInput>)
         SelectTextStart => |input, window, cx| input.select_to(0, window, cx),
         SelectTextEnd => |input, window, cx| input.select_to(input.content.len(), window, cx),
     )
-    .on_scroll_wheel(cx.listener(TextInput::on_wheel))
+    .on_scroll(cx.listener(TextInput::on_wheel))
 }
 
 /// The line around `offset`, without its line break.
@@ -183,7 +183,7 @@ impl TextInput {
     fn indentation(&self) -> &str {
         let start = self.line_start();
         let before = &self.content[start..self.selected_range.start.max(start)];
-        let end = before.find(|c| c != ' ').unwrap_or(before.len());
+        let end = before.find(|c: char| c != ' ').unwrap_or(before.len());
         &before[..end]
     }
 
@@ -212,7 +212,7 @@ impl TextInput {
         }
     }
 
-    fn on_wheel(&mut self, event: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_wheel(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(area) = &mut self.area else {
             return;
         };

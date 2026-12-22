@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use labtether_client_core::container_spec::stack_name;
@@ -17,12 +17,11 @@ use labtether_hub_core::TokenRegistry;
 use labtether_protocol::{
     ComposeText, MAX_STACK_TEXT_BYTES, StackRefusal, StackReply, StackRequest,
 };
-use serde::Deserialize;
 
 use crate::access;
 use crate::audit_log::AuditLog;
 use crate::devices::Devices;
-use crate::http_util::{ApiError, finish_or_continue, read_json_body, require_bearer};
+use crate::http_util::{ApiError, finish_or_continue, query_value, read_json_body, require_bearer};
 use crate::routes_connectors::ConnectorsApiState;
 use crate::ws_broker::{AgentBroker, NoStackAnswer};
 
@@ -276,18 +275,13 @@ async fn update(
     state.run(target, "update", "", request).await
 }
 
-#[derive(Deserialize)]
-struct Removal {
-    #[serde(default)]
-    volumes: bool,
-}
-
 async fn remove(
     State(state): State<StacksApiState>,
     named: Named,
-    Query(Removal { volumes }): Query<Removal>,
+    uri: Uri,
     headers: HeaderMap,
 ) -> Result<(StatusCode, Json<StackAnswer>), ApiError> {
+    let volumes = query_value(&uri, "volumes") == Some("true");
     let detail = if volumes {
         // This destroys data that nothing brings back.
         access::require("docker-admin:write")?;

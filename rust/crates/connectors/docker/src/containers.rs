@@ -17,12 +17,15 @@ const USAGE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Docker's own short ID, which is the host name of a container that was given none.
 const SHORT_ID: usize = 12;
 
+/// The name of a network and how the container is connected to it.
+type Endpoint = (String, Value);
+
 /// A container in the form that Docker takes to create one, and the networks to connect
 /// afterwards, because older versions of Docker take only one at first.
 #[derive(Clone, PartialEq)]
 pub struct Recreation {
     pub(crate) body: Value,
-    pub(crate) more_networks: Vec<(String, Value)>,
+    pub(crate) more_networks: Vec<Endpoint>,
 }
 
 #[derive(Deserialize)]
@@ -235,7 +238,7 @@ impl ContainerDetails {
     }
 
     /// The network that the container starts with, and the others.
-    fn own_networks(&self) -> (Option<(String, Value)>, Vec<(String, Value)>) {
+    fn own_networks(&self) -> (Option<Endpoint>, Vec<Endpoint>) {
         let mode = self.network_mode.as_str();
         if matches!(mode, "host" | "none") || mode.starts_with("container:") {
             return (None, Vec::new());

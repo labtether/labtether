@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use axum::body::{Body, Bytes};
-use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::extract::{Path, State};
+use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -48,6 +48,13 @@ type Answer = Result<Response, Refused>;
 
 fn refuse(status: StatusCode, message: &str) -> Refused {
     Refused(status, message.to_owned())
+}
+
+/// A value of the query. The names in these tests need no decoding.
+fn asked(uri: &Uri, key: &str) -> String {
+    let mut pairs = uri.query().unwrap_or_default().split('&');
+    let found = pairs.find_map(|pair| pair.strip_prefix(key)?.strip_prefix('='));
+    found.unwrap_or_default().to_owned()
 }
 
 fn hex(number: u8) -> String {
@@ -119,13 +126,9 @@ async fn list(State(engine): State<Engine>) -> Json<Value> {
     Json(all.collect())
 }
 
-async fn create(
-    State(engine): State<Engine>,
-    Query(query): Query<HashMap<String, String>>,
-    Json(body): Json<Value>,
-) -> Answer {
+async fn create(State(engine): State<Engine>, uri: Uri, Json(body): Json<Value>) -> Answer {
     let mut world = engine.world();
-    let name = query["name"].clone();
+    let name = asked(&uri, "name");
     if let Some(taken) = world.containers.iter().find(|item| item.name == name) {
         let message = format!(
             "Conflict. The container name \"/{name}\" is already in use by container \"{}\".",
@@ -170,12 +173,8 @@ async fn inspect(State(engine): State<Engine>, Path(id): Path<String>) -> Answer
     .into_response())
 }
 
-async fn rename(
-    State(engine): State<Engine>,
-    Path(id): Path<String>,
-    Query(query): Query<HashMap<String, String>>,
-) -> Answer {
-    engine.world().find(&id)?.name.clone_from(&query["name"]);
+async fn rename(State(engine): State<Engine>, Path(id): Path<String>, uri: Uri) -> Answer {
+    engine.world().find(&id)?.name = asked(&uri, "name");
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -198,12 +197,9 @@ async fn act(State(engine): State<Engine>, Path((id, action)): Path<(String, Str
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-async fn pull(
-    State(engine): State<Engine>,
-    Query(query): Query<HashMap<String, String>>,
-) -> String {
+async fn pull(State(engine): State<Engine>, uri: Uri) -> String {
     let mut world = engine.world();
-    let name = format!("{}:{}", query["fromImage"], query["tag"]);
+    let name = format!("{}:{}", asked(&uri, "fromImage"), asked(&uri, "tag"));
     if name == "gone:1" {
         // Docker has answered 200 by the time that it hears this from the registry.
         let error = "manifest for gone:1 not found";
