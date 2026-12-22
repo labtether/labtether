@@ -8,10 +8,11 @@ use data_encoding::{BASE32_NOPAD, BASE64URL_NOPAD, HEXLOWER};
 use labtether_hub_db::unix_now;
 use sha2::{Digest, Sha256};
 
+use super::accounts::new_stored_user;
 use super::password::{PasswordHash, verify_dummy_password};
 use super::{
-    API_KEY_PREFIX_TAG, ApiKeyRecord, AuthError, AuthMethod, Principal, Role, SessionRecord,
-    UserRecord, validate_scopes,
+    API_KEY_PREFIX_TAG, ApiKeyRecord, AuthError, AuthMethod, HUB_KEY_OWNER_ID, Principal, Role,
+    SessionRecord, UserRecord, validate_scopes,
 };
 
 const MAX_USERNAME_LEN: usize = 128;
@@ -23,23 +24,24 @@ const API_KEY_SECRET_BYTES: usize = 32;
 const ID_RANDOM_BYTES: usize = 16;
 
 #[derive(Debug, Clone)]
-struct StoredUser {
-    record: UserRecord,
-    password_hash: PasswordHash,
+pub(super) struct StoredUser {
+    pub(super) record: UserRecord,
+    /// `None` for an account an older Hub stored without a password. It can never sign in.
+    pub(super) password_hash: Option<PasswordHash>,
 }
 
 #[derive(Debug, Default)]
-struct AuthState {
-    users: BTreeMap<String, StoredUser>,
-    usernames: BTreeMap<String, String>,
-    sessions: BTreeMap<String, SessionRecord>,
-    api_keys: BTreeMap<String, ApiKeyRecord>,
+pub(super) struct AuthState {
+    pub(super) users: BTreeMap<String, StoredUser>,
+    pub(super) usernames: BTreeMap<String, String>,
+    pub(super) sessions: BTreeMap<String, SessionRecord>,
+    pub(super) api_keys: BTreeMap<String, ApiKeyRecord>,
 }
 
 /// Thread-safe authentication store for users, sessions, and scoped API keys.
 #[derive(Debug, Default)]
 pub struct AuthService {
-    inner: RwLock<AuthState>,
+    pub(super) inner: RwLock<AuthState>,
 }
 
 impl AuthService {
@@ -55,42 +57,10 @@ impl AuthService {
         role: Role,
         password: &str,
     ) -> Result<UserRecord, AuthError> {
-        let username = normalize_username(username)?;
-        let display_name = {
-            let trimmed = display_name.trim();
-            if trimmed.is_empty() {
-                username.clone()
-            } else {
-                trimmed.to_owned()
-            }
-        };
         // Compute PBKDF2 outside the lock so concurrent reads are not stalled.
-        let password_hash = PasswordHash::hash_password(password)?;
-        let id = generate_prefixed_id("usr")?;
-        let now = unix_now();
-        let record = UserRecord {
-            id: id.clone(),
-            username: username.clone(),
-            display_name,
-            role,
-            disabled: false,
-            created_unix: now,
-            updated_unix: now,
-        };
-
+        let user = new_stored_user(username, display_name, role, password)?;
         let mut guard = self.inner.write().map_err(|_| AuthError::LockPoisoned)?;
-        if guard.usernames.contains_key(&username) {
-            return Err(AuthError::UsernameExists(username));
-        }
-        guard.usernames.insert(username, id.clone());
-        guard.users.insert(
-            id,
-            StoredUser {
-                record: record.clone(),
-                password_hash,
-            },
-        );
-        Ok(record)
+        guard.insert_new_user(user)
     }
 
     /// Authenticates a user by password and issues a new session token.
@@ -125,6 +95,10 @@ impl AuthService {
             return Err(AuthError::InvalidCredentials);
         };
 
+        let Some(password_hash) = password_hash else {
+            let _ = verify_dummy_password(password);
+            return Err(AuthError::InvalidCredentials);
+        };
         if !password_hash.verify_password(password) {
             return Err(AuthError::InvalidCredentials);
         }
@@ -208,6 +182,7 @@ impl AuthService {
             role: user.record.role,
             scopes: vec!["*".to_owned()],
             auth_method: AuthMethod::Session,
+            key_id: None,
         })
     }
 
@@ -241,34 +216,15 @@ impl AuthService {
         Ok(before.saturating_sub(guard.sessions.len()))
     }
 
-    /// Hydrates a persisted user record with an already-encoded password hash.
-    pub fn import_user_with_hash(
-        &self,
-        record: UserRecord,
-        encoded_password_hash: &str,
-    ) -> Result<(), AuthError> {
-        let password_hash = PasswordHash::parse(encoded_password_hash)?;
-        let mut guard = self.inner.write().map_err(|_| AuthError::LockPoisoned)?;
-        guard
-            .usernames
-            .insert(record.username.clone(), record.id.clone());
-        guard.users.insert(
-            record.id.clone(),
-            StoredUser {
-                record,
-                password_hash,
-            },
-        );
-        Ok(())
-    }
-
     /// Creates a scoped API key owned by `user_id`.
     ///
     /// Returns `(plaintext_key, api_key_record)`. Only the prefix and SHA-256 hash are stored.
+    /// `user_id` is an enabled account, or [`HUB_KEY_OWNER_ID`] for keys made with the Hub token.
     pub fn create_api_key(
         &self,
         user_id: &str,
         name: &str,
+        role: Role,
         scopes: Vec<String>,
         expires_unix: Option<i64>,
     ) -> Result<(String, ApiKeyRecord), AuthError> {
@@ -289,18 +245,13 @@ impl AuthService {
         let id = generate_prefixed_id("key")?;
 
         let mut guard = self.inner.write().map_err(|_| AuthError::LockPoisoned)?;
-        let user = guard
-            .users
-            .get(user_id)
-            .ok_or_else(|| AuthError::UserNotFound(user_id.to_owned()))?;
-        if user.record.disabled {
-            return Err(AuthError::UserDisabled);
-        }
+        let _ = key_owner(&guard, user_id, role)?;
 
         let record = ApiKeyRecord {
             id: id.clone(),
             user_id: user_id.to_owned(),
             name: name.to_owned(),
+            role,
             key_prefix,
             key_hash,
             scopes,
@@ -342,40 +293,25 @@ impl AuthService {
             }
         }
         let key_id = matched_id.ok_or(AuthError::InvalidApiKey)?;
-        let (owner_id, revoked, expires_unix, scopes) = {
+        let principal = {
             let record = guard
                 .api_keys
                 .get(&key_id)
                 .ok_or(AuthError::InvalidApiKey)?;
-            (
-                record.user_id.clone(),
-                record.revoked,
-                record.expires_unix,
-                record.scopes.clone(),
-            )
-        };
-        let principal = {
-            let user = guard
-                .users
-                .get(&owner_id)
-                .ok_or_else(|| AuthError::UserNotFound(owner_id.clone()))?;
-            if user.record.disabled {
-                return Err(AuthError::UserDisabled);
-            }
-            if revoked {
+            let (username, role) = key_owner(&guard, &record.user_id, record.role)?;
+            if record.revoked {
                 return Err(AuthError::ApiKeyRevoked);
             }
-            if let Some(exp) = expires_unix
-                && now_unix >= exp
-            {
+            if record.expires_unix.is_some_and(|exp| now_unix >= exp) {
                 return Err(AuthError::ApiKeyExpired);
             }
             Principal {
-                user_id: user.record.id.clone(),
-                username: user.record.username.clone(),
-                role: user.record.role,
-                scopes,
+                user_id: record.user_id.clone(),
+                username: username.unwrap_or_else(|| record.name.clone()),
+                role,
+                scopes: record.scopes.clone(),
                 auth_method: AuthMethod::ApiKey,
+                key_id: Some(key_id.clone()),
             }
         };
         if let Some(record) = guard.api_keys.get_mut(&key_id) {
@@ -403,32 +339,6 @@ impl AuthService {
         Ok(users)
     }
 
-    /// Enables or disables a user account. Disabling also revokes all existing sessions for that user.
-    pub fn set_user_disabled(
-        &self,
-        user_id: &str,
-        disabled: bool,
-    ) -> Result<UserRecord, AuthError> {
-        let mut guard = self.inner.write().map_err(|_| AuthError::LockPoisoned)?;
-        let updated = {
-            let user = guard
-                .users
-                .get_mut(user_id)
-                .ok_or_else(|| AuthError::UserNotFound(user_id.to_owned()))?;
-            user.record.disabled = disabled;
-            user.record.updated_unix = unix_now();
-            user.record.clone()
-        };
-        if disabled {
-            for session in guard.sessions.values_mut() {
-                if session.user_id == user_id {
-                    session.revoked = true;
-                }
-            }
-        }
-        Ok(updated)
-    }
-
     /// Lists API keys, optionally filtered to a single owning `user_id`.
     pub fn list_api_keys(&self, user_id: Option<&str>) -> Result<Vec<ApiKeyRecord>, AuthError> {
         let guard = self.inner.read().map_err(|_| AuthError::LockPoisoned)?;
@@ -440,6 +350,28 @@ impl AuthService {
             .collect();
         Ok(keys)
     }
+}
+
+/// Returns the owner's name and the role a key may act with.
+///
+/// Keys made with the Hub API token have no person behind them, so only the key's role applies.
+fn key_owner(
+    state: &AuthState,
+    owner_id: &str,
+    key_role: Role,
+) -> Result<(Option<String>, Role), AuthError> {
+    if owner_id == HUB_KEY_OWNER_ID {
+        return Ok((None, key_role));
+    }
+    let owner = &state
+        .users
+        .get(owner_id)
+        .ok_or_else(|| AuthError::UserNotFound(owner_id.to_owned()))?
+        .record;
+    if owner.disabled {
+        return Err(AuthError::UserDisabled);
+    }
+    Ok((Some(owner.username.clone()), owner.role.min(key_role)))
 }
 
 /// Extracts `<prefix>` from a LabTether API key formatted as `lt_<prefix>_<secret>`.
@@ -462,7 +394,7 @@ pub fn is_api_key_format(raw: &str) -> bool {
     extract_api_key_prefix(raw).is_some()
 }
 
-fn normalize_username(raw: &str) -> Result<String, AuthError> {
+pub(super) fn normalize_username(raw: &str) -> Result<String, AuthError> {
     let normalized = raw.trim().to_ascii_lowercase();
     if normalized.is_empty()
         || normalized.len() > MAX_USERNAME_LEN
@@ -475,7 +407,7 @@ fn normalize_username(raw: &str) -> Result<String, AuthError> {
     Ok(normalized)
 }
 
-fn generate_prefixed_id(prefix: &str) -> Result<String, AuthError> {
+pub(super) fn generate_prefixed_id(prefix: &str) -> Result<String, AuthError> {
     let mut bytes = [0_u8; ID_RANDOM_BYTES];
     rand::fill(&mut bytes).map_err(|_| AuthError::CryptoFailed)?;
     Ok(format!("{prefix}_{}", HEXLOWER.encode(&bytes)))

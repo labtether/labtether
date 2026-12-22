@@ -114,7 +114,8 @@ pub struct ScheduleClaim {
 #[derive(Debug, Clone)]
 pub struct ScheduleManager {
     tasks: BTreeMap<String, ScheduledTask>,
-    policy: CommandPolicy,
+    /// `None` when each device decides what it runs.
+    policy: Option<CommandPolicy>,
     max_global: usize,
     max_per_actor: usize,
 }
@@ -129,10 +130,33 @@ impl ScheduleManager {
     pub fn new(policy: CommandPolicy) -> Self {
         Self {
             tasks: BTreeMap::new(),
-            policy,
+            policy: Some(policy),
             max_global: MAX_SCHEDULES_GLOBAL,
             max_per_actor: MAX_SCHEDULES_PER_ACTOR,
         }
+    }
+
+    /// Accepts every command: the agent on the device checks what it is allowed to run.
+    pub fn checked_by_devices() -> Self {
+        Self {
+            policy: None,
+            ..Self::default()
+        }
+    }
+
+    /// Adds a stored schedule. Runs missed while the Hub was off are not made up for.
+    pub fn import(
+        &mut self,
+        mut task: ScheduledTask,
+        now_unix: i64,
+    ) -> Result<(), AutomationError> {
+        task.next_run_unix = if task.enabled {
+            Some(task.spec.next_run_unix(now_unix)?)
+        } else {
+            None
+        };
+        self.tasks.insert(task.id.clone(), task);
+        Ok(())
     }
 
     pub fn with_limits(mut self, max_global: usize, max_per_actor: usize) -> Self {
@@ -165,8 +189,10 @@ impl ScheduleManager {
                 "either action_id or command is required".to_owned(),
             ));
         }
-        if !command.is_empty() {
-            self.policy.validate_command(&command)?;
+        if let Some(policy) = &self.policy
+            && !command.is_empty()
+        {
+            policy.validate_command(&command)?;
         }
         if self.tasks.contains_key(&id) {
             return Err(AutomationError::DuplicateId(id));

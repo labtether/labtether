@@ -3,6 +3,8 @@
 pub mod alerting;
 pub mod auth;
 pub mod automation;
+pub mod device_alerts;
+pub mod device_details;
 pub mod groups;
 pub mod operations;
 pub mod secrets;
@@ -15,6 +17,8 @@ use labtether_hub_db::{HubStore, MemoryStore, StoreError, StoredAlert, StoredAss
 use labtether_protocol::{HeartbeatData, canonical_enrollment_asset_id};
 use thiserror::Error;
 
+use device_alerts::{AlertSuppression, apply_device_status, status_summary};
+use device_details::{DeviceDetailsRegistry, reported_label};
 pub use tokens::TokenRegistry;
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -42,6 +46,8 @@ impl From<StoreError> for HubError {
 pub struct HeartbeatOutcome {
     pub asset_id: String,
     pub status: String,
+    /// The device's alert, when this heartbeat opened, changed or closed it.
+    pub alert: Option<StoredAlert>,
 }
 
 #[derive(Debug)]
@@ -49,6 +55,8 @@ pub struct HubEngine {
     pub api_tokens: Arc<TokenRegistry>,
     pub agent_tokens: Arc<TokenRegistry>,
     store: Arc<dyn HubStore>,
+    suppression: AlertSuppression,
+    details: DeviceDetailsRegistry,
 }
 
 impl Default for HubEngine {
@@ -79,7 +87,23 @@ impl HubEngine {
             api_tokens,
             agent_tokens,
             store,
+            suppression: AlertSuppression::default(),
+            details: DeviceDetailsRegistry::default(),
         }
+    }
+
+    /// Makes heartbeats respect silences and maintenance windows.
+    pub fn with_suppression(mut self, suppression: AlertSuppression) -> Self {
+        self.suppression = suppression;
+        self
+    }
+
+    pub fn suppression(&self) -> &AlertSuppression {
+        &self.suppression
+    }
+
+    pub fn details(&self) -> &DeviceDetailsRegistry {
+        &self.details
     }
 
     pub fn store(&self) -> &Arc<dyn HubStore> {
@@ -92,6 +116,14 @@ impl HubEngine {
         heartbeat: &HeartbeatData,
     ) -> Result<HeartbeatOutcome, HubError> {
         self.agent_tokens.verify(agent_token)?;
+        self.accept_heartbeat(heartbeat).await
+    }
+
+    /// Records a heartbeat from a device whose token the caller has checked.
+    pub async fn accept_heartbeat(
+        &self,
+        heartbeat: &HeartbeatData,
+    ) -> Result<HeartbeatOutcome, HubError> {
         let asset_id = canonical_enrollment_asset_id(&heartbeat.asset_id);
         if asset_id.is_empty() {
             return Err(HubError::InvalidAsset);
@@ -108,45 +140,37 @@ impl HubEngine {
         };
         let now = unix_now();
 
-        self.store
-            .upsert_asset(StoredAsset {
-                asset_id: asset_id.clone(),
-                name: name.clone(),
-                status: status.clone(),
-                platform: heartbeat.platform.trim().to_owned(),
-                capabilities: heartbeat.capabilities.clone(),
-                last_seen_unix: now,
-            })
-            .await?;
+        let asset = StoredAsset {
+            asset_id: asset_id.clone(),
+            name,
+            status: status.clone(),
+            platform: heartbeat.platform.trim().to_owned(),
+            capabilities: heartbeat.capabilities.clone(),
+            last_seen_unix: now,
+            ..StoredAsset::default()
+        };
+        let alert = self.record_device(asset, heartbeat).await?;
+        Ok(HeartbeatOutcome {
+            asset_id,
+            status,
+            alert,
+        })
+    }
 
-        let normalized_status = status.to_ascii_lowercase();
-        if is_alert_status(&normalized_status) {
-            let acknowledged = match self.store.get_alert(&asset_id).await? {
-                Some(existing) if existing.active => existing.acknowledged,
-                _ => false,
-            };
-            self.store
-                .upsert_alert(StoredAlert {
-                    asset_id: asset_id.clone(),
-                    asset_name: name.clone(),
-                    summary: format!("{name} reported status {normalized_status}"),
-                    active: true,
-                    acknowledged,
-                    updated_unix: now,
-                })
-                .await?;
-        } else if normalized_status == "online"
-            && let Some(mut existing) = self.store.get_alert(&asset_id).await?
-            && existing.active
-        {
-            existing.asset_name = name.clone();
-            existing.summary = format!("{name} is online");
-            existing.active = false;
-            existing.updated_unix = now;
-            self.store.upsert_alert(existing).await?;
-        }
-
-        Ok(HeartbeatOutcome { asset_id, status })
+    /// Stores what an already admitted device reported and updates its alert.
+    pub async fn record_device(
+        &self,
+        mut asset: StoredAsset,
+        heartbeat: &HeartbeatData,
+    ) -> Result<Option<StoredAlert>, HubError> {
+        let now = asset.last_seen_unix;
+        asset.device_type = reported_label(&heartbeat.r#type);
+        asset.source = reported_label(&heartbeat.source);
+        self.store.upsert_asset(asset.clone()).await?;
+        self.details.record(&asset.asset_id, heartbeat, now);
+        let suppressed = self.suppression.is_suppressed(&asset.asset_id, now);
+        let summary = status_summary(&asset.status);
+        Ok(apply_device_status(self.store.as_ref(), &asset, &summary, suppressed, now).await?)
     }
 
     pub async fn list_assets(&self, api_token: &str) -> Result<Vec<StoredAsset>, HubError> {
@@ -169,12 +193,12 @@ impl HubEngine {
         if normalized.is_empty() {
             return Err(HubError::InvalidAsset);
         }
-        Ok(self.store.acknowledge_alert(&normalized).await?)
+        // Devices found by a connector have ids such as `docker:docker01`.
+        let exact = asset_id.trim();
+        let known = self.store.get_alert(exact).await?.is_some();
+        let key = if known { exact } else { &normalized };
+        Ok(self.store.acknowledge_alert(key).await?)
     }
-}
-
-fn is_alert_status(status: &str) -> bool {
-    matches!(status, "degraded" | "offline" | "error")
 }
 
 #[cfg(test)]

@@ -255,7 +255,12 @@ impl PowerController {
     }
 
     /// Hydrates a persisted power action audit record without re-evaluating guardrails.
+    /// New requests continue numbering after it, so an id is never used twice.
     pub fn import_request(&mut self, request: PowerRequest) {
+        let number = request.request_id.rsplit_once('-');
+        if let Some(number) = number.and_then(|(_, raw)| raw.parse::<u64>().ok()) {
+            self.next_id = self.next_id.max(number);
+        }
         if !self
             .requests
             .iter()
