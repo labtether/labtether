@@ -80,38 +80,41 @@ pub(super) fn details(
     let (download, preview, open) = (path.clone(), path.clone(), path.clone());
     let menu = file_menu(ui, "file-actions", file, path.clone(), may, cx);
     let can_preview = is_file && may.read && (1..=PREVIEW_UP_TO).contains(&file.size);
+    let has_actions = menu.is_some() || may.read || file.kind.opens_as_folder();
     detail_panel(file.name.clone(), close_panel(cx))
         .debug_selector(|| "file-detail".to_owned())
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap(px(8.0))
-                .when(file.kind.opens_as_folder(), |row| {
-                    row.child(
-                        small(secondary_button("file-open", "Open"))
-                            .on_click(on_click(cx, move |shell, _, cx| {
-                                shell.open_folder(open.clone(), cx)
-                            })),
-                    )
-                })
-                .when(is_file && may.read, |row| {
-                    let button = small(secondary_button("file-download", "Download"));
-                    row.child(button.on_click(on_click(cx, move |shell, _, cx| {
-                        shell.choose_download(download.clone(), cx);
-                    })))
-                })
-                .when(can_preview, |row| {
-                    let button = small(secondary_button("file-preview", "Preview"));
-                    row.child(button.on_click(on_click(cx, move |shell, window, cx| {
-                        shell.preview_file(preview.clone(), window, cx);
-                    })))
-                })
-                .child(div().flex_1())
-                .children(menu),
-        )
+        .when(has_actions, |panel| {
+            panel.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.0))
+                    .when(file.kind.opens_as_folder(), |row| {
+                        row.child(
+                            small(secondary_button("file-open", "Open"))
+                                .on_click(on_click(cx, move |shell, _, cx| {
+                                    shell.open_folder(open.clone(), cx)
+                                })),
+                        )
+                    })
+                    .when(is_file && may.read, |row| {
+                        let button = small(secondary_button("file-download", "Download"));
+                        row.child(button.on_click(on_click(cx, move |shell, _, cx| {
+                            shell.choose_download(download.clone(), cx);
+                        })))
+                    })
+                    .when(can_preview, |row| {
+                        let button = small(secondary_button("file-preview", "Preview"));
+                        row.child(button.on_click(on_click(cx, move |shell, window, cx| {
+                            shell.preview_file(preview.clone(), window, cx);
+                        })))
+                    })
+                    .child(div().flex_1())
+                    .children(menu),
+            )
+        })
         .child(
             div()
                 .flex()

@@ -3,7 +3,8 @@
 //!
 //! Every relative path lookup goes through `openat2(2)` with
 //! `RESOLVE_BENEATH`, so neither `..` nor any symlink (absolute or relative)
-//! can escape the opened root directory descriptor. Zero `unsafe` code.
+//! can escape the opened root directory descriptor. A root of `/` uses
+//! `RESOLVE_IN_ROOT` instead, which follows absolute links. Zero `unsafe` code.
 
 use std::collections::VecDeque;
 use std::ffi::{CStr, CString};
@@ -216,6 +217,7 @@ impl ParentFd<'_> {
 /// beneath it using Linux `openat2(..., RESOLVE_BENEATH)`.
 pub struct ScopedRoot {
     dir: OwnedFd,
+    resolve: ResolveFlags,
 }
 
 impl ScopedRoot {
@@ -228,7 +230,13 @@ impl ScopedRoot {
             Mode::empty(),
         )
         .map_err(io::Error::from)?;
-        Ok(Self { dir })
+        // Everything is beneath `/`: there an absolute link leads to a place on offer.
+        let resolve = if root == Path::new("/") {
+            ResolveFlags::IN_ROOT
+        } else {
+            ResolveFlags::BENEATH
+        };
+        Ok(Self { dir, resolve })
     }
 
     /// Opens an existing file for reading with `O_NONBLOCK` so opening a FIFO
@@ -240,7 +248,7 @@ impl ScopedRoot {
             rel,
             OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
             Mode::empty(),
-            ResolveFlags::BENEATH,
+            self.resolve,
         )
         .map_err(io::Error::from)?;
         Ok(File::from(fd))
@@ -254,7 +262,7 @@ impl ScopedRoot {
             rel,
             OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC,
             Mode::from_bits_truncate(perm & 0o777),
-            ResolveFlags::BENEATH,
+            self.resolve,
         )
         .map_err(io::Error::from)?;
         Ok(File::from(fd))
@@ -268,7 +276,7 @@ impl ScopedRoot {
             rel,
             OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC,
             Mode::from_bits_truncate(perm & 0o777),
-            ResolveFlags::BENEATH,
+            self.resolve,
         )
         .map_err(io::Error::from)?;
         Ok(File::from(fd))
@@ -283,7 +291,7 @@ impl ScopedRoot {
             rel,
             OFlags::WRONLY | OFlags::CREATE | OFlags::TRUNC | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::from_bits_truncate(perm & 0o777),
-            ResolveFlags::BENEATH,
+            self.resolve,
         )
         .map_err(io::Error::from)?;
         Ok(File::from(fd))
@@ -297,7 +305,7 @@ impl ScopedRoot {
             rel,
             OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
             Mode::empty(),
-            ResolveFlags::BENEATH,
+            self.resolve,
         )
         .map_err(io::Error::from)?;
         Ok(ScopedDir::new(fd))
@@ -311,7 +319,7 @@ impl ScopedRoot {
             rel,
             OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::empty(),
-            ResolveFlags::BENEATH,
+            self.resolve,
         )
         .map_err(io::Error::from)?;
         Ok(ScopedDir::new(fd))
@@ -339,7 +347,7 @@ impl ScopedRoot {
             rel,
             OFlags::PATH | OFlags::CLOEXEC,
             Mode::empty(),
-            ResolveFlags::BENEATH,
+            self.resolve,
         )
         .map_err(io::Error::from)?;
         fstat(&fd).map(FileStat::from_stat).map_err(io::Error::from)
@@ -479,7 +487,7 @@ impl ScopedRoot {
             parent_rel,
             OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
             Mode::empty(),
-            ResolveFlags::BENEATH,
+            self.resolve,
         )
         .map_err(io::Error::from)?;
         Ok((ParentFd::Owned(fd), name))

@@ -34,9 +34,9 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> Option<Div> {
     let mut order: Vec<&FileTransfer> = all.iter().collect();
     order.sort_by_key(|transfer| rank(transfer));
     let more = order.len().saturating_sub(SHOWN);
-    let has_done = all
-        .iter()
-        .any(|it| matches!(it.state, TransferState::Done(_)));
+    let is_done = |it: &&FileTransfer| matches!(it.state, TransferState::Done(_));
+    // One of them has its own button.
+    let several_done = all.iter().filter(is_done).count() > 1;
     let rows = order.into_iter().take(SHOWN).map(|it| row(ui, it, cx));
     let clear = small(secondary_button("transfers-clear", "Clear finished"));
     let clear = clear.on_click(on_click(cx, |shell, _, cx| {
@@ -47,7 +47,7 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> Option<Div> {
         sheet()
             .debug_selector(|| "transfers".to_owned())
             .children(rows)
-            .when(more > 0 || has_done, |sheet| {
+            .when(more > 0 || several_done, |sheet| {
                 sheet.child(
                     div()
                         .flex()
@@ -61,7 +61,7 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> Option<Div> {
                         } else {
                             String::new()
                         }))
-                        .when(has_done, |row| row.child(clear)),
+                        .when(several_done, |row| row.child(clear)),
                 )
             }),
     )

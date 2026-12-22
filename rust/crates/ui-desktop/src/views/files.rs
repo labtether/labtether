@@ -164,13 +164,11 @@ fn folder(ui: &Ui, files: &FilesState, device: &Target, cx: &Context<DesktopShel
         .panel(chosen, panel.map(|file| details(ui, files, file, may, cx)))
 }
 
-/// Each folder has its own place to scroll to.
+/// Each folder has its own place to scroll to, and a filter starts at the top.
 fn in_folder(files: &FilesState, mut page: PageView) -> PageView {
-    let id = format!(
-        "folder-{}-{}",
-        files.found().unwrap_or_default(),
-        files.path()
-    );
+    let found = files.found().unwrap_or_default();
+    let (filter, path) = (files.name_filter(), files.path());
+    let id = format!("folder-{found}-{filter}-{path}");
     page.body = div()
         .id(SharedString::from(id))
         .flex()
@@ -214,25 +212,27 @@ fn breadcrumbs(files: &FilesState, device: &Target, may: May, cx: &Context<Deskt
                 .on_click(on_click(cx, |shell, _, cx| shell.leave_device_files(cx))),
         )
         .child(slash());
-    let crumbs = files.breadcrumbs();
+    // The first folder is what the name of the device opens.
+    let crumbs: Vec<_> = files
+        .breadcrumbs()
+        .into_iter()
+        .filter(|crumb| crumb.path != "/")
+        .collect();
+    let here = |label: String| div().min_w(px(0.0)).text_name().truncate().child(label);
+    row = if crumbs.is_empty() {
+        row.child(here(device.name.clone()))
+    } else {
+        row.child(
+            link("files-first-folder", device.name.clone())
+                .on_click(on_click(cx, |shell, _, cx| {
+                    shell.open_folder(String::new(), cx)
+                })),
+        )
+    };
     let last = crumbs.len().saturating_sub(1);
-    row = row.child(
-        link("files-first-folder", device.name.clone()).on_click(on_click(cx, |shell, _, cx| {
-            shell.open_folder(String::new(), cx)
-        })),
-    );
     for (index, crumb) in crumbs.into_iter().enumerate() {
-        // The first folder is what the name of the device opens.
-        if index == 0 && crumb.path == "/" && last > 0 {
-            continue;
-        }
         row = row.child(slash()).child(if index == last {
-            div()
-                .min_w(px(0.0))
-                .text_name()
-                .truncate()
-                .child(crumb.label)
-                .into_any_element()
+            here(crumb.label).into_any_element()
         } else {
             let path = crumb.path;
             link(format!("files-crumb-{index}"), crumb.label)
