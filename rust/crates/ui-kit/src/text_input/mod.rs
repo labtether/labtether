@@ -1,10 +1,12 @@
-//! A single-line text field: typing, input methods, selection, clipboard, a masked mode for
-//! secrets, and a focus ring.
+//! A text field: typing, input methods, selection, clipboard, a masked mode for secrets, and
+//! a focus ring. It has one line, or several with [`TextInput::lines`].
 //!
 //! Create one entity per field with `cx.new(|cx| TextInput::new("hub-address", cx))`, keep it
 //! in the view that owns it, and listen with `cx.subscribe`. Enter and Escape are left to the
 //! view around the field.
 
+mod area;
+mod area_element;
 mod edit;
 mod element;
 mod ime;
@@ -25,6 +27,8 @@ use crate::color::solid;
 use crate::icons::{Icon, icon};
 use crate::text::TextStyles;
 use crate::tokens::theme;
+use area::Area;
+use area_element::AreaElement;
 use element::TextElement;
 
 const MASK: char = '\u{2022}';
@@ -53,6 +57,8 @@ pub struct TextInput {
     /// How far long text is moved left so that the caret stays in view.
     scroll_x: Pixels,
     is_selecting: bool,
+    /// `None` for a field with one line.
+    area: Option<Area>,
 }
 
 impl EventEmitter<TextInputEvent> for TextInput {}
@@ -80,6 +86,7 @@ impl TextInput {
             last_bounds: None,
             scroll_x: px(0.0),
             is_selecting: false,
+            area: None,
         }
     }
 
@@ -99,6 +106,20 @@ impl TextInput {
         self
     }
 
+    /// Takes several lines of code, `rows` of them in view. Enter starts a new line.
+    pub fn lines(mut self, rows: usize) -> Self {
+        self.area = Some(Area::new(rows));
+        self.mono()
+    }
+
+    /// Shows the number of each line of a field with several, because errors name them.
+    pub fn numbered(mut self) -> Self {
+        if let Some(area) = &mut self.area {
+            area.numbered = true;
+        }
+        self
+    }
+
     pub fn leading(mut self, icon: Icon) -> Self {
         self.leading = Some(icon);
         self
@@ -108,10 +129,17 @@ impl TextInput {
         &self.content
     }
 
-    /// Replaces the text and puts the caret at its end.
+    /// Replaces the text and puts the caret at its end, or at the start of several lines.
     pub fn set_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
         self.content = text.into();
-        self.selected_range = self.content.len()..self.content.len();
+        let caret = match &mut self.area {
+            Some(area) => {
+                area.caret_moved();
+                0
+            }
+            None => self.content.len(),
+        };
+        self.selected_range = caret..caret;
         self.selection_reversed = false;
         self.marked_range = None;
         self.last_layout = None;
@@ -120,10 +148,12 @@ impl TextInput {
         cx.notify();
     }
 
-    /// Puts the keyboard in the field with all of its text selected.
+    /// Puts the keyboard in the field, with all of its text selected when it is one line.
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.selected_range = 0..self.content.len();
-        self.selection_reversed = false;
+        if self.area.is_none() {
+            self.selected_range = 0..self.content.len();
+            self.selection_reversed = false;
+        }
         window.focus(&self.focus_handle, cx);
         cx.notify();
     }
@@ -154,8 +184,8 @@ impl TextInput {
                 self.select_to(word.end, window, cx);
             }
             _ => {
-                self.move_to(0, window, cx);
-                self.select_to(self.content.len(), window, cx);
+                self.move_to(self.line_start(), window, cx);
+                self.select_to(self.line_end(), window, cx);
             }
         }
     }
@@ -224,16 +254,21 @@ impl Render for TextInput {
         } else {
             theme.field_line
         };
-        let role = if self.masked {
-            Role::PasswordInput
+        let role = match (self.masked, &self.area) {
+            (true, _) => Role::PasswordInput,
+            (false, Some(_)) => Role::MultilineTextInput,
+            (false, None) => Role::TextInput,
+        };
+        let context = if self.area.is_some() {
+            area::CONTEXT
         } else {
-            Role::TextInput
+            edit::CONTEXT
         };
         let field = named(self.id.clone())
             .role(role)
             .aria_label(self.label.clone())
             .aria_placeholder(self.placeholder.clone())
-            .key_context(edit::CONTEXT)
+            .key_context(context)
             .track_focus(&self.focus_handle)
             .cursor_text()
             .flex()
@@ -241,7 +276,7 @@ impl Render for TextInput {
             .items_center()
             .gap(px(8.0))
             .w_full()
-            .h(px(32.0))
+            .min_h(px(32.0))
             .px(px(11.0))
             .rounded(px(8.0))
             .border_1()
@@ -256,6 +291,12 @@ impl Render for TextInput {
                 field.child(icon(shape, 16.0, solid(theme.text3)))
             });
         let field = edit::on_edit_actions(field, cx);
+        if self.area.is_some() {
+            let text = div().flex_1().min_w(px(0.0)).text_mono();
+            return area::on_area_actions(field, cx)
+                .py(px(8.0))
+                .child(text.child(AreaElement::new(cx.entity())));
+        }
         let text = div().flex_1().min_w(px(0.0));
         let text = if self.mono {
             text.text_mono().line_height(px(20.0))
