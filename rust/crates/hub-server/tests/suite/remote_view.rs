@@ -12,6 +12,8 @@ use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::{Error, Message};
 use tokio_tungstenite::{WebSocketStream, client_async};
 
@@ -69,8 +71,8 @@ impl Agent {
         Self(commands)
     }
 
-    /// The request and the secret of the next screen that the Hub wants.
-    async fn asked(&mut self) -> (String, String) {
+    /// The next screen that the Hub wants: the request, its secret, and for whom it is.
+    async fn asked(&mut self) -> (String, String, String) {
         let frame = timeout(WAIT, self.0.recv()).await.expect("in time");
         let Some(BrokerFrame::Command {
             request_id,
@@ -79,8 +81,9 @@ impl Agent {
         else {
             panic!("no command");
         };
-        let secret = command.command.strip_prefix("sysop.remote_view.open:");
-        (request_id, secret.expect("a secret").to_owned())
+        let words = command.command.strip_prefix("sysop.remote_view.open:");
+        let (secret, person) = words.and_then(|it| it.split_once(':')).expect("a secret");
+        (request_id, secret.to_owned(), person.to_owned())
     }
 
     fn answer(hub: &TestHub, request: &str, status: &str, output: &str) {
@@ -94,10 +97,21 @@ impl Agent {
     }
 
     async fn show(&mut self, hub: &TestHub) -> Socket {
-        let (request, secret) = self.asked().await;
+        let (request, secret, _) = self.asked().await;
+        Self::connect(hub, &request, &secret).await
+    }
+
+    /// Shows the screen to `person`: the mode and the name in base64url.
+    async fn show_to(&mut self, hub: &TestHub, person: &str) -> Socket {
+        let (request, secret, asked_for) = self.asked().await;
+        assert_eq!(asked_for, person);
+        Self::connect(hub, &request, &secret).await
+    }
+
+    async fn connect(hub: &TestHub, request: &str, secret: &str) -> Socket {
         let path = "/api/v2/agents/remote-view/ws";
-        let socket = open(hub, path, &secret, None).await.expect("agent socket");
-        Self::answer(hub, &request, "ok", "");
+        let socket = open(hub, path, secret, None).await.expect("agent socket");
+        Self::answer(hub, request, "ok", "");
         socket
     }
 }
@@ -183,7 +197,7 @@ async fn a_ticket_opens_one_screen_for_one_person() {
 
     let once = ticket(&hub, &alice, "control").await;
     let mut screen = watch(&hub, &alice, &once).await.expect("open");
-    let mut device = agent.show(&hub).await;
+    let mut device = agent.show_to(&hub, "control:YWxpY2U").await;
     let again = watch(&hub, &alice, &once).await.expect_err("used");
     assert_eq!(again, StatusCode::FORBIDDEN);
     send(&mut device, b"RFB 003.008\n").await;
@@ -202,12 +216,31 @@ async fn a_ticket_opens_one_screen_for_one_person() {
 
     let watching = ticket(&hub, &bob, "view").await;
     let mut screen = watch(&hub, &bob, &watching).await.expect("open");
-    let mut device = agent.show(&hub).await;
+    let mut device = agent.show_to(&hub, "view:Ym9i").await;
     send(&mut screen, &[SIGN_IN, PRESS_A, ASK].concat()).await;
     assert_eq!(next_bytes(&mut device).await, [SIGN_IN, ASK].concat());
     device.close(None).await.expect("stop");
     let reason = goodbye(&mut screen).await;
     assert_eq!(reason, "The VNC server on the device ended the connection.");
+}
+
+/// Risk: a person who was refused at the device reads that something is broken, and tries again.
+#[tokio::test]
+async fn the_reason_of_the_device_reaches_the_person() {
+    let hub = TestHub::start(HUB_TOKEN, "agent-token").await;
+    let mut agent = Agent::join(&hub, "nas01");
+    let ticket = ticket(&hub, HUB_TOKEN, "view").await;
+    let mut screen = watch(&hub, HUB_TOKEN, &ticket).await.expect("open");
+    let mut device = agent.show(&hub).await;
+    let words = "The person at the device refused.";
+    let frame = CloseFrame {
+        code: CloseCode::Away,
+        reason: words.into(),
+    };
+    device.close(Some(frame)).await.expect("refuse");
+    assert_eq!(goodbye(&mut screen).await, words);
+    let entry = audited(&hub, "remote_view.open").await;
+    assert_eq!(entry["decision"], "failed");
 }
 
 /// Risk: a person goes on controlling a device after an admin took that away.
@@ -258,7 +291,7 @@ async fn a_device_that_cannot_show_its_screen_says_why() {
     let mut agent = Agent::join(&hub, "nas01");
     let first = ticket(&hub, HUB_TOKEN, "view").await;
     let mut screen = watch(&hub, HUB_TOKEN, &first).await.expect("open");
-    let (request, secret) = agent.asked().await;
+    let (request, secret, _) = agent.asked().await;
     let words = "The VNC server on this device does not answer.";
     Agent::answer(&hub, &request, "failed", words);
     assert_eq!(goodbye(&mut screen).await, words);
