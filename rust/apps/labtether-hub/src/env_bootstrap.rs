@@ -2,22 +2,17 @@
 //! for `labtether-hub-rs`.
 //!
 //! Supports `LABTETHER_API_TOKEN` -> `LABTETHER_OWNER_TOKEN` ->
-//! `LABTETHER_API_TOKEN_FILE`, `LABTETHER_TLS_MODE=auto|disabled`, persisted
-//! ECDSA P-256 CA and server certs under `${LABTETHER_DATA_DIR:-/data}/certs`,
-//! SAN regeneration when `LABTETHER_EXTERNAL_URL` changes, and copying `ca.crt`
-//! into `LABTETHER_CA_SHARE_DIR` with mode `0600`.
+//! `LABTETHER_API_TOKEN_FILE` and `LABTETHER_TLS_MODE=auto|disabled`. The automatic
+//! certificates are made in `auto_certs`.
 
 use std::fs;
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use labtether_pq_crypto::{load_pem_certs, load_pem_private_key};
-use rcgen::{
-    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
-    Issuer, KeyPair, KeyUsagePurpose, PKCS_ECDSA_P256_SHA256, SanType,
-};
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
-use url::Url;
+
+use crate::auto_certs::ensure_auto_certs;
 
 pub struct TlsMaterial {
     pub certs: Vec<CertificateDer<'static>>,
@@ -172,7 +167,7 @@ pub fn healthcheck_args_with_auto_ca(
     args
 }
 
-fn load_pair(
+pub fn load_pair(
     cert_path: &Path,
     key_path: &Path,
 ) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), String> {
@@ -184,156 +179,6 @@ fn load_pair(
         .map_err(|err| format!("invalid cert '{}': {err}", cert_path.display()))?;
     let key = load_pem_private_key(&key_pem)
         .map_err(|err| format!("invalid key '{}': {err}", key_path.display()))?;
-    Ok((certs, key))
-}
-
-fn write_file_mode(path: &Path, contents: &[u8], mode: u32) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|err| format!("failed to create '{}': {err}", parent.display()))?;
-    }
-    fs::write(path, contents)
-        .map_err(|err| format!("failed to write '{}': {err}", path.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(mode))
-            .map_err(|err| format!("failed to chmod '{}': {err}", path.display()))?;
-    }
-    #[cfg(not(unix))]
-    let _ = mode;
-    Ok(())
-}
-
-fn collect_sans(external_url: Option<&str>) -> Vec<String> {
-    let mut sans = vec![
-        "localhost".to_owned(),
-        "127.0.0.1".to_owned(),
-        "::1".to_owned(),
-    ];
-    if let Some(raw) = external_url
-        && let Ok(parsed) = Url::parse(raw)
-        && let Some(host) = parsed.host_str()
-    {
-        let normalized = host.trim_matches(['[', ']']).to_ascii_lowercase();
-        if !normalized.is_empty() && !sans.iter().any(|s| s == &normalized) {
-            sans.push(normalized);
-        }
-    }
-    sans
-}
-
-fn san_entry(value: &str) -> Result<SanType, String> {
-    if let Ok(ip) = value.parse::<IpAddr>() {
-        Ok(SanType::IpAddress(ip))
-    } else {
-        let dns = value
-            .to_owned()
-            .try_into()
-            .map_err(|err| format!("invalid DNS SAN '{value}': {err}"))?;
-        Ok(SanType::DnsName(dns))
-    }
-}
-
-fn ca_cert_params() -> CertificateParams {
-    let mut params = CertificateParams::default();
-    params.distinguished_name = DistinguishedName::new();
-    params
-        .distinguished_name
-        .push(DnType::CommonName, "LabTether Local Hub CA");
-    params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-    params.key_usages = vec![
-        KeyUsagePurpose::KeyCertSign,
-        KeyUsagePurpose::CrlSign,
-        KeyUsagePurpose::DigitalSignature,
-    ];
-    params
-}
-
-fn generate_ca() -> Result<(String, String), String> {
-    let params = ca_cert_params();
-    let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)
-        .map_err(|err| format!("failed to generate CA key: {err}"))?;
-    let cert = params
-        .self_signed(&key)
-        .map_err(|err| format!("failed to self-sign CA cert: {err}"))?;
-    Ok((cert.pem(), key.serialize_pem()))
-}
-
-fn generate_leaf(ca_key_pem: &str, sans: &[String]) -> Result<(String, String), String> {
-    let ca_key = KeyPair::from_pem(ca_key_pem)
-        .map_err(|err| format!("failed to parse persisted CA key: {err}"))?;
-    let issuer = Issuer::new(ca_cert_params(), &ca_key);
-    let mut params = CertificateParams::new(Vec::<String>::new())
-        .map_err(|err| format!("failed to build leaf cert params: {err}"))?;
-    params.distinguished_name = DistinguishedName::new();
-    params
-        .distinguished_name
-        .push(DnType::CommonName, "LabTether Hub");
-    params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
-    params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
-    params.subject_alt_names = sans
-        .iter()
-        .map(|s| san_entry(s))
-        .collect::<Result<_, _>>()?;
-    let leaf_key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)
-        .map_err(|err| format!("failed to generate server key: {err}"))?;
-    let leaf_cert = params
-        .signed_by(&leaf_key, &issuer)
-        .map_err(|err| format!("failed to sign server cert: {err}"))?;
-    Ok((leaf_cert.pem(), leaf_key.serialize_pem()))
-}
-
-fn ensure_auto_certs(
-    certs_dir: &Path,
-    external_url: Option<&str>,
-    ca_share_dir: Option<&Path>,
-) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), String> {
-    fs::create_dir_all(certs_dir)
-        .map_err(|err| format!("failed to create '{}': {err}", certs_dir.display()))?;
-    let ca_cert_path = certs_dir.join("ca.crt");
-    let ca_key_path = certs_dir.join("ca.key");
-    let server_cert_path = certs_dir.join("server.crt");
-    let server_key_path = certs_dir.join("server.key");
-    let sans_marker_path = certs_dir.join("server.sans");
-
-    let (ca_cert_pem, ca_key_pem) = if ca_cert_path.is_file() && ca_key_path.is_file() {
-        (
-            fs::read_to_string(&ca_cert_path)
-                .map_err(|err| format!("failed to read '{}': {err}", ca_cert_path.display()))?,
-            fs::read_to_string(&ca_key_path)
-                .map_err(|err| format!("failed to read '{}': {err}", ca_key_path.display()))?,
-        )
-    } else {
-        let (cert, key) = generate_ca()?;
-        write_file_mode(&ca_cert_path, cert.as_bytes(), 0o644)?;
-        write_file_mode(&ca_key_path, key.as_bytes(), 0o600)?;
-        (cert, key)
-    };
-
-    let sans = collect_sans(external_url);
-    let sans_marker = sans.join("\n");
-    let existing_marker = fs::read_to_string(&sans_marker_path).unwrap_or_default();
-    if !server_cert_path.is_file()
-        || !server_key_path.is_file()
-        || existing_marker.trim() != sans_marker
-    {
-        let (leaf_cert, leaf_key) = generate_leaf(&ca_key_pem, &sans)?;
-        write_file_mode(&server_cert_path, leaf_cert.as_bytes(), 0o644)?;
-        write_file_mode(&server_key_path, leaf_key.as_bytes(), 0o600)?;
-        write_file_mode(&sans_marker_path, sans_marker.as_bytes(), 0o600)?;
-    }
-
-    if let Some(share_dir) = ca_share_dir {
-        write_file_mode(&share_dir.join("ca.crt"), ca_cert_pem.as_bytes(), 0o600)?;
-    }
-
-    let (mut certs, key) = load_pair(&server_cert_path, &server_key_path)?;
-    // Sent along so an app can show the CA's fingerprint and ask to trust it.
-    certs.extend(
-        load_pem_certs(ca_cert_pem.as_bytes())
-            .map_err(|err| format!("invalid cert '{}': {err}", ca_cert_path.display()))?,
-    );
     Ok((certs, key))
 }
 

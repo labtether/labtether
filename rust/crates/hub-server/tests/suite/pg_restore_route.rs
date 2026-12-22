@@ -3,11 +3,17 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::{SinkExt, StreamExt};
+use http::header::AUTHORIZATION;
 use http::{Method, StatusCode};
 use labtether_hub_db::PostgresStore;
 use labtether_hub_db::pg_test_db::TestPgDb;
 use labtether_hub_server::TestHub;
 use serde_json::{Value, json};
+use tokio::net::TcpStream;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::{WebSocketStream, client_async};
 
 use crate::http_calls::call;
 
@@ -97,6 +103,112 @@ async fn a_restored_backup_counts_from_the_next_start_and_is_not_overwritten() {
     let (_, audit) = call(&hub, HUB_TOKEN, Method::GET, "/api/v2/audit", None).await;
     assert!(audit.to_string().contains("backup.restore"));
     drop(hub);
+    db.cleanup().await;
+}
+
+/// Connects nas01 and waits until the Hub knows it.
+async fn agent(hub: &TestHub) -> WebSocketStream<TcpStream> {
+    let beat = json!({"asset_id": "nas01", "type": "host", "name": "nas01", "source": "agent",
+        "status": "online", "platform": "linux", "capabilities": []});
+    let path = "/api/v2/agents/heartbeat";
+    let (status, answer) = call(hub, "shared", Method::POST, path, Some(beat)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let url = format!("ws://{}/api/v2/agents/ws", hub.addr);
+    let mut request = url.into_client_request().expect("request");
+    let bearer = "Bearer shared".parse().expect("header");
+    request.headers_mut().insert(AUTHORIZATION, bearer);
+    let stream = TcpStream::connect(hub.addr).await.expect("tcp");
+    let (mut socket, _) = client_async(request, stream).await.expect("upgrade");
+    let register = json!({"kind": "register", "asset_id": "nas01", "platform": "linux"});
+    let sent = socket.send(Message::text(register.to_string())).await;
+    sent.expect("register");
+    assert_eq!(frame(&mut socket).await["kind"], "registered");
+    socket
+}
+
+async fn frame(socket: &mut WebSocketStream<TcpStream>) -> Value {
+    let next = tokio::time::timeout(Duration::from_secs(5), socket.next()).await;
+    let message = next.expect("in time").expect("open").expect("frame");
+    serde_json::from_str(message.to_text().expect("text")).expect("json")
+}
+
+/// Risk: a run that ends while a backup loads saves its schedule as it was before, over the
+/// restored one. Or the restore waits for a run that goes on, and never ends.
+#[tokio::test]
+async fn a_run_during_a_restore_writes_nothing_and_does_not_hold_it_up() {
+    let Some(db) = TestPgDb::from_env("pg19_restore_run").await.expect("db") else {
+        eprintln!("skipping: LABTETHER_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let schedules = "/api/v2/schedules";
+    for ends_meanwhile in [true, false] {
+        let hub = start(&db).await;
+        let mut agent = agent(&hub).await;
+        let body = json!({"name": "Nightly", "cron_expr": "0 3 1 1 *", "command": "uptime",
+            "targets": ["nas01"], "enabled": false});
+        let (status, made) = call(&hub, HUB_TOKEN, Method::POST, schedules, Some(body)).await;
+        assert_eq!(status, StatusCode::CREATED, "{made}");
+        let id = made["id"].as_str().expect("id").to_owned();
+        let export = "/api/v2/backup/export";
+        let (_, mut backup) = call(&hub, HUB_TOKEN, Method::GET, export, None).await;
+        let rows = backup["tables"]["schedules"].as_array_mut().expect("rows");
+        for row in rows {
+            row["command"] = json!("df -h");
+        }
+
+        // The restore cannot replace the schedules while somebody else holds them.
+        let mut other = db.pool().begin().await.expect("begin");
+        let lock = sqlx::query("LOCK TABLE schedules IN SHARE MODE");
+        lock.execute(&mut *other).await.expect("lock");
+        let run = format!("{schedules}/{id}/run");
+        let run = call(&hub, HUB_TOKEN, Method::POST, &run, Some(json!({})));
+        let restore = "/api/v2/backup/restore";
+        let story = async {
+            let asked = frame(&mut agent).await;
+            let restore = call(&hub, HUB_TOKEN, Method::POST, restore, Some(backup));
+            let rest = async {
+                let waits = "SELECT count(*) FROM pg_locks l JOIN pg_database d \
+                     ON d.oid = l.database \
+                     WHERE d.datname = current_database() AND NOT l.granted";
+                let mut waiting = 0_i64;
+                while waiting == 0 {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    let count = sqlx::query_scalar(waits).fetch_one(db.pool()).await;
+                    waiting = count.expect("locks");
+                }
+                if ends_meanwhile {
+                    let reply = json!({"kind": "reply", "request_id": asked["request_id"],
+                        "reply": {"status": "ok", "output": "", "exit_code": 0}});
+                    let sent = agent.send(Message::text(reply.to_string())).await;
+                    sent.expect("reply");
+                    // Time for the run to reach the point where it saves its result.
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+                other.rollback().await.expect("unlock");
+            };
+            tokio::join!(restore, rest).0
+        };
+        let both = async { tokio::join!(run, story) };
+        let both = tokio::time::timeout(Duration::from_secs(12), both).await;
+        let (_, (status, answer)) = both.expect("neither waits for the other");
+        assert_eq!(status, StatusCode::OK, "{answer}");
+
+        let saved: Vec<(String, Option<i64>)> =
+            sqlx::query_as("SELECT command, last_run_unix FROM schedules")
+                .fetch_all(db.pool())
+                .await
+                .expect("schedules");
+        assert!(!saved.is_empty());
+        for row in saved {
+            assert_eq!(row, ("df -h".to_owned(), None), "as in the backup");
+        }
+        let last: String = sqlx::query_scalar("SELECT action FROM audit_chain ORDER BY seq DESC")
+            .fetch_one(db.pool())
+            .await
+            .expect("audit");
+        assert_eq!(last, "backup.restore");
+        drop(hub);
+    }
     db.cleanup().await;
 }
 

@@ -6,7 +6,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::types::Json;
-use sqlx::{PgPool, Postgres};
+use sqlx::{PgConnection, PgPool, Postgres};
 
 use crate::store::StoreError;
 
@@ -50,6 +50,12 @@ pub struct PgGroupEdit {
     pub group: PgAssetGroupRow,
     /// `None` leaves the members as they are.
     pub members: Option<Vec<String>>,
+    pub targets: PgSavedTargets,
+}
+
+/// New targets of what is saved, as JSON by the id of what they belong to.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PgSavedTargets {
     /// New `targets` by schedule id.
     pub schedule_targets: Vec<(String, Value)>,
     /// New `steps` by action id.
@@ -132,6 +138,32 @@ impl fmt::Debug for PgGroupsRepo {
     }
 }
 
+async fn write_targets(tx: &mut PgConnection, targets: &PgSavedTargets) -> Result<(), StoreError> {
+    for (update, rows) in [
+        (
+            "UPDATE schedules SET targets = $2 WHERE id = $1",
+            &targets.schedule_targets,
+        ),
+        (
+            "UPDATE saved_actions SET steps = $2 WHERE id = $1",
+            &targets.action_steps,
+        ),
+        (
+            "UPDATE update_plans SET plan_targets = $2 WHERE plan_id = $1",
+            &targets.plan_targets,
+        ),
+    ] {
+        for (id, value) in rows {
+            sqlx::query::<Postgres>(update)
+                .bind(id)
+                .bind(value)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    Ok(())
+}
+
 impl PgGroupsRepo {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
@@ -208,28 +240,15 @@ impl PgGroupsRepo {
             .execute(&mut *tx)
             .await?;
         }
-        for (update, rows) in [
-            (
-                "UPDATE schedules SET targets = $2 WHERE id = $1",
-                &edit.schedule_targets,
-            ),
-            (
-                "UPDATE saved_actions SET steps = $2 WHERE id = $1",
-                &edit.action_steps,
-            ),
-            (
-                "UPDATE update_plans SET plan_targets = $2 WHERE plan_id = $1",
-                &edit.plan_targets,
-            ),
-        ] {
-            for (id, value) in rows {
-                sqlx::query::<Postgres>(update)
-                    .bind(id)
-                    .bind(value)
-                    .execute(&mut *tx)
-                    .await?;
-            }
-        }
+        write_targets(&mut tx, &edit.targets).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Changes all of these targets, or none.
+    pub async fn save_targets(&self, targets: &PgSavedTargets) -> Result<(), StoreError> {
+        let mut tx = self.pool.begin().await?;
+        write_targets(&mut tx, targets).await?;
         tx.commit().await?;
         Ok(())
     }

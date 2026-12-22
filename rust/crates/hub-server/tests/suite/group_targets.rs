@@ -86,6 +86,45 @@ async fn a_device_name_never_redirects_a_saved_target() {
     }
 }
 
+/// Risk: a target that means nothing is saved, and a device that joins later under that name
+/// gets the commands.
+#[tokio::test]
+async fn a_target_that_means_no_device_is_not_saved() {
+    let hub = TestHub::start(HUB_TOKEN, SHARED).await;
+    assert_eq!(heartbeat(&hub, "nas01", "nas01").await.0, StatusCode::OK);
+    let known_and_not = ["nas01", "nas09"];
+    let step = |target| json!({"name": "One", "target": target, "command": "uptime"});
+    for (path, body) in [
+        (
+            "/api/v2/schedules",
+            json!({"name": "Check", "cron_expr": "0 3 * * *", "command": "uptime",
+                "targets": known_and_not, "enabled": false}),
+        ),
+        (
+            "/api/v2/actions",
+            json!({"name": "Check", "steps": known_and_not.map(step)}),
+        ),
+        (
+            "/api/v2/updates/plans",
+            json!({"name": "OS", "targets": known_and_not, "scopes": ["os"]}),
+        ),
+        (
+            "/api/v2/groups",
+            json!({"name": "web", "asset_ids": known_and_not}),
+        ),
+    ] {
+        let (status, refused) = post(&hub, path, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {refused}");
+        let why = refused["error"].as_str().expect("error");
+        assert!(
+            why.contains("There is no device") && why.contains("nas09"),
+            "{why}"
+        );
+        let (_, saved) = call(&hub, HUB_TOKEN, Method::GET, path, None).await;
+        assert_eq!(saved, json!([]), "{path}");
+    }
+}
+
 /// Risk: a new device joins under the id or the name of a group.
 #[tokio::test]
 async fn a_new_device_cannot_use_the_name_of_a_group() {

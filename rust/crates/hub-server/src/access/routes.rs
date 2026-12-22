@@ -11,7 +11,8 @@ pub(super) enum Need {
     SignedIn,
     /// Something a person does for their own phone. API keys need the scope.
     Own(&'static str),
-    /// `<area>:<read|write|run>`.
+    /// `<area>:<read|write|run>`. `groups:write` can change which devices a schedule or
+    /// action reaches, because both can target a group.
     Scope(String),
     /// An admin whose token is not limited by scopes.
     Admin,

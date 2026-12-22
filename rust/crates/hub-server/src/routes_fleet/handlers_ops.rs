@@ -7,10 +7,11 @@ use axum::Json;
 use axum::body::{Body, to_bytes};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use labtether_hub_db::{HubSnapshot, HubStore, StoreError, unix_now};
+use labtether_hub_db::{HubSnapshot, HubStore, PgHold, StoreError, unix_now};
 
 use crate::access;
 use crate::http_util::listed;
+use crate::pg_backing::PgHubRepos;
 use crate::restore_hold::Restoring;
 
 use super::group_edit::not_saved;
@@ -290,22 +291,38 @@ impl FleetApiState {
             alerts: snapshot.alerts.len(),
             restart_required: self.pg.is_some(),
         };
-        let restored = store.restore_snapshot(snapshot).await;
-        restored.map_err(|err| match err {
+        let failed = |err| match err {
             StoreError::InvalidSnapshot(_) => ApiError::bad_request(err.to_string()),
             other => ApiError::internal(other.to_string()),
+        };
+        let action = "backup.restore";
+        let Some(pg) = &self.pg else {
+            store.restore_snapshot(snapshot).await.map_err(failed)?;
+            let audit = &self.audit;
+            audit
+                .record_for(actor, action, "hub", "succeeded", "")
+                .await;
+            return Ok(answer);
+        };
+        // A run that ends from here on cannot save its result, neither while the backup loads
+        // nor after it. A run that goes on holds no connection, so this does not wait for it.
+        let hold = PgHold::take(pg.pool()).await.map_err(|err| {
+            eprintln!("labtether-hub: backup not restored: {err}");
+            ApiError::unavailable("The database is busy, so nothing was restored. Try again.")
         })?;
-        let audit = &self.audit;
-        audit
-            .record_for(actor, "backup.restore", "hub", "succeeded", "")
-            .await;
-        if let Some(pg) = &self.pg {
-            restoring.done();
-            eprintln!("labtether-hub: A backup was restored. Restart the Hub to use it.");
-            self.devices.disconnect_all();
-            // Work that began before the restore cannot save its result any more.
-            pg.pool().close().await;
+        let database = hold.connect().await.map_err(failed)?;
+        let restored = database.restore_snapshot(snapshot).await;
+        restored.map_err(failed)?;
+        let audit = PgHubRepos::from_store(&database);
+        let saved = audit.persist_audit_entry(actor, action, "hub", "succeeded", "", unix_now());
+        if let Err(err) = saved.await {
+            eprintln!("labtether-hub: audit entry not saved: {err}");
         }
+        restoring.done();
+        eprintln!("labtether-hub: A backup was restored. Restart the Hub to use it.");
+        self.devices.disconnect_all();
+        database.pool().close().await;
+        hold.close().await;
         Ok(answer)
     }
 }

@@ -1,24 +1,15 @@
-//! Finds the devices that a saved target means: a device id, a group or a device name.
+//! Finds the devices that a saved target means: the id of a device, or a group.
 //!
-//! A device chooses its own name, so a name never takes the place of a group or of a
-//! device id, and nothing is sent when a target could mean two things.
+//! A device chooses its own name, so a name counts only while a target is saved, and nothing
+//! is sent when a target could mean two things.
 
-use labtether_hub_core::groups::is_group_id;
 use labtether_hub_db::StoredAsset;
 use labtether_protocol::canonical_enrollment_asset_id;
 
-use super::{ApiError, FleetApiState, FleetData};
+use crate::devices::UNKNOWN_DEVICE;
 
-enum Target {
-    /// The id of a device.
-    Device(String),
-    Group {
-        name: String,
-        members: Vec<String>,
-    },
-    /// Neither a device nor a group that the Hub knows.
-    Unknown,
-}
+use super::target_changes::TargetChanges;
+use super::{ApiError, FleetApiState, FleetData};
 
 fn device_by_id<'a>(devices: &'a [StoredAsset], target: &str) -> Option<&'a StoredAsset> {
     let canonical = canonical_enrollment_asset_id(target);
@@ -66,34 +57,39 @@ impl FleetApiState {
         devices.map_err(|_| ApiError::internal("The Hub could not read its database."))
     }
 
-    async fn find_target(&self, devices: &[StoredAsset], target: &str) -> Result<Target, ApiError> {
+    /// Finds the group that `target` means, and its members.
+    fn target_group(
+        &self,
+        devices: &[StoredAsset],
+        target: &str,
+    ) -> Result<Option<(String, Vec<String>)>, ApiError> {
         let group = self.read(|data| find_group(data, target))?;
         if group.is_some() && device_by_id(devices, target).is_some() {
             return Err(ApiError::conflict(format!(
                 "{target} is a device and a group, so nothing was sent."
             )));
         }
-        if let Some((name, members)) = group {
-            return Ok(Target::Group { name, members });
-        }
-        let device = find_device(devices, target)?;
-        Ok(device.map_or(Target::Unknown, Target::Device))
+        Ok(group)
     }
 
-    /// Returns the ids of the devices that `target` means.
+    /// Returns the ids of the devices that `target` means. A device counts by its id only,
+    /// and a target that means nothing stays as it is, so that its step says so.
     pub(super) async fn expand_target(&self, target: &str) -> Result<Vec<String>, ApiError> {
         let target = target.trim();
+        if target.ends_with(UNKNOWN_DEVICE) {
+            return Ok(vec![target.to_owned()]);
+        }
         let devices = self.known_devices().await?;
-        match self.find_target(&devices, target).await? {
-            Target::Device(id) => Ok(vec![id]),
-            Target::Unknown => Ok(vec![target.to_owned()]),
-            Target::Group { name, members } if members.is_empty() => {
+        let id = |target: &str| match device_by_id(&devices, target) {
+            Some(device) => device.asset_id.clone(),
+            None => target.to_owned(),
+        };
+        match self.target_group(&devices, target)? {
+            None => Ok(vec![id(target)]),
+            Some((name, members)) if members.is_empty() => {
                 Err(ApiError::conflict(format!("{name} has no devices.")))
             }
-            Target::Group { members, .. } => members
-                .into_iter()
-                .map(|member| Ok(find_device(&devices, &member)?.unwrap_or(member)))
-                .collect(),
+            Some((_, members)) => Ok(members.iter().map(|member| id(member)).collect()),
         }
     }
 
@@ -121,18 +117,41 @@ impl FleetApiState {
         let devices = self.known_devices().await?;
         let mut saved = Vec::with_capacity(targets.len());
         for target in targets {
-            let found = self.find_target(&devices, &target).await?;
-            saved.push(match found {
-                Target::Device(id) => id,
-                Target::Unknown if is_group_id(&target) => {
-                    return Err(ApiError::bad_request(format!(
-                        "There is no group {target}."
-                    )));
-                }
-                Target::Group { .. } | Target::Unknown => target,
-            });
+            if self.target_group(&devices, &target)?.is_some() {
+                saved.push(target);
+            } else if let Some(id) = find_device(&devices, &target)? {
+                saved.push(id);
+            } else {
+                return Err(ApiError::bad_request(format!(
+                    "There is no device or group called {target}."
+                )));
+            }
         }
         Ok(saved)
+    }
+
+    /// Changes targets that an older Hub saved by the name of a device to its id. One that
+    /// means no device, or several, is marked for good, so that no device gets its commands
+    /// by taking the name later. Runs at every start, because a restored backup can be old.
+    pub(super) async fn fix_old_targets(&self, data: &mut FleetData) -> Result<(), String> {
+        let devices = self.devices.list().await.map_err(|err| err.to_string())?;
+        let changes = TargetChanges::find(data, |saved| {
+            let target = saved.trim();
+            if target.ends_with(UNKNOWN_DEVICE) || !matches!(find_group(data, target), Ok(None)) {
+                return None;
+            }
+            let id = find_device(&devices, target).ok().flatten();
+            Some(id.unwrap_or_else(|| format!("{target}{UNKNOWN_DEVICE}")))
+        });
+        if changes.is_empty() {
+            return Ok(());
+        }
+        if let Some(pg) = &self.pg {
+            let saved = pg.groups.save_targets(&changes.rows()).await;
+            saved.map_err(|err| format!("save targets by device id: {err}"))?;
+        }
+        changes.apply(data);
+        Ok(())
     }
 
     /// Refuses a group name that a device or a group other than `own_id` has.
@@ -193,13 +212,7 @@ impl FleetApiState {
     ) -> Result<(String, Vec<String>), ApiError> {
         let devices = self.known_devices().await?;
         self.check_group_name(&devices, name, None)?;
-        let mut ids = Vec::with_capacity(members.len());
-        for member in members {
-            let id = find_device(&devices, &member)?.unwrap_or(member);
-            if !ids.contains(&id) {
-                ids.push(id);
-            }
-        }
+        let ids = Self::group_members(&devices, members)?;
         let id = self.write(|data| {
             loop {
                 let id = data.next_prefixed_id("grp");

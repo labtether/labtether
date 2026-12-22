@@ -142,7 +142,7 @@ The response includes the raw key (`lt_<prefix>_<secret>`) exactly once. Store i
 
 Fields:
 - `name`: Human-readable label for the key (required).
-- `scopes`: List of capability scopes (required). See Architecture section for scope definitions.
+- `scopes`: List of capability scopes (required). See Architecture section for scope definitions. `groups:write` can change which devices a schedule or action reaches, because both can target a group.
 - `allowed_asset_ids`: Optional asset allowlist. Omit to grant access to all assets permitted by scope.
 - `expires_at`: Optional RFC3339 timestamp for key expiry.
 

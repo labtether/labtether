@@ -18,9 +18,14 @@ const REPLY_REJECTED: &str = "rejected";
 /// Longest reason copied from a device into an error message.
 const MAX_REASON_CHARS: usize = 300;
 
+/// Ends a saved target that means no device. No device id can hold it.
+pub(crate) const UNKNOWN_DEVICE: &str = " (unknown device)";
+
 /// Why a device did not do what it was asked. Each text names the device.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeviceError {
+    /// The saved target means no device, so nothing was sent.
+    Unknown(String),
     /// Nothing was sent.
     NotConnected(String),
     /// The agent refused, so nothing changed.
@@ -34,13 +39,20 @@ pub enum DeviceError {
 impl DeviceError {
     /// Whether the device was left as it was.
     pub fn nothing_happened(&self) -> bool {
-        matches!(self, Self::NotConnected(_) | Self::Refused(_))
+        matches!(
+            self,
+            Self::Unknown(_) | Self::NotConnected(_) | Self::Refused(_)
+        )
     }
 }
 
 impl fmt::Display for DeviceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Unknown(name) => write!(
+                f,
+                "The Hub does not know which device {name} is. No command was sent to it."
+            ),
             Self::NotConnected(name) => write!(f, "{name} is not connected."),
             Self::Refused(name) => write!(f, "{name} does not allow this command."),
             Self::Failed(message) => f.write_str(message),
@@ -53,7 +65,9 @@ impl From<DeviceError> for ApiError {
     fn from(err: DeviceError) -> Self {
         let message = err.to_string();
         match err {
-            DeviceError::NotConnected(_) | DeviceError::Refused(_) => Self::conflict(message),
+            DeviceError::Unknown(_) | DeviceError::NotConnected(_) | DeviceError::Refused(_) => {
+                Self::conflict(message)
+            }
             DeviceError::Failed(_) => Self::bad_gateway(message),
             DeviceError::NoAnswer(_) => Self::gateway_timeout(message),
         }
@@ -126,6 +140,9 @@ impl Devices {
         command: &str,
         limit: Duration,
     ) -> Result<CommandReply, DeviceError> {
+        if let Some(name) = target.strip_suffix(UNKNOWN_DEVICE) {
+            return Err(DeviceError::Unknown(name.to_owned()));
+        }
         let (asset_id, name) = match self.find(target).await {
             Some(asset) if asset.name.trim().is_empty() => (asset.asset_id.clone(), asset.asset_id),
             Some(asset) => (asset.asset_id, asset.name),

@@ -1,6 +1,7 @@
 //! Thin entry point for the LabTether Rust hub server.
 
 mod addon_init;
+mod auto_certs;
 mod encryption_key;
 mod env_bootstrap;
 mod first_start;

@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::device_enrollment::come_back;
+use crate::group_targets::heartbeat;
 use crate::http_calls::call;
 
 const HUB_TOKEN: &str = "hub-api-token";
@@ -39,6 +40,7 @@ async fn audit(hub: &TestHub) -> String {
 #[tokio::test]
 async fn saving_a_command_needs_the_scope_to_run_it() {
     let hub = TestHub::start(HUB_TOKEN, SHARED).await;
+    assert_eq!(heartbeat(&hub, "nas01", "nas01").await.0, StatusCode::OK);
     let writes = key(&hub, &["schedules:write", "actions:write"]).await;
     let schedule = |enabled: bool| {
         json!({"name": "Nightly", "cron_expr": "0 3 * * *", "command": "df -h",
@@ -150,6 +152,7 @@ async fn commands_are_in_the_audit_log_without_their_arguments() {
 async fn a_rollout_waits_for_the_maintenance_window() {
     let hub = TestHub::start(HUB_TOKEN, SHARED).await;
     let mut agent = come_back(&hub, SHARED, "nas01").await;
+    assert_eq!(heartbeat(&hub, "nas01", "nas01").await.0, StatusCode::OK);
     let group = json!({"name": "Storage", "asset_ids": ["nas01"]});
     let (_, group) = post(&hub, HUB_TOKEN, "/api/v2/groups", group).await;
     let now = unix_now();

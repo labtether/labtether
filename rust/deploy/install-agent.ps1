@@ -66,6 +66,10 @@ $TrustedInstaller = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478
 $CreatorOwner = "S-1-3-0"
 # The rights to write, delete, change access and take ownership, also in their generic form.
 $ChangeRights = 0x500D0156
+# The rights to put another folder in the place of one inside: delete inside it, change its
+# access, take ownership. With $DeleteRight also to move the folder itself away.
+$ReplaceRights = 0x100C0040
+$DeleteRight = 0x10000
 
 function Assert-Url([string]$Url, [string]$Label) {
     $uri = $null
@@ -121,6 +125,44 @@ function Assert-OnlyAdminsCanChange([string]$Path) {
             throw "Other accounts can change $Path. Choose another folder with -InstallDir. Nothing was installed."
         }
     }
+}
+
+# Checks every folder above the one of the program that exists. Whoever can move one of them
+# away can put another program there. Making new folders beside it is harmless, and Windows
+# lets every account do that on drive C. A drive itself cannot be moved away.
+function Assert-OnlyAdminsCanMove([string]$Path) {
+    $trusted = @($System, $Administrators, $TrustedInstaller, $CreatorOwner)
+    $folder = ([IO.DirectoryInfo]$Path).Parent
+    while ($folder) {
+        $name = $folder.FullName
+        $rights = $ReplaceRights
+        if ($folder.Parent) { $rights = $rights -bor $DeleteRight }
+        $folder = $folder.Parent
+        if (-not (Test-Path -LiteralPath $name)) { continue }
+        if ((Get-Item -LiteralPath $name -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "$name is a link. Give -InstallDir the path without links. Nothing was installed."
+        }
+        $acl = Get-Acl -LiteralPath $name
+        $open = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted
+        foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+            # A rule that is only passed on says nothing about this folder.
+            if ("$($rule.AccessControlType)" -eq "Allow" -and "$($rule.PropagationFlags)" -notmatch "InheritOnly" -and
+                $rule.IdentityReference.Value -notin $trusted -and ([int]$rule.FileSystemRights -band $rights)) { $open = $true }
+        }
+        if ($open) {
+            throw "Other accounts can change $name, which holds the program's folder. Choose another folder with -InstallDir. Nothing was installed."
+        }
+    }
+}
+
+# Makes the folder and those above it that are missing. Everybody may write to a new folder
+# directly on a drive, so they are closed to other accounts.
+function New-InstallDir([string]$Path) {
+    if (Test-Path -LiteralPath $Path) { return }
+    $parent = Split-Path -Parent $Path
+    if ($parent) { New-InstallDir $parent }
+    New-Item -ItemType Directory -Path $Path | Out-Null
+    if ($Path -ne "$env:ProgramFiles\LabTether") { Set-AdminOnlyAccess $Path }
 }
 
 function Assert-Administrator {
@@ -300,12 +342,11 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Nothing was installed." }
     }
 
-    if (-not (Test-Path -LiteralPath $InstallDir)) {
-        New-Item -ItemType Directory -Path $InstallDir | Out-Null
-        # Everybody may write to a new folder directly on a drive.
-        if ($InstallDir -ne "$env:ProgramFiles\LabTether") { Set-AdminOnlyAccess $InstallDir }
-    }
+    Assert-OnlyAdminsCanMove $InstallDir
+    New-InstallDir $InstallDir
     Assert-OnlyAdminsCanChange $InstallDir
+    # Once more, because another account could make a missing folder in the meantime.
+    Assert-OnlyAdminsCanMove $InstallDir
     if (Test-Path -LiteralPath $ConfigDir) {
         Assert-AdminOwned $ConfigDir @($System, $Administrators)
     } else {

@@ -41,3 +41,6 @@ mod pg_group_edit;
 
 #[path = "suite/pg_removal.rs"]
 mod pg_removal;
+
+#[path = "suite/pg_old_targets.rs"]
+mod pg_old_targets;
