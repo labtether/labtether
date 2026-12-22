@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use labtether_client_core::connections::StorageVolume;
 
+use crate::docker::DockerState;
 use crate::hub_action::GroupWindowKind;
 use crate::rows::{RowFilter, Rows};
 use crate::status::{ContainerStatus, HealthStatus};
@@ -110,7 +111,7 @@ impl RowFilter<ContainerItem> for ListFilter {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct InfraState {
     pub topology: Topology,
     /// The rows of the Topology page. `DesktopState` keeps them in step.
@@ -125,6 +126,8 @@ pub struct InfraState {
     pub docker_addresses: BTreeMap<String, String>,
     /// Whether the Containers page shows its hosts beside the list.
     pub show_container_hosts: bool,
+    /// The rest of the Containers page.
+    pub docker: DockerState,
     pub silences: Vec<SilenceItem>,
     /// Pools, datastores and other storage of the devices.
     pub volumes: Vec<StorageVolume>,

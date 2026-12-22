@@ -13,13 +13,16 @@ use labtether_client_core::people::SignedIn;
 use labtether_client_core::{ClientError, HubClient, TransportFailure};
 use labtether_pq_crypto::{native_root_cert_store, root_cert_store_from_pem};
 use labtether_ui_state::forms::{FormAnswer, FormRequest};
-use labtether_ui_state::{DeviceQuery, HubAction, HubFailure, PartData, validate_hub_url};
+use labtether_ui_state::{
+    DeviceQuery, HubAction, HubFailure, PartData, ToastLevel, validate_hub_url,
+};
 use rustls::RootCertStore;
 use tokio::runtime::Builder as RuntimeBuilder;
 use tokio::sync::{Notify, mpsc};
 use tokio::time::timeout;
 
 use crate::hub_lists::FullSyncSnapshot;
+use crate::live_docker::{DockerCommand, DockerUpdate};
 use crate::live_events::EventStream;
 use crate::live_files::{FileCommand, FileUpdate};
 use crate::live_sign_in::{SignInWith, Talk, sign_in};
@@ -82,6 +85,7 @@ pub(crate) enum HubCommand {
     Files(FileCommand),
     /// The code for [`HubUpdate::CodeNeeded`].
     Code(String),
+    Docker(DockerCommand),
 }
 
 /// What the Hub sent. Lists come only when something in them changed, so an app that nobody
@@ -122,6 +126,7 @@ pub enum HubUpdate {
         query: DeviceQuery,
         result: Result<PartData, HubFailure>,
     },
+    Docker(DockerUpdate),
 }
 
 /// What came back with an action that the Hub carried out.
@@ -142,6 +147,8 @@ pub enum ActionAnswer {
     ConnectionTest(ConnectionTest),
     /// It takes longer than a request may. The Hub said what is still going on.
     StillRunning(String),
+    /// The Hub said it in its own words.
+    Told(ToastLevel, String),
 }
 
 pub(crate) struct LiveHubWorker {
@@ -189,6 +196,10 @@ impl LiveHubWorker {
 
     pub(crate) fn send_code(&self, code: String) {
         self.send(HubCommand::Code(code));
+    }
+
+    pub(crate) fn docker(&self, command: DockerCommand) {
+        self.send(HubCommand::Docker(command));
     }
 
     fn send(&self, command: HubCommand) {
@@ -280,6 +291,10 @@ async fn open_hub(
                 },
                 HubCommand::Files(command) => match command.refused(failure.clone()) {
                     Some(answer) => HubUpdate::Files(answer),
+                    None => continue,
+                },
+                HubCommand::Docker(command) => match command.refused(failure.clone()) {
+                    Some(answer) => HubUpdate::Docker(answer),
                     None => continue,
                 },
             };

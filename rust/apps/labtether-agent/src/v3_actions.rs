@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use labtether_agent_config::Settings;
-use labtether_agent_core::v3_loop::{V3FileService, V3Terminals};
+use labtether_agent_core::v3_loop::{V3FileService, V3StackService, V3Terminals};
 use labtether_agent_core::ws_transport::AgentCommandReply;
 use labtether_agent_core::{Features, RequestContext};
 use labtether_protocol::{
@@ -125,6 +125,7 @@ pub struct HubActions {
     features: Features,
     terminals: Option<Arc<dyn V3Terminals>>,
     files: Option<Arc<dyn V3FileService>>,
+    stacks: Option<Arc<dyn V3StackService>>,
     asset_id: String,
     next_id: AtomicU64,
 }
@@ -139,6 +140,7 @@ impl HubActions {
         Self {
             terminals: labtether_agent_capabilities::hub_terminals(commands),
             files: labtether_agent_capabilities::hub_files(settings),
+            stacks: labtether_agent_capabilities::hub_stacks(settings, commands),
             ..Self::with_features(features, asset_id)
         }
     }
@@ -148,6 +150,7 @@ impl HubActions {
             features,
             terminals: None,
             files: None,
+            stacks: None,
             asset_id,
             next_id: AtomicU64::new(1),
         }
@@ -182,6 +185,10 @@ impl HubActions {
 
     pub fn files(&self) -> Option<Arc<dyn V3FileService>> {
         self.files.clone()
+    }
+
+    pub fn stacks(&self) -> Option<Arc<dyn V3StackService>> {
+        self.stacks.clone()
     }
 
     /// Answers a `sysop.*` command; `None` when `command` is something else.

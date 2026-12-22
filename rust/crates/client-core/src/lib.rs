@@ -3,6 +3,8 @@
 pub mod admin;
 pub mod agent_updates;
 pub mod connections;
+pub mod container_spec;
+pub mod containers;
 pub mod device_details;
 mod diagnose;
 pub mod docker_hosts;
@@ -20,6 +22,7 @@ pub mod raw_http;
 pub mod record_edits;
 pub mod remote_view;
 pub mod sso;
+pub mod stacks;
 pub mod terminal;
 pub mod two_factor;
 pub mod v3_mutations;

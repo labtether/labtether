@@ -106,10 +106,12 @@ impl EventStream {
 
     /// A socket at another path of the same Hub, or `None` when the Hub does not give one.
     pub(crate) async fn open_at(&self, path: &str) -> Option<Socket> {
+        let (path, query) = path.split_once('?').unwrap_or((path, ""));
         let mut url = self.url.clone();
         let base = url.path().strip_suffix(PATH)?;
         let path = format!("{base}{path}");
         url.set_path(&path);
+        url.set_query(Some(query).filter(|query| !query.is_empty()));
         let opened = tokio::time::timeout(HANDSHAKE_TIMEOUT, self.open(&url)).await;
         opened.ok()?.ok()
     }

@@ -1,0 +1,290 @@
+//! The panel of one container.
+
+use gpui::{
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, div, px,
+};
+use labtether_client_core::containers::{ContainerDetailRecord, MountRecord, UsageRecord};
+use labtether_ui_kit::{
+    ButtonKind, TextStyles, Tone, detail_panel, key_value, link, quiet_button, secondary_button,
+    section_title, small, solid, theme,
+};
+use labtether_ui_state::docker::{ContainerKey, DockerAction, DockerVerb, DockerView, StackKey};
+use labtether_ui_state::{ContainerAction, ContainerItem, ContainerStatus, HubAction, Target};
+
+use super::size_words;
+use crate::DesktopShell;
+use crate::views::Ui;
+use crate::views::parts::{
+    close_panel, container_tone, device_link, hub_button, on_click, state_word,
+};
+
+/// The chosen container of the list, if it is still there.
+pub(in crate::views) fn details(ui: &Ui, cx: &Context<DesktopShell>) -> Option<Div> {
+    let infra = &ui.state.infra;
+    let key = infra.docker.selected.as_ref()?;
+    let container = infra.containers.iter().find(|item| key.names(item))?;
+    let detail = infra.docker.detail.as_ref();
+    let known = detail.and_then(|detail| detail.as_ref().ok());
+    let tone = container_tone(container.status);
+    let state = match container.detail.as_str() {
+        "" => container.status.label(),
+        detail => detail,
+    };
+    let panel = detail_panel(container.name.clone(), close_panel(cx))
+        .debug_selector(|| "container-detail".to_owned())
+        .child(state_word(tone, state.to_owned()).whitespace_normal())
+        .child(buttons(ui, container, key, known, cx));
+    let host = device_link(
+        ui,
+        "container-detail-host",
+        &container.host_id,
+        &container.host_name,
+        cx,
+    );
+    let mut rows = vec![
+        key_value("Image", container.image.clone()),
+        key_value("Host", host),
+    ];
+    match detail {
+        None => rows.push(key_value("Details", "Loading")),
+        Some(Err(reason)) => rows.push(key_value("Details", reason.clone())),
+        Some(Ok(detail)) => rows.extend(facts(ui, container, detail, cx)),
+    }
+    let environment = known.map(|detail| environment(ui, detail, cx));
+    Some(
+        panel
+            .child(div().flex().flex_col().children(rows))
+            .children(environment),
+    )
+}
+
+fn buttons(
+    ui: &Ui,
+    container: &ContainerItem,
+    key: &ContainerKey,
+    detail: Option<&ContainerDetailRecord>,
+    cx: &Context<DesktopShell>,
+) -> Div {
+    let target = || Target::new(&*container.id, &*container.name);
+    let place = || Target::new(&*key.host, &*container.host_name);
+    let (log_key, host_name) = (key.clone(), container.host_name.clone());
+    let logs = ui.state.can_look_inside("docker:read").then(|| {
+        small(secondary_button("container-logs", "Logs")).on_click(on_click(
+            cx,
+            move |shell, _, cx| {
+                shell.open_container_log(log_key.clone(), host_name.clone(), cx);
+            },
+        ))
+    });
+    let actions: &[(&str, ContainerAction)] = if container.status == ContainerStatus::Running {
+        &[
+            ("container-restart", ContainerAction::Restart),
+            ("container-stop", ContainerAction::Stop),
+        ]
+    } else {
+        &[("container-start", ContainerAction::Start)]
+    };
+    let simple = actions.iter().map(|&(id, action)| {
+        let action = HubAction::Container {
+            target: target(),
+            connector_id: key.host.clone(),
+            action,
+        };
+        (id, action)
+    });
+    let docker = |id, verb| {
+        let action = DockerAction {
+            verb,
+            target: target(),
+            place: place(),
+        };
+        (id, HubAction::Docker(action))
+    };
+    let more = [
+        detail
+            .is_some_and(|it| it.can_update)
+            .then(|| docker("container-update", DockerVerb::UpdateContainer)),
+        detail
+            .is_some_and(|it| it.can_remove)
+            .then(|| docker("container-remove", DockerVerb::RemoveContainer)),
+    ];
+    let actions = simple.chain(more.into_iter().flatten());
+    row_of_buttons().children(logs).children(
+        actions.filter_map(|(id, action)| hub_button(ui, id, action, ButtonKind::Secondary, cx)),
+    )
+}
+
+pub(super) fn row_of_buttons() -> Div {
+    div().flex().flex_row().flex_wrap().gap(px(8.0))
+}
+
+fn facts(
+    ui: &Ui,
+    container: &ContainerItem,
+    detail: &ContainerDetailRecord,
+    cx: &Context<DesktopShell>,
+) -> Vec<Div> {
+    let mut rows = Vec::new();
+    let is_running = container.status == ContainerStatus::Running;
+    if let Some(usage) = ui
+        .state
+        .infra
+        .docker
+        .usage
+        .filter(|it| is_running && it.running)
+    {
+        rows.push(key_value("CPU", cpu_words(usage)));
+        rows.push(key_value("Memory", memory_words(usage)));
+    }
+    let health = match detail.health.as_str() {
+        "healthy" => Some((Tone::Ok, "Healthy")),
+        "unhealthy" => Some((Tone::Bad, "Unhealthy")),
+        "starting" => Some((Tone::Neutral, "Starting")),
+        _ => None,
+    };
+    if let Some((tone, word)) = health.filter(|_| is_running) {
+        let word = div().text_color(solid(tone.word())).child(word);
+        rows.push(key_value("Health", word));
+    }
+    if !detail.error.is_empty() {
+        let error = div()
+            .text_color(solid(theme().bad_text))
+            .child(detail.error.clone());
+        rows.push(key_value("Error", error));
+    }
+    if detail.restart_count > 0 {
+        rows.push(key_value("Restarts", detail.restart_count.to_string()));
+    }
+    rows.push(key_value(
+        "Restart policy",
+        policy_word(&detail.restart_policy),
+    ));
+    if detail.privileged {
+        rows.push(key_value("Privileged", "Yes"));
+    }
+    if let Some(stack) = &detail.stack {
+        rows.push(key_value("Stack", stack_link(ui, container, stack, cx)));
+    }
+    let networks = detail.networks.iter().map(|network| {
+        let address = network.address.as_str();
+        match address {
+            "" => network.name.clone(),
+            _ => format!("{} {address}", network.name),
+        }
+    });
+    let mounts = detail.mounts.iter().map(mount_words);
+    for (label, lines) in [
+        ("Ports", detail.ports.clone()),
+        ("Networks", networks.collect()),
+        ("Mounts", mounts.collect()),
+    ] {
+        if !lines.is_empty() {
+            let lines = lines.into_iter().map(|line| div().child(line));
+            let lines = div().flex().flex_col().gap(px(4.0)).children(lines);
+            rows.push(key_value(label, lines));
+        }
+    }
+    rows
+}
+
+fn cpu_words(usage: UsageRecord) -> String {
+    format!("{:.1}%", usage.cpu_percent)
+}
+
+fn memory_words(usage: UsageRecord) -> String {
+    let used = size_words(usage.memory_bytes, 1024.0);
+    match usage.memory_limit_bytes {
+        0 => used,
+        limit => format!("{used} of {}", size_words(limit, 1024.0)),
+    }
+}
+
+pub(super) const fn policy_words() -> [&'static str; 4] {
+    ["No", "On failure", "Unless stopped", "Always"]
+}
+
+/// Docker's name of a restart policy in words.
+fn policy_word(name: &str) -> &'static str {
+    let [no, on_failure, unless_stopped, always] = policy_words();
+    match name {
+        "on-failure" => on_failure,
+        "unless-stopped" => unless_stopped,
+        "always" => always,
+        _ => no,
+    }
+}
+
+fn mount_words(mount: &MountRecord) -> String {
+    let source = if mount.unnamed {
+        "Unnamed volume"
+    } else {
+        &mount.source
+    };
+    let mode = if mount.read_only { ", read-only" } else { "" };
+    format!("{source} on {}{mode}", mount.target)
+}
+
+/// Opens the stack when the list of stacks has it already, else the list.
+fn stack_link(
+    ui: &Ui,
+    container: &ContainerItem,
+    stack: &str,
+    cx: &Context<DesktopShell>,
+) -> AnyElement {
+    let list = ui.state.infra.docker.stacks.as_ref();
+    let list = list.and_then(|list| list.as_ref().ok());
+    let known = list.and_then(|list| {
+        let has = |it: &&labtether_client_core::stacks::StackRecord| {
+            it.name == stack && it.containers.iter().any(|one| one.id == container.id)
+        };
+        list.stacks.iter().find(has).map(StackKey::of)
+    });
+    link("container-stack", stack.to_owned())
+        .on_click(on_click(cx, move |shell, _, cx| {
+            shell.show_docker_view(DockerView::Stacks, cx);
+            shell.state.infra.docker.select_stack(known.clone());
+        }))
+        .into_any_element()
+}
+
+/// The names of the variables. The values can be passwords, so they come only when asked for.
+fn environment(ui: &Ui, detail: &ContainerDetailRecord, cx: &Context<DesktopShell>) -> Div {
+    if detail.environment.is_empty() {
+        return div();
+    }
+    let values = ui.state.infra.docker.values.as_ref();
+    let mut title = section_title("Environment");
+    if ui.state.can("docker-admin:read") {
+        let label = if values.is_some() {
+            "Hide values"
+        } else {
+            "Show values"
+        };
+        title = title.child(
+            small(quiet_button("container-values", label))
+                .on_click(on_click(cx, |shell, _, cx| {
+                    shell.toggle_container_values(cx)
+                })),
+        );
+    }
+    let block = div().flex().flex_col().gap(px(8.0)).child(title);
+    let name = |name: &str| div().text_mono().child(name.to_owned());
+    match values {
+        None => block.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .children(detail.environment.iter().map(|it| name(it))),
+        ),
+        Some(Err(reason)) => block.child(div().text_meta().child(reason.clone())),
+        Some(Ok(values)) => block.children(values.iter().map(|variable| {
+            div()
+                .flex()
+                .flex_col()
+                .child(name(&variable.name).text_color(solid(theme().text3)))
+                .child(name(&variable.value))
+        })),
+    }
+}

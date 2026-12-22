@@ -8,6 +8,7 @@ mod automation_ui;
 mod connection;
 mod device_action;
 mod device_view;
+pub mod docker;
 pub mod files;
 pub mod forms;
 mod hub_action;
@@ -26,6 +27,7 @@ mod topology;
 
 use std::collections::HashMap;
 
+use docker::OpenDockerForm;
 use files::FileDialog;
 use forms::OpenForm;
 
@@ -138,6 +140,8 @@ pub enum Dialog {
     Form(Box<OpenForm>),
     /// Something about one file or folder.
     File(Box<FileDialog>),
+    /// A container, a stack, or removing one.
+    Docker(Box<OpenDockerForm>),
 }
 
 #[derive(Debug, Clone, PartialEq)]

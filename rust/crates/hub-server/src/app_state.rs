@@ -30,7 +30,7 @@ use crate::ws_broker::{AgentBroker, RealtimeEventBus, TerminalSessionBroker};
 use crate::{
     AdminApiState, AuthApiState, Connections, ConnectorsApiState, FilesApiState, FleetApiState,
     McpState, OpsControlState, ParityApiState, PgDomainSummary, PgHubRepos, RealtimeApiState,
-    RemoteViewState, V2CompatState, WsApiState, apply_builtin_migrations,
+    RemoteViewState, StacksApiState, V2CompatState, WsApiState, apply_builtin_migrations,
 };
 
 #[derive(Clone)]
@@ -56,6 +56,7 @@ pub struct AppState {
     remote_view: RemoteViewState,
     ops_control: OpsControlState,
     files: FilesApiState,
+    stacks: StacksApiState,
     v2_compat: V2CompatState,
     ws: WsApiState,
     mcp: McpState,
@@ -236,6 +237,13 @@ impl AppState {
             devices.clone(),
             audit.clone(),
         );
+        let stacks = StacksApiState::new(
+            Arc::clone(&api_tokens),
+            Arc::clone(&agents),
+            devices.clone(),
+            audit.clone(),
+            connectors.clone(),
+        );
         let v2_compat = V2CompatState::with_tokens_and_tls_posture(
             Arc::clone(&api_tokens),
             tls_enabled,
@@ -311,6 +319,7 @@ impl AppState {
             remote_view,
             ops_control,
             files,
+            stacks,
             v2_compat,
             ws,
             mcp,
@@ -429,6 +438,10 @@ impl AppState {
 
     pub fn files(&self) -> &FilesApiState {
         &self.files
+    }
+
+    pub fn stacks(&self) -> &StacksApiState {
+        &self.stacks
     }
 
     pub fn v2_compat(&self) -> &V2CompatState {

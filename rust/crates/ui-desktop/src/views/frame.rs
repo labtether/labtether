@@ -37,6 +37,7 @@ impl DesktopShell {
             remote: &self.remote,
             terminals: &self.terminals,
             service_log_list: &self.service_log_list,
+            docker: &self.docker,
             clock,
             version: &self.version,
         }

@@ -202,7 +202,8 @@ fn words(entry: &AuditLogItem) -> Option<Words> {
             return audit_records::words(event)
                 .or_else(|| audit_connections::words(event))
                 .or_else(|| audit_sign_in::words(event))
-                .or_else(|| audit_updates::words(event));
+                .or_else(|| audit_updates::words(event))
+                .or_else(|| audit_docker::words(event));
         }
     })
 }
@@ -267,6 +268,7 @@ fn target(state: &DesktopState, entry: &AuditLogItem) -> String {
         event if audit_records::words(event).is_some() => {
             audit_records::target(state, entry).unwrap_or_default()
         }
+        event if event.starts_with("image.") || event.starts_with("stack.") => id.to_owned(),
         "setting.update" => id.replace(['.', '_'], " "),
         "agent.update.start"
         | "docker.host.added"

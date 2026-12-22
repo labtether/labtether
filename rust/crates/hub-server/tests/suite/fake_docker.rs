@@ -35,10 +35,14 @@ pub struct FakeDocker {
 
 impl FakeDocker {
     pub async fn start(client_certificates: bool) -> Self {
+        Self::serving(routes(), client_certificates).await
+    }
+
+    pub async fn serving(routes: Router, client_certificates: bool) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("address");
         let tls = client_certificates.then(|| acceptor(true));
-        let server = tokio::spawn(serve(listener, docker_routes(), tls));
+        let server = tokio::spawn(serve(listener, routes, tls));
         Self { addr, server }
     }
 

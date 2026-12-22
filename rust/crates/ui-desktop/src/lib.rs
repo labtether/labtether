@@ -13,6 +13,8 @@
 //! - `remote_view` shows the screen of a device.
 //! - `terminal` is a shell on a device, from the socket to the cells on screen.
 //! - `files` is what a person does on the Files page, and `live_files` asks the Hub for it.
+//! - `docker` is what a person does on the Containers page, `docker_form` runs its forms, and
+//!   `live_docker` and `docker_calls` ask the Hub for it.
 //! - `form_dialog` and `record_dialog` run the forms, and `hub_calls` sends every change.
 
 mod answers;
@@ -23,6 +25,9 @@ mod connect_steps;
 mod connection_form;
 mod device_page;
 mod device_watch;
+mod docker;
+mod docker_calls;
+mod docker_form;
 mod files;
 mod form_dialog;
 mod hub_calls;
@@ -34,6 +39,7 @@ mod inputs;
 pub mod keybindings;
 mod launch;
 mod live;
+mod live_docker;
 mod live_events;
 mod live_files;
 mod live_sign_in;
@@ -61,11 +67,14 @@ use labtether_ui_state::{
 use tokio::sync::mpsc;
 
 pub use clock::Clock;
+use docker::DockerUi;
+pub use docker_calls::DockerAnswer;
 use form_dialog::FormInputs;
 pub use hub_lists::{FullSyncSnapshot, ListAnswer};
 use inputs::Inputs;
 pub use launch::{Environment, Startup};
 pub use live::{ActionAnswer, DEFAULT_POLL_INTERVAL, HubUpdate, LiveHubConfig};
+pub use live_docker::{DockerCommand, DockerUpdate, DockerWatch, LogStart};
 pub use live_files::{FileCommand, FileUpdate, NotTransferred};
 pub use live_sign_in::SignInWith;
 use remote_view::RemoteScreen;
@@ -96,6 +105,7 @@ pub struct DesktopShell {
     remote: Entity<RemoteScreen>,
     terminals: Terminals,
     service_log_list: LongList,
+    docker: DockerUi,
     /// The Hub on screen.
     session: Option<HubSession>,
     /// How `session` was set up, so that editing the connection can keep the token.
@@ -128,6 +138,7 @@ impl DesktopShell {
         follow_system_theme(window);
         let inputs = Inputs::new(&state, &mut subscriptions, cx);
         let remote = Self::new_remote_screen(&mut subscriptions, window, cx);
+        let docker = DockerUi::new(&mut subscriptions, cx);
         Self {
             state,
             inputs,
@@ -145,6 +156,7 @@ impl DesktopShell {
             remote,
             terminals: Terminals::default(),
             service_log_list: LongList::new(),
+            docker,
             session: None,
             session_config: None,
             candidate: None,
@@ -294,7 +306,7 @@ impl DesktopShell {
         let first = match dialog {
             // Enter must not carry out something a person has not read yet.
             Dialog::Confirm(_) | Dialog::File(_) => &self.cancel_focus,
-            Dialog::Connection | Dialog::Form(_) => &self.dialog_focus,
+            Dialog::Connection | Dialog::Form(_) | Dialog::Docker(_) => &self.dialog_focus,
         };
         window.focus(first, cx);
         self.state.dialog = Some(dialog);
@@ -307,6 +319,7 @@ impl DesktopShell {
         if self.state.form_mut().is_some_and(|form| form.sending) {
             return;
         }
+        self.docker.close_form();
         if self.state.dialog.take() == Some(Dialog::Connection) {
             self.cancel_connect(cx);
         }
@@ -339,7 +352,7 @@ impl DesktopShell {
             Page::Topology => infra.selected_topology_node_id = None,
             Page::Services => infra.selected_service_id = None,
             Page::Groups => infra.selected_group_id = None,
-            Page::Containers => infra.show_container_hosts = false,
+            Page::Containers => return self.close_docker_panel(cx),
             Page::Alerts => self.state.automation.show_alert_rules = false,
             Page::Actions => self.state.automation.selected_action_id = None,
             Page::Schedules => self.state.automation.selected_schedule_id = None,
@@ -373,6 +386,7 @@ impl DesktopShell {
             Page::Devices => &self.inputs.devices_filter,
             Page::Files => &self.inputs.files_filter,
             Page::Logs => &self.inputs.logs_filter,
+            Page::Containers if self.state.infra.docker.log.is_some() => &self.docker.search,
             _ => return,
         };
         input.update(cx, |input, cx| input.focus(window, cx));

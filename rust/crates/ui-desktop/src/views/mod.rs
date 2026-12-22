@@ -9,6 +9,7 @@ mod agent_updates;
 mod alert_rules;
 mod alerts;
 mod audit_connections;
+mod audit_docker;
 mod audit_log;
 mod audit_records;
 mod audit_sign_in;
@@ -28,6 +29,7 @@ mod device_services;
 mod device_view;
 mod devices;
 mod dialogs;
+mod docker;
 mod file_words;
 mod files;
 mod form_lists;
@@ -63,6 +65,7 @@ use long_list::LongList;
 
 use crate::DesktopShell;
 use crate::clock::Clock;
+use crate::docker::DockerUi;
 use crate::form_dialog::FormInputs;
 use crate::inputs::Inputs;
 use crate::remote_view::RemoteScreen;
@@ -78,6 +81,7 @@ pub(crate) struct Ui<'a> {
     pub remote: &'a Entity<RemoteScreen>,
     pub terminals: &'a Terminals,
     pub service_log_list: &'a LongList,
+    pub docker: &'a DockerUi,
     pub clock: &'a Clock,
     pub version: &'a str,
 }

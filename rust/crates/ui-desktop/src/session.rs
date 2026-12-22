@@ -14,7 +14,7 @@ use tokio::sync::mpsc;
 
 use crate::clock::Clock;
 use crate::services::{LivePlatformServices, LogQuery, PlatformServices, Watch};
-use crate::{DesktopShell, HubUpdate, LiveHubConfig, hub_sync};
+use crate::{DesktopShell, DockerCommand, HubUpdate, LiveHubConfig, hub_sync};
 
 /// How long good news stays in the corner. Errors stay until they are closed.
 const TOAST_TIME: Duration = Duration::from_secs(5);
@@ -138,6 +138,15 @@ impl DesktopShell {
                 .then(|| self.state.device_query())
                 .flatten(),
         };
+        let docker = self.docker_watch();
+        if let Some(session) = &mut self.session
+            && self.docker.watched.as_ref() != Some(&(session.id, docker.clone()))
+        {
+            session
+                .services
+                .docker(DockerCommand::Watch(docker.clone()));
+            self.docker.watched = Some((session.id, docker));
+        }
         if let Some(session) = &mut self.session
             && session.watched.as_ref() != Some(&watch)
         {
@@ -243,6 +252,7 @@ impl DesktopShell {
                 changed = true;
             }
             HubUpdate::Files(update) => changed = self.files_answered(update, now, cx),
+            HubUpdate::Docker(update) => changed = self.docker_answered(update, now, cx),
         }
         if changed || self.state.connection != connection {
             cx.notify();

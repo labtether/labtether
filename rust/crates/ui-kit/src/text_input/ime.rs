@@ -149,6 +149,9 @@ impl EntityInputHandler for TextInput {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
+        if let Some(area) = &self.area {
+            return self.area_bounds(area, &self.byte_range(&range_utf16), &bounds);
+        }
         if self.last_layout.as_ref()?.text != self.display_text() {
             return None;
         }

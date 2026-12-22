@@ -421,6 +421,8 @@ async fn docker_routes_proxy_containers_and_actions_over_loopback() {
         vec![
             "GET /containers/json?all=true",
             "GET /containers/json?all=false",
+            // The name of the container, for the audit log.
+            "GET /containers/json?all=true",
             "POST /containers/0123456789ab/restart",
         ]
     );

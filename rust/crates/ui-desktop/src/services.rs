@@ -7,6 +7,7 @@ use labtether_ui_state::{DeviceQuery, HubAction, LogLevelFilter, Page};
 use tokio::sync::mpsc;
 
 use crate::live::{HubUpdate, LiveHubConfig, LiveHubWorker};
+use crate::live_docker::DockerCommand;
 use crate::live_files::FileCommand;
 use crate::terminal::TerminalRequest;
 
@@ -54,6 +55,12 @@ pub trait PlatformServices: Send + Sync {
 
     /// Sends the code of a two-factor sign-in, after [`HubUpdate::CodeNeeded`].
     fn send_code(&self, _code: String) {}
+
+    /// Asks for something on the Containers page. The answers arrive as [`HubUpdate::Docker`].
+    /// A stand-in without Docker does nothing.
+    fn docker(&self, command: DockerCommand) {
+        let _ = command;
+    }
 }
 
 /// Talks to a Hub over post-quantum HTTPS.
@@ -100,5 +107,9 @@ impl PlatformServices for LivePlatformServices {
 
     fn send_code(&self, code: String) {
         self.worker.send_code(code);
+    }
+
+    fn docker(&self, command: DockerCommand) {
+        self.worker.docker(command);
     }
 }

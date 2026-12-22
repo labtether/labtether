@@ -19,6 +19,7 @@ use crate::device_watch;
 use crate::hub_calls;
 use crate::hub_lists::{FullSyncSnapshot, List, ListSet, ListTags, Outcome, fetch_lists};
 use crate::live::{ActionAnswer, Hub, HubCommand, HubUpdate, REQUEST_TIMEOUT};
+use crate::live_docker::LiveDocker;
 use crate::live_events::HubEvent;
 use crate::live_files::LiveFiles;
 use crate::services::{LogQuery, Watch};
@@ -71,6 +72,7 @@ pub(crate) struct HubSync {
     device: watch::Sender<Option<DeviceQuery>>,
     tasks: JoinSet<Finished>,
     files: LiveFiles,
+    docker: LiveDocker,
     syncing: bool,
     due: Due,
     tags: Tags,
@@ -104,6 +106,7 @@ impl HubSync {
         let (device, queries) = watch::channel(open);
         tokio::spawn(device_watch::run(hub.clone(), queries, updates.clone()));
         Self {
+            docker: LiveDocker::new(&hub, &updates),
             hub,
             poll_interval,
             updates,
@@ -212,6 +215,7 @@ impl HubSync {
             HubCommand::Files(command) => self.files.take(command, &self.hub, &self.updates),
             // The sign-in is over.
             HubCommand::Code(_) => {}
+            HubCommand::Docker(command) => self.docker.take(command),
             HubCommand::Run(action) => {
                 let hub = self.hub.clone();
                 self.tasks.spawn(async move {
@@ -295,6 +299,7 @@ impl HubSync {
                 }
             }
             Finished::Action(action, result) => {
+                self.docker.ask_again();
                 // The session is gone, so there is nothing left to ask.
                 let ends = matches!(action, HubAction::SignOut(_)) && result.is_ok();
                 let waits = result.is_ok() && !ends;
