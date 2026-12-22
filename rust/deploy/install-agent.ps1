@@ -51,6 +51,8 @@ $TokenDest = "$ConfigDir\agent-token"
 $CaDest = "$ConfigDir\ca.crt"
 $EnvFile = "$ConfigDir\agent.env"
 $StatusFile = "$ConfigDir\agent-status.json"
+# The Hub gives each device its own credential when it joins with a token.
+$Credential = "$ConfigDir\device-credential.json"
 $LogFile = "$ConfigDir\agent.log"
 $BinaryName = "labtether-agent-rs.exe"
 $DestBinary = "$InstallDir\$BinaryName"
@@ -125,6 +127,28 @@ function Write-EnvFile([bool]$HasCa) {
     [IO.File]::WriteAllLines($EnvFile, [string[]]($kept + $new))
 }
 
+# While a new token is tried, the access this device has is only set aside.
+function Save-OldAccess([string]$BackupDir) {
+    New-Item -ItemType Directory -Path $BackupDir | Out-Null
+    foreach ($path in @($EnvFile, $TokenDest, $CaDest)) {
+        if (Test-Path -LiteralPath $path) { Copy-Item -LiteralPath $path -Destination $BackupDir }
+    }
+    Move-Item -LiteralPath $Credential -Destination "$Credential.old" -Force
+}
+
+function Restore-OldAccess([string]$BackupDir) {
+    Remove-AgentTask
+    foreach ($path in @($EnvFile, $TokenDest, $CaDest)) {
+        $saved = Join-Path $BackupDir (Split-Path -Leaf $path)
+        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
+        if (Test-Path -LiteralPath $saved) { [IO.File]::WriteAllBytes($path, [IO.File]::ReadAllBytes($saved)) }
+    }
+    if (Test-Path -LiteralPath $TokenDest) { Set-AdminOnlyAccess $TokenDest }
+    Move-Item -LiteralPath "$Credential.old" -Destination $Credential -Force
+    if (Test-Path -LiteralPath $StatusFile) { Remove-Item -LiteralPath $StatusFile -Force }
+    Register-AgentTask
+}
+
 function Register-AgentTask {
     # Each start begins a new log.
     $command = "/d /s /c `"`"$DestBinary`" > `"$LogFile`" 2>&1`""
@@ -178,7 +202,7 @@ if ($DryRun) {
 
 Assert-Administrator
 if ($TokenFile) { $Token = (Get-Content -LiteralPath $TokenFile -Raw) }
-if (-not $Token -and -not (Test-Path -LiteralPath $TokenDest)) {
+if (-not $Token -and -not (Test-Path -LiteralPath $TokenDest) -and -not (Test-Path -LiteralPath $Credential)) {
     $secure = Read-Host -Prompt "Token for this device" -AsSecureString
     $Token = (New-Object Net.NetworkCredential("", $secure)).Password
     if (-not $Token) { throw "A token is needed. Nothing was installed." }
@@ -215,6 +239,8 @@ try {
         if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
     }
     Set-AdminOnlyAccess $ConfigDir
+    Remove-AgentTask
+    if ($Token -and (Test-Path -LiteralPath $Credential)) { Save-OldAccess "$tmpDir\old" }
     if ($Token) {
         [IO.File]::WriteAllText($TokenDest, $Token)
         Set-AdminOnlyAccess $TokenDest
@@ -223,14 +249,22 @@ try {
     if ($hasCa) { [IO.File]::WriteAllText($CaDest, [IO.File]::ReadAllText($newCa)) }
     Write-EnvFile $hasCa
 
-    Remove-AgentTask
     if (Test-Path -LiteralPath $StatusFile) { Remove-Item -LiteralPath $StatusFile -Force }
     Copy-Item -LiteralPath $newBinary -Destination $DestBinary -Force
     Register-AgentTask
+
+    Write-Output "Installed agent $Version. Connecting to $HubUrl"
+    & $DestBinary status --wait $WaitSeconds
+    if ($LASTEXITCODE -eq 0) {
+        if (Test-Path -LiteralPath "$Credential.old") { Remove-Item -LiteralPath "$Credential.old" -Force }
+        return
+    }
+    # 3: the Hub does not accept the new token.
+    if ($LASTEXITCODE -eq 3 -and (Test-Path -LiteralPath "$tmpDir\old")) {
+        Restore-OldAccess "$tmpDir\old"
+        throw "This device keeps the access it had."
+    }
+    throw "The agent is installed but not connected. It keeps trying. Log: $LogCommand"
 } finally {
     Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
 }
-
-Write-Output "Installed agent $Version. Connecting to $HubUrl"
-& $DestBinary status --wait $WaitSeconds
-if ($LASTEXITCODE -ne 0) { throw "The agent is installed but not connected. It keeps trying. Log: $LogCommand" }

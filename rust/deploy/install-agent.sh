@@ -16,6 +16,8 @@ TOKEN_DEST="${CONFIG_DIR}/agent-token"
 CA_DEST="${CONFIG_DIR}/ca.crt"
 ENV_FILE="${CONFIG_DIR}/agent.env"
 STATUS_FILE="${STATE_DIR}/agent-status.json"
+# The Hub gives each device its own credential when it joins with a token.
+CREDENTIAL="${STATE_DIR}/device-credential.json"
 WAIT_SECONDS=30
 VERSION="${DEFAULT_VERSION}" HUB_URL="" TOKEN="${LABTETHER_AGENT_TOKEN:-}" TOKEN_FILE=""
 CA_CERT="" CA_FINGERPRINT="" DOWNLOAD_URL="" DRY_RUN=0 UNINSTALL=0 TMP_DIR=""
@@ -136,6 +138,39 @@ write_env_file() {
   } >> "$1"
 }
 
+start_service() {
+  if [ "${OS}" = "linux" ]; then
+    systemctl daemon-reload && systemctl enable --now "${UNIT_NAME}" >/dev/null 2>&1
+  else
+    # launchd can still be closing the earlier one.
+    for _ in 1 2 3 4 5; do
+      if launchctl bootstrap system "${LAUNCHD_PLIST}" 2>/dev/null; then return 0; fi
+      sleep 1
+    done
+    return 1
+  fi
+}
+
+# While a new token is tried, the access this device has is only set aside.
+keep_old_access() {
+  mkdir "${TMP_DIR}/old"
+  for file in "${ENV_FILE}" "${TOKEN_DEST}" "${CA_DEST}"; do
+    if [ -f "${file}" ]; then cp -p "${file}" "${TMP_DIR}/old/"; fi
+  done
+  mv -f "${CREDENTIAL}" "${CREDENTIAL}.old"
+}
+
+restore_old_access() {
+  stop_service
+  for file in "${ENV_FILE}" "${TOKEN_DEST}" "${CA_DEST}"; do
+    rm -f "${file}"
+    if [ -f "${TMP_DIR}/old/${file##*/}" ]; then cp -p "${TMP_DIR}/old/${file##*/}" "${file}"; fi
+  done
+  mv -f "${CREDENTIAL}.old" "${CREDENTIAL}"
+  rm -f "${STATUS_FILE}"
+  start_service
+}
+
 stop_service() {
   if [ "${OS}" = "linux" ]; then
     systemctl disable --now "${UNIT_NAME}" >/dev/null 2>&1 || true
@@ -209,7 +244,7 @@ if [ -n "${TOKEN_FILE}" ]; then
   TOKEN="$(tr -d '[:space:]' < "${TOKEN_FILE}")"
   [ -n "${TOKEN}" ] || die "${TOKEN_FILE} is empty."
 fi
-if [ -z "${TOKEN}" ] && [ ! -s "${TOKEN_DEST}" ]; then
+if [ -z "${TOKEN}" ] && [ ! -s "${TOKEN_DEST}" ] && [ ! -s "${CREDENTIAL}" ]; then
   if ! { : < /dev/tty; } 2>/dev/null; then die "Give a token with --token or --token-file."; fi
   printf 'Token for this device: ' > /dev/tty
   IFS= read -r -s TOKEN < /dev/tty || true
@@ -241,7 +276,9 @@ elif [ -n "${CA_FINGERPRINT}" ]; then
   fi
 fi
 
+stop_service
 install -d -m 0700 "${CONFIG_DIR}" "${STATE_DIR}"
+if [ -n "${TOKEN}" ] && [ -f "${CREDENTIAL}" ]; then keep_old_access; fi
 write_env_file "${TMP_DIR}/agent.env"
 if [ -n "${TOKEN}" ]; then
   printf '%s\n' "${TOKEN}" > "${TMP_DIR}/agent-token"
@@ -250,25 +287,27 @@ fi
 if [ -f "${CA_NEW}" ]; then install -m 0644 "${CA_NEW}" "${CA_DEST}"; fi
 install -m 0600 "${TMP_DIR}/agent.env" "${ENV_FILE}"
 
-stop_service
 rm -f "${STATUS_FILE}"
 mv -f "${BIN_DEST}.new" "${BIN_DEST}"
 if [ "${OS}" = "linux" ]; then
   LOG_COMMAND="journalctl -u labtether-agent-rs -n 50"
   write_systemd_unit "${TMP_DIR}/${UNIT_NAME}"
   install -m 0644 "${TMP_DIR}/${UNIT_NAME}" "${SYSTEMD_UNIT}"
-  systemctl daemon-reload
-  systemctl enable --now "${UNIT_NAME}" >/dev/null 2>&1 || die "The agent is installed but its service did not start. Log: ${LOG_COMMAND}"
 else
   LOG_COMMAND="sudo tail -n 50 ${LOG_DIR}/agent.err.log"
   install -d -m 0750 "${LOG_DIR}"
   write_launchd_plist "${TMP_DIR}/agent.plist"
   install -m 0644 "${TMP_DIR}/agent.plist" "${LAUNCHD_PLIST}"
-  launchctl bootstrap system "${LAUNCHD_PLIST}" || die "The agent is installed but its service did not start. Log: ${LOG_COMMAND}"
 fi
+start_service || die "The agent is installed but its service did not start. Log: ${LOG_COMMAND}"
 
 printf 'Installed agent %s. Connecting to %s\n' "${VERSION}" "${HUB_URL}"
-if ! "${BIN_DEST}" status --wait "${WAIT_SECONDS}"; then
-  printf 'The agent keeps trying. Log: %s\n' "${LOG_COMMAND}" >&2
-  exit 1
+result=0
+"${BIN_DEST}" status --wait "${WAIT_SECONDS}" || result=$?
+# 3: the Hub does not accept the new token.
+if [ "${result}" -eq 3 ] && [ -d "${TMP_DIR}/old" ]; then
+  restore_old_access || die "The earlier settings are back but the service did not start. Log: ${LOG_COMMAND}"
+  die "This device keeps the access it had."
 fi
+[ "${result}" -eq 0 ] || die "The agent keeps trying. Log: ${LOG_COMMAND}"
+rm -f "${CREDENTIAL}.old"
