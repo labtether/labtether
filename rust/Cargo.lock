@@ -149,7 +149,7 @@ dependencies = [
  "piper",
  "polling",
  "regex-automata",
- "rustix",
+ "rustix 1.1.6",
  "rustix-openpty",
  "signal-hook",
  "unicode-width",
@@ -3896,7 +3896,7 @@ dependencies = [
  "labtether-agent-core",
  "labtether-release-trust",
  "log",
- "rustix",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "sha2",
@@ -6413,7 +6413,7 @@ checksum = "1de16c7c59892b870a6336f185dc10943517f1327447096bbb7bb32cd85e2393"
 dependencies = [
  "errno",
  "libc",
- "rustix",
+ "rustix 1.1.6",
 ]
 
 [[package]]
