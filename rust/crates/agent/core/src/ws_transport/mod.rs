@@ -28,6 +28,8 @@ use tokio_tungstenite::tungstenite::{self, Message as WsMessage};
 use crate::net::{Endpoint, HubStream};
 use crate::v3_loop::Secret;
 
+pub mod download;
+
 /// Maximum serialized byte size for one JSON WebSocket frame.
 pub const MAX_WS_FRAME_BYTES: usize = 256 * 1024;
 

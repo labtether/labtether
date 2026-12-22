@@ -24,6 +24,21 @@ Usage:
   labtether-agent-rs trust-hub --hub-url <url> --fingerprint <sha256> --out <file>
 ";
 
+const UPDATE_HELP: &str = "\
+Update this agent to the version that its Hub offers.
+The agent checks the signature of LabTether first, and goes back to the earlier
+version when the new one does not connect to the Hub.
+
+Usage:
+  labtether-agent-rs update                  Install a newer version
+  labtether-agent-rs update --allow-older    Also go back to an older version
+
+Settings in agent.env:
+  LABTETHER_UPDATES=on       Updates by hand and automatically (default)
+  LABTETHER_UPDATES=manual   Only updates that a person starts
+  LABTETHER_UPDATES=off      No updates
+";
+
 const HEALTHCHECK_HELP: &str = "\
 Exit 0 when the agent is healthy, 1 when not. Used by the container image.
 With a v3 Hub it checks the connection, otherwise the local /healthz address.
@@ -75,6 +90,10 @@ pub(crate) fn print_top_level_help<W: Write>(settings: &Settings, out: &mut W) {
     );
     let _ = writeln!(
         out,
+        "  update      Update this agent to the version of its Hub"
+    );
+    let _ = writeln!(
+        out,
         "  healthcheck Exit 0 when the agent is healthy (for containers)"
     );
     let _ = writeln!(out, "  help        Show this help message");
@@ -111,6 +130,10 @@ pub(crate) fn print_subcommand_help<W: Write>(
             let _ = out.write_all(TRUST_HUB_HELP.as_bytes());
             0
         }
+        "update" => {
+            let _ = out.write_all(UPDATE_HELP.as_bytes());
+            0
+        }
         "healthcheck" => {
             let _ = out.write_all(HEALTHCHECK_HELP.as_bytes());
             0
@@ -120,7 +143,7 @@ pub(crate) fn print_subcommand_help<W: Write>(
             let _ = writeln!(out);
             let _ = writeln!(
                 out,
-                "Available commands: settings, identity, status, trust-hub, healthcheck"
+                "Available commands: settings, identity, status, trust-hub, update, healthcheck"
             );
             1
         }

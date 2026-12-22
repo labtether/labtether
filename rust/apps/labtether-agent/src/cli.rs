@@ -462,7 +462,14 @@ mod tests {
         assert_eq!(out.trim(), "labtether-agent-rs 2.0.0-test");
 
         // Risk: the command list offers a command that `help` then denies.
-        for command in ["settings", "identity", "status", "trust-hub", "healthcheck"] {
+        for command in [
+            "settings",
+            "identity",
+            "status",
+            "trust-hub",
+            "update",
+            "healthcheck",
+        ] {
             let (code, out) = run(&settings, &["help", command], "");
             assert_eq!(code, 0, "{out}");
         }
