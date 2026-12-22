@@ -5,6 +5,7 @@
 
 mod actions;
 mod add_device;
+mod agent_updates;
 mod alerts;
 mod audit_log;
 mod audit_words;

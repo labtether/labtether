@@ -2,6 +2,7 @@
 //! it, and what the Hub answered.
 
 use labtether_client_core::admin::{ApiKeySummary, EnrollmentTokenSummary, UserSummary};
+use labtether_client_core::agent_updates::AgentUpdates;
 use labtether_client_core::docker_hosts::DockerHostRecord;
 use labtether_client_core::endpoints::{
     AlertSilenceSummary, AuditEventSummary, LogEntrySummary, ServiceSummary, WhoAmIResponse,
@@ -116,6 +117,7 @@ impl ListSet {
                 List::Services,
                 List::DeviceAccess,
                 List::Silences,
+                List::AgentUpdates,
             ],
             Page::Topology => &[List::Edges],
             Page::Services => &[List::Services],
@@ -130,7 +132,7 @@ impl ListSet {
             Page::Users => &[List::Users, List::AccountStatus],
             Page::Security => &[List::ApiKeys, List::EnrollmentTokens, List::Posture],
             Page::AuditLog => &[List::Audit],
-            Page::Settings => &[List::WhoAmI, List::Posture],
+            Page::Settings => &[List::WhoAmI, List::Posture, List::AgentUpdates],
             Page::Dashboard | Page::Terminal | Page::Files | Page::RemoteView => &[],
         })
     }
@@ -224,6 +226,7 @@ lists! {
     silences, Silences: Vec<AlertSilenceSummary> = "api/v2/alerts/silences", None;
     posture, Posture: SecurityPostureDto = "api/v2/security/posture", Some(Page::Security);
     whoami, WhoAmI: WhoAmIResponse = "api/v2/whoami", None;
+    agent_updates, AgentUpdates: AgentUpdates = "api/v2/updates/agent", None;
     account_status, AccountStatus: SetupStatus = "api/v2/auth/setup", None;
 }
 

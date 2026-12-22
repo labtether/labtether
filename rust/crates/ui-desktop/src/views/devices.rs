@@ -19,7 +19,7 @@ use super::parts::{
     ActionMenu, close_panel, device_link, device_state, device_tone, health_tone, hub_button,
     link_list, moment, no_rows, on_click, row_dot, row_end, silence_item, silenced, state_word,
 };
-use super::{PageView, Ui};
+use super::{PageView, Ui, agent_updates};
 use crate::DesktopShell;
 
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
@@ -189,6 +189,7 @@ fn details(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Div {
                 .when(!node.platform.trim().is_empty(), |rows| {
                     rows.child(key_value("Platform", platform_label(&node.platform)))
                 })
+                .children(agent_updates::device_rows(ui, id, cx))
                 .when(name != id, |rows| {
                     rows.child(key_value("ID", id.to_owned()))
                 })

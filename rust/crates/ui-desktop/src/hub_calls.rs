@@ -86,6 +86,13 @@ pub(crate) async fn send(
                 .map(ActionAnswer::HostTest);
         }
         HubAction::RemoveDockerHost(_) => client.remove_docker_host(id).await?,
+        HubAction::UpdateAgents { asset_ids, .. } => {
+            client.update_agents(asset_ids).await.map(drop)?;
+        }
+        HubAction::CheckAgentRelease(_) => client.check_agent_release().await.map(drop)?,
+        HubAction::SetAutomaticAgentUpdates(_, on) => {
+            client.set_automatic_agent_updates(*on).await?;
+        }
         HubAction::SignOut(_) => client.sign_out().await?,
     }
     Ok(ActionAnswer::Done)

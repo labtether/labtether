@@ -2,6 +2,7 @@
 
 mod access;
 mod admin_ui;
+pub mod agent_updates;
 mod automation_ui;
 mod connection;
 pub mod forms;
@@ -44,6 +45,7 @@ pub use infra::{
     ContainerHostItem, ContainerItem, GroupItem, GroupWindow, InfraState, ListFilter, ServiceItem,
     SilenceItem,
 };
+pub use labtether_client_core::agent_updates::AgentUpdates;
 pub use labtether_client_core::hub_records::{AlertRecord, NodeRecord};
 pub use labtether_client_core::{AlertSummary, NodeSummary};
 pub use logs::{DEFAULT_LOG_MAX_ROWS, LogFilter, LogLevelFilter, LogRow, LogStreamState};

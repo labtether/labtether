@@ -88,6 +88,13 @@ pub enum HubAction {
     RevokeDeviceAccess(Target),
     TestDockerHost(Target),
     RemoveDockerHost(Target),
+    /// The target is one device, or called "3 agents".
+    UpdateAgents {
+        target: Target,
+        asset_ids: Vec<String>,
+    },
+    CheckAgentRelease(Target),
+    SetAutomaticAgentUpdates(Target, bool),
     /// Ends the session of the person who uses the app.
     SignOut(Target),
 }
@@ -119,8 +126,14 @@ impl HubAction {
                 ..
             } => "End silence",
             Self::EndGroupWindow { .. } => "End maintenance",
-            Self::SetWebhookEnabled(_, true) | Self::SetScheduleEnabled(_, true) => "Turn on",
-            Self::SetWebhookEnabled(_, false) | Self::SetScheduleEnabled(_, false) => "Turn off",
+            Self::SetWebhookEnabled(_, true)
+            | Self::SetScheduleEnabled(_, true)
+            | Self::SetAutomaticAgentUpdates(_, true) => "Turn on",
+            Self::SetWebhookEnabled(_, false)
+            | Self::SetScheduleEnabled(_, false)
+            | Self::SetAutomaticAgentUpdates(_, false) => "Turn off",
+            Self::UpdateAgents { .. } => "Update",
+            Self::CheckAgentRelease(_) => "Check now",
             Self::TestWebhook(_) => "Send test",
             Self::DeleteGroup(_)
             | Self::DeleteLink(_)
@@ -158,6 +171,7 @@ impl HubAction {
             | Self::DeleteWebhook(_)
             | Self::DeleteSchedule(_) => "Deleting",
             Self::SignOut(_) => "Signing out",
+            Self::CheckAgentRelease(_) => "Checking",
             _ => "Sending",
         }
     }
@@ -197,12 +211,20 @@ impl HubAction {
             }
             Self::DeleteGroup(_) => Some("Its devices stay."),
             Self::DeleteLink(_) => Some("Both devices stay."),
+            Self::UpdateAgents { asset_ids, .. } if asset_ids.len() > 1 => Some(
+                "First one device, then the others. It stops when one fails. Open terminals close.",
+            ),
+            Self::UpdateAgents { .. } => Some("The agent restarts. Open terminals close."),
             Self::SetUserEnabled(_, false) => {
                 Some("They are signed out, cannot sign in, and their API keys stop working.")
             }
             _ => None,
         };
-        let asks = self.is_danger() || matches!(self, Self::RunAction(_) | Self::RunSchedule(_));
+        let asks = self.is_danger()
+            || matches!(
+                self,
+                Self::RunAction(_) | Self::RunSchedule(_) | Self::UpdateAgents { .. }
+            );
         let target = self.target();
         asks.then(|| Confirmation {
             title: match self {
@@ -253,6 +275,12 @@ impl HubAction {
             | Self::DeleteSchedule(_) => {
                 format!("Deleted {target}.")
             }
+            Self::UpdateAgents { .. } => format!("Updating {target}."),
+            Self::CheckAgentRelease(_) => "Checked for the agent release.".to_owned(),
+            Self::SetAutomaticAgentUpdates(_, on) => {
+                let word = if *on { "on" } else { "off" };
+                format!("{target} are {word}.")
+            }
             Self::SignOut(_) => "Signed out.".to_owned(),
         }
     }
@@ -270,7 +298,10 @@ impl HubAction {
                 ..
             } => format!("Could not end the silence of {target}."),
             Self::EndGroupWindow { .. } => format!("Could not end maintenance on {target}."),
-            Self::SetWebhookEnabled(_, on) | Self::SetScheduleEnabled(_, on) => {
+            Self::CheckAgentRelease(_) => "Could not check for the agent release.".to_owned(),
+            Self::SetWebhookEnabled(_, on)
+            | Self::SetScheduleEnabled(_, on)
+            | Self::SetAutomaticAgentUpdates(_, on) => {
                 let word = if *on { "on" } else { "off" };
                 format!("Could not turn {target} {word}.")
             }
@@ -302,6 +333,9 @@ impl HubAction {
             | Self::DeleteAction(target)
             | Self::DeleteWebhook(target)
             | Self::DeleteSchedule(target)
+            | Self::UpdateAgents { target, .. }
+            | Self::CheckAgentRelease(target)
+            | Self::SetAutomaticAgentUpdates(target, _)
             | Self::SignOut(target) => target,
         }
     }

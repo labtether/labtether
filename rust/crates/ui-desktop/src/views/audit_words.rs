@@ -184,6 +184,16 @@ fn words(entry: &AuditLogItem) -> Option<Words> {
             "delete the update plan {}",
             "",
         ),
+        "agent.update.start" => say(
+            "started the agent update to {}",
+            "start the agent update to {}",
+            "the release",
+        ),
+        "agent.update" => say(
+            "updated the agent of {}",
+            "update the agent of {}",
+            "a device",
+        ),
         "backup.restore" => say("restored a backup", "restore a backup", ""),
         "setting.update" => say("changed the setting {}", "change the setting {}", ""),
         _ => return None,
@@ -251,7 +261,8 @@ fn target(state: &DesktopState, entry: &AuditLogItem) -> String {
             }
         }
         "setting.update" => id.replace(['.', '_'], " "),
-        "docker.host.added"
+        "agent.update.start"
+        | "docker.host.added"
         | "docker.host.removed"
         | "auth.login"
         | "auth.login.blocked"

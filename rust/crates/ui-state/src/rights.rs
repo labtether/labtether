@@ -92,6 +92,10 @@ impl Rights {
             | HubAction::RevokeApiKey(_)
             | HubAction::TestDockerHost(_)
             | HubAction::RemoveDockerHost(_) => self.is_full_admin(),
+            HubAction::UpdateAgents { .. } | HubAction::CheckAgentRelease(_) => {
+                self.can("updates:run")
+            }
+            HubAction::SetAutomaticAgentUpdates(..) => self.can("settings:write"),
             HubAction::SignOut(_) => self.kind == SignInKind::Person,
         }
     }
