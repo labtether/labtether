@@ -54,6 +54,8 @@ fn needed_v2(method: &Method, segments: &[&str]) -> Need {
         | ["agents", "remote-view", "ws"]
         | ["agents", "heartbeat"]
         | ["enrollment", "enroll"] => Need::Public,
+        // The handler takes only the Hub API token, and makes a caller who guesses it wait.
+        ["auth", "setup"] => Need::Public,
         // Devices show their own secret here, checked by the handler.
         ["agents", "update", "manifest" | "signature"] | ["agents", "update", "files", _]
             if *method == Method::GET =>
