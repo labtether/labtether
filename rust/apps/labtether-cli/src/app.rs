@@ -33,7 +33,7 @@ impl Input for Stdin {
     }
 }
 
-const EXEC_HINT: &str = "To pass flags to the remote command, quote it or put it after --, for example: labtether-cli exec nas01 -- df -h";
+const EXEC_HINT: &str = "To pass flags to the remote command, quote it or put it after --, for example: labtether-cli-rs exec nas01 -- df -h";
 
 /// The Go CLI's `requestsJSONOutput`: whether `--json` was asked for, read
 /// before Cobra parses anything so even parse errors come out as JSON.
@@ -68,7 +68,7 @@ pub fn requests_json(root: &Command, args: &[String]) -> bool {
 fn is_raw_output(root: &Command, path: &CmdPath) -> bool {
     matches!(
         path.command_path(root).as_str(),
-        "labtether-cli files cat" | "labtether-cli docker logs"
+        "labtether-cli-rs files cat" | "labtether-cli-rs docker logs"
     )
 }
 
@@ -82,6 +82,8 @@ pub fn execute(
     timeout: Option<Duration>,
 ) -> i32 {
     let mut root = commands::root();
+    let moved = commands::v3::v3_first(args);
+    let args = moved.as_deref().unwrap_or(args);
     let json = requests_json(&root, args);
     // Cobra adds the hidden `__complete` command only when it is called.
     let mut called_as = String::new();
@@ -131,7 +133,7 @@ fn run(
     out: &mut Out,
 ) -> Result<(), CliError> {
     let cmd = path.resolve(root);
-    let is_exec = path.command_path(root) == "labtether-cli exec";
+    let is_exec = path.command_path(root) == "labtether-cli-rs exec";
     let flags = flag_set(root, path, true);
     let parsed = if cmd.disable_flag_parsing {
         // Cobra's DisableFlagParsing: every argument goes to the command.

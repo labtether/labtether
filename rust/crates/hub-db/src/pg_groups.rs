@@ -54,6 +54,7 @@ pub struct PgMaintenanceWindowRow {
     pub ends_unix: i64,
     pub suppress_alerts: bool,
     pub block_power_actions: bool,
+    pub block_updates: Option<bool>,
     pub created_by: String,
     pub cancelled: bool,
 }
@@ -214,9 +215,9 @@ impl PgGroupsRepo {
         sqlx::query::<Postgres>(
             "INSERT INTO maintenance_windows ( \
                  id, group_id, reason, starts_unix, ends_unix, \
-                 suppress_alerts, block_power_actions, created_by, cancelled \
+                 suppress_alerts, block_power_actions, block_updates, created_by, cancelled \
              ) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         )
         .bind(window.id)
         .bind(window.group_id)
@@ -225,6 +226,7 @@ impl PgGroupsRepo {
         .bind(window.ends_unix)
         .bind(window.suppress_alerts)
         .bind(window.block_power_actions)
+        .bind(window.block_updates)
         .bind(window.created_by)
         .bind(window.cancelled)
         .execute(&self.pool)
@@ -239,7 +241,7 @@ impl PgGroupsRepo {
         let rows = sqlx::query_as::<Postgres, PgMaintenanceWindowRow>(
             "SELECT \
                  id, group_id, reason, starts_unix, ends_unix, \
-                 suppress_alerts, block_power_actions, created_by, cancelled \
+                 suppress_alerts, block_power_actions, block_updates, created_by, cancelled \
              FROM maintenance_windows \
              ORDER BY starts_unix ASC, id ASC",
         )
@@ -277,6 +279,7 @@ impl PgGroupsRepo {
                  mw.ends_unix, \
                  mw.suppress_alerts, \
                  mw.block_power_actions, \
+                 mw.block_updates, \
                  mw.created_by, \
                  mw.cancelled \
              FROM maintenance_windows mw \

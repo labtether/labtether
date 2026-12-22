@@ -32,9 +32,7 @@ pub enum StartError {
     Tls(#[from] TlsError),
     #[error("device key: {0}")]
     Identity(#[from] IdentityError),
-    #[error(
-        "no Hub address: set LABTETHER_WS_URL (or LABTETHER_API_BASE_URL with an enrollment token)"
-    )]
+    #[error("This device has no Hub address. Run: labtether-agent-rs settings wizard")]
     NoHubAddress,
 }
 

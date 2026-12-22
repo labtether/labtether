@@ -130,7 +130,7 @@ async fn hub_client_decodes_all_compat_endpoints_and_audit_limits() {
     let server = CompatTestServer::start(state).await;
     let client = HubClient::new(&server.base_url(), Some(API_TOKEN.to_owned())).expect("client");
 
-    let edge_v1 = json!({"id": "edge-1", "source_asset_id": "node-01", "target_asset_id": "node-02", "relationship_type": "hosts", "criticality": "high", "origin": "manual"});
+    let edge_v1 = json!({"id": "edge-1", "source_asset_id": "node-01", "target_asset_id": "node-02", "relationship_type": "connects_to", "criticality": "high", "origin": "manual"});
     let edge_v2 = json!({"id": "edge-1", "source_asset_id": "node-01", "target_asset_id": "node-02", "relationship_type": "depends_on", "criticality": "critical", "origin": "discovery"});
     server.post_created("/api/v2/edges", &edge_v1).await;
     server.post_created("/api/v2/edges", &edge_v2).await;

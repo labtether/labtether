@@ -5,35 +5,47 @@ mod handlers_infra;
 mod handlers_ops;
 mod models;
 mod pg_sync;
+mod pg_webhooks;
 mod plan_actions;
+mod runs;
+mod schedules;
+mod targets;
 mod validation;
+mod webhooks;
 
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
-use std::sync::{Arc, RwLock};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 
 use axum::Router;
 use axum::http::HeaderMap;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use labtether_hub_core::TokenRegistry;
 use labtether_hub_core::automation::ScheduleManager;
 use labtether_hub_core::groups::GroupManager;
 use labtether_hub_db::HubStore;
-use tokio::sync::RwLock as AsyncRwLock;
+use tokio::sync::{Mutex as AsyncMutex, RwLock as AsyncRwLock};
 
+use crate::audit_log::AuditLog;
+use crate::daemons::scheduler::WebhookDispatcher;
+use crate::data_key::KeySlot;
+use crate::devices::Devices;
 use crate::http_util;
 pub use crate::http_util::ErrorBody;
 use crate::pg_backing::PgHubRepos;
+use crate::restore_hold::RestoreHold;
+use crate::routes_admin::highest_suffix;
+use crate::topology_edges::TopologyEdges;
 
 use handlers_infra::{
-    add_group_maintenance, create_group, create_service, create_topology_edge, get_topology,
-    list_groups, list_services,
+    add_group_maintenance, create_group, create_service, create_topology_edge,
+    end_group_maintenance, get_topology, list_groups, list_services,
 };
 use handlers_ops::{
-    create_action, create_schedule, create_update_plan, create_webhook, export_backup,
-    list_actions, list_schedules, list_update_plans, list_webhooks, restore_backup, run_action,
+    create_action, create_update_plan, export_backup, list_actions, list_update_plans,
+    restore_backup,
 };
 pub use models::{
     ActionRunRecord, ActionStep, BackupRestoreResponse, CreateGroupRequest,
@@ -46,22 +58,31 @@ use plan_actions::{
     approve_update_plan, cancel_update_plan, delete_update_plan, execute_update_plan,
     get_update_plan,
 };
+use runs::run_action;
+use schedules::{
+    create_schedule, delete_schedule, disable_schedule, enable_schedule, list_schedules,
+    run_schedule_now,
+};
+use webhooks::{
+    create_webhook, delete_webhook, disable_webhook, enable_webhook, list_webhooks, test_webhook,
+};
 
 pub(super) use crate::http_util::{ApiError, read_json_body};
 
 pub(super) const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 pub(super) const MAX_BACKUP_BYTES: usize = 16 * 1024 * 1024;
 
-#[derive(Debug, Default)]
+/// Holds webhook secrets, so it has no `Debug`.
+#[derive(Default)]
 pub(super) struct FleetData {
     next_id: u64,
     pub(super) groups: BTreeMap<String, GroupRecord>,
-    pub(super) edges: Vec<TopologyEdge>,
     pub(super) services: Vec<ServiceRecord>,
     pub(super) actions: BTreeMap<String, SavedActionRecord>,
-    pub(super) action_runs: Vec<ActionRunRecord>,
     pub(super) schedules: Vec<ScheduleRecord>,
     pub(super) webhooks: Vec<WebhookRecord>,
+    /// Signing secrets by webhook id. `None` is one that the Hub's key does not open.
+    pub(super) webhook_secrets: BTreeMap<String, Option<String>>,
     pub(super) update_plans: Vec<UpdatePlanRecord>,
 }
 
@@ -71,15 +92,16 @@ impl FleetData {
         format!("{prefix}-{}", self.next_id)
     }
 
+    /// New ids continue after the highest one in use, so an id is never used twice.
     pub(super) fn advance_id_past_existing(&mut self) {
-        let count = self.groups.len()
-            + self.edges.len()
-            + self.services.len()
-            + self.actions.len()
-            + self.schedules.len()
-            + self.webhooks.len()
-            + self.update_plans.len();
-        self.next_id = self.next_id.max(count as u64);
+        let windows = self.groups.values().flat_map(|g| &g.maintenance_windows);
+        let ids = windows.map(|window| &window.id).chain(self.groups.keys());
+        let ids = ids.chain(self.services.iter().map(|item| &item.id));
+        let ids = ids.chain(self.actions.keys());
+        let ids = ids.chain(self.schedules.iter().map(|item| &item.id));
+        let ids = ids.chain(self.webhooks.iter().map(|item| &item.id));
+        let highest = highest_suffix(ids.chain(self.update_plans.iter().map(|item| &item.id)));
+        self.next_id = self.next_id.max(highest);
     }
 }
 
@@ -92,6 +114,17 @@ pub struct FleetApiState {
     pub(super) live_groups: Option<Arc<RwLock<GroupManager>>>,
     pub(super) live_schedules: Option<Arc<AsyncRwLock<ScheduleManager>>>,
     pub(super) data: Arc<RwLock<FleetData>>,
+    pub(super) devices: Devices,
+    pub(super) audit: AuditLog,
+    pub(super) edges: TopologyEdges,
+    /// Groups are made one at a time, so two cannot get the same name.
+    pub(super) new_groups: Arc<AsyncMutex<()>>,
+    restore_hold: RestoreHold,
+    /// Encrypts the signing secrets of webhooks in the database.
+    pub(super) key: KeySlot,
+    /// Schedules that are running now.
+    pub(super) running: Arc<Mutex<BTreeSet<String>>>,
+    pub(super) dispatcher: Arc<OnceLock<Result<WebhookDispatcher, String>>>,
 }
 
 impl FleetApiState {
@@ -122,16 +155,36 @@ impl FleetApiState {
         Self {
             api_tokens,
             store,
-            pg: None,
-            live_groups: None,
-            live_schedules: None,
-            data: Arc::new(RwLock::new(FleetData::default())),
+            ..Self::default()
         }
     }
 
     pub fn with_pg(mut self, pg: Option<Arc<PgHubRepos>>) -> Self {
         self.pg = pg;
         self
+    }
+
+    /// Sends commands through `devices`, and shares the audit log and the topology.
+    pub fn with_devices(mut self, devices: Devices, audit: AuditLog, edges: TopologyEdges) -> Self {
+        self.devices = devices;
+        self.audit = audit;
+        self.edges = edges;
+        self
+    }
+
+    /// Encrypts webhook secrets with `key`, and tells `hold` when a backup is restored.
+    pub fn with_key_and_hold(mut self, key: KeySlot, hold: RestoreHold) -> Self {
+        self.key = key;
+        self.restore_hold = hold;
+        self
+    }
+
+    pub(super) fn read<T>(&self, look: impl FnOnce(&FleetData) -> T) -> T {
+        look(&self.data.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    pub(super) fn write<T>(&self, change: impl FnOnce(&mut FleetData) -> T) -> T {
+        change(&mut self.data.write().unwrap_or_else(PoisonError::into_inner))
     }
 
     pub fn with_live_managers(
@@ -174,12 +227,14 @@ impl FleetApiState {
             return Ok(());
         };
         let mut loaded = FleetData::default();
-        pg_sync::hydrate_fleet_data(pg, &mut loaded).await?;
-        let mut guard = self
-            .data
-            .write()
-            .map_err(|_| "fleet state lock poisoned".to_owned())?;
-        *guard = loaded;
+        pg_sync::hydrate_fleet_data(pg, &self.key.get(), &mut loaded).await?;
+        if let Some(live) = &self.live_groups {
+            pg_sync::fill_live_groups(live, &loaded);
+        }
+        if let Some(live) = &self.live_schedules {
+            pg_sync::fill_live_schedules(&mut *live.write().await, &loaded);
+        }
+        self.write(|data| *data = loaded);
         Ok(())
     }
 }
@@ -192,6 +247,10 @@ pub fn fleet_router(state: FleetApiState) -> Router {
             "/api/v2/groups/{id}/maintenance",
             post(add_group_maintenance),
         )
+        .route(
+            "/api/v2/groups/{id}/maintenance/{window_id}",
+            delete(end_group_maintenance),
+        )
         .route("/api/v2/topology", get(get_topology))
         .route("/api/v2/topology/edges", post(create_topology_edge))
         .route("/api/v2/services", get(list_services).post(create_service))
@@ -201,7 +260,15 @@ pub fn fleet_router(state: FleetApiState) -> Router {
             "/api/v2/schedules",
             get(list_schedules).post(create_schedule),
         )
+        .route("/api/v2/schedules/{id}", delete(delete_schedule))
+        .route("/api/v2/schedules/{id}/enable", post(enable_schedule))
+        .route("/api/v2/schedules/{id}/disable", post(disable_schedule))
+        .route("/api/v2/schedules/{id}/run", post(run_schedule_now))
         .route("/api/v2/webhooks", get(list_webhooks).post(create_webhook))
+        .route("/api/v2/webhooks/{id}", delete(delete_webhook))
+        .route("/api/v2/webhooks/{id}/enable", post(enable_webhook))
+        .route("/api/v2/webhooks/{id}/disable", post(disable_webhook))
+        .route("/api/v2/webhooks/{id}/test", post(test_webhook))
         .route(
             "/api/v2/updates/plans",
             get(list_update_plans).post(create_update_plan),

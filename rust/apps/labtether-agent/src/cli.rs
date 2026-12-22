@@ -10,8 +10,10 @@ use labtether_agent_config::agent_settings::{
     values_from_settings,
 };
 use labtether_agent_config::docker::DEFAULT_DOCKER_ENDPOINT;
-use labtether_agent_config::{Settings, settings_file};
+use labtether_agent_config::{Environment, Settings, settings_file};
 use labtether_agent_core::{fsutil, identity};
+
+use crate::v3_setup;
 
 use crate::cli_help::{
     print_identity_help, print_settings_help, print_subcommand_help, print_top_level_help,
@@ -34,13 +36,13 @@ pub fn split_runtime_args(args: &[String]) -> (Vec<String>, bool) {
 
 /// Runs a local CLI command when `args` is non-empty. Returns `None` when no
 /// CLI command was requested (start daemon normally).
-pub fn handle(settings: &Settings, args: &[String]) -> Option<ExitCode> {
+pub fn handle(settings: &Settings, hub_env: &Environment, args: &[String]) -> Option<ExitCode> {
     if args.is_empty() {
         return None;
     }
     let mut stdout = io::stdout().lock();
     let mut stdin = io::stdin().lock();
-    let code = run_with_io(settings, args, &mut stdin, &mut stdout);
+    let code = run_with_io(settings, hub_env, args, &mut stdin, &mut stdout);
     Some(if code == 0 {
         ExitCode::SUCCESS
     } else {
@@ -50,13 +52,14 @@ pub fn handle(settings: &Settings, args: &[String]) -> Option<ExitCode> {
 
 fn run_with_io<R: BufRead, W: Write>(
     settings: &Settings,
+    hub_env: &Environment,
     args: &[String],
     input: &mut R,
     out: &mut W,
 ) -> i32 {
     let cmd = args[0].trim().to_ascii_lowercase();
     match cmd.as_str() {
-        "settings" => run_settings(settings, &args[1..], input, out),
+        "settings" => run_settings(settings, hub_env, &args[1..], input, out),
         "identity" => run_identity(settings, &args[1..], out),
         "-v" | "--version" => {
             print_version(settings, out);
@@ -110,6 +113,7 @@ fn save_settings_map(
 
 fn run_settings<R: BufRead, W: Write>(
     settings: &Settings,
+    hub_env: &Environment,
     args: &[String],
     input: &mut R,
     out: &mut W,
@@ -129,7 +133,19 @@ fn run_settings<R: BufRead, W: Write>(
             0
         }
         "set" => run_settings_set(settings, &args[1..], out),
-        "wizard" => run_settings_wizard(settings, input, out),
+        "wizard" => match v3_setup::wizard(hub_env, input, out) {
+            Ok(saved) => {
+                let code = run_settings_wizard(settings, input, out);
+                if saved && code == 0 {
+                    let _ = writeln!(out, "Then check the connection: labtether-agent-rs status");
+                }
+                code
+            }
+            Err(message) => {
+                let _ = writeln!(out, "{message}");
+                1
+            }
+        },
         "test" => run_settings_test(settings, &args[1..], out),
         _ => {
             let _ = writeln!(out, "unknown settings command: {}", args[0]);
@@ -177,10 +193,7 @@ fn run_settings_set<W: Write>(settings: &Settings, args: &[String], out: &mut W)
             env_vars.join(" or ")
         );
     }
-    let _ = writeln!(
-        out,
-        "restart labtether-agent service for restart-required settings."
-    );
+    let _ = writeln!(out, "Restart the agent to use the new settings.");
     0
 }
 
@@ -249,10 +262,7 @@ fn run_settings_wizard<R: BufRead, W: Write>(
         "settings saved to {}",
         settings.settings_file.display()
     );
-    let _ = writeln!(
-        out,
-        "restart labtether-agent service for restart-required settings."
-    );
+    let _ = writeln!(out, "Restart the agent to use the new settings.");
     0
 }
 
@@ -373,7 +383,7 @@ fn prompt_with_default<R: BufRead, W: Write>(
 mod tests {
     use std::io::Cursor;
 
-    use labtether_agent_config::{Environment, HostFacts, load};
+    use labtether_agent_config::{HostFacts, load};
 
     use super::*;
 
@@ -397,7 +407,8 @@ mod tests {
         let owned: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
         let mut input = Cursor::new(stdin.as_bytes());
         let mut out = Vec::new();
-        let code = run_with_io(settings, &owned, &mut input, &mut out);
+        let env = Environment::default();
+        let code = run_with_io(settings, &env, &owned, &mut input, &mut out);
         (code, String::from_utf8_lossy(&out).into_owned())
     }
 
@@ -424,7 +435,7 @@ mod tests {
         let (code, _) = run(&settings, &["settings", "set", "unknown_key", "1"], "");
         assert_eq!(code, 1);
 
-        let (code, out) = run(&settings, &["settings", "wizard"], "false\nfull\nfalse\n");
+        let (code, out) = run(&settings, &["settings", "wizard"], "\nfalse\nfull\nfalse\n");
         assert_eq!(code, 0, "{out}");
         let saved = settings_file::load_raw_map(&settings.settings_file).unwrap();
         assert_eq!(
@@ -449,6 +460,12 @@ mod tests {
         let (code, out) = run(&settings, &["--version"], "");
         assert_eq!(code, 0);
         assert_eq!(out.trim(), "labtether-agent-rs 2.0.0-test");
+
+        // Risk: the command list offers a command that `help` then denies.
+        for command in ["settings", "identity", "status", "trust-hub", "healthcheck"] {
+            let (code, out) = run(&settings, &["help", command], "");
+            assert_eq!(code, 0, "{out}");
+        }
 
         let _ = std::fs::remove_dir_all(&dir);
     }

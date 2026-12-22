@@ -15,5 +15,35 @@ mod live_client_wire_contract;
 #[path = "suite/ws_broker_roundtrip.rs"]
 mod ws_broker_roundtrip;
 
+#[path = "suite/accounts_and_keys.rs"]
+mod accounts_and_keys;
+
+#[path = "suite/device_enrollment.rs"]
+mod device_enrollment;
+
+#[path = "suite/group_targets.rs"]
+mod group_targets;
+
+#[path = "suite/access_removal.rs"]
+mod access_removal;
+
+#[path = "suite/run_scopes.rs"]
+mod run_scopes;
+
+#[path = "suite/fake_docker.rs"]
+mod fake_docker;
+
+#[path = "suite/docker_hosts.rs"]
+mod docker_hosts;
+
+#[path = "suite/sign_in_limit.rs"]
+mod sign_in_limit;
+
+#[path = "suite/webhook_events.rs"]
+mod webhook_events;
+
+#[path = "suite/http.rs"]
+mod http_calls;
+
 #[path = "suite/parity_and_revocation.rs"]
 mod parity_and_revocation;

@@ -26,6 +26,8 @@ pub struct Env {
     pub host: Option<String>,
     pub api_key: Option<Secret>,
     pub ca_file: Option<String>,
+    /// `LABTETHER_TLS_STRICT_PQ`, read by the `v3` commands.
+    pub strict_pq: Option<String>,
     pub home: Option<String>,
     /// `LABTETHER_CLI_COMPLETION_DESCRIPTIONS`, else
     /// `COBRA_COMPLETION_DESCRIPTIONS` (Cobra reads both).
@@ -41,8 +43,11 @@ impl Env {
         let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
         Env {
             host: var("LABTETHER_HOST"),
-            api_key: var("LABTETHER_API_KEY").map(Secret::new),
+            api_key: var("LABTETHER_API_KEY")
+                .or_else(|| var("LABTETHER_API_TOKEN"))
+                .map(Secret::new),
             ca_file: var("LABTETHER_TLS_CA_FILE"),
+            strict_pq: var("LABTETHER_TLS_STRICT_PQ"),
             home: if cfg!(windows) {
                 var("USERPROFILE")
             } else {
@@ -302,6 +307,27 @@ pub struct Resolved {
 /// Go's `clientFromSettings`, in the same order, so the first problem
 /// reported is the same. Every error is a settings error (exit 4).
 pub fn resolve(env: &Env, flags: &Flags) -> Result<Resolved, CliError> {
+    resolve_with(env, flags, None, true)
+}
+
+/// As [`resolve`], for the `v3` commands: they still accept the key in
+/// `--token`, and `v3 health` needs none.
+pub fn resolve_v3(
+    env: &Env,
+    flags: &Flags,
+    token: &str,
+    needs_key: bool,
+) -> Result<Resolved, CliError> {
+    let token = Some(token).filter(|token| !token.is_empty());
+    resolve_with(env, flags, token, needs_key)
+}
+
+fn resolve_with(
+    env: &Env,
+    flags: &Flags,
+    token: Option<&str>,
+    needs_key: bool,
+) -> Result<Resolved, CliError> {
     let config_error = |m: String| CliError::Config(m);
     let (config, config_err) = load_config(env);
     let mut host = config.host;
@@ -325,6 +351,9 @@ pub fn resolve(env: &Env, flags: &Flags) -> Result<Resolved, CliError> {
             .expose()
             .to_string();
     }
+    if let Some(token) = token {
+        key = token.to_string();
+    }
     if !flags.host.is_empty() {
         host = flags.host.clone();
     }
@@ -343,18 +372,18 @@ pub fn resolve(env: &Env, flags: &Flags) -> Result<Resolved, CliError> {
         ca_file.trim().to_string(),
     );
     if let Some(err) = config_err
-        && (host.is_empty() || key.is_empty())
+        && (host.is_empty() || (needs_key && key.is_empty()))
     {
         return Err(config_error(err));
     }
     if host.is_empty() {
         return Err(config_error(
-            "hub host not configured; run: labtether-cli config set-host <url>".to_string(),
+            "No hub address. Run: labtether-cli-rs config set-host <url>".to_string(),
         ));
     }
-    if key.is_empty() {
+    if needs_key && key.is_empty() {
         return Err(config_error(
-            "API key not configured; run: labtether-cli config set-key".to_string(),
+            "No API key. Run: labtether-cli-rs config set-key".to_string(),
         ));
     }
     validate_base_url(&host).map_err(config_error)?;

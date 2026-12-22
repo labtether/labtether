@@ -72,10 +72,22 @@ pub(crate) fn normalize_events(events: &[String]) -> Result<Vec<String>, String>
     }
     let mut seen = BTreeSet::new();
     for event in events {
-        let normalized = validate_token(event, "event", MAX_EVENT_LEN, true)?;
-        seen.insert(normalized);
+        seen.insert(event_filter(event)?);
     }
     Ok(seen.into_iter().collect())
+}
+
+/// Reads the name of an event, `*` for every event, or `alert.*` for all that start with
+/// `alert.`.
+fn event_filter(raw: &str) -> Result<String, String> {
+    let filter = require_trimmed(raw, "event", MAX_EVENT_LEN)?;
+    let name = filter.strip_suffix(".*").unwrap_or(&filter);
+    if filter == "*" || validate_token(name, "event", MAX_EVENT_LEN, true).is_ok() {
+        return Ok(filter);
+    }
+    Err(format!(
+        "{filter} is not an event. Use a name like alert.opened, alert.* for all alert events, or * for every event."
+    ))
 }
 
 pub(crate) fn validate_service_state(raw: &str) -> Result<String, String> {

@@ -272,7 +272,8 @@ fn enrollment_rejects_expired_revoked_and_unknown_tokens() {
     let (revoked_tok, revoked_rec) = mgr
         .issue_token("revoked", "admin-1", 600, 1_000)
         .expect("issue revocable");
-    mgr.revoke_token(&revoked_rec.id).expect("revoke token");
+    mgr.revoke_token(&revoked_rec.id, 1_700_000_000)
+        .expect("revoke token");
     assert!(matches!(
         mgr.redeem_token(
             &revoked_tok,

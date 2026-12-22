@@ -22,20 +22,23 @@ use super::WsApiState;
 
 const WRITER_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 
-pub(super) async fn handle_agent_socket(socket: WebSocket, state: WsApiState) {
+pub(super) async fn handle_agent_socket(socket: WebSocket, state: WsApiState, token: String) {
     let (mut sink, mut reader) = socket.split();
 
     let (asset_id, platform, capabilities) = match await_registration(&mut sink, &mut reader).await
     {
         Ok(reg) => reg,
         Err(err) => {
-            let _ = write_frame(
-                &mut sink,
-                &BrokerFrame::Error {
-                    message: err.to_string(),
-                },
-            )
-            .await;
+            let _ = write_frame(&mut sink, &BrokerFrame::error(err.to_string())).await;
+            let _ = sink.close().await;
+            return;
+        }
+    };
+
+    let credential = match state.access.admit(&token, &asset_id).await {
+        Ok(credential) => credential,
+        Err(refusal) => {
+            let _ = write_frame(&mut sink, &refusal.into_frame()).await;
             let _ = sink.close().await;
             return;
         }
@@ -49,13 +52,7 @@ pub(super) async fn handle_agent_socket(socket: WebSocket, state: WsApiState) {
     {
         Ok(session) => session,
         Err(err) => {
-            let _ = write_frame(
-                &mut sink,
-                &BrokerFrame::Error {
-                    message: err.to_string(),
-                },
-            )
-            .await;
+            let _ = write_frame(&mut sink, &BrokerFrame::error(err.to_string())).await;
             let _ = sink.close().await;
             return;
         }
@@ -68,6 +65,12 @@ pub(super) async fn handle_agent_socket(socket: WebSocket, state: WsApiState) {
         tokio::spawn(writer_loop(sink, outbound_rx)),
     );
 
+    // The token may have been revoked between the check above and the registration.
+    if !state.access.still_admits(&token, &session.asset_id) {
+        guard.shutdown().await;
+        return;
+    }
+
     let Some(initial_tx) = outbound_weak.upgrade() else {
         return;
     };
@@ -77,6 +80,16 @@ pub(super) async fn handle_agent_socket(socket: WebSocket, state: WsApiState) {
             session_id: session.session_id,
         })
         .is_err()
+    {
+        return;
+    }
+    if let Some(credential) = credential
+        && initial_tx
+            .try_send(BrokerFrame::DeviceCredential {
+                asset_id: session.asset_id.clone(),
+                credential,
+            })
+            .is_err()
     {
         return;
     }
@@ -174,18 +187,37 @@ async fn handle_client_frame(
         BrokerFrame::Heartbeat { mut data } => {
             // Always bind inbound heartbeats to the registered session asset ID.
             data.asset_id = session.asset_id.clone();
-            let stored = stored_asset_from_heartbeat(session, &data);
-            if let Err(err) = state.store.upsert_asset(stored).await {
-                send_nonblocking_error(
-                    outbound_weak,
-                    format!("failed to persist heartbeat: {err}"),
-                );
+            let refusal = state.access.name_refusal(&session.asset_id, &data.name);
+            if let Some(refusal) = refusal.await {
+                if let Some(outbound_tx) = outbound_weak.upgrade() {
+                    let _ = outbound_tx.try_send(refusal.into_frame());
+                }
+                state.agents.unregister_session(&session.asset_id);
                 return;
             }
+            let stored = stored_asset_from_heartbeat(session, &data);
+            let alert = match state.engine.record_device(stored, &data).await {
+                Ok(alert) => alert,
+                Err(err) => {
+                    send_nonblocking_error(
+                        outbound_weak,
+                        format!("failed to persist heartbeat: {err}"),
+                    );
+                    return;
+                }
+            };
             state.events.publish(HubEvent::HeartbeatReceived {
                 asset_id: session.asset_id.clone(),
                 heartbeat: data,
             });
+            if let Some(alert) = alert {
+                state.events.publish(HubEvent::AlertChanged {
+                    asset_id: alert.asset_id,
+                    active: alert.active,
+                    acknowledged: alert.acknowledged,
+                    summary: alert.summary,
+                });
+            }
         }
         BrokerFrame::Reply { request_id, reply } => {
             // AgentBroker::dispatch_command publishes HubEvent::CommandCompleted when resolved.
@@ -237,7 +269,9 @@ async fn handle_client_frame(
         BrokerFrame::Register { .. } => {
             send_nonblocking_error(outbound_weak, "session is already registered".to_owned());
         }
-        BrokerFrame::Command { .. } | BrokerFrame::Registered { .. } => {
+        BrokerFrame::Command { .. }
+        | BrokerFrame::Registered { .. }
+        | BrokerFrame::DeviceCredential { .. } => {
             send_nonblocking_error(outbound_weak, "unexpected client frame".to_owned());
         }
         BrokerFrame::Error { .. } => {}
@@ -272,6 +306,7 @@ fn stored_asset_from_heartbeat(session: &AgentSessionInfo, data: &HeartbeatData)
         platform,
         capabilities,
         last_seen_unix: unix_now(),
+        ..StoredAsset::default()
     }
 }
 
@@ -299,7 +334,7 @@ fn decode_terminal_chunk(encoded: &str) -> Result<Vec<u8>, BrokerError> {
 
 fn send_nonblocking_error(outbound_weak: &mpsc::WeakSender<BrokerFrame>, message: String) {
     if let Some(outbound_tx) = outbound_weak.upgrade() {
-        let _ = outbound_tx.try_send(BrokerFrame::Error { message });
+        let _ = outbound_tx.try_send(BrokerFrame::error(message));
     }
 }
 

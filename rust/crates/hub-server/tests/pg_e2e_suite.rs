@@ -11,3 +11,21 @@ mod pg_restart_persistence;
 
 #[path = "suite/pg_backup_restore.rs"]
 mod pg_backup_restore;
+
+#[path = "suite/http.rs"]
+mod http_calls;
+
+#[path = "suite/pg_access_restart.rs"]
+mod pg_access_restart;
+
+#[path = "suite/fake_docker.rs"]
+mod fake_docker;
+
+#[path = "suite/pg_docker_hosts.rs"]
+mod pg_docker_hosts;
+
+#[path = "suite/pg_restore_route.rs"]
+mod pg_restore_route;
+
+#[path = "suite/pg_webhook_secrets.rs"]
+mod pg_webhook_secrets;

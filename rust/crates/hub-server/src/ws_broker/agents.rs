@@ -30,6 +30,14 @@ pub struct CommandReply {
     pub exit_code: Option<i64>,
 }
 
+/// How a command ended. Its output goes only to the caller that sent it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandOutcome {
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i64>,
+}
+
 impl From<CommandResultData> for CommandReply {
     fn from(value: CommandResultData) -> Self {
         Self {
@@ -293,7 +301,10 @@ impl AgentBroker {
                 self.events.publish(HubEvent::CommandCompleted {
                     asset_id: canonical,
                     request_id,
-                    reply: reply.clone(),
+                    reply: CommandOutcome {
+                        status: reply.status.clone(),
+                        exit_code: reply.exit_code,
+                    },
                 });
                 Ok(reply)
             }

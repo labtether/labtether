@@ -1,5 +1,6 @@
 //! Request and response data models for the fleet API sub-router.
 
+use labtether_client_core::hub_records::{RunStep, UpdateTargetResult, WebhookDelivery};
 use serde::{Deserialize, Serialize};
 
 pub(crate) const MAX_NAME_LEN: usize = 120;
@@ -150,6 +151,11 @@ pub struct SavedActionRecord {
     pub created_unix: i64,
     pub last_run_id: Option<String>,
     pub last_run_unix: Option<i64>,
+    /// `succeeded` or `failed`.
+    #[serde(default)]
+    pub last_run_status: Option<String>,
+    #[serde(default)]
+    pub last_run_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,6 +173,8 @@ pub struct ActionRunRecord {
     pub status: String,
     pub step_count: usize,
     pub created_unix: i64,
+    #[serde(default)]
+    pub steps: Vec<RunStep>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -178,7 +186,18 @@ pub struct ScheduleRecord {
     pub action_id: Option<String>,
     pub targets: Vec<String>,
     pub enabled: bool,
+    #[serde(default)]
+    pub created_by: String,
     pub created_unix: i64,
+    #[serde(default)]
+    pub last_run_unix: Option<i64>,
+    #[serde(default)]
+    pub next_run_unix: Option<i64>,
+    /// `succeeded` or `failed`.
+    #[serde(default)]
+    pub last_run_status: Option<String>,
+    #[serde(default)]
+    pub last_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -206,6 +225,10 @@ pub struct WebhookRecord {
     #[serde(default)]
     pub created_by: String,
     pub created_unix: i64,
+    #[serde(default)]
+    pub last_triggered_unix: Option<i64>,
+    #[serde(default)]
+    pub last_delivery: Option<WebhookDelivery>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -229,6 +252,8 @@ pub struct UpdatePlanRecord {
     pub notes: String,
     pub status: String,
     pub created_unix: i64,
+    #[serde(default)]
+    pub results: Vec<UpdateTargetResult>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -245,4 +270,6 @@ pub struct BackupRestoreResponse {
     pub restored: bool,
     pub assets: usize,
     pub alerts: usize,
+    /// The Hub takes no more requests until it is restarted.
+    pub restart_required: bool,
 }

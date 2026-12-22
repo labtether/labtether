@@ -18,7 +18,7 @@ pub const SALT_LEN: usize = 16;
 pub const DERIVED_KEY_LEN: usize = digest::SHA256_OUTPUT_LEN;
 
 const FORMAT_PREFIX: &str = "pbkdf2-sha256";
-const MAX_PASSWORD_LEN: usize = 1024;
+pub(super) const MAX_PASSWORD_LEN: usize = 1024;
 const DUMMY_SALT: [u8; SALT_LEN] = [
     0x4c, 0x54, 0x64, 0x75, 0x6d, 0x6d, 0x79, 0x53, 0x61, 0x6c, 0x74, 0x56, 0x31, 0x00, 0x5a, 0xa5,
 ];

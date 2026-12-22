@@ -26,6 +26,7 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{self, Message as WsMessage};
 
 use crate::net::{Endpoint, HubStream};
+use crate::v3_loop::Secret;
 
 /// Maximum serialized byte size for one JSON WebSocket frame.
 pub const MAX_WS_FRAME_BYTES: usize = 256 * 1024;
@@ -53,14 +54,56 @@ pub enum WsTransportError {
     WebSocket(String),
     #[error("protocol error: {0}")]
     Protocol(String),
-    #[error("Hub returned error: {0}")]
-    ServerError(String),
+    #[error("Hub returned error: {message}")]
+    ServerError {
+        code: Option<String>,
+        message: String,
+    },
     #[error("WebSocket frame exceeds maximum size")]
     PayloadTooLarge,
     #[error("WebSocket closed before registration completed")]
     Closed,
     #[error("connection and registration timed out")]
     Timeout,
+}
+
+impl WsTransportError {
+    /// The failure in words for the person setting up the device. `hub` is
+    /// the host and port in the Hub's address.
+    pub fn plain(&self, hub: &str) -> String {
+        match self {
+            Self::Connect(_) | Self::Timeout | Self::Closed => format!("No answer from {hub}."),
+            Self::Tls(detail) if detail.contains("not valid for name") => format!(
+                "The Hub's certificate does not name {hub}. Set LABTETHER_EXTERNAL_URL on the Hub to this address."
+            ),
+            Self::Tls(detail) if detail.contains("invalid peer certificate") => {
+                "The Hub's certificate is not trusted.".to_owned()
+            }
+            Self::HttpStatus(401 | 403) => "The Hub rejected this device's token.".to_owned(),
+            Self::HttpStatus(404) => format!("{hub} is not a LabTether Hub."),
+            Self::ServerError { message, .. } => message.clone(),
+            other => format!("{hub}: {other}"),
+        }
+    }
+}
+
+impl WsTransportError {
+    /// The Hub does not let this device in with this secret. Trying again
+    /// soon does not help.
+    pub fn is_refusal(&self) -> bool {
+        match self {
+            Self::HttpStatus(401 | 403) => true,
+            Self::ServerError { code, .. } => {
+                code.as_deref().is_some_and(|code| code != "not_saved")
+            }
+            _ => false,
+        }
+    }
+
+    /// The Hub has this device already, with other access.
+    pub fn is_known_device(&self) -> bool {
+        matches!(self, Self::ServerError { code: Some(code), .. } if code == "device_exists")
+    }
 }
 
 /// Configuration for connecting and registering an agent WebSocket session.
@@ -71,6 +114,9 @@ pub struct WsTransportConfig {
     pub asset_id: String,
     pub hostname: String,
     pub platform: String,
+    /// What this device can do, sent when it registers so the Hub offers
+    /// only those actions.
+    pub capabilities: Vec<String>,
     pub ca_pem: Option<String>,
     pub strict_pq: bool,
     pub connect_timeout: Duration,
@@ -84,6 +130,7 @@ impl fmt::Debug for WsTransportConfig {
             .field("asset_id", &self.asset_id)
             .field("hostname", &self.hostname)
             .field("platform", &self.platform)
+            .field("capabilities", &self.capabilities)
             .field("ca_pem", &self.ca_pem.as_ref().map(|_| "[pem]"))
             .field("strict_pq", &self.strict_pq)
             .field("connect_timeout", &self.connect_timeout)
@@ -115,6 +162,11 @@ pub enum AgentWsFrame {
         asset_id: String,
         session_id: u64,
     },
+    /// The credential that replaces an enrollment token, sent once.
+    DeviceCredential {
+        asset_id: String,
+        credential: Secret,
+    },
     Heartbeat {
         data: HeartbeatData,
     },
@@ -141,6 +193,8 @@ pub enum AgentWsFrame {
         reason: String,
     },
     Error {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<String>,
         message: String,
     },
 }
@@ -307,7 +361,7 @@ pub async fn connect_and_register(
         let reg = AgentWsFrame::Register {
             asset_id: cfg.asset_id.clone(),
             platform: cfg.platform.clone(),
-            capabilities: Vec::new(),
+            capabilities: cfg.capabilities.clone(),
         };
         send_ws(&mut socket, &reg).await?;
         match recv_ws(&mut socket).await? {
@@ -320,7 +374,7 @@ pub async fn connect_and_register(
                 session_id,
                 negotiated_kx: kx,
             }),
-            Some(AgentWsFrame::Error { message }) => Err(E::ServerError(message)),
+            Some(AgentWsFrame::Error { code, message }) => Err(E::ServerError { code, message }),
             Some(_) => Err(E::Protocol("expected registered frame".into())),
             None => Err(E::Closed),
         }

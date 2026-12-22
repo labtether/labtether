@@ -13,6 +13,7 @@ mod monitoring;
 mod platforms;
 mod remote;
 mod targets;
+pub mod v3;
 
 use labtether_cli_client::Client;
 
@@ -105,12 +106,12 @@ pub fn root() -> Command {
     api_key.deprecated = Some(
         "command-line secrets are visible in shell history and process listings; use --api-key-file or LABTETHER_API_KEY",
     );
-    let mut root = Command::new("labtether-cli", "Run your LabTether hub from the terminal")
+    let mut root = Command::new("labtether-cli-rs", "Run your LabTether hub from the terminal")
         .long(
-            "labtether-cli works with your LabTether hub from a shell or a script. \
+            "labtether-cli-rs works with your LabTether hub from a shell or a script. \
              Add --json to a command to print the hub's data as JSON.",
         )
-        .example("  labtether-cli devices list\n  labtether-cli exec nas01 -- df -h\n  labtether-cli issues list --json");
+        .example("  labtether-cli-rs devices list\n  labtether-cli-rs exec nas01 -- df -h\n  labtether-cli-rs issues list --json");
     root.version = Some(version().to_string());
     root.persistent = vec![
         Flag::string("host", "", "Hub URL (overrides the config file)"),
@@ -130,6 +131,7 @@ pub fn root() -> Command {
     children.extend(groups::commands());
     children.extend(platforms::commands());
     children.push(config::command());
+    children.push(v3::command());
     children.extend(meta::commands());
     root.children(children)
 }

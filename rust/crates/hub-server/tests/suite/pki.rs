@@ -12,6 +12,8 @@ pub struct SharedTestPki {
     roots: RootCertStore,
     server_certs: Vec<CertificateDer<'static>>,
     server_key: PrivateKeyDer<'static>,
+    client_cert_pem: String,
+    client_key_pem: String,
 }
 
 impl SharedTestPki {
@@ -21,6 +23,11 @@ impl SharedTestPki {
 
     pub fn roots(&self) -> RootCertStore {
         self.roots.clone()
+    }
+
+    /// Certificate and key of a client that the CA vouches for.
+    pub fn client_pems(&self) -> (&str, &str) {
+        (&self.client_cert_pem, &self.client_key_pem)
     }
 
     pub fn server_certs(&self) -> Vec<CertificateDer<'static>> {
@@ -44,12 +51,17 @@ pub fn shared_test_pki() -> &'static SharedTestPki {
         let params = CertificateParams::new(vec!["localhost".into(), "127.0.0.1".into()])
             .expect("server params");
         let cert = params.signed_by(&key, &ca).expect("leaf cert");
+        let client_key = KeyPair::generate().expect("client key");
+        let client = CertificateParams::new(vec!["hub.example.test".into()]).expect("client");
+        let client = client.signed_by(&client_key, &ca).expect("client cert");
         let ca_pem = ca.pem().into_bytes();
         SharedTestPki {
             roots: root_cert_store_from_pem(&ca_pem).expect("CA roots"),
             server_certs: load_pem_certs(cert.pem().as_bytes()).expect("leaf PEM"),
             server_key: load_pem_private_key(key.serialize_pem().as_bytes()).expect("key PEM"),
             ca_pem,
+            client_cert_pem: client.pem(),
+            client_key_pem: client_key.serialize_pem(),
         }
     })
 }

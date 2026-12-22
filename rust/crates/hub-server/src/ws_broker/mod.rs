@@ -9,7 +9,7 @@ mod websocket;
 
 use thiserror::Error;
 
-pub use agents::{AgentBroker, AgentSessionInfo, CommandReply};
+pub use agents::{AgentBroker, AgentSessionInfo, CommandOutcome, CommandReply};
 pub use events::{DEFAULT_EVENT_BUS_CAPACITY, HubEvent, RealtimeEventBus};
 pub use remote_view::{
     DEFAULT_MAX_TICKETS, DEFAULT_TICKET_TTL, IssuedRemoteViewTicket, MAX_TICKET_TTL,
@@ -21,8 +21,8 @@ pub use terminal::{
     TerminalSessionHandle, TerminalSessionInfo, TerminalSize,
 };
 pub use websocket::{
-    BrokerFrame, DEFAULT_OUTBOUND_CAPACITY, MAX_WS_FRAME_BYTES, REGISTER_TIMEOUT, WRITE_TIMEOUT,
-    accept_agent_websocket,
+    BrokerFrame, DEFAULT_OUTBOUND_CAPACITY, DeviceSecret, MAX_WS_FRAME_BYTES, REGISTER_TIMEOUT,
+    WRITE_TIMEOUT, accept_agent_websocket,
 };
 
 /// Errors returned by broker operations and WebSocket session handling.

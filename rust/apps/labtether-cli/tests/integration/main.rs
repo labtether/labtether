@@ -3,3 +3,4 @@
 mod common;
 mod no_home;
 mod shared_routes;
+mod v3;

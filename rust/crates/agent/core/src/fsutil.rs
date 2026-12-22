@@ -55,6 +55,16 @@ pub fn create_temp_file(dir: &Path, prefix: &str, mode: u32) -> io::Result<(Path
         getrandom::fill(&mut suffix).map_err(|_| io::Error::other("no system randomness"))?;
         let name = format!("{prefix}{}", data_encoding::HEXLOWER.encode(&suffix));
         let tmp_path = dir.join(name);
+        // Windows has no mode: a private file gets an ACL for this account,
+        // LocalSystem and Administrators as it is created.
+        #[cfg(windows)]
+        if mode == PRIVATE {
+            match labtether_cli_platform::create_private_file(&tmp_path) {
+                Ok(file) => return Ok((tmp_path, file)),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+        }
         // create_new is O_CREAT|O_EXCL, which never follows a symlink.
         let mut opts = OpenOptions::new();
         opts.write(true).create_new(true);
@@ -81,6 +91,7 @@ pub fn create_temp_dir(parent: &Path, prefix: &str) -> io::Result<PathBuf> {
         getrandom::fill(&mut suffix).map_err(|_| io::Error::other("no system randomness"))?;
         let name = format!("{prefix}{}", data_encoding::HEXLOWER.encode(&suffix));
         let path = parent.join(name);
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         builder.mode(0o700);

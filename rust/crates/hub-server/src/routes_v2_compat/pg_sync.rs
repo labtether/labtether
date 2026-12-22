@@ -1,39 +1,19 @@
 //! PostgreSQL write-through persistence and startup hydration for `V2CompatState`.
 
-use labtether_client_core::endpoints::{
-    AuditEventSummary, HealthCheckSummary, ServiceSummary, TopologyEdgeSummary,
-};
-use labtether_hub_db::pg_groups::PgTopologyEdgeRow;
+use labtether_client_core::endpoints::{HealthCheckSummary, ServiceSummary};
 use labtether_hub_db::pg_telemetry_ops::{PgServiceCatalogRow, PgSyntheticCheckRow};
 use labtether_hub_db::unix_now;
 
 use crate::http_util::ApiError;
 use crate::pg_backing::PgHubRepos;
+use crate::routes_admin::highest_suffix;
 
-use super::CompatRecords;
+use super::{CheckResult, CompatRecords};
 
 pub(super) async fn hydrate_compat_records(
     pg: &PgHubRepos,
     records: &mut CompatRecords,
 ) -> Result<(), String> {
-    let edges = pg
-        .groups
-        .list_topology_edges()
-        .await
-        .map_err(|e| format!("hydrate compat edges: {e}"))?;
-    records.edges = edges
-        .into_iter()
-        .enumerate()
-        .map(|(i, e)| TopologyEdgeSummary {
-            id: format!("edge-pg-{}", i + 1),
-            source_asset_id: e.source_asset_id,
-            target_asset_id: e.target_asset_id,
-            relationship_type: e.relation,
-            criticality: String::new(),
-            origin: "postgres".to_owned(),
-        })
-        .collect();
-
     let services = pg
         .telemetry_ops
         .list_services()
@@ -69,48 +49,31 @@ pub(super) async fn hydrate_compat_records(
             last_run_unix: None,
         })
         .collect();
-
-    let audit = pg
+    let results = pg
         .telemetry_ops
-        .list_audit_chain(500)
+        .list_latest_synthetic_results()
         .await
-        .map_err(|e| format!("hydrate compat audit events: {e}"))?;
-    records.audit_events = audit
+        .map_err(|e| format!("hydrate health check results: {e}"))?;
+    records.check_results = results
         .into_iter()
-        .rev()
-        .map(|a| AuditEventSummary {
-            id: format!("audit-{}", a.seq),
-            kind: a.action,
-            actor_id: Some(a.actor),
-            target: (!a.target.is_empty()).then_some(a.target),
-            decision: Some(a.outcome),
-            timestamp_unix: a.created_unix,
+        .map(|row| {
+            #[allow(clippy::cast_possible_truncation)]
+            let latency_ms = row.latency_ms.map(|ms| ms.round() as i64);
+            let result = CheckResult {
+                up: row.ok,
+                latency_ms,
+                error: (!row.status_detail.is_empty()).then_some(row.status_detail),
+                checked_unix: row.checked_unix,
+            };
+            (row.check_id, result)
         })
         .collect();
 
+    // New ids continue after the stored ones, so an id is never used twice.
+    let services = records.web_services.iter().map(|item| item.id.as_str());
+    let checks = records.synthetic_checks.iter().map(|item| item.id.as_str());
+    records.next_id = highest_suffix(services.chain(checks));
     Ok(())
-}
-
-pub(super) async fn persist_edge(
-    pg: &PgHubRepos,
-    edge: &TopologyEdgeSummary,
-) -> Result<(), ApiError> {
-    let relation = match edge.relationship_type.trim().to_ascii_lowercase().as_str() {
-        "depends_on" | "depends-on" => "depends_on",
-        "hosted_on" | "hosted-on" | "hosts" => "hosted_on",
-        "replicates_to" | "replicates-to" => "replicates_to",
-        _ => "connects_to",
-    };
-    pg.groups
-        .upsert_topology_edge(PgTopologyEdgeRow {
-            source_asset_id: edge.source_asset_id.clone(),
-            target_asset_id: edge.target_asset_id.clone(),
-            relation: relation.to_owned(),
-            latency_ms: None,
-            updated_unix: unix_now(),
-        })
-        .await
-        .map_err(|e| ApiError::internal(format!("persist topology edge: {e}")))
 }
 
 pub(super) async fn persist_web_service(
@@ -142,19 +105,6 @@ pub(super) async fn persist_web_service(
         })
         .await
         .map_err(|e| ApiError::internal(format!("persist web service: {e}")))
-}
-
-pub(super) async fn persist_audit_event(
-    pg: &PgHubRepos,
-    ev: &AuditEventSummary,
-) -> Result<(), ApiError> {
-    let actor = ev.actor_id.as_deref().unwrap_or("api-token");
-    let target = ev.target.as_deref().unwrap_or("");
-    let decision = ev.decision.as_deref().unwrap_or("allowed");
-    pg.persist_audit_entry(actor, &ev.kind, target, decision, "", ev.timestamp_unix)
-        .await
-        .map(|_| ())
-        .map_err(|e| ApiError::internal(format!("persist audit event: {e}")))
 }
 
 pub(super) async fn persist_synthetic_check(

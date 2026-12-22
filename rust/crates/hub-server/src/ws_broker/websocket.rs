@@ -1,5 +1,6 @@
 //! WebSocket accept loop exchanging JSON [`BrokerFrame`] messages with connected agents.
 
+use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -45,6 +46,11 @@ pub enum BrokerFrame {
         asset_id: String,
         session_id: u64,
     },
+    /// The device's own credential, sent once after it joined with an enrollment token.
+    DeviceCredential {
+        asset_id: String,
+        credential: DeviceSecret,
+    },
     Heartbeat {
         data: HeartbeatData,
     },
@@ -73,7 +79,31 @@ pub enum BrokerFrame {
     },
     Error {
         message: String,
+        /// Names a refusal, for example `device_exists`, so an installer can react to it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<String>,
     },
+}
+
+impl BrokerFrame {
+    /// An error without a code.
+    pub fn error(message: impl Into<String>) -> Self {
+        Self::Error {
+            message: message.into(),
+            code: None,
+        }
+    }
+}
+
+/// A device credential on its way to the device. `Debug` hides it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct DeviceSecret(pub String);
+
+impl fmt::Debug for DeviceSecret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("[REDACTED]")
+    }
 }
 
 /// Accepts an agent WebSocket stream over `tokio_tungstenite::accept_async` and drives
@@ -97,13 +127,7 @@ where
     let (asset_id, platform, capabilities) = match await_registration(&mut reader).await {
         Ok(reg) => reg,
         Err(err) => {
-            let _ = write_frame(
-                &mut sink,
-                &BrokerFrame::Error {
-                    message: err.to_string(),
-                },
-            )
-            .await;
+            let _ = write_frame(&mut sink, &BrokerFrame::error(err.to_string())).await;
             let _ = sink.close().await;
             return Err(err);
         }
@@ -114,13 +138,7 @@ where
     let session = match agents.register_session(asset_id, platform, capabilities, outbound_tx) {
         Ok(session) => session,
         Err(err) => {
-            let _ = write_frame(
-                &mut sink,
-                &BrokerFrame::Error {
-                    message: err.to_string(),
-                },
-            )
-            .await;
+            let _ = write_frame(&mut sink, &BrokerFrame::error(err.to_string())).await;
             let _ = sink.close().await;
             return Err(err);
         }
@@ -286,7 +304,9 @@ fn handle_client_frame(
         BrokerFrame::Register { .. } => {
             send_nonblocking_error(outbound_weak, "session is already registered".to_owned());
         }
-        BrokerFrame::Command { .. } | BrokerFrame::Registered { .. } => {
+        BrokerFrame::Command { .. }
+        | BrokerFrame::Registered { .. }
+        | BrokerFrame::DeviceCredential { .. } => {
             send_nonblocking_error(outbound_weak, "unexpected client frame".to_owned());
         }
         BrokerFrame::Error { .. } => {}
@@ -317,7 +337,7 @@ fn decode_terminal_chunk(encoded: &str) -> Result<Vec<u8>, BrokerError> {
 
 fn send_nonblocking_error(outbound_weak: &mpsc::WeakSender<BrokerFrame>, message: String) {
     if let Some(outbound_tx) = outbound_weak.upgrade() {
-        let _ = outbound_tx.try_send(BrokerFrame::Error { message });
+        let _ = outbound_tx.try_send(BrokerFrame::error(message));
     }
 }
 

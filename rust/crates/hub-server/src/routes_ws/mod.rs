@@ -6,6 +6,7 @@ mod agent_session;
 mod tests;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket, WebSocketUpgrade, close_code};
 use axum::extract::{FromRequestParts, Path, Request, State};
@@ -13,11 +14,14 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use labtether_hub_core::TokenRegistry;
+use labtether_hub_core::{HubEngine, TokenRegistry};
 use labtether_hub_db::HubStore;
 use tokio::sync::broadcast;
 
-use crate::http_util::ErrorBody;
+use crate::access::Standing;
+use crate::agent_access::AgentAccess;
+use crate::http_util::{ApiError, ErrorBody, extract_bearer};
+use crate::sign_in_limit::Client;
 
 use crate::ws_broker::{
     AgentBroker, BrokerError, HubEvent, MAX_TERMINAL_CHUNK_BYTES, MAX_WS_FRAME_BYTES,
@@ -27,6 +31,9 @@ use crate::ws_broker::{
 const MAX_CONTROL_FRAME_BYTES: usize = 16 * 1024;
 const OVERSIZED_TERMINAL_REASON: &str = "terminal payload exceeds maximum chunk size";
 const INPUT_QUEUE_FULL_REASON: &str = "terminal input queue is full";
+const ACCESS_ENDED_REASON: &str = "Your access ended. Sign in again.";
+/// How often a quiet socket checks that its caller still has access.
+const ACCESS_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 
 /// Shared state backing [`ws_router`].
 #[derive(Clone)]
@@ -37,6 +44,8 @@ pub struct WsApiState {
     terminals: Arc<TerminalSessionBroker>,
     events: RealtimeEventBus,
     store: Arc<dyn HubStore>,
+    access: AgentAccess,
+    engine: Arc<HubEngine>,
 }
 
 impl WsApiState {
@@ -54,12 +63,21 @@ impl WsApiState {
     ) -> Self {
         Self {
             api_tokens,
+            access: AgentAccess::shared_only(Arc::clone(&agent_tokens)),
             agent_tokens,
             agents,
             terminals,
             events,
+            engine: Arc::new(HubEngine::with_store(Arc::clone(&store))),
             store,
         }
+    }
+
+    /// Admits enrollment tokens and shares alert handling with the HTTP heartbeat.
+    pub fn with_access_and_engine(mut self, access: AgentAccess, engine: Arc<HubEngine>) -> Self {
+        self.access = access;
+        self.engine = engine;
+        self
     }
 
     /// Builds fresh in-memory brokers sharing one event bus and allowing
@@ -114,8 +132,12 @@ pub fn ws_router(state: WsApiState) -> Router {
 }
 
 async fn agents_ws(State(state): State<WsApiState>, req: Request) -> Response {
-    if let Err(resp) = require_bearer(&state.agent_tokens, req.headers()) {
-        return resp;
+    let Some(token) = extract_bearer(req.headers()).map(str::to_owned) else {
+        return ApiError::unauthorized().into_response();
+    };
+    let client = Client::of(req.extensions());
+    if let Err(refused) = state.access.check(&token, client).await {
+        return refused.into_response();
     }
     let (mut parts, _body) = req.into_parts();
     let ws = match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
@@ -124,7 +146,7 @@ async fn agents_ws(State(state): State<WsApiState>, req: Request) -> Response {
     };
     ws.max_message_size(MAX_WS_FRAME_BYTES)
         .max_frame_size(MAX_WS_FRAME_BYTES)
-        .on_upgrade(move |socket| agent_session::handle_agent_socket(socket, state))
+        .on_upgrade(move |socket| agent_session::handle_agent_socket(socket, state, token))
 }
 
 async fn events_ws(State(state): State<WsApiState>, req: Request) -> Response {
@@ -138,9 +160,10 @@ async fn events_ws(State(state): State<WsApiState>, req: Request) -> Response {
     };
     // Subscribe before completing the upgrade so events emitted during handshake are kept.
     let event_rx = state.events.subscribe();
+    let standing = parts.extensions.remove::<Standing>();
     ws.max_message_size(MAX_CONTROL_FRAME_BYTES)
         .max_frame_size(MAX_CONTROL_FRAME_BYTES)
-        .on_upgrade(move |socket| handle_events_socket(socket, event_rx))
+        .on_upgrade(move |socket| handle_events_socket(socket, event_rx, standing))
 }
 
 async fn terminal_ws(
@@ -163,17 +186,42 @@ async fn terminal_ws(
         Err(rejection) => return rejection.into_response(),
     };
     let terminals = Arc::clone(&state.terminals);
+    let standing = parts.extensions.remove::<Standing>();
     // Keep the transport cap above MAX_TERMINAL_CHUNK_BYTES so oversized chunks
     // receive an explicit RFC 6455 close code 1009.
     ws.max_message_size(MAX_WS_FRAME_BYTES)
         .max_frame_size(MAX_WS_FRAME_BYTES)
-        .on_upgrade(move |socket| handle_terminal_socket(socket, session_id, terminals, output_rx))
+        .on_upgrade(move |socket| {
+            handle_terminal_socket(socket, session_id, terminals, output_rx, standing)
+        })
 }
 
-async fn handle_events_socket(mut socket: WebSocket, mut event_rx: broadcast::Receiver<HubEvent>) {
+/// Closes the socket when its caller was disabled, signed out or lost the access it needs.
+async fn access_ended(socket: &mut WebSocket, standing: Option<&Standing>) -> bool {
+    if standing.is_none_or(Standing::holds) {
+        return false;
+    }
+    let _ = send_close(socket, close_code::POLICY, ACCESS_ENDED_REASON).await;
+    true
+}
+
+async fn handle_events_socket(
+    mut socket: WebSocket,
+    mut event_rx: broadcast::Receiver<HubEvent>,
+    standing: Option<Standing>,
+) {
+    let mut recheck = tokio::time::interval(ACCESS_CHECK_INTERVAL);
     loop {
         tokio::select! {
+            _ = recheck.tick() => {
+                if access_ended(&mut socket, standing.as_ref()).await {
+                    break;
+                }
+            }
             received = event_rx.recv() => {
+                if access_ended(&mut socket, standing.as_ref()).await {
+                    break;
+                }
                 match received {
                     Ok(event) => {
                         let Ok(payload) = serde_json::to_string(&event) else {
@@ -210,10 +258,20 @@ async fn handle_terminal_socket(
     session_id: String,
     terminals: Arc<TerminalSessionBroker>,
     mut output_rx: broadcast::Receiver<TerminalEvent>,
+    standing: Option<Standing>,
 ) {
+    let mut recheck = tokio::time::interval(ACCESS_CHECK_INTERVAL);
     loop {
         tokio::select! {
+            _ = recheck.tick() => {
+                if access_ended(&mut socket, standing.as_ref()).await {
+                    break;
+                }
+            }
             received = output_rx.recv() => {
+                if access_ended(&mut socket, standing.as_ref()).await {
+                    break;
+                }
                 match received {
                     Ok(event) => {
                         let is_closed = matches!(event, TerminalEvent::Closed { .. });
@@ -236,6 +294,9 @@ async fn handle_terminal_socket(
                 }
             }
             incoming = socket.recv() => {
+                if access_ended(&mut socket, standing.as_ref()).await {
+                    break;
+                }
                 match incoming {
                     Some(Ok(Message::Text(text))) => {
                         if !forward_terminal_input(&mut socket, &terminals, &session_id, text.as_str().as_bytes()).await {
@@ -314,11 +375,5 @@ fn require_bearer(registry: &TokenRegistry, headers: &HeaderMap) -> Result<(), R
 }
 
 fn error_response(status: StatusCode, message: impl Into<String>) -> Response {
-    (
-        status,
-        Json(ErrorBody {
-            error: message.into(),
-        }),
-    )
-        .into_response()
+    (status, Json(ErrorBody::new(message))).into_response()
 }

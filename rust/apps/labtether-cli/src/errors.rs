@@ -5,7 +5,7 @@ use std::fmt;
 
 use labtether_cli_client::ClientError;
 
-/// Exit codes, as listed in the CLI guide.
+/// Exit codes, for every command, as listed in the CLI guide.
 pub const EXIT_FAILED: i32 = 1;
 pub const EXIT_AUTH: i32 = 2;
 pub const EXIT_NOT_FOUND: i32 = 3;
@@ -33,7 +33,13 @@ pub enum CliError {
 impl fmt::Display for CliError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            CliError::Hub { status, message } => write!(f, "{message} (status {status})"),
+            CliError::Hub { status: 401, .. } => f.write_str("The hub rejected the API key."),
+            CliError::Hub { status, message } if message.is_empty() => f.write_str(match status {
+                403 => "The API key does not allow this.",
+                404 | 405 => "This hub does not support this command.",
+                _ => "The hub answered with an error.",
+            }),
+            CliError::Hub { message, .. } => f.write_str(message),
             CliError::Usage(m)
             | CliError::UsageInRun(m)
             | CliError::Config(m)

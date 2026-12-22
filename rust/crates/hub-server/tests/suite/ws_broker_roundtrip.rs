@@ -6,9 +6,9 @@ use std::time::Duration;
 use data_encoding::BASE64;
 use futures_util::{SinkExt, StreamExt};
 use labtether_hub_server::ws_broker::{
-    AgentBroker, BrokerError, BrokerFrame, CommandReply, HubEvent, RealtimeEventBus,
-    RemoteViewProtocol, RemoteViewTicketStore, TerminalEvent, TerminalSessionBroker,
-    accept_agent_websocket,
+    AgentBroker, BrokerError, BrokerFrame, CommandOutcome, CommandReply, HubEvent,
+    RealtimeEventBus, RemoteViewProtocol, RemoteViewTicketStore, TerminalEvent,
+    TerminalSessionBroker, accept_agent_websocket,
 };
 use labtether_protocol::{CommandRequestData, HeartbeatData};
 use tokio::net::{TcpListener, TcpStream};
@@ -199,7 +199,10 @@ async fn websocket_agent_registration_command_reply_terminal_and_events() {
         HubEvent::CommandCompleted {
             asset_id: "lab-node-01".to_owned(),
             request_id,
-            reply: expected_reply,
+            reply: CommandOutcome {
+                status: expected_reply.status,
+                exit_code: expected_reply.exit_code,
+            },
         }
     );
 

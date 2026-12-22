@@ -31,7 +31,7 @@ pub enum StoreError {
     Database(#[from] sqlx::Error),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredAsset {
     pub asset_id: String,
     pub name: String,
@@ -39,9 +39,15 @@ pub struct StoredAsset {
     pub platform: String,
     pub capabilities: Vec<String>,
     pub last_seen_unix: i64,
+    /// What the device is, for example `host`. `None` until something reports it.
+    #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
+    pub device_type: Option<String>,
+    /// What reports it: `agent`, or a connector such as `docker`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredAlert {
     pub asset_id: String,
     #[serde(default)]
@@ -50,6 +56,13 @@ pub struct StoredAlert {
     pub active: bool,
     pub acknowledged: bool,
     pub updated_unix: i64,
+    /// When the alert opened. `None` for an alert stored by an older Hub.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_unix: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acknowledged_unix: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_unix: Option<i64>,
 }
 
 /// Returns current Unix time in whole seconds.
@@ -63,6 +76,8 @@ pub fn unix_now() -> i64 {
 /// Object-safe async persistence boundary shared by in-memory and Postgres Hub backends.
 pub trait HubStore: Send + Sync + fmt::Debug {
     fn upsert_asset(&self, asset: StoredAsset) -> StoreFuture<'_, ()>;
+    /// Forgets a device and its alert. A device that does not exist is not an error.
+    fn remove_asset<'a>(&'a self, asset_id: &'a str) -> StoreFuture<'a, ()>;
     fn list_assets(&self) -> StoreFuture<'_, Vec<StoredAsset>>;
     fn upsert_alert(&self, alert: StoredAlert) -> StoreFuture<'_, ()>;
     fn get_alert<'a>(&'a self, asset_id: &'a str) -> StoreFuture<'a, Option<StoredAlert>>;
@@ -106,6 +121,15 @@ impl HubStore for MemoryStore {
                 alert.asset_name.clone_from(&asset.name);
             }
             state.assets.insert(asset.asset_id.clone(), asset);
+            Ok(())
+        })
+    }
+
+    fn remove_asset<'a>(&'a self, asset_id: &'a str) -> StoreFuture<'a, ()> {
+        Box::pin(async move {
+            let mut guard = self.state.write().map_err(|_| StoreError::LockPoisoned)?;
+            guard.assets.remove(asset_id);
+            guard.alerts.remove(asset_id);
             Ok(())
         })
     }
@@ -170,8 +194,10 @@ impl HubStore for MemoryStore {
             let Some(alert) = state.alerts.get_mut(&asset_id) else {
                 return Err(StoreError::NotFound(asset_id));
             };
+            let now = unix_now();
             alert.acknowledged = true;
-            alert.updated_unix = unix_now();
+            alert.updated_unix = now;
+            alert.acknowledged_unix.get_or_insert(now);
             if let Some(asset) = state.assets.get(&alert.asset_id) {
                 alert.asset_name.clone_from(&asset.name);
             }
@@ -234,6 +260,7 @@ mod tests {
             platform: "linux".to_owned(),
             capabilities: vec!["terminal".to_owned(), "files".to_owned()],
             last_seen_unix: 1_700_000_000,
+            ..StoredAsset::default()
         }
     }
 
@@ -254,6 +281,7 @@ mod tests {
                 active: true,
                 acknowledged: false,
                 updated_unix: 1_700_000_010,
+                ..StoredAlert::default()
             })
             .await
             .expect("upsert alert");
@@ -293,6 +321,7 @@ mod tests {
                 active: true,
                 acknowledged: false,
                 updated_unix: 1_700_000_020,
+                ..StoredAlert::default()
             }],
         );
         assert!(matches!(

@@ -124,6 +124,15 @@ impl From<RawUpdatePlanRow> for PgUpdatePlanRow {
     }
 }
 
+/// What an update plan covers and how each device did.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct PgUpdatePlanProgress {
+    pub plan_id: String,
+    pub plan_state: String,
+    pub plan_targets: Value,
+    pub plan_results: Value,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, sqlx::FromRow)]
 pub struct PgPowerRequestRow {
     pub request_id: String,
@@ -306,6 +315,40 @@ impl PgTelemetryOpsRepo {
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().map(PgUpdatePlanRow::from).collect())
+    }
+
+    /// Stores the state, devices and results of an existing update plan.
+    pub async fn set_update_plan_progress(
+        &self,
+        progress: &PgUpdatePlanProgress,
+    ) -> Result<bool, PgTelemetryOpsError> {
+        let result = sqlx::query::<Postgres>(
+            "UPDATE update_plans \
+             SET plan_state = $2, plan_targets = $3, plan_results = $4 \
+             WHERE plan_id = $1",
+        )
+        .bind(&progress.plan_id)
+        .bind(&progress.plan_state)
+        .bind(&progress.plan_targets)
+        .bind(&progress.plan_results)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// Lists the progress of every update plan that has any.
+    pub async fn list_update_plan_progress(
+        &self,
+    ) -> Result<Vec<PgUpdatePlanProgress>, PgTelemetryOpsError> {
+        let rows = sqlx::query_as::<Postgres, PgUpdatePlanProgress>(
+            "SELECT plan_id, plan_state, plan_targets, plan_results \
+             FROM update_plans \
+             WHERE plan_state IS NOT NULL AND plan_targets IS NOT NULL \
+                 AND plan_results IS NOT NULL",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
     }
 
     /// Deletes an update plan by `plan_id`. Returns `true` if a row was removed.

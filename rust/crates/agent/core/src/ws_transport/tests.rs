@@ -19,6 +19,7 @@ fn cfg(url: &str, ca_pem: Option<String>, strict_pq: bool) -> WsTransportConfig 
         asset_id: "node-1".into(),
         hostname: "lab-host-01".into(),
         platform: "linux".into(),
+        capabilities: vec!["power".into()],
         ca_pem,
         strict_pq,
         connect_timeout: Duration::from_secs(5),
@@ -59,11 +60,15 @@ async fn mock_hub<S: AsyncRead + AsyncWrite + Unpin>(stream: S, want_hb: bool) {
         .unwrap();
     let reg = recv_ws(&mut ws).await.unwrap();
     let Some(F::Register {
-        asset_id, platform, ..
+        asset_id,
+        platform,
+        capabilities,
     }) = reg
     else {
         panic!("no reg")
     };
+    // Risk: the Hub offers restart only to a device that registers "power".
+    assert_eq!(capabilities, ["power"]);
     assert_eq!((asset_id.as_str(), platform.as_str()), ("node-1", "linux"));
     let ok_reg = F::Registered {
         asset_id,

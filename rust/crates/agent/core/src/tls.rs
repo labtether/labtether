@@ -200,8 +200,8 @@ pub fn client_config(tls: &TlsSettings) -> Result<Arc<ClientConfig>, TlsError> {
 /// Skip-verify: accepts any certificate but still checks that the server
 /// holds the key for the one it sent, as Go's `InsecureSkipVerify` does.
 #[derive(Debug)]
-struct AcceptAnyCertificate {
-    algorithms: WebPkiSupportedAlgorithms,
+pub(crate) struct AcceptAnyCertificate {
+    pub(crate) algorithms: WebPkiSupportedAlgorithms,
 }
 
 impl ServerCertVerifier for AcceptAnyCertificate {

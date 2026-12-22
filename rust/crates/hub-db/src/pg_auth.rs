@@ -66,6 +66,9 @@ pub struct PgApiKeyRow {
     pub id: String,
     pub user_id: String,
     pub name: String,
+    /// `None` for a row written before API keys worked. Such a key is never accepted.
+    #[serde(default)]
+    pub role: Option<String>,
     pub key_prefix: String,
     #[serde(skip_serializing)]
     pub key_hash: String,
@@ -82,6 +85,7 @@ impl fmt::Debug for PgApiKeyRow {
             .field("id", &self.id)
             .field("user_id", &self.user_id)
             .field("name", &self.name)
+            .field("role", &self.role)
             .field("key_prefix", &self.key_prefix)
             .field("key_hash", &"[redacted]")
             .field("scopes", &self.scopes)
@@ -98,6 +102,7 @@ struct ApiKeyDbRow {
     id: String,
     user_id: String,
     name: String,
+    role: Option<String>,
     key_prefix: String,
     key_hash: String,
     scopes: Json<Vec<String>>,
@@ -113,6 +118,7 @@ impl From<ApiKeyDbRow> for PgApiKeyRow {
             id: row.id,
             user_id: row.user_id,
             name: row.name,
+            role: row.role,
             key_prefix: row.key_prefix,
             key_hash: row.key_hash,
             scopes: row.scopes.0,
@@ -153,6 +159,30 @@ impl PgAuthRepo {
             "INSERT INTO users \
                  (id, username, display_name, role, password_hash, disabled, created_unix, updated_unix) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        )
+        .bind(&user.id)
+        .bind(&user.username)
+        .bind(&user.display_name)
+        .bind(&user.role)
+        .bind(&user.password_hash)
+        .bind(user.disabled)
+        .bind(user.created_unix)
+        .bind(user.updated_unix)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Inserts a user, or replaces the stored account with the same `id`.
+    pub async fn upsert_user(&self, user: &PgUserRow) -> Result<(), StoreError> {
+        sqlx::query::<Postgres>(
+            "INSERT INTO users \
+                 (id, username, display_name, role, password_hash, disabled, created_unix, updated_unix) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
+             ON CONFLICT (id) DO UPDATE SET username = EXCLUDED.username, \
+                 display_name = EXCLUDED.display_name, role = EXCLUDED.role, \
+                 password_hash = EXCLUDED.password_hash, disabled = EXCLUDED.disabled, \
+                 updated_unix = EXCLUDED.updated_unix",
         )
         .bind(&user.id)
         .bind(&user.username)
@@ -270,6 +300,22 @@ impl PgAuthRepo {
         Ok(row)
     }
 
+    /// Lists sessions that are neither revoked nor expired at `now_unix`.
+    pub async fn list_active_sessions(
+        &self,
+        now_unix: i64,
+    ) -> Result<Vec<PgSessionRow>, StoreError> {
+        let rows = sqlx::query_as::<Postgres, PgSessionRow>(
+            "SELECT token_hash, user_id, created_unix, expires_unix, revoked \
+             FROM sessions \
+             WHERE NOT revoked AND expires_unix > $1",
+        )
+        .bind(now_unix)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
     /// Marks an active session as revoked. Returns `true` if a row transitioned to revoked.
     pub async fn revoke_session(&self, token_hash: &str) -> Result<bool, StoreError> {
         let result = sqlx::query::<Postgres>(
@@ -299,8 +345,8 @@ impl PgAuthRepo {
     pub async fn insert_api_key(&self, api_key: &PgApiKeyRow) -> Result<(), StoreError> {
         sqlx::query::<Postgres>(
             "INSERT INTO api_keys \
-                 (id, user_id, name, key_prefix, key_hash, scopes, created_unix, last_used_unix, expires_unix, revoked) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+                 (id, user_id, name, key_prefix, key_hash, scopes, created_unix, last_used_unix, expires_unix, revoked, role) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
         )
         .bind(&api_key.id)
         .bind(&api_key.user_id)
@@ -312,6 +358,7 @@ impl PgAuthRepo {
         .bind(api_key.last_used_unix)
         .bind(api_key.expires_unix)
         .bind(api_key.revoked)
+        .bind(&api_key.role)
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -324,7 +371,7 @@ impl PgAuthRepo {
     ) -> Result<Option<PgApiKeyRow>, StoreError> {
         let row = sqlx::query_as::<Postgres, ApiKeyDbRow>(
             "SELECT \
-                 id, user_id, name, key_prefix, key_hash, scopes, \
+                 id, user_id, name, role, key_prefix, key_hash, scopes, \
                  created_unix, last_used_unix, expires_unix, revoked \
              FROM api_keys \
              WHERE key_hash = $1",
@@ -339,7 +386,7 @@ impl PgAuthRepo {
     pub async fn list_api_keys(&self) -> Result<Vec<PgApiKeyRow>, StoreError> {
         let rows = sqlx::query_as::<Postgres, ApiKeyDbRow>(
             "SELECT \
-                 id, user_id, name, key_prefix, key_hash, scopes, \
+                 id, user_id, name, role, key_prefix, key_hash, scopes, \
                  created_unix, last_used_unix, expires_unix, revoked \
              FROM api_keys \
              ORDER BY created_unix ASC, id ASC",
@@ -356,7 +403,7 @@ impl PgAuthRepo {
     ) -> Result<Vec<PgApiKeyRow>, StoreError> {
         let rows = sqlx::query_as::<Postgres, ApiKeyDbRow>(
             "SELECT \
-                 id, user_id, name, key_prefix, key_hash, scopes, \
+                 id, user_id, name, role, key_prefix, key_hash, scopes, \
                  created_unix, last_used_unix, expires_unix, revoked \
              FROM api_keys \
              WHERE user_id = $1 \
@@ -383,6 +430,15 @@ impl PgAuthRepo {
         .bind(last_used_unix)
         .execute(&self.pool)
         .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// Deletes an API key row. Returns `false` when there was none.
+    pub async fn delete_api_key(&self, id: &str) -> Result<bool, StoreError> {
+        let result = sqlx::query::<Postgres>("DELETE FROM api_keys WHERE id = $1")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
         Ok(result.rows_affected() > 0)
     }
 
@@ -432,6 +488,7 @@ mod tests {
             id: "key-01".to_owned(),
             user_id: "usr-01".to_owned(),
             name: "ci-reader".to_owned(),
+            role: Some("viewer".to_owned()),
             key_prefix: "demo1".to_owned(),
             key_hash: key_hash.to_owned(),
             scopes: vec!["assets:read".to_owned()],

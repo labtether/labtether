@@ -10,6 +10,8 @@ use labtether_connector_storage::{PbsClient, TrueNasClient};
 use labtether_hub_core::telemetry::MetricPoint;
 use labtether_hub_db::StoredAsset;
 
+use crate::routes_connectors::docker_host_error;
+
 use super::{ConnectorPollStatus, ConnectorTarget, MAX_ERROR_CHARS};
 
 type PollOutput = (Vec<StoredAsset>, Vec<MetricPoint>, String);
@@ -46,7 +48,7 @@ pub(super) async fn poll_target_bounded(
             )
         }
         Err(_) => {
-            let message = "poll timed out".to_owned();
+            let message = format!("No answer from {name}.");
             (
                 false,
                 Vec::new(),
@@ -104,19 +106,22 @@ async fn execute_poll(
         ConnectorTarget::Docker {
             base_url,
             ca_pem,
+            identity,
             strict_pq,
             ..
         } => {
             let ca_bytes = clean_pem(ca_pem).map(str::as_bytes);
-            let client = DockerClient::with_tls(base_url, ca_bytes, *strict_pq)
-                .map_err(err_string)?
-                .with_timeout(timeout);
-            let containers = client.list_containers(true).await.map_err(err_string)?;
+            let client =
+                DockerClient::with_identity(base_url, ca_bytes, identity.as_ref(), *strict_pq)
+                    .map_err(err_string)?
+                    .with_timeout(timeout);
+            let containers = client.list_containers(true).await;
+            let containers = containers.map_err(|err| docker_host_error(name, &err))?;
             let running = containers
                 .iter()
                 .filter(|item| item.state.eq_ignore_ascii_case("running"))
                 .count();
-            let asset_id = format!("docker:{id}");
+            let asset_id = docker_asset_id(id);
             let metrics = vec![
                 metric_point(
                     &asset_id,
@@ -275,6 +280,10 @@ async fn execute_poll(
     }
 }
 
+pub(super) fn docker_asset_id(id: &str) -> String {
+    format!("docker:{id}")
+}
+
 fn build_asset(
     asset_id: String,
     name: &str,
@@ -290,6 +299,20 @@ fn build_asset(
         platform: platform.to_owned(),
         capabilities: vec![platform.to_owned(), capability.to_owned()],
         last_seen_unix,
+        device_type: device_type(platform).map(str::to_owned),
+        source: Some(platform.to_owned()),
+    }
+}
+
+/// The device type names that LabTether 2.x and its Home Assistant integration use.
+fn device_type(platform: &str) -> Option<&'static str> {
+    match platform {
+        "proxmox" => Some("hypervisor-node"),
+        "docker" | "portainer" => Some("container-host"),
+        "truenas" => Some("nas"),
+        "pbs" => Some("storage-controller"),
+        "homeassistant" => Some("connector-cluster"),
+        _ => None,
     }
 }
 

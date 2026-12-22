@@ -4,69 +4,80 @@ use axum::Json;
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri};
-use labtether_client_core::endpoints::{
-    AuditEventSummary, ContainerSummary, HealthCheckSummary, ServiceSummary, TopologyEdgeSummary,
-};
+use labtether_client_core::endpoints::{AuditEventSummary, ServiceSummary, TopologyEdgeSummary};
+use labtether_client_core::hub_records::EdgeRecord;
 use labtether_hub_db::unix_now;
 
+use crate::access;
+use crate::audit_log::AuditEntry;
+use crate::routes_auth::AuthKind;
+use crate::topology_edges::Edge;
+
 use super::validation::{
-    check_opt, check_text, normalize_ports, parse_optional_id, query_param, reject_ws_or_ctrl,
-    validate_optional_http_url,
+    check_opt, check_text, parse_optional_id, query_param, validate_optional_http_url,
 };
 use super::{
     ApiError, DEFAULT_AUDIT_LIMIT, MAX_AUDIT_LIMIT, MAX_FIELD_LEN, MAX_ID_LEN, MAX_NAME_LEN,
-    MAX_RECORDS, MAX_TARGET_LEN, MAX_URL_LEN, SecurityPostureResponse, V2CompatState,
-    read_json_body, require_bearer, upsert_item,
+    MAX_TARGET_LEN, SecurityPostureResponse, V2CompatState, read_json_body, require_bearer,
+    upsert_item,
 };
 
 pub(super) async fn list_edges(
     State(state): State<V2CompatState>,
     headers: HeaderMap,
-) -> Result<Json<Vec<TopologyEdgeSummary>>, ApiError> {
+) -> Result<Json<Vec<EdgeRecord>>, ApiError> {
     require_bearer(&state, &headers)?;
-    Ok(Json(state.edges()))
+    let edges = state.edges.list();
+    Ok(Json(edges.into_iter().map(edge_record).collect()))
+}
+
+fn edge_record(edge: Edge) -> EdgeRecord {
+    EdgeRecord {
+        summary: TopologyEdgeSummary {
+            id: edge.id,
+            source_asset_id: edge.source_asset_id,
+            target_asset_id: edge.target_asset_id,
+            relationship_type: edge.relation.to_owned(),
+            criticality: edge.criticality,
+            origin: edge.origin,
+        },
+        label: edge.label,
+    }
 }
 
 pub(super) async fn upsert_edge(
     State(state): State<V2CompatState>,
     headers: HeaderMap,
     body: Body,
-) -> Result<(StatusCode, Json<TopologyEdgeSummary>), ApiError> {
+) -> Result<(StatusCode, Json<EdgeRecord>), ApiError> {
     require_bearer(&state, &headers)?;
     let req: TopologyEdgeSummary = read_json_body(body).await?;
     let explicit_id = parse_optional_id(&req.id)?;
-    let source_asset_id = check_text(&req.source_asset_id, "source_asset_id", MAX_ID_LEN, true)?;
-    let target_asset_id = check_text(&req.target_asset_id, "target_asset_id", MAX_ID_LEN, true)?;
-    if source_asset_id == target_asset_id {
+    let source = check_text(&req.source_asset_id, "source_asset_id", MAX_ID_LEN, true)?;
+    let target = check_text(&req.target_asset_id, "target_asset_id", MAX_ID_LEN, true)?;
+    if source == target {
         return Err(ApiError::bad_request(
             "source_asset_id and target_asset_id must differ",
         ));
     }
-    let relationship_type = check_text(
+    let relation = check_text(
         &req.relationship_type,
         "relationship_type",
         MAX_FIELD_LEN,
         true,
     )?;
-    let criticality = check_text(&req.criticality, "criticality", MAX_FIELD_LEN, false)?;
-    let origin = check_text(&req.origin, "origin", MAX_FIELD_LEN, false)?;
-
-    let (status, Json(record)) = state.write_records(|r| {
-        let id = explicit_id.unwrap_or_else(|| r.next_id("edge"));
-        let record = TopologyEdgeSummary {
-            id: id.clone(),
-            source_asset_id,
-            target_asset_id,
-            relationship_type,
-            criticality,
-            origin,
-        };
-        upsert_item(&mut r.edges, record, |item| item.id == id)
-    })?;
-    if let Some(pg) = &state.pg {
-        super::pg_sync::persist_edge(pg, &record).await?;
+    let mut edge = Edge::new(source, target, &relation);
+    edge.criticality = check_text(&req.criticality, "criticality", MAX_FIELD_LEN, false)?;
+    edge.origin = check_text(&req.origin, "origin", MAX_FIELD_LEN, false)?;
+    if let Some(id) = explicit_id {
+        edge.id = id;
     }
-    Ok((status, Json(record)))
+    state
+        .edges
+        .save(edge.clone())
+        .await
+        .map_err(ApiError::internal)?;
+    Ok((StatusCode::CREATED, Json(edge_record(edge))))
 }
 
 pub(super) async fn list_web_services(
@@ -109,64 +120,6 @@ pub(super) async fn upsert_web_service(
     Ok((status, Json(record)))
 }
 
-pub(super) async fn list_containers(
-    State(state): State<V2CompatState>,
-    headers: HeaderMap,
-    uri: Uri,
-) -> Result<Json<Vec<ContainerSummary>>, ApiError> {
-    require_bearer(&state, &headers)?;
-    let query = uri.query().unwrap_or_default();
-    let host_id = query_param(query, "host_id")?;
-    let running_only = match query_param(query, "running_only")?
-        .map(|v| v.to_ascii_lowercase())
-        .as_deref()
-    {
-        None => false,
-        Some("true" | "1") => true,
-        Some("false" | "0") => false,
-        Some(_) => return Err(ApiError::bad_request("running_only must be true or false")),
-    };
-    let items = state.read_records(|r| {
-        r.containers
-            .iter()
-            .filter(|c| host_id.as_deref().is_none_or(|id| c.host_asset_id == id))
-            .filter(|c| !running_only || c.state.eq_ignore_ascii_case("running"))
-            .cloned()
-            .collect()
-    });
-    Ok(Json(items))
-}
-
-pub(super) async fn upsert_container(
-    State(state): State<V2CompatState>,
-    headers: HeaderMap,
-    body: Body,
-) -> Result<(StatusCode, Json<ContainerSummary>), ApiError> {
-    require_bearer(&state, &headers)?;
-    let req: ContainerSummary = read_json_body(body).await?;
-    let explicit_id = parse_optional_id(&req.id)?;
-    let host_asset_id = check_text(&req.host_asset_id, "host_asset_id", MAX_ID_LEN, true)?;
-    let name = check_text(&req.name, "name", MAX_NAME_LEN, true)?;
-    let image = check_text(&req.image, "image", MAX_URL_LEN, true)?;
-    let ctr_state = check_text(&req.state, "state", MAX_FIELD_LEN, true)?;
-    let status = check_text(&req.status, "status", MAX_NAME_LEN, false)?;
-    let ports = normalize_ports(&req.ports)?;
-
-    state.write_records(|r| {
-        let id = explicit_id.unwrap_or_else(|| r.next_id("ctr"));
-        let record = ContainerSummary {
-            id: id.clone(),
-            host_asset_id,
-            name,
-            image,
-            state: ctr_state,
-            status,
-            ports,
-        };
-        upsert_item(&mut r.containers, record, |item| item.id == id)
-    })
-}
-
 pub(super) async fn list_audit_events(
     State(state): State<V2CompatState>,
     headers: HeaderMap,
@@ -180,8 +133,8 @@ pub(super) async fn list_audit_events(
             .map_err(|_| ApiError::bad_request("limit must be a non-negative integer"))?
             .clamp(1, MAX_AUDIT_LIMIT),
     };
-    let items = state.read_records(|r| r.audit_events.iter().rev().take(limit).cloned().collect());
-    Ok(Json(items))
+    let entries = state.audit.latest(limit);
+    Ok(Json(entries.into_iter().map(audit_summary).collect()))
 }
 
 pub(super) async fn append_audit_event(
@@ -205,76 +158,37 @@ pub(super) async fn append_audit_event(
         req.timestamp_unix
     };
 
-    let record = state.write_records(|r| {
-        let id = explicit_id.unwrap_or_else(|| r.next_id("audit"));
-        let ev = AuditEventSummary {
-            id,
-            kind,
-            actor_id,
-            target,
-            decision,
-            timestamp_unix,
-        };
-        if r.audit_events.len() >= MAX_RECORDS {
-            r.audit_events.remove(0);
-        }
-        r.audit_events.push(ev.clone());
-        ev
-    });
-    if let Some(pg) = &state.pg {
-        super::pg_sync::persist_audit_event(pg, &record).await?;
-    }
-    Ok((StatusCode::CREATED, Json(record)))
+    // Only the Hub API token may name someone else as the actor.
+    let caller = access::current().filter(|caller| caller.kind != AuthKind::ApiToken);
+    let actor = caller
+        .map(|caller| caller.name)
+        .or(actor_id)
+        .unwrap_or_else(|| access::HUB_TOKEN_NAME.to_owned());
+    let entry = state
+        .audit
+        .append(AuditEntry {
+            id: explicit_id.unwrap_or_default(),
+            action: kind,
+            actor,
+            target: target.unwrap_or_default(),
+            outcome: decision.unwrap_or_else(|| "allowed".to_owned()),
+            detail: String::new(),
+            created_unix: timestamp_unix,
+        })
+        .await
+        .map_err(|err| ApiError::internal(format!("persist audit event: {err}")))?;
+    Ok((StatusCode::CREATED, Json(audit_summary(entry))))
 }
 
-pub(super) async fn list_synthetic_checks(
-    State(state): State<V2CompatState>,
-    headers: HeaderMap,
-) -> Result<Json<Vec<HealthCheckSummary>>, ApiError> {
-    require_bearer(&state, &headers)?;
-    Ok(Json(state.synthetic_checks()))
-}
-
-pub(super) async fn upsert_synthetic_check(
-    State(state): State<V2CompatState>,
-    headers: HeaderMap,
-    body: Body,
-) -> Result<(StatusCode, Json<HealthCheckSummary>), ApiError> {
-    require_bearer(&state, &headers)?;
-    let req: HealthCheckSummary = read_json_body(body).await?;
-    let explicit_id = parse_optional_id(&req.id)?;
-    let name = check_text(&req.name, "name", MAX_NAME_LEN, true)?;
-    let check_type = check_text(&req.check_type, "check_type", MAX_FIELD_LEN, true)?;
-    let target = check_text(&req.target, "target", MAX_URL_LEN, true)?;
-    reject_ws_or_ctrl(&target, "target")?;
-    if req.interval_seconds == 0 {
-        return Err(ApiError::bad_request(
-            "interval_seconds must be greater than zero",
-        ));
+fn audit_summary(entry: AuditEntry) -> AuditEventSummary {
+    AuditEventSummary {
+        id: entry.id,
+        kind: entry.action,
+        actor_id: Some(entry.actor),
+        target: (!entry.target.is_empty()).then_some(entry.target),
+        decision: Some(entry.outcome),
+        timestamp_unix: entry.created_unix,
     }
-    if req.last_run_unix.is_some_and(|ts| ts < 0) {
-        return Err(ApiError::bad_request("last_run_unix must be non-negative"));
-    }
-    let last_status = check_opt(&req.last_status, "last_status", MAX_FIELD_LEN)?;
-
-    let (status, Json(record)) = state.write_records(|r| {
-        let id = explicit_id.unwrap_or_else(|| r.next_id("chk"));
-        let record = HealthCheckSummary {
-            id: id.clone(),
-            name,
-            check_type,
-            target,
-            interval_seconds: req.interval_seconds,
-            enabled: req.enabled,
-            last_status,
-            last_run_unix: req.last_run_unix,
-        };
-        upsert_item(&mut r.synthetic_checks, record, |item| item.id == id)
-    })?;
-    if let Some(pg) = &state.pg {
-        super::pg_sync::persist_synthetic_check(pg, &record).await?;
-    }
-    Ok((status, Json(record)))
 }
 
 pub(super) async fn get_security_posture(

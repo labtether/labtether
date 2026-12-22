@@ -23,6 +23,8 @@ pub struct TlsMaterial {
     pub certs: Vec<CertificateDer<'static>>,
     pub key: PrivateKeyDer<'static>,
     pub strict_pq: bool,
+    /// The CA the Hub made for itself, in automatic mode only.
+    pub auto_ca_path: Option<PathBuf>,
 }
 
 pub fn non_empty_env_with(get: &impl Fn(&str) -> Option<String>, name: &str) -> Option<String> {
@@ -101,6 +103,7 @@ pub fn resolve_tls_material_with(
                 certs,
                 key,
                 strict_pq,
+                auto_ca_path: None,
             }));
         }
         (Some(_), None) | (None, Some(_)) => {
@@ -124,8 +127,7 @@ pub fn resolve_tls_material_with(
         ));
     }
 
-    let data_dir = non_empty_env_with(get, "LABTETHER_DATA_DIR").unwrap_or_else(|| "/data".into());
-    let certs_dir = PathBuf::from(data_dir).join("certs");
+    let certs_dir = auto_certs_dir(get);
     let external_url = non_empty_env_with(get, "LABTETHER_EXTERNAL_URL");
     let ca_share_dir = non_empty_env_with(get, "LABTETHER_CA_SHARE_DIR").map(PathBuf::from);
     let (certs, key) =
@@ -134,7 +136,40 @@ pub fn resolve_tls_material_with(
         certs,
         key,
         strict_pq,
+        auto_ca_path: Some(certs_dir.join("ca.crt")),
     }))
+}
+
+fn auto_certs_dir(get: &impl Fn(&str) -> Option<String>) -> PathBuf {
+    let data_dir = non_empty_env_with(get, "LABTETHER_DATA_DIR").unwrap_or_else(|| "/data".into());
+    PathBuf::from(data_dir).join("certs")
+}
+
+/// Points `healthcheck` at the CA the Hub made for itself, so the container's
+/// health check trusts an automatic certificate without extra settings.
+pub fn healthcheck_args_with_auto_ca(
+    get: &impl Fn(&str) -> Option<String>,
+    mut args: Vec<String>,
+) -> Vec<String> {
+    let is_set = |name: &str| non_empty_env_with(get, name).is_some();
+    let auto_mode = non_empty_env_with(get, "LABTETHER_TLS_MODE")
+        .is_some_and(|mode| mode.eq_ignore_ascii_case("auto"))
+        && !is_set("LABTETHER_TLS_CERT");
+    if args.first().map(String::as_str) != Some("healthcheck")
+        || !auto_mode
+        || is_set("LABTETHER_HEALTHCHECK_CA")
+        || args
+            .iter()
+            .any(|arg| arg.starts_with("--ca-cert") || arg.starts_with("--url"))
+    {
+        return args;
+    }
+    let ca = auto_certs_dir(get).join("ca.crt");
+    if ca.is_file() {
+        args.push("--ca-cert".to_owned());
+        args.push(ca.display().to_string());
+    }
+    args
 }
 
 fn load_pair(
@@ -293,7 +328,13 @@ fn ensure_auto_certs(
         write_file_mode(&share_dir.join("ca.crt"), ca_cert_pem.as_bytes(), 0o600)?;
     }
 
-    load_pair(&server_cert_path, &server_key_path)
+    let (mut certs, key) = load_pair(&server_cert_path, &server_key_path)?;
+    // Sent along so an app can show the CA's fingerprint and ask to trust it.
+    certs.extend(
+        load_pem_certs(ca_cert_pem.as_bytes())
+            .map_err(|err| format!("invalid cert '{}': {err}", ca_cert_path.display()))?,
+    );
+    Ok((certs, key))
 }
 
 #[cfg(test)]
@@ -353,6 +394,21 @@ mod tests {
             .unwrap()
             .expect("auto TLS material");
         assert!(mat1.strict_pq);
+        // Risk: without this path the Hub has no CA to hand out and its own
+        // container health check fails, so the container never turns healthy.
+        let ca_path = data_dir.join("certs/ca.crt");
+        assert_eq!(mat1.auto_ca_path.as_ref(), Some(&ca_path));
+        assert_eq!(
+            healthcheck_args_with_auto_ca(
+                &|k| env_first.get(k).cloned(),
+                vec!["healthcheck".to_owned()]
+            ),
+            [
+                "healthcheck".to_owned(),
+                "--ca-cert".to_owned(),
+                ca_path.display().to_string()
+            ]
+        );
         let ca1 = fs::read(data_dir.join("certs/ca.crt")).unwrap();
         let leaf1 = fs::read(data_dir.join("certs/server.crt")).unwrap();
         assert_eq!(fs::read(ca_share.join("ca.crt")).unwrap(), ca1);
