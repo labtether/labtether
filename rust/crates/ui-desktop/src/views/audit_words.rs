@@ -96,6 +96,16 @@ fn words(entry: &AuditLogItem) -> Option<Words> {
         "process.kill" => say("stopped {}", "stop {}", "a process"),
         "packages.install" => say("installed {}", "install {}", "packages"),
         "packages.update" => say("updated {}", "update {}", "packages"),
+        "remote_view.open" => say(
+            "opened the screen of {}",
+            "open the screen of {}",
+            "a device",
+        ),
+        "remote_view.close" => say(
+            "closed the screen of {}",
+            "close the screen of {}",
+            "a device",
+        ),
         "device.command" => say("ran {}", "run {}", "a command"),
         "group.create" => say("created the group {}", "create the group {}", ""),
         "group.update" => say("changed the group {}", "change the group {}", ""),

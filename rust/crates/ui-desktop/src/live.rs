@@ -245,7 +245,9 @@ pub(crate) struct Hub {
 }
 
 impl Hub {
-    async fn open(config: &LiveHubConfig) -> Result<(Self, Option<SignedIn>), HubFailure> {
+    pub(crate) async fn open(
+        config: &LiveHubConfig,
+    ) -> Result<(Self, Option<SignedIn>), HubFailure> {
         let url = validate_hub_url(&config.hub_url).map_err(|_| HubFailure::UnknownAnswer)?;
         let roots = match &config.ca_pem {
             Some(pem) => root_cert_store_from_pem(pem).map_err(|_| HubFailure::BadCertificate)?,
