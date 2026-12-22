@@ -231,12 +231,7 @@ impl DesktopShell {
     }
 
     fn no_file_dialog(&mut self, cx: &mut Context<Self>) {
-        let message = if cfg!(target_os = "linux") {
-            "The file dialog did not open. It needs xdg-desktop-portal."
-        } else {
-            "The file dialog did not open."
-        };
-        self.notify_person(ToastLevel::Error, message, cx);
+        self.notify_person(ToastLevel::Error, NoDialog::message(), cx);
     }
 
     fn transfer(

@@ -41,7 +41,13 @@ impl Talk<'_> {
                 HubCommand::Code(code) => return Some(code),
                 HubCommand::Watch(watch) => *self.watch = Some(watch),
                 // No page has a button for a Hub without a sign-in.
-                HubCommand::Refresh | HubCommand::Run(_) | HubCommand::Submit(..) => {}
+                HubCommand::Refresh
+                | HubCommand::Run(_)
+                | HubCommand::Submit(..)
+                | HubCommand::Incidents(_)
+                | HubCommand::OpenTerminal(_)
+                | HubCommand::Files(_)
+                | HubCommand::Docker(_) => {}
             }
         }
     }

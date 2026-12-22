@@ -14,6 +14,7 @@ use labtether_client_core::{ClientError, HubClient};
 use labtether_ui_state::forms::{FormAnswer, FormRequest};
 use labtether_ui_state::{ContainerAction, DeviceAction, HubAction, PowerAction};
 
+use crate::docker_calls;
 use crate::live::ActionAnswer;
 use crate::live_sign_in::first_sign_in;
 use crate::sign_in_calls;
@@ -43,6 +44,7 @@ pub(crate) async fn send(
             .docker_container_action(connector_id, id, container_word(*action))
             .await
             .map(drop)?,
+        HubAction::Docker(action) => return docker_calls::send(client, action).await,
         HubAction::RunAction(_) => {
             let run = client.run_saved_action(id).await?;
             return Ok(ActionAnswer::Run {
@@ -133,6 +135,7 @@ pub(crate) async fn send(
         HubAction::SetAutomaticAgentUpdates(_, on) => {
             client.set_automatic_agent_updates(*on).await?;
         }
+        HubAction::DeleteRecording(_) => client.delete_recording(id).await?,
         HubAction::SignOut(_) => client.sign_out().await?,
         HubAction::Device(action) => {
             let answer = match action {
@@ -227,6 +230,9 @@ pub(crate) async fn submit(
         }
         FormRequest::OpenGroupWindow { group, window } => {
             client.open_group_window(&group.id, &window).await?;
+        }
+        FormRequest::ChangeRecording { now, wanted } => {
+            client.change_recording_settings(now, wanted).await?;
         }
     }
     Ok(FormAnswer::Done)

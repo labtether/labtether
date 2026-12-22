@@ -9,6 +9,59 @@ use crate::DesktopShell;
 /// The system or the browser did not open its dialog.
 pub(crate) struct NoDialog;
 
+impl NoDialog {
+    pub(crate) const fn message() -> &'static str {
+        if cfg!(target_os = "linux") {
+            "The file dialog did not open. It needs xdg-desktop-portal."
+        } else {
+            "The file dialog did not open."
+        }
+    }
+}
+
+const NOT_TEXT: &str = "This is not a text file.";
+
+/// The text of one file of up to `most` bytes, or why there is none. `None` when the person
+/// chose no file.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn choose_text(
+    most: u64,
+    cx: &mut Context<DesktopShell>,
+) -> impl Future<Output = Option<Result<String, &'static str>>> + use<> {
+    let chosen = cx.prompt_for_paths(gpui::PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: false,
+        prompt: Some("Choose".into()),
+    });
+    let background = cx.background_executor().clone();
+    async move {
+        let path = match chosen.await.ok()? {
+            Ok(paths) => paths?.into_iter().next()?,
+            Err(_) => return Some(Err(NoDialog::message())),
+        };
+        let read = async move {
+            let is_small = std::fs::metadata(&path).ok()?.len() <= most;
+            is_small.then(|| std::fs::read_to_string(&path).ok())?
+        };
+        Some(background.spawn(read).await.ok_or(NOT_TEXT))
+    }
+}
+
+#[cfg(target_family = "wasm")]
+pub(crate) fn choose_text(
+    most: u64,
+    _: &mut Context<DesktopShell>,
+) -> impl Future<Output = Option<Result<String, &'static str>>> + use<> {
+    let chosen = pick(false);
+    async move {
+        match chosen.await {
+            Ok(files) => Some(files.first()?.text(most).await.ok_or(NOT_TEXT)),
+            Err(NoDialog) => Some(Err(NoDialog::message())),
+        }
+    }
+}
+
 /// Files to send to a device. Empty when the person chose none.
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn choose_files(
@@ -58,11 +111,16 @@ pub(crate) fn choose_target(
     std::future::ready(Ok(Some(LocalFile::to_download(file_name(path)))))
 }
 
-/// Opens the dialog of the browser at once, because it does so only right after a click.
 #[cfg(target_family = "wasm")]
 pub(crate) fn choose_files(
     _: &mut Context<DesktopShell>,
 ) -> impl Future<Output = Result<Vec<LocalFile>, NoDialog>> + use<> {
+    pick(true)
+}
+
+/// Opens the dialog of the browser at once, because it does so only right after a click.
+#[cfg(target_family = "wasm")]
+fn pick(several: bool) -> impl Future<Output = Result<Vec<LocalFile>, NoDialog>> {
     use crate::web::on_event;
     use tokio::sync::mpsc;
     use wasm_bindgen::JsCast;
@@ -74,7 +132,7 @@ pub(crate) fn choose_files(
     let (tell, mut answered) = mpsc::unbounded_channel();
     let listeners = input.as_ref().map(|input| {
         input.set_type("file");
-        input.set_multiple(true);
+        input.set_multiple(several);
         let listeners = ["change", "cancel"].map(|name| {
             let tell = tell.clone();
             on_event(input, name, move |_| {

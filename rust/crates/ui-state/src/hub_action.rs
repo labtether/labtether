@@ -8,6 +8,7 @@ use std::fmt;
 use labtether_client_core::connections::GuestAction;
 
 use crate::device_action::DeviceAction;
+use crate::docker::DockerAction;
 use crate::sign_in_action::SignInAction;
 
 /// What a power action does to a device.
@@ -68,6 +69,8 @@ pub enum HubAction {
         connector_id: String,
         action: ContainerAction,
     },
+    /// Everything else on the Containers page.
+    Docker(DockerAction),
     RunAction(Target),
     DeleteAction(Target),
     /// The target is called "the link to pve01".
@@ -111,6 +114,8 @@ pub enum HubAction {
     },
     CheckAgentRelease(Target),
     SetAutomaticAgentUpdates(Target, bool),
+    /// The target is called "the recording of nas01".
+    DeleteRecording(Target),
     /// Ends the session of the person who uses the app.
     SignOut(Target),
     /// From the view of one device.
@@ -129,6 +134,7 @@ impl HubAction {
     /// The word on the button or menu item.
     pub const fn label(&self) -> &'static str {
         match self {
+            Self::Docker(action) => action.label(),
             Self::AcknowledgeAlert(_) => "Acknowledge",
             Self::Power(_, PowerAction::Restart) => "Restart",
             Self::Power(_, PowerAction::ShutDown) => "Shut down",
@@ -173,6 +179,7 @@ impl HubAction {
             | Self::DeleteService(_)
             | Self::DeleteHealthCheck(_)
             | Self::DeleteAlertRule(_)
+            | Self::DeleteRecording(_)
             | Self::DeleteChannel(_) => "Delete",
             Self::SetUserEnabled(_, true) => "Enable",
             Self::SetUserEnabled(_, false) => "Disable",
@@ -189,6 +196,7 @@ impl HubAction {
     /// The word on the button while the Hub has not answered.
     pub const fn busy_label(&self) -> &'static str {
         match self {
+            Self::Docker(action) => action.busy_label(),
             Self::AcknowledgeAlert(_) => "Acknowledging",
             Self::RevokeApiKey(_)
             | Self::RevokeEnrollmentToken(_)
@@ -215,6 +223,7 @@ impl HubAction {
             | Self::DeleteService(_)
             | Self::DeleteHealthCheck(_)
             | Self::DeleteAlertRule(_)
+            | Self::DeleteRecording(_)
             | Self::DeleteChannel(_) => "Deleting",
             Self::SignOut(_) => "Signing out",
             Self::Device(action) => action.busy_label(),
@@ -227,6 +236,9 @@ impl HubAction {
     /// Whether the button gets the red style.
     pub const fn is_danger(&self) -> bool {
         if let Self::Device(action) = self {
+            return action.is_danger();
+        }
+        if let Self::Docker(action) = self {
             return action.is_danger();
         }
         matches!(
@@ -251,6 +263,7 @@ impl HubAction {
                 | Self::DeleteAction(_)
                 | Self::DeleteWebhook(_)
                 | Self::DeleteChannel(_)
+                | Self::DeleteRecording(_)
                 | Self::DeleteSchedule(_)
                 | Self::DeleteService(_)
                 | Self::DeleteHealthCheck(_)
@@ -268,6 +281,7 @@ impl HubAction {
             return Some(action.confirmation());
         }
         let body = match self {
+            Self::Docker(action) => return action.confirmation(),
             Self::RevokeApiKey(_) => Some("Anything using this key stops working."),
             Self::RevokeEnrollmentToken(_) => Some("New devices cannot use this token."),
             Self::RevokeDeviceAccess(_) => {
@@ -316,6 +330,7 @@ impl HubAction {
     pub fn done_message(&self) -> String {
         let target = self.target();
         match self {
+            Self::Docker(action) => action.done_message(),
             Self::AcknowledgeAlert(_) => format!("Acknowledged {target}."),
             Self::RevokeApiKey(_) | Self::RevokeEnrollmentToken(_) => format!("Revoked {target}."),
             Self::RevokeDeviceAccess(_) => format!("Revoked access of {target}."),
@@ -362,6 +377,7 @@ impl HubAction {
             | Self::DeleteService(_)
             | Self::DeleteHealthCheck(_)
             | Self::DeleteAlertRule(_)
+            | Self::DeleteRecording(_)
             | Self::DeleteChannel(_) => {
                 format!("Deleted {target}.")
             }
@@ -434,6 +450,7 @@ impl HubAction {
             | Self::SetChannelEnabled(target, _)
             | Self::TestChannel(target)
             | Self::DeleteChannel(target)
+            | Self::DeleteRecording(target)
             | Self::DeleteSchedule(target)
             | Self::DeleteService(target)
             | Self::SetHealthCheckEnabled(target, _)
@@ -445,6 +462,7 @@ impl HubAction {
             | Self::SignOut(target) => target,
             Self::Device(action) => action.device(),
             Self::SignIn(action) => action.target(),
+            Self::Docker(action) => &action.target,
         }
     }
 }

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use labtether_agent_config::Environment;
 use labtether_agent_core::v3_loop::{
-    V3CommandExecutor, V3FileService, V3HeartbeatProvider, V3LinkEvent, V3Terminals,
+    V3CommandExecutor, V3FileService, V3HeartbeatProvider, V3LinkEvent, V3StackService, V3Terminals,
 };
 use labtether_agent_core::ws_transport::{AgentCommandReply, WsTransportConfig};
 use labtether_agent_update::trial::{self, Start, Watch};
@@ -337,6 +337,10 @@ impl<E: V3CommandExecutor> V3CommandExecutor for Commands<E> {
 
     fn files(&self) -> Option<Arc<dyn V3FileService>> {
         self.inner.files()
+    }
+
+    fn stacks(&self) -> Option<Arc<dyn V3StackService>> {
+        self.inner.stacks()
     }
 }
 

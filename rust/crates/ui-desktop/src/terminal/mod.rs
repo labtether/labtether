@@ -22,8 +22,9 @@ use gpui::{
 use labtether_ui_state::{NodeRecord, Page, Target, ToastLevel};
 
 use link::Line;
+pub(crate) use link::Shared;
 pub use link::TerminalRequest;
-pub(crate) use screen::Phase;
+pub(crate) use screen::{GridSize, Phase, Screen};
 pub(crate) use view::{TerminalNews, TerminalView};
 
 use crate::DesktopShell;

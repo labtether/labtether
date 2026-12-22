@@ -14,15 +14,21 @@ pub enum SettingKey {
     RetentionDays,
     StrictPqTls,
     AutomaticAgentUpdates,
+    RecordSessions,
+    KeepRecordingsDays,
+    MaxRecordingsMb,
 }
 
 impl SettingKey {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 8] = [
         Self::PollIntervalSeconds,
         Self::HeartbeatTimeoutSeconds,
         Self::RetentionDays,
         Self::StrictPqTls,
         Self::AutomaticAgentUpdates,
+        Self::RecordSessions,
+        Self::KeepRecordingsDays,
+        Self::MaxRecordingsMb,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -32,6 +38,9 @@ impl SettingKey {
             Self::RetentionDays => "storage.retention_days",
             Self::StrictPqTls => "security.strict_pq_tls",
             Self::AutomaticAgentUpdates => "agent.automatic_updates",
+            Self::RecordSessions => "recordings.enabled",
+            Self::KeepRecordingsDays => "recordings.keep_days",
+            Self::MaxRecordingsMb => "recordings.max_size_mb",
         }
     }
 
@@ -48,7 +57,14 @@ impl SettingKey {
             Self::PollIntervalSeconds => SettingBounds::Integer { min: 2, max: 120 },
             Self::HeartbeatTimeoutSeconds => SettingBounds::Integer { min: 15, max: 600 },
             Self::RetentionDays => SettingBounds::Integer { min: 1, max: 3650 },
-            Self::StrictPqTls | Self::AutomaticAgentUpdates => SettingBounds::Boolean,
+            Self::StrictPqTls | Self::AutomaticAgentUpdates | Self::RecordSessions => {
+                SettingBounds::Boolean
+            }
+            Self::KeepRecordingsDays => SettingBounds::Integer { min: 1, max: 365 },
+            Self::MaxRecordingsMb => SettingBounds::Integer {
+                min: 100,
+                max: 1_000_000,
+            },
         }
     }
 
@@ -58,6 +74,9 @@ impl SettingKey {
             Self::HeartbeatTimeoutSeconds => SettingValue::Integer(90),
             Self::RetentionDays => SettingValue::Integer(30),
             Self::StrictPqTls | Self::AutomaticAgentUpdates => SettingValue::Boolean(true),
+            Self::RecordSessions => SettingValue::Boolean(false),
+            Self::KeepRecordingsDays => SettingValue::Integer(30),
+            Self::MaxRecordingsMb => SettingValue::Integer(5_120),
         }
     }
 }

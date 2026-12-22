@@ -111,6 +111,16 @@ impl Shape {
     }
 }
 
+/// How much room this many cells take.
+pub(super) fn room_for(grid: GridSize, window: &Window) -> gpui::Size<Pixels> {
+    let cell = Metrics::measure(window).cell;
+    // A little more, so that rounding never takes the last cell.
+    size(
+        cell.width * f32::from(grid.columns) + px(1.0),
+        cell.height * f32::from(grid.rows) + px(1.0),
+    )
+}
+
 /// The size of a cell in whole pixels of the display, so that lines drawn with characters join.
 struct Metrics {
     cell: gpui::Size<Pixels>,

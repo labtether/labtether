@@ -18,6 +18,7 @@ use labtether_client_core::hub_records::{
 };
 use labtether_client_core::notifications::{NOTIFICATIONS_PATH, Notifications};
 use labtether_client_core::record_edits::AlertRuleRecord;
+use labtether_client_core::recordings::{RECORDINGS_PATH, RecordingList};
 use labtether_client_core::sso::SsoSettings;
 use labtether_client_core::two_factor::{SessionSummary, TwoFactorStatus};
 use labtether_client_core::v3_mutations::SecurityPostureDto;
@@ -145,7 +146,7 @@ impl ListSet {
                 List::Sessions,
                 List::SingleSignOn,
             ],
-            Page::AuditLog => &[List::Audit],
+            Page::AuditLog => &[List::Audit, List::Recordings],
             Page::Settings => &[
                 List::WhoAmI,
                 List::Posture,
@@ -256,6 +257,7 @@ lists! {
     two_factor, TwoFactor: TwoFactorStatus = "api/v2/auth/2fa", Some(Page::Security);
     sessions, Sessions: Vec<SessionSummary> = "api/v2/auth/sessions", Some(Page::Security);
     single_sign_on, SingleSignOn: SsoSettings = "api/v2/settings/oidc", Some(Page::Security);
+    recordings, Recordings: RecordingList = RECORDINGS_PATH, None;
 }
 
 impl ListTags {

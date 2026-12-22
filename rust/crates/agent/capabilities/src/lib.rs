@@ -79,7 +79,7 @@ use std::sync::Arc;
 
 use labtether_agent_config::Settings;
 use labtether_agent_core::Features;
-use labtether_agent_core::v3_loop::{V3FileService, V3Terminals};
+use labtether_agent_core::v3_loop::{V3FileService, V3StackService, V3Terminals};
 
 pub use commands::Commands;
 #[cfg(target_os = "linux")]
@@ -196,6 +196,18 @@ pub fn hub_files(settings: &Settings) -> Option<Arc<dyn V3FileService>> {
     #[cfg(not(target_os = "linux"))]
     {
         let _ = settings;
+        None
+    }
+}
+
+/// What runs Compose stacks for a v3 Hub. `None` where this agent cannot.
+pub fn hub_stacks(settings: &Settings, commands: &Commands) -> Option<Arc<dyn V3StackService>> {
+    #[cfg(target_os = "linux")]
+    return docker::stacks::HubStacks::new(settings, commands)
+        .map(|stacks| Arc::new(stacks) as Arc<dyn V3StackService>);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (settings, commands);
         None
     }
 }

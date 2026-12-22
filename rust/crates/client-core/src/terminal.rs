@@ -18,6 +18,9 @@ struct NewTerminal<'a> {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct TerminalSession {
     session_id: String,
+    /// Whether the Hub keeps what the person sees. The app must say so.
+    #[serde(default)]
+    pub recorded: bool,
 }
 
 impl TerminalSession {

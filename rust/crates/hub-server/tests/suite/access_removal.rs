@@ -20,7 +20,7 @@ pub const HUB_TOKEN: &str = "hub-api-token";
 const PASSWORD: &str = "correct horse 42";
 const EVENTS: &str = "/api/v2/events/ws";
 /// Longer than the Hub's own wait between two checks.
-const CLOSE_WAIT: Duration = Duration::from_secs(8);
+pub const CLOSE_WAIT: Duration = Duration::from_secs(8);
 
 pub type Socket = WebSocketStream<TcpStream>;
 

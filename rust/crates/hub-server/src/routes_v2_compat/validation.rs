@@ -68,7 +68,7 @@ pub(super) fn normalize_ports(raw_ports: &[String]) -> Result<Vec<String>, ApiEr
         .collect()
 }
 
-pub(super) fn query_param(query: &str, key: &str) -> Result<Option<String>, ApiError> {
+pub(crate) fn query_param(query: &str, key: &str) -> Result<Option<String>, ApiError> {
     for pair in query.split('&').filter(|p| !p.is_empty()) {
         let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
         if pct_decode(k)? == key {

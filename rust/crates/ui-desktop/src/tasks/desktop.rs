@@ -4,7 +4,12 @@ use std::thread;
 
 pub(crate) use tokio::spawn;
 pub(crate) use tokio::task::{AbortHandle, JoinSet};
-pub(crate) use tokio::time;
+
+pub(crate) mod time {
+    /// Between two questions of a page that is on screen.
+    pub(crate) use tokio::time::sleep as pause;
+    pub(crate) use tokio::time::*;
+}
 
 /// Runs `work` on a thread called `name`, and `failed` there when it cannot begin. Everything
 /// that `work` spawned ends with it.

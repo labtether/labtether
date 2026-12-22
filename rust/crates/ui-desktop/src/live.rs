@@ -13,14 +13,18 @@ use labtether_client_core::{ClientError, HubClient, TransportFailure};
 #[cfg(not(target_family = "wasm"))]
 use labtether_pq_crypto::{native_root_cert_store, root_cert_store_from_pem};
 use labtether_ui_state::forms::{FormAnswer, FormRequest};
-use labtether_ui_state::{DeviceQuery, HubAction, HubFailure, PartData, validate_hub_url};
+use labtether_ui_state::{
+    DeviceQuery, HubAction, HubFailure, PartData, ToastLevel, validate_hub_url,
+};
 #[cfg(not(target_family = "wasm"))]
 use rustls::RootCertStore;
 use tokio::sync::{Notify, mpsc};
 
 use crate::hub_lists::FullSyncSnapshot;
+use crate::live_docker::{DockerCommand, DockerUpdate};
 use crate::live_events::EventStream;
 use crate::live_files::{FileCommand, FileUpdate};
+use crate::live_incidents::{IncidentCommand, IncidentUpdate};
 use crate::live_sign_in::{SignInWith, Talk, sign_in};
 use crate::live_sync::HubSync;
 use crate::services::Watch;
@@ -80,10 +84,12 @@ pub(crate) enum HubCommand {
     Run(HubAction),
     Submit(u64, FormRequest),
     Watch(Watch),
+    Incidents(IncidentCommand),
     OpenTerminal(TerminalRequest),
     Files(FileCommand),
     /// The code for [`HubUpdate::CodeNeeded`].
     Code(String),
+    Docker(DockerCommand),
 }
 
 /// What the Hub sent. Lists come only when something in them changed, so an app that nobody
@@ -124,6 +130,8 @@ pub enum HubUpdate {
         query: DeviceQuery,
         result: Result<PartData, HubFailure>,
     },
+    Docker(DockerUpdate),
+    Incidents(IncidentUpdate),
 }
 
 /// What came back with an action that the Hub carried out.
@@ -144,6 +152,8 @@ pub enum ActionAnswer {
     ConnectionTest(ConnectionTest),
     /// It takes longer than a request may. The Hub said what is still going on.
     StillRunning(String),
+    /// The Hub said it in its own words.
+    Told(ToastLevel, String),
 }
 
 pub(crate) struct LiveHubWorker {
@@ -185,6 +195,10 @@ impl LiveHubWorker {
         self.send(HubCommand::Watch(watch));
     }
 
+    pub(crate) fn incidents(&self, command: IncidentCommand) {
+        self.send(HubCommand::Incidents(command));
+    }
+
     pub(crate) fn open_terminal(&self, request: TerminalRequest) {
         self.send(HubCommand::OpenTerminal(request));
     }
@@ -195,6 +209,10 @@ impl LiveHubWorker {
 
     pub(crate) fn send_code(&self, code: String) {
         self.send(HubCommand::Code(code));
+    }
+
+    pub(crate) fn docker(&self, command: DockerCommand) {
+        self.send(HubCommand::Docker(command));
     }
 
     fn send(&self, command: HubCommand) {
@@ -279,6 +297,14 @@ async fn open_hub(
                     Some(answer) => HubUpdate::Files(answer),
                     None => continue,
                 },
+                HubCommand::Docker(command) => match command.refused(failure.clone()) {
+                    Some(answer) => HubUpdate::Docker(answer),
+                    None => continue,
+                },
+                HubCommand::Incidents(command) => match command.refused(failure.clone()) {
+                    Some(answer) => HubUpdate::Incidents(answer),
+                    None => continue,
+                },
             };
             updates.send(answer).ok()?;
         }
@@ -330,6 +356,7 @@ impl Hub {
             ClientError::HttpStatus { .. } => match error.hub_code().as_deref() {
                 Some("group_changed") => HubFailure::GroupChanged,
                 Some("changed") => HubFailure::RecordChanged,
+                Some("incident_changed") => HubFailure::IncidentChanged,
                 _ => match (error.hub_sentence(), error.hub_field()) {
                     (Some(why), Some(field)) => HubFailure::Refused { field, why },
                     (Some(why), None) => HubFailure::Said(why),

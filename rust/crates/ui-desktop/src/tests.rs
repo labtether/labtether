@@ -1,7 +1,12 @@
 //! The shell with a stand-in for the Hub: what a person clicks and types.
 
+mod connections;
 mod device;
+mod docker;
 mod files;
+mod incidents;
+mod recordings;
+mod records;
 mod sign_in;
 
 use std::sync::{Arc, Mutex};
@@ -16,10 +21,10 @@ use labtether_ui_state::{
 use tokio::sync::mpsc;
 
 use crate::keybindings::register_keybindings;
-use crate::{Clock, DesktopShell, FileCommand, HubUpdate, PlatformServices, Startup, Watch};
-
-mod connections;
-mod records;
+use crate::{
+    Clock, DesktopShell, DockerCommand, FileCommand, HubUpdate, IncidentCommand, PlatformServices,
+    Startup, Watch,
+};
 
 #[derive(Default)]
 struct FakeHub {
@@ -27,6 +32,8 @@ struct FakeHub {
     forms: Mutex<Vec<(u64, FormRequest)>>,
     watched: Mutex<Vec<Watch>>,
     files: Mutex<Vec<FileCommand>>,
+    docker: Mutex<Vec<DockerCommand>>,
+    incidents: Mutex<Vec<IncidentCommand>>,
 }
 
 impl PlatformServices for FakeHub {
@@ -46,6 +53,14 @@ impl PlatformServices for FakeHub {
 
     fn files(&self, command: FileCommand) {
         self.files.lock().unwrap().push(command);
+    }
+
+    fn docker(&self, command: DockerCommand) {
+        self.docker.lock().unwrap().push(command);
+    }
+
+    fn incidents(&self, command: IncidentCommand) {
+        self.incidents.lock().unwrap().push(command);
     }
 }
 

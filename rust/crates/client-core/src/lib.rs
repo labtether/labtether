@@ -5,6 +5,8 @@ pub mod agent_updates;
 #[cfg(target_family = "wasm")]
 mod browser;
 pub mod connections;
+pub mod container_spec;
+pub mod containers;
 pub mod device_details;
 mod diagnose;
 pub mod docker_hosts;
@@ -15,6 +17,7 @@ pub mod fleet_calls;
 pub mod fleet_records;
 pub mod hub_calls;
 pub mod hub_records;
+pub mod incidents;
 #[cfg(not(target_family = "wasm"))]
 mod native;
 pub mod notifications;
@@ -22,8 +25,10 @@ mod optional_time;
 pub mod people;
 pub mod raw_http;
 pub mod record_edits;
+pub mod recordings;
 pub mod remote_view;
 pub mod sso;
+pub mod stacks;
 pub mod terminal;
 pub mod two_factor;
 pub mod v3_mutations;
@@ -252,6 +257,15 @@ impl HubClient {
             return Ok(None);
         }
         Ok(Some((serde_json::from_slice(&answer.body)?, answer.tag)))
+    }
+
+    /// Reads an answer that is not JSON.
+    pub(crate) async fn read_bytes(&self, path: &str) -> Result<Vec<u8>, ClientError> {
+        let token = self.token.as_deref();
+        let answer = self
+            .exchange(Method::GET, path, None::<&()>, token, None)
+            .await?;
+        Ok(answer.body)
     }
 
     async fn exchange<Req: Serialize>(

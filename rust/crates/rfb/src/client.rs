@@ -9,6 +9,8 @@ use crate::{MAX_CLIPBOARD_BYTES, RfbError, encoding, from_latin1, from_viewer, l
 
 mod sign_in;
 
+pub(crate) use sign_in::MAX_TEXT_BYTES;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     /// No key, click or text goes to the device.
@@ -89,6 +91,14 @@ impl Client {
             screen: Screen::default(),
             view: None,
             any_text: false,
+        }
+    }
+
+    /// Shows a recording that [`crate::PictureOnly`] made. Nobody reads the answers.
+    pub fn replay() -> Self {
+        Self {
+            step: Step::Description,
+            ..Self::new(Mode::ViewOnly, None)
         }
     }
 

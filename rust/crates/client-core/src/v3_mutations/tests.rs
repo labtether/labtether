@@ -120,6 +120,7 @@ fn debug_redacts_remote_view_ticket_token() {
         protocol: "vnc".to_owned(),
         target_port: 5900,
         expires_unix: 1_700_000_600,
+        recorded: false,
     };
     let formatted = format!("{ticket:?}");
     assert!(formatted.contains("[REDACTED]"));
@@ -177,6 +178,7 @@ fn v3_mutation_dtos_round_trip_json() {
         protocol: "vnc".to_owned(),
         target_port: 5900,
         expires_unix: 1_700_000_600,
+        recorded: false,
     });
     assert_json_round_trip(&DockerContainerActionDto {
         connector_id: "dk-1".to_owned(),
@@ -309,6 +311,7 @@ async fn loopback_http_round_trips_all_v3_mutation_endpoints() {
         protocol: "vnc".to_owned(),
         target_port: 5900,
         expires_unix: 1_700_000_600,
+        recorded: false,
     };
     let docker_res = DockerContainerActionDto {
         connector_id: "dk-1".to_owned(),

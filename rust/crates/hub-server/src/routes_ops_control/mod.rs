@@ -30,6 +30,7 @@ use labtether_hub_db::MemoryStore;
 use labtether_protocol::canonical_enrollment_asset_id;
 
 use crate::audit_log::AuditLog;
+use crate::data_key::KeySlot;
 use crate::devices::Devices;
 use crate::http_util;
 pub(super) use crate::http_util::{ApiError, read_json_body, read_optional_json_body};
@@ -65,6 +66,8 @@ pub struct OpsControlState {
     audit: AuditLog,
     /// Knows the maintenance windows that block updates.
     fleet: FleetApiState,
+    /// Encrypts recordings, so without it nothing can be recorded.
+    key: KeySlot,
     pg: Option<Arc<PgHubRepos>>,
 }
 
@@ -101,6 +104,7 @@ impl OpsControlState {
             agents,
             audit: AuditLog::default(),
             fleet: FleetApiState::default(),
+            key: KeySlot::default(),
             pg: None,
         }
     }
@@ -109,6 +113,11 @@ impl OpsControlState {
     pub fn with_devices_and_audit(mut self, devices: Devices, audit: AuditLog) -> Self {
         self.devices = devices;
         self.audit = audit;
+        self
+    }
+
+    pub fn with_key(mut self, key: KeySlot) -> Self {
+        self.key = key;
         self
     }
 

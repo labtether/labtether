@@ -6,6 +6,7 @@
 mod add_device;
 mod api_key;
 mod channel;
+mod recording;
 pub mod records;
 mod request;
 pub mod sign_in;
@@ -15,6 +16,7 @@ use labtether_client_core::docker_hosts::DockerHostTest;
 pub use add_device::{AddDevice, DeviceSystem, IssuedToken, install_command};
 pub use api_key::{KeyAccess, KeyForm, KeyLife};
 pub use channel::{ChannelForm, SignInWith};
+pub use recording::{RecordingForm, size_label};
 pub use request::{FormAnswer, FormRequest, device_address};
 
 use records::{RecordForm, Slot};
@@ -217,6 +219,7 @@ pub enum Form {
         subject: SilenceSubject,
         hours: i64,
     },
+    Recording(RecordingForm),
 }
 
 /// How long a silence can last.
@@ -247,6 +250,7 @@ impl Form {
                     format!("Start maintenance on {target}")
                 }
             },
+            Self::Recording(_) => "Recording settings".to_owned(),
         }
     }
 
@@ -266,7 +270,9 @@ impl Form {
             Self::ApiKey(form) if form.created.is_none() => {
                 vec![spec(Field::Name, "Name", "Home Assistant")]
             }
-            Self::AddDevice(_) | Self::ApiKey(_) | Self::Silence { .. } => Vec::new(),
+            Self::AddDevice(_) | Self::ApiKey(_) | Self::Silence { .. } | Self::Recording(_) => {
+                Vec::new()
+            }
             Self::User(_) => vec![
                 spec(Field::Username, "Name", "alice"),
                 spec(Field::Password, "Password, 8 characters or more", ""),
@@ -317,7 +323,7 @@ impl Form {
             Self::User(_) => Some("Add user"),
             Self::DockerHost(_) => Some("Add"),
             Self::Group(form) if form.saved.is_none() => Some("Create group"),
-            Self::Group(_) => Some("Save"),
+            Self::Group(_) | Self::Recording(_) => Some("Save"),
             Self::Channel(form) => Some(form.submit_label()),
             Self::Silence { subject, .. } => Some(match subject {
                 SilenceSubject::Group(_, GroupWindowKind::Maintenance) => "Start maintenance",

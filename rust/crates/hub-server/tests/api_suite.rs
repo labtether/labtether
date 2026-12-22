@@ -61,6 +61,14 @@ mod fake_servers;
 
 #[path = "suite/connections.rs"]
 mod connections;
+#[path = "suite/fake_engine.rs"]
+mod fake_engine;
+
+#[path = "suite/docker_containers.rs"]
+mod docker_containers;
+
+#[path = "suite/stacks.rs"]
+mod stacks;
 
 #[path = "suite/sign_in_limit.rs"]
 mod sign_in_limit;
@@ -92,5 +100,7 @@ mod two_factor;
 #[path = "suite/fake_provider.rs"]
 mod fake_provider;
 
+#[path = "suite/incidents.rs"]
+mod incidents;
 #[path = "suite/single_sign_on.rs"]
 mod single_sign_on;

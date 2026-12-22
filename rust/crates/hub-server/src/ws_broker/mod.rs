@@ -4,6 +4,7 @@
 mod agents;
 mod events;
 mod files;
+mod stacks;
 mod terminal;
 mod websocket;
 
@@ -12,6 +13,7 @@ use thiserror::Error;
 pub use agents::{AgentBroker, AgentSessionInfo, CommandOutcome, CommandReply};
 pub use events::{DEFAULT_EVENT_BUS_CAPACITY, HubEvent, RealtimeEventBus};
 pub use files::{AskedFiles, NoFileAnswer};
+pub use stacks::NoStackAnswer;
 pub use terminal::{
     AttachedTerminal, MAX_TERMINAL_CHUNK_BYTES, MAX_TERMINAL_DIMENSION, MAX_TERMINALS,
     MAX_TERMINALS_PER_PERSON, MIN_TERMINAL_DIMENSION, OpeningTerminal, TERMINAL_CAPABILITY,

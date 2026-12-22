@@ -10,10 +10,10 @@ use crate::store::{StoreError, StoredAlert, StoredAsset, unix_now};
 /// Legacy JSON snapshot schema version covering `assets` and `alert_incidents`.
 pub const SNAPSHOT_FORMAT_VERSION_V1: u32 = 1;
 
-/// Current JSON snapshot schema version, which covers all PostgreSQL tables.
+/// Current JSON snapshot schema version covering the PostgreSQL tables of [`ALL_BACKUP_TABLES`].
 pub const SNAPSHOT_FORMAT_VERSION: u32 = 2;
 
-/// All PostgreSQL tables in foreign-key dependency order (parents before children).
+/// PostgreSQL tables in a backup, in foreign-key dependency order (parents before children).
 pub const ALL_BACKUP_TABLES: &[&str] = &[
     "assets",
     "alert_incidents",
@@ -39,6 +39,7 @@ pub const ALL_BACKUP_TABLES: &[&str] = &[
     "alert_silences",
     "incidents",
     "incident_notes",
+    "device_incidents",
     "saved_actions",
     "schedules",
     "webhooks",
@@ -61,7 +62,7 @@ pub const ALL_BACKUP_TABLES: &[&str] = &[
 
 /// Point-in-time JSON backup snapshot of Hub storage.
 ///
-/// Format version `2` carries full row dumps for all PostgreSQL tables in `tables`
+/// Format version `2` carries full row dumps for all of these PostgreSQL tables in `tables`
 /// alongside the top-level `assets` and `alerts` projections. Format version `1`
 /// snapshots (`assets` and `alerts` only) remain accepted on restore.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -188,10 +189,13 @@ mod tests {
     #[test]
     fn backup_holds_every_table_the_migrations_create() {
         const CREATE: &str = "CREATE TABLE IF NOT EXISTS ";
+        // Recordings can be larger than everything else, so a backup leaves them out.
+        const LEFT_OUT: [&str; 2] = ["session_recordings", "session_recording_parts"];
         let created: BTreeSet<&str> = MIGRATOR
             .iter()
             .flat_map(|migration| migration.sql.as_str().lines())
             .filter_map(|line| line.strip_prefix(CREATE)?.split([' ', '(']).next())
+            .filter(|table| !LEFT_OUT.contains(table))
             .collect();
         let saved: BTreeSet<&str> = ALL_BACKUP_TABLES.iter().copied().collect();
         assert_eq!(created, saved);

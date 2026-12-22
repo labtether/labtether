@@ -17,11 +17,12 @@ use labtether_agent_config::files::{
 use labtether_agent_config::{Environment, LogLevel};
 use labtether_agent_core::remote_view::{OwnScreen, RemoteView, screen_server};
 use labtether_agent_core::v3_loop::{
-    DeviceAccess, V3AgentLoopConfig, V3HeartbeatProvider, run_v3_agent_loop,
+    DeviceAccess, V3AgentLoopConfig, V3HeartbeatProvider, V3StackService, run_v3_agent_loop,
+    watch_stacks,
 };
 use labtether_agent_core::ws_transport::WsTransportConfig;
 use labtether_agent_platform::PLATFORM;
-use labtether_protocol::{HeartbeatData, canonical_enrollment_asset_id};
+use labtether_protocol::{HeartbeatData, STACKS_CAPABILITY, canonical_enrollment_asset_id};
 use tokio::sync::{mpsc, watch};
 
 use crate::v3_actions::HubActions;
@@ -219,6 +220,7 @@ pub struct HostHeartbeatProvider {
     capabilities: Vec<String>,
     screen: Option<Arc<RemoteView>>,
     measurements: Measurements,
+    stacks: Option<Arc<dyn V3StackService>>,
 }
 
 impl HostHeartbeatProvider {
@@ -234,15 +236,25 @@ impl HostHeartbeatProvider {
             version,
             capabilities: transport.capabilities.clone(),
             screen,
+            stacks: None,
             measurements: Measurements::default(),
         }
     }
 
-    /// The screen is offered only while it can be shown.
+    pub fn with_stacks(mut self, stacks: Option<Arc<dyn V3StackService>>) -> Self {
+        self.stacks = stacks;
+        self
+    }
+
+    /// The screen is offered only while it can be shown, and stacks only while Docker answers
+    /// and Compose is installed.
     fn capabilities(&self) -> Vec<String> {
         let mut capabilities = self.capabilities.clone();
         if let Some(screen) = &self.screen {
             capabilities.extend(screen.capabilities());
+        }
+        if self.stacks.as_ref().is_some_and(|it| it.is_available()) {
+            capabilities.push(STACKS_CAPABILITY.to_owned());
         }
         capabilities
     }
@@ -299,11 +311,11 @@ pub async fn run_v3(
     cfg.transport.capabilities = actions.capabilities();
     (cfg.transport.capabilities).extend(updates.capabilities());
     let screen = screen_of(&cfg);
-    let heartbeat = Arc::new(updates.heartbeat(HostHeartbeatProvider::new(
-        &cfg.transport,
-        cfg.version.clone(),
-        screen.clone(),
-    )));
+    let stacks = actions.stacks();
+    let heartbeat = HostHeartbeatProvider::new(&cfg.transport, cfg.version.clone(), screen.clone())
+        .with_stacks(stacks.clone());
+    let heartbeat = Arc::new(updates.heartbeat(heartbeat));
+    let looking_for_stacks = stacks.map(|stacks| tokio::spawn(watch_stacks(stacks)));
     let executor = Arc::new(updates.commands(HostCommandExecutor::new(
         cfg.transport.hostname.clone(),
         cfg.version.clone(),
@@ -323,7 +335,7 @@ pub async fn run_v3(
 
     let stats = run_v3_agent_loop(loop_cfg, heartbeat, executor, shutdown).await;
     let _ = writer.await;
-    if let Some(looking) = looking {
+    for looking in [looking, looking_for_stacks].into_iter().flatten() {
         looking.abort();
     }
     log::info!(

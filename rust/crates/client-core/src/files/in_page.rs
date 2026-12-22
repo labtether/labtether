@@ -36,6 +36,17 @@ impl LocalFile {
             picked: None,
         }
     }
+
+    /// What is in it. `None` when it is larger than `most` bytes, not text or not readable.
+    pub async fn text(&self, most: u64) -> Option<String> {
+        let file = self.picked.as_ref()?;
+        if file.size() > most as f64 {
+            return None;
+        }
+        let bytes = JsFuture::from(file.array_buffer()).await.ok()?;
+        let bytes = Uint8Array::new(&bytes.unchecked_into::<ArrayBuffer>());
+        String::from_utf8(bytes.to_vec()).ok()
+    }
 }
 
 pub fn local_name(file: &LocalFile) -> String {

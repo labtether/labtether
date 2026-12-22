@@ -76,5 +76,10 @@ mod pg_sign_in;
 #[path = "suite/pg_notifications.rs"]
 mod pg_notifications;
 
+#[path = "suite/pg_incidents.rs"]
+mod pg_incidents;
 #[path = "suite/pg_rollouts.rs"]
 mod pg_rollouts;
+
+#[path = "suite/pg_recordings.rs"]
+mod pg_recordings;

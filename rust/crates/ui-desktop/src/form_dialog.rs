@@ -210,8 +210,13 @@ impl DesktopShell {
 
     /// The main button of the form, or Enter in one of its fields.
     pub(crate) fn submit_form(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.state.dialog, Some(Dialog::File(_))) {
-            return self.send_file_change(cx);
+        if self.submit_incident(cx) {
+            return;
+        }
+        match self.state.dialog {
+            Some(Dialog::File(_)) => return self.send_file_change(cx),
+            Some(Dialog::Docker(_)) => return self.submit_docker_form(cx),
+            _ => {}
         }
         self.send_form(|request| request, cx);
     }

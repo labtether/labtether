@@ -38,6 +38,17 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
 const LONGEST_PAUSE: Duration = Duration::from_secs(30);
 
+/// After how much silence a connection counts as lost, when the Hub sends a ping before that. A
+/// browser answers a ping and does not tell the page, so there only the browser says that a
+/// connection was lost.
+pub(crate) const fn quiet_limit(seconds: u64) -> Duration {
+    Duration::from_secs(if cfg!(target_family = "wasm") {
+        24 * 60 * 60
+    } else {
+        seconds
+    })
+}
+
 /// What the stream tells the loop that asks for the lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HubEvent {
@@ -125,10 +136,12 @@ impl EventStream {
 
     /// A socket at another path of the same Hub, or `None` when the Hub does not give one.
     pub(crate) async fn open_at(&self, path: &str) -> Option<Socket> {
+        let (path, query) = path.split_once('?').unwrap_or((path, ""));
         let mut url = self.url.clone();
         let base = url.path().strip_suffix(PATH)?;
         let path = format!("{base}{path}");
         url.set_path(&path);
+        url.set_query(Some(query).filter(|query| !query.is_empty()));
         let opened = timeout(HANDSHAKE_TIMEOUT, self.open(&url)).await;
         opened.ok()?.ok()
     }

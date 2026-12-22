@@ -32,9 +32,9 @@ pub fn validate_container_id(id: &str) -> Result<&str, ConnectorError> {
 /// Client for the Docker Engine HTTP/HTTPS API.
 #[derive(Debug, Clone)]
 pub struct DockerClient {
-    base_url: Url,
-    timeout: Duration,
-    http: HttpClient,
+    pub(crate) base_url: Url,
+    pub(crate) timeout: Duration,
+    pub(crate) http: HttpClient,
     /// What Portainer asks for when it stands in between. The header never shows its value.
     api_key: Option<HeaderValue>,
 }
@@ -104,7 +104,7 @@ impl DockerClient {
         }
     }
 
-    const fn key(&self) -> Option<&HeaderValue> {
+    pub(crate) const fn key(&self) -> Option<&HeaderValue> {
         self.api_key.as_ref()
     }
 

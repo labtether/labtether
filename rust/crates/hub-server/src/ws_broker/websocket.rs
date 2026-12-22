@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
-use labtether_protocol::{CommandRequestData, FileAnswer, FileRequest, HeartbeatData};
+use labtether_protocol::{
+    CommandRequestData, FileAnswer, FileRequest, HeartbeatData, StackReply, StackRequest,
+};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
@@ -99,6 +101,14 @@ pub enum BrokerFrame {
         /// More answers to the same request follow.
         #[serde(default)]
         more: bool,
+    },
+    StackRequest {
+        request_id: String,
+        request: StackRequest,
+    },
+    StackReply {
+        request_id: String,
+        reply: StackReply,
     },
     Error {
         message: String,
@@ -309,8 +319,12 @@ fn handle_client_frame(
         BrokerFrame::Register { .. } => {
             send_nonblocking_error(outbound_weak, "session is already registered".to_owned());
         }
+        BrokerFrame::StackReply { request_id, reply } => {
+            agents.stack_answer(session.session_id, &request_id, reply);
+        }
         BrokerFrame::Command { .. }
         | BrokerFrame::FileRequest { .. }
+        | BrokerFrame::StackRequest { .. }
         | BrokerFrame::Registered { .. }
         | BrokerFrame::DeviceCredential { .. }
         | BrokerFrame::TerminalStart { .. }

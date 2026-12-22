@@ -7,7 +7,7 @@
 
 mod connection;
 pub(crate) mod offer;
-mod picture;
+pub(crate) mod picture;
 mod pointer;
 mod view;
 
@@ -70,6 +70,8 @@ struct Live {
     mode: Mode,
     /// Signed in, so there is something to show.
     is_ready: bool,
+    /// The Hub records what is on the screen.
+    is_recorded: bool,
     keyboard: Keyboard,
     pointer: Pointer,
     /// The last pixel that the pointer was on.
@@ -236,6 +238,7 @@ impl RemoteScreen {
             on_mac: self.on_mac,
             mode,
             is_ready: false,
+            is_recorded: false,
             keyboard: Keyboard::default(),
             pointer: Pointer::default(),
             pixel: (0, 0),
@@ -265,8 +268,9 @@ impl RemoteScreen {
             return;
         };
         match update {
-            Update::Ready => {
+            Update::Ready { is_recorded } => {
                 live.is_ready = true;
+                live.is_recorded = is_recorded;
                 self.password.update(cx, |input, cx| input.set_text("", cx));
                 cx.emit(ScreenEvent::Opened);
             }
@@ -336,6 +340,10 @@ impl RemoteScreen {
         live.is_some_and(|live| live.mode == Mode::Control)
     }
 
+    fn is_recorded(&self) -> bool {
+        self.live.as_ref().is_some_and(|live| live.is_recorded)
+    }
+
     fn place(&self, window: &Window) -> Place {
         let (area, part) = (self.area.get(), self.part());
         if self.is_scaled {
@@ -347,13 +355,7 @@ impl RemoteScreen {
 
     /// The part of the screen in view: one monitor, or all of them.
     fn part(&self) -> Rect {
-        let (width, height) = self.picture.size();
-        let whole = Rect {
-            x: 0,
-            y: 0,
-            width,
-            height,
-        };
+        let whole = self.picture.whole();
         let monitor = self.live.as_ref().and_then(|live| live.monitor);
         let part = monitor.map_or(whole, |monitor| monitor.overlap(whole));
         if part.is_empty() { whole } else { part }

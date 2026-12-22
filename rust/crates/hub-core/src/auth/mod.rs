@@ -41,6 +41,10 @@ const ADMIN_ONLY_CATEGORIES: &[&str] = &[
     "security",
     "api-keys",
     "audit",
+    // Who creates a container or a stack chooses its mounts and can take over the host.
+    "docker-admin",
+    // Everything that anybody had on the screen, passwords too.
+    "recordings",
 ];
 
 /// What is inside a device. A viewer sees how devices are doing, but not their files, their
@@ -53,6 +57,7 @@ const KNOWN_SCOPE_CATEGORIES: &[&str] = &[
     "services",
     "processes",
     "docker",
+    "docker-admin",
     "connectors",
     "groups",
     "alerts",
@@ -89,6 +94,7 @@ const KNOWN_SCOPE_CATEGORIES: &[&str] = &[
     "updates",
     "incidents",
     "notifications",
+    "recordings",
 ];
 
 /// Errors returned by authentication, password hashing, and RBAC checks.

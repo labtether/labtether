@@ -4,7 +4,10 @@ use labtether_ui_state::{AuditLogItem, AuditOutcome, DesktopState};
 
 use super::file_words;
 use super::words::event_words;
-use super::{audit_connections, audit_records, audit_sign_in, audit_updates};
+use super::{
+    audit_connections, audit_docker, audit_records, audit_sign_in, audit_updates, incident_words,
+    recording_words,
+};
 
 /// The actor that the Hub writes for its own API token.
 const HUB_TOKEN: &str = "api-token";
@@ -80,6 +83,9 @@ pub(super) const fn say(did: &'static str, tried: &'static str, thing: &'static 
 }
 
 fn words(entry: &AuditLogItem) -> Option<Words> {
+    if let Some(words) = recording_words::of_audit(entry) {
+        return Some(words);
+    }
     let is_silence = entry.summary == "Alerts silenced";
     Some(match entry.event.as_str() {
         "alert.ack" | "alert.acknowledged" => say(
@@ -196,13 +202,15 @@ fn words(entry: &AuditLogItem) -> Option<Words> {
             "revoke the access of {}",
             "a device",
         ),
+        event if event.starts_with("incident.") => return incident_words::of_audit(event),
         "backup.restore" => say("restored a backup", "restore a backup", ""),
         "setting.update" => say("changed the setting {}", "change the setting {}", ""),
         event => {
             return audit_records::words(event)
                 .or_else(|| audit_connections::words(event))
                 .or_else(|| audit_sign_in::words(event))
-                .or_else(|| audit_updates::words(event));
+                .or_else(|| audit_updates::words(event))
+                .or_else(|| audit_docker::words(event));
         }
     })
 }
@@ -215,7 +223,7 @@ fn thing(entry: &AuditLogItem) -> &'static str {
     }
 }
 
-fn actor(state: &DesktopState, id: &str) -> String {
+pub(super) fn actor(state: &DesktopState, id: &str) -> String {
     match id {
         "" => "The Hub".to_owned(),
         HUB_TOKEN => "The Hub API token".to_owned(),
@@ -235,6 +243,9 @@ fn actor(state: &DesktopState, id: &str) -> String {
 fn target(state: &DesktopState, entry: &AuditLogItem) -> String {
     let id = entry.target.as_str();
     let device = || state.device_name(id).to_owned();
+    if let Some(target) = recording_words::audit_target(state, entry) {
+        return target;
+    }
     // On a failure the summary is the reason, such as "nas01 could not stop nginx: ...".
     let asked = if entry.outcome == Some(AuditOutcome::Allowed) {
         Some(entry.summary.as_str())
@@ -267,6 +278,7 @@ fn target(state: &DesktopState, entry: &AuditLogItem) -> String {
         event if audit_records::words(event).is_some() => {
             audit_records::target(state, entry).unwrap_or_default()
         }
+        event if event.starts_with("image.") || event.starts_with("stack.") => id.to_owned(),
         "setting.update" => id.replace(['.', '_'], " "),
         "agent.update.start"
         | "docker.host.added"
@@ -283,6 +295,7 @@ fn target(state: &DesktopState, entry: &AuditLogItem) -> String {
             None => named_elsewhere(state, id).unwrap_or_default(),
         },
         event if names_its_target(event) => entry.summary.trim().to_owned(),
+        event if event.starts_with("incident.") => entry.summary.trim().to_owned(),
         "group.update" | "maintenance.start" | "maintenance.end" | "action.run"
         | "schedule.run" | "webhook.test" | "notification.test" | "update_plan.run" => {
             let (infra, jobs) = (&state.infra, &state.automation);

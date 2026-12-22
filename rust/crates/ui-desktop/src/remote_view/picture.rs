@@ -17,7 +17,7 @@ struct Piece {
 }
 
 #[derive(Default)]
-pub(super) struct Picture {
+pub(crate) struct Picture {
     width: u32,
     height: u32,
     pieces: Vec<Option<Piece>>,
@@ -25,7 +25,7 @@ pub(super) struct Picture {
 
 /// Tiles that nothing shows any more and that the graphics card still holds.
 #[must_use]
-pub(super) struct Leftover(Vec<Arc<RenderImage>>);
+pub(crate) struct Leftover(Vec<Arc<RenderImage>>);
 
 impl Leftover {
     /// Takes them off the graphics card.
@@ -70,8 +70,14 @@ impl Picture {
         Leftover(pieces.map(|piece| piece.image).collect())
     }
 
-    pub fn size(&self) -> (u32, u32) {
-        (self.width, self.height)
+    /// All of the screen.
+    pub fn whole(&self) -> Rect {
+        Rect {
+            x: 0,
+            y: 0,
+            width: self.width,
+            height: self.height,
+        }
     }
 
     /// What there is to draw. It stays as it is when the picture changes.
@@ -87,7 +93,7 @@ impl Picture {
     }
 }
 
-pub(super) struct Drawing {
+pub(crate) struct Drawing {
     area: Rect,
     outer: Rect,
     image: Arc<RenderImage>,
@@ -107,7 +113,7 @@ impl Drawing {
 
 /// How the screen of the device, or one of its monitors, lies in the window.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Place {
+pub(crate) struct Place {
     /// What there is to see.
     part: Rect,
     /// Where the upper left corner of `part` is.
@@ -172,7 +178,7 @@ impl Place {
 
 /// Moves a large screen with the pointer: at the left edge of the view is the left edge of the
 /// screen, and so on.
-pub(super) fn pan_to(pointer: Point<Pixels>, view: Bounds<Pixels>) -> Point<f32> {
+pub(crate) fn pan_to(pointer: Point<Pixels>, view: Bounds<Pixels>) -> Point<f32> {
     let part = |at: Pixels, room: Pixels| {
         let room = (room - PAN_MARGIN * 2.0).max(px(1.0));
         ((at - PAN_MARGIN) / room).clamp(0.0, 1.0)

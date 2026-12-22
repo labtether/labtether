@@ -9,6 +9,7 @@ mod agent_updates;
 mod alert_rules;
 mod alerts;
 mod audit_connections;
+mod audit_docker;
 mod audit_log;
 mod audit_records;
 mod audit_sign_in;
@@ -28,6 +29,7 @@ mod device_services;
 mod device_view;
 mod devices;
 mod dialogs;
+mod docker;
 mod file_words;
 mod files;
 mod form_lists;
@@ -35,6 +37,9 @@ mod forms;
 mod frame;
 mod groups;
 mod health;
+mod incident_dialog;
+mod incident_words;
+mod incidents;
 mod logs;
 pub(crate) mod long_list;
 mod measured;
@@ -42,6 +47,8 @@ pub(crate) mod palette;
 mod parts;
 mod record_buttons;
 mod record_forms;
+pub(crate) mod recording_words;
+mod recordings;
 mod remote_view;
 mod runs;
 mod schedules;
@@ -65,8 +72,10 @@ use long_list::LongList;
 
 use crate::DesktopShell;
 use crate::clock::Clock;
+use crate::docker::DockerUi;
 use crate::form_dialog::FormInputs;
 use crate::inputs::Inputs;
+use crate::recording_player::RecordingPlayer;
 use crate::remote_view::RemoteScreen;
 use crate::terminal::Terminals;
 
@@ -78,8 +87,10 @@ pub(crate) struct Ui<'a> {
     pub logs_list: &'a LongList,
     pub audit_list: &'a LongList,
     pub remote: &'a Entity<RemoteScreen>,
+    pub player: Option<&'a Entity<RecordingPlayer>>,
     pub terminals: &'a Terminals,
     pub service_log_list: &'a LongList,
+    pub docker: &'a DockerUi,
     pub clock: &'a Clock,
     pub version: &'a str,
 }

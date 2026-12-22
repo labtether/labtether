@@ -43,6 +43,8 @@ pub(crate) struct Shared {
     /// The window waits for the screen. Without this, a program that writes without end takes
     /// it again before the window wakes up.
     wanted: AtomicBool,
+    /// The Hub keeps what is on the screen.
+    pub is_recorded: AtomicBool,
     /// Wakes the window when there is something new to draw.
     pub changed: Notify,
 }
@@ -52,6 +54,7 @@ impl Shared {
         Self {
             screen: Mutex::new(screen),
             wanted: AtomicBool::new(false),
+            is_recorded: AtomicBool::new(false),
             changed: Notify::new(),
         }
     }
@@ -64,7 +67,7 @@ impl Shared {
     }
 
     /// Puts output on the screen. Returns when to look again, see [`Screen::feed`].
-    fn feed(&self, bytes: &[u8]) -> Option<Instant> {
+    pub fn feed(&self, bytes: &[u8]) -> Option<Instant> {
         let mut look_again = None;
         for piece in bytes.chunks(OUTPUT_PIECE) {
             while self.wanted.load(Ordering::Acquire) {
@@ -174,6 +177,8 @@ impl TerminalRequest {
             Ok(Err(error)) => return Err(hub.explain(&error).await),
             Err(_) => return Err(HubFailure::NoAnswer),
         };
+        let is_recorded = &self.shared.is_recorded;
+        is_recorded.store(session.recorded, Ordering::Release);
         let sockets = hub.events.as_ref().ok_or(HubFailure::NoAnswer)?;
         let socket = sockets.open_at(&session.socket_path()).await;
         socket.ok_or(HubFailure::NoAnswer)

@@ -1,4 +1,4 @@
-//! Full PostgreSQL JSON snapshot export and transactional restore.
+//! PostgreSQL JSON snapshot export and transactional restore.
 
 use std::collections::BTreeMap;
 
@@ -14,7 +14,7 @@ struct BackupTableSpec {
     order_by: &'static str,
 }
 
-/// Every table of the migrations in FK dependency order (parents first).
+/// The tables of a backup in FK dependency order (parents first).
 const BACKUP_TABLES: &[BackupTableSpec] = &[
     BackupTableSpec {
         name: "assets",
@@ -110,6 +110,10 @@ const BACKUP_TABLES: &[BackupTableSpec] = &[
     },
     BackupTableSpec {
         name: "incident_notes",
+        order_by: "id ASC",
+    },
+    BackupTableSpec {
+        name: "device_incidents",
         order_by: "id ASC",
     },
     BackupTableSpec {

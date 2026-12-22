@@ -86,7 +86,25 @@ fn needed_v2(method: &Method, segments: &[&str]) -> Need {
         ["connections", ..] => Need::Admin,
         ["storage"] => scope("assets", "read"),
         ["guests", _, _] => scope("assets", "run"),
-        ["containers", ..] | ["connectors", "docker", ..] => read_or_write("docker", method),
+        // Mounts and privileges of a container can give control of its host, and its
+        // environment and the text of a stack can hold passwords.
+        ["connectors", "docker", _, "containers"] if *method != Method::GET => {
+            scope("docker-admin", "write")
+        }
+        ["connectors", "docker", _, "containers", _, "update"]
+        | ["stacks", _, _, "check" | "update"] => scope("docker-admin", "write"),
+        ["stacks", _, _] if *method == Method::PUT => scope("docker-admin", "write"),
+        ["connectors", "docker", _, "containers", _, "environment"] | ["stacks", _, _, "file"] => {
+            scope("docker-admin", "read")
+        }
+        ["connectors", "docker", _, "containers", _, "logs"] => {
+            Need::Inside("docker:read".to_owned())
+        }
+        // An error of Compose can quote a line of the Compose file.
+        ["stacks", _, _, "output"] => scope("docker", "write"),
+        ["containers" | "stacks", ..] | ["connectors", "docker", ..] => {
+            read_or_write("docker", method)
+        }
         ["synthetic-checks", ..] => read_or_write("services", method),
         ["assets", _, rest @ ..] => needed_asset(method, rest),
         [area @ ("actions" | "schedules"), _, "run"] => scope(area, "run"),
@@ -96,9 +114,9 @@ fn needed_v2(method: &Method, segments: &[&str]) -> Need {
         ["updates", "agent", ..] if *method != Method::GET => scope("updates", "run"),
         [
             area @ ("agents" | "alerts" | "actions" | "api-keys" | "audit" | "connectors"
-            | "events" | "groups" | "logs" | "notifications" | "schedules" | "security"
-            | "services" | "settings" | "terminal" | "updates" | "users" | "web-services"
-            | "webhooks"),
+            | "events" | "groups" | "incidents" | "logs" | "notifications" | "recordings"
+            | "schedules" | "security" | "services" | "settings" | "terminal" | "updates"
+            | "users" | "web-services" | "webhooks"),
             ..,
         ] => read_or_write(area, method),
         _ => Need::Admin,

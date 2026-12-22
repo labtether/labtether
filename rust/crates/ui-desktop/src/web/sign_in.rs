@@ -17,6 +17,7 @@ use labtether_ui_state::forms::FormError;
 use labtether_ui_state::{ConnectError, ConnectField, ConnectForm, ConnectionState, HubFailure};
 
 use crate::live::REQUEST_TIMEOUT;
+use crate::live_incidents::IncidentUpdate;
 use crate::tasks::time::{sleep, timeout};
 use crate::{DesktopShell, LiveHubConfig, address};
 
@@ -290,11 +291,9 @@ impl DesktopShell {
             // Nobody answers these any more.
             self.session = None;
             self.leave_screen(cx);
+            self.close_player(window, cx);
             self.next_dialog = None;
-            self.state.pending.clear();
-            if let Some(form) = self.state.form_mut().filter(|form| form.sending) {
-                form.fail(FormError::of_form("Your session ended. Send it again."));
-            }
+            self.stop_waiting(cx);
             if !ended {
                 self.state.dialog = None;
                 self.form_inputs = None;
@@ -306,6 +305,22 @@ impl DesktopShell {
             });
         }
         true
+    }
+
+    /// What was sent and has no answer yet can be sent again after the sign-in.
+    fn stop_waiting(&mut self, cx: &mut Context<Self>) {
+        let ended = "Your session ended. Send it again.";
+        self.state.pending.clear();
+        if let Some(form) = self.state.form_mut().filter(|form| form.sending) {
+            form.fail(FormError::of_form(ended));
+        }
+        if let Some(number) = self.state.incidents.sent.as_ref().map(|sent| sent.0) {
+            let ended = Err(HubFailure::Said(ended.to_owned()));
+            self.incidents_answered(IncidentUpdate::Sent(number, ended), cx);
+        }
+        if let Some(form) = self.docker.sent.as_ref().map(|sent| sent.0) {
+            self.docker_form_answered(form, Err(HubFailure::Said(ended.to_owned())), cx);
+        }
     }
 
     /// The button of the form, or Enter in one of its fields.

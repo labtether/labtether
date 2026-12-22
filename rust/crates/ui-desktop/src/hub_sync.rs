@@ -89,6 +89,9 @@ pub fn apply_full_sync_snapshot(state: &mut DesktopState, snapshot: FullSyncSnap
         let working = devices.into_iter().filter(|device| !device.revoked);
         admin.devices_with_access = working.map(|device| device.asset_id).collect();
     }
+    if let Some(recordings) = snapshot.recordings.into_new() {
+        admin.recordings = Some(recordings);
+    }
     if let Some(posture) = snapshot.posture.into_new() {
         admin.security_posture = Some(hub_map::posture(posture));
     }

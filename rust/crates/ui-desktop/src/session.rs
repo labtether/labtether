@@ -13,8 +13,9 @@ use labtether_ui_state::{
 use tokio::sync::mpsc;
 
 use crate::clock::Clock;
+use crate::live_incidents::IncidentLook;
 use crate::services::{LivePlatformServices, LogQuery, PlatformServices, Watch};
-use crate::{DesktopShell, HubUpdate, LiveHubConfig, hub_sync};
+use crate::{DesktopShell, DockerCommand, HubUpdate, LiveHubConfig, hub_sync};
 
 /// How long good news stays in the corner. Errors stay until they are closed.
 const TOAST_TIME: Duration = Duration::from_secs(5);
@@ -28,6 +29,8 @@ pub(crate) struct HubSession {
     pub services: Arc<dyn PlatformServices>,
     /// What the Hub side knows about the screen.
     watched: Option<Watch>,
+    /// Which incidents it was asked to follow. `None` before the first time.
+    pub looked: Option<Option<IncidentLook>>,
     _updates: Task<()>,
 }
 
@@ -103,6 +106,7 @@ impl DesktopShell {
             id,
             services,
             watched: None,
+            looked: None,
             _updates: task,
         }
     }
@@ -138,12 +142,22 @@ impl DesktopShell {
                 .then(|| self.state.device_query())
                 .flatten(),
         };
+        let docker = self.docker_watch();
+        if let Some(session) = &mut self.session
+            && self.docker.watched.as_ref() != Some(&(session.id, docker.clone()))
+        {
+            session
+                .services
+                .docker(DockerCommand::Watch(docker.clone()));
+            self.docker.watched = Some((session.id, docker));
+        }
         if let Some(session) = &mut self.session
             && session.watched.as_ref() != Some(&watch)
         {
             session.services.watch(watch.clone());
             session.watched = Some(watch);
         }
+        self.follow_incidents();
     }
 
     /// Opens the dialog that an answer of the Hub asked for.
@@ -243,6 +257,15 @@ impl DesktopShell {
                 changed = true;
             }
             HubUpdate::Files(update) => changed = self.files_answered(update, now, cx),
+            HubUpdate::Docker(update) => changed = self.docker_answered(update, now, cx),
+            HubUpdate::Incidents(update) => changed = self.incidents_answered(update, cx),
+        }
+        if self.state.connection != connection
+            && let Some(session) = &mut self.session
+        {
+            // A Hub that was not there has not heard what to follow.
+            session.looked = None;
+            self.docker.watched = None;
         }
         if changed || self.state.connection != connection {
             cx.notify();
@@ -251,10 +274,11 @@ impl DesktopShell {
 
     /// Asks the Hub for everything again.
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
-        let Some(session) = &self.session else {
+        let Some(session) = &mut self.session else {
             return;
         };
         session.services.request_refresh();
+        session.looked = None;
         self.reload_files();
         if self.state.connection != ConnectionState::Connected {
             self.state.begin_connect();

@@ -149,6 +149,11 @@ impl Screen {
         self.term.resize(size);
     }
 
+    pub fn size(&self) -> GridSize {
+        let count = |cells: usize| u16::try_from(cells).unwrap_or(u16::MAX);
+        GridSize::new(count(self.term.columns()), count(self.term.screen_lines()))
+    }
+
     pub fn mode(&self) -> TermMode {
         *self.term.mode()
     }
