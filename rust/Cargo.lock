@@ -3932,6 +3932,7 @@ dependencies = [
  "windows-capture 2.0.1",
  "winit",
  "x11rb 0.14.0",
+ "xkbcommon-dl",
  "xkeysym",
 ]
 

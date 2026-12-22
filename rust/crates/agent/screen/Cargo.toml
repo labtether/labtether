@@ -27,6 +27,7 @@ labtether-agent-security.workspace = true
 ashpd.workspace = true
 futures-util.workspace = true
 x11rb.workspace = true
+xkbcommon-dl.workspace = true
 xkeysym.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]

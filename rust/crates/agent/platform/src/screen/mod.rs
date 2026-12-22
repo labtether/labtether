@@ -76,6 +76,8 @@ pub enum Obstacle {
     NoPermission,
     /// A program that Wayland needs is not installed.
     NoTools,
+    /// Linux cannot open a window without a library that is not installed.
+    NoLibrary,
     Locked,
 }
 
@@ -87,6 +89,7 @@ impl Obstacle {
             Self::NoHelper => "no_helper",
             Self::NoPermission => "no_permission",
             Self::NoTools => "no_tools",
+            Self::NoLibrary => "no_library",
             Self::Locked => "locked",
         }
     }
@@ -104,6 +107,7 @@ impl Obstacle {
             Self::NoTools => {
                 "This device needs GStreamer with its PipeWire plugin to show its screen."
             }
+            Self::NoLibrary => "This device needs the library libxkbcommon-x11 to show its screen.",
             Self::Locked => "The screen of this device is locked.",
         }
     }

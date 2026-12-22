@@ -43,6 +43,11 @@ pub(crate) fn obstacle(node: &NodeRecord) -> Option<(&'static str, &'static str)
             "GStreamer or its PipeWire plugin is missing",
             "Wayland needs both to show the screen.",
         ),
+        (
+            "no_library",
+            "The library libxkbcommon-x11 is missing",
+            "Install it on the device, then sign out and in there.",
+        ),
     ]
     .into_iter()
     .find(|(word, ..)| says(node, word))

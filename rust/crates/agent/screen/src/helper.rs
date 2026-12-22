@@ -38,6 +38,18 @@ pub fn run() -> ExitCode {
         log::warn!("the screen helper will not notice an update: {error}");
     });
     let program = program.ok().map(Arc::new);
+    if source::misses_library() {
+        // It says so to everybody who wants to see the screen.
+        log::error!("{}", Obstacle::NoLibrary.say());
+        return match (listen(None, program.as_deref()), program) {
+            (Ok(()), Some(program)) => program.start_again(),
+            (Ok(()), None) => ExitCode::SUCCESS,
+            (Err(error), _) => {
+                log::error!("the screen helper stops: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     // The question and the line that says who is watching need windows. Without them there is no
     // helper, and so the device does not offer its screen.
     let windows = match notice::prepare() {
@@ -57,7 +69,7 @@ pub fn run() -> ExitCode {
         .name("labtether-screen".to_owned())
         .spawn(move || {
             let notices = shared.notices.clone();
-            match listen(shared, own.as_deref()) {
+            match listen(Some(shared), own.as_deref()) {
                 Ok(()) => replaced.store(true, Ordering::Release),
                 Err(error) => log::error!("the screen helper stops: {error}"),
             }
@@ -73,15 +85,15 @@ pub fn run() -> ExitCode {
     }
 }
 
-/// Until the program was replaced, or something fails.
-fn listen(shared: Shared, program: Option<&Program>) -> std::io::Result<()> {
+/// Until the program was replaced, or something fails. Without `shared` no screen opens.
+fn listen(shared: Option<Shared>, program: Option<&Program>) -> std::io::Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     runtime.block_on(serve(shared, program))
 }
 
-async fn serve(shared: Shared, program: Option<&Program>) -> std::io::Result<()> {
+async fn serve(shared: Option<Shared>, program: Option<&Program>) -> std::io::Result<()> {
     let mut door = Door::open()?;
     log::info!("the screen helper is ready");
     let mut open = JoinSet::new();
@@ -109,7 +121,7 @@ async fn serve(shared: Shared, program: Option<&Program>) -> std::io::Result<()>
     }
 }
 
-async fn answer(mut stream: Stream, shared: Shared) {
+async fn answer(mut stream: Stream, shared: Option<Shared>) {
     let Ok(Some(ask)) = timeout(ASK_TIME, read_ask(&mut stream)).await else {
         return;
     };
@@ -122,7 +134,7 @@ async fn answer(mut stream: Stream, shared: Shared) {
     if !tell(&mut stream, State { obstacle, asks }).await {
         return;
     }
-    if let (Ask::Open(order), None) = (ask, obstacle) {
+    if let (Ask::Open(order), None, Some(shared)) = (ask, obstacle, shared) {
         session::run(stream, order, shared).await;
     }
 }
