@@ -18,6 +18,9 @@ pub trait V3FileService: Send + Sync + 'static {
 
     /// The connection is gone: every transfer ends, and what it left unfinished is removed.
     fn disconnected(&self);
+
+    /// Whether a transfer or another request is not finished yet.
+    fn is_busy(&self) -> bool;
 }
 
 /// Where the answers go.

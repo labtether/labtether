@@ -1,10 +1,10 @@
 //! Updates of this agent: asked for by the Hub or typed by a person on the device. The rules
 //! and the steps are in `labtether-agent-update`.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use labtether_agent_config::Environment;
 use labtether_agent_core::v3_loop::{
@@ -13,31 +13,30 @@ use labtether_agent_core::v3_loop::{
 use labtether_agent_core::ws_transport::{AgentCommandReply, WsTransportConfig};
 use labtether_agent_update::trial::{self, Start, Watch};
 use labtether_agent_update::{
-    Layout, Mode, Outcome, SERVICE_VARIABLE, Service, Standing, Wanted, fetch,
+    Layout, Mode, Outcome, SERVICE_VARIABLE, Service, Standing, Wanted, abandon, fetch,
 };
 use labtether_protocol::{CommandRequestData, HeartbeatData};
 use labtether_release_trust::TrustedKeys;
 use serde_json::json;
+use tokio::sync::Notify;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
-use tokio::sync::{Notify, watch};
 
 use crate::{v3_mode, v3_setup};
 
 mod by_hand;
-mod stacks;
+mod quiet;
 
 pub use by_hand::run as run_by_hand;
-use stacks::{GatedStacks, LONGEST_STACK, StackGate};
+use quiet::{RESTARTS, Waits};
 
 const COMMAND: &str = "sysop.agent.update";
 /// The word that lets the Hub offer an update for this device.
 const CAPABILITY: &str = "agent_update";
 const STANDING_KEY: &str = "agent_update";
 const LAST_KEY: &str = "agent_update_last";
+const WAITS_KEY: &str = "agent_update_waits";
 const WAIT_VARIABLE: &str = "LABTETHER_UPDATE_WAIT_SECS";
 const DEFAULT_WAIT_SECS: u64 = 120;
-/// As long as the longest command of the Hub, a package update.
-const LONGEST_COMMAND: Duration = Duration::from_secs(610);
 /// Long enough for the answer to reach the Hub.
 const BEFORE_RESTART: Duration = Duration::from_secs(1);
 const MAX_WORD_BYTES: usize = 80;
@@ -59,11 +58,14 @@ struct Shared {
     version: String,
     env: Environment,
     last: Mutex<Option<Outcome>>,
-    /// Commands of the Hub that are being carried out now.
+    /// Commands and Compose runs of the Hub that are being carried out now.
     working: AtomicUsize,
-    stacks: Arc<StackGate>,
+    updating: AtomicBool,
+    waits: Mutex<Option<Waits>>,
+    /// The system stops the agent.
+    stopping: AtomicBool,
     /// An update is ready, and the agent stops for it.
-    restarting: watch::Sender<bool>,
+    restarting: AtomicBool,
     restart: Notify,
 }
 
@@ -93,8 +95,10 @@ impl AgentUpdates {
             env: env.clone(),
             last: Mutex::new(None),
             working: AtomicUsize::new(0),
-            stacks: Arc::default(),
-            restarting: watch::channel(false).0,
+            updating: AtomicBool::new(false),
+            waits: Mutex::new(None),
+            stopping: AtomicBool::new(false),
+            restarting: AtomicBool::new(false),
             restart: Notify::new(),
             layout,
         });
@@ -160,6 +164,12 @@ impl AgentUpdates {
         }
     }
 
+    /// The system stops the agent. An update that waited for a quiet moment waits no longer:
+    /// the service starts the new agent the next time.
+    pub fn stop_waiting(&self) {
+        self.shared.stopping.store(true, Ordering::SeqCst);
+    }
+
     /// Ends when the agent has to stop for its update.
     pub async fn restart_wanted(&self) {
         self.shared.restart.notified().await;
@@ -171,8 +181,35 @@ impl Shared {
         *self.last.lock().unwrap_or_else(PoisonError::into_inner) = last;
     }
 
-    /// Downloads, checks and prepares the update, and then stops the agent for it.
-    fn update(self: &Arc<Self>, argument: &str) -> Result<String, String> {
+    fn set_waits(&self, waits: Option<Waits>) {
+        let mut now = self.waits.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(waits) = waits.filter(|_| *now != waits) {
+            log::info!("the update waits for the end of open {}", waits.word());
+        }
+        *now = waits;
+    }
+
+    fn update(
+        self: &Arc<Self>,
+        argument: &str,
+        device: &impl V3CommandExecutor,
+    ) -> Result<Ready, String> {
+        if self.updating.swap(true, Ordering::SeqCst) {
+            return Err("An update of this agent is already running.".to_owned());
+        }
+        let ready = self.prepare(argument, device);
+        if ready.is_err() {
+            self.updating.store(false, Ordering::SeqCst);
+        }
+        ready
+    }
+
+    /// Downloads and checks the update, waits for a quiet moment, and then stops the agent.
+    fn prepare(
+        self: &Arc<Self>,
+        argument: &str,
+        device: &impl V3CommandExecutor,
+    ) -> Result<Ready, String> {
         let request = Request::parse(argument).ok_or("The Hub's request is not readable.")?;
         if let Some(refusal) = self.standing.refusal(request.automatic) {
             return Err(refusal.to_owned());
@@ -182,24 +219,25 @@ impl Shared {
             "the Hub asked for an update to {}",
             request.wanted.version()
         );
-        let closed = stacks::close(&self.stacks, LONGEST_STACK)?;
         let version = fetch_and_stage(&self.env, &self.version, layout, &request.wanted.0)?;
-        let waiting = Arc::clone(self);
-        waiting.restarting.send_replace(true);
+        let closed = self
+            .wait_until_quiet(device)
+            .inspect_err(|_| abandon(layout))?;
+        let stopping = Arc::clone(self);
         thread::spawn(move || {
-            // Stays closed until the agent ends.
-            std::mem::forget(closed);
-            let deadline = Instant::now() + LONGEST_COMMAND;
-            // This command itself is one of them until its answer is on the way.
-            while waiting.working.load(Ordering::SeqCst) > 0 && Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(100));
-            }
             thread::sleep(BEFORE_RESTART);
             log::info!("stopping for the update");
-            waiting.restart.notify_one();
+            stopping.restart.notify_one();
         });
-        Ok(version)
+        Ok(Ready { version, closed })
     }
+}
+
+/// An update for which the agent restarts now.
+struct Ready {
+    version: String,
+    /// Terminals and screens that were still open.
+    closed: usize,
 }
 
 /// A new connection with the access that this device has now: it can have changed since the
@@ -294,6 +332,11 @@ impl<P: V3HeartbeatProvider> V3HeartbeatProvider for Heartbeat<P> {
         {
             data.metadata.insert(LAST_KEY.to_owned(), json);
         }
+        let waits = self.shared.waits.lock();
+        if let Some(waits) = *waits.unwrap_or_else(PoisonError::into_inner) {
+            let word = waits.word().to_owned();
+            data.metadata.insert(WAITS_KEY.to_owned(), word);
+        }
         data
     }
 }
@@ -303,38 +346,31 @@ struct Commands<E> {
     shared: Arc<Shared>,
 }
 
-/// Counts a command until it is answered, also when it panics.
-struct Working<'a>(&'a AtomicUsize);
-
-impl Drop for Working<'_> {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
 impl<E: V3CommandExecutor> V3CommandExecutor for Commands<E> {
     fn execute(&self, command: CommandRequestData) -> AgentCommandReply {
-        // Counted before the look at `restarting`, so that no command starts unnoticed.
-        self.shared.working.fetch_add(1, Ordering::SeqCst);
-        let _working = Working(&self.shared.working);
-        if *self.shared.restarting.borrow() {
-            return failed("The agent restarts for an update. Try again in a minute.");
-        }
         let argument = command
             .command
             .strip_prefix(COMMAND)
             .and_then(|rest| rest.strip_prefix(':'));
-        match argument.map(|argument| self.shared.update(argument)) {
-            None => self.inner.execute(command),
-            Some(Err(problem)) => {
+        let Some(argument) = argument else {
+            return match self.shared.begin_work() {
+                Some(_until_answered) => self.inner.execute(command),
+                None => failed(RESTARTS),
+            };
+        };
+        match self.shared.update(argument, &self.inner) {
+            Err(problem) => {
                 log::warn!("not updated: {problem}");
                 failed(&problem)
             }
-            Some(Ok(version)) => AgentCommandReply {
-                status: "ok".to_owned(),
-                output: json!({ "status": "accepted", "version": version }).to_string(),
-                exit_code: Some(0),
-            },
+            Ok(Ready { version, closed }) => {
+                let answer = json!({ "status": "accepted", "version": version, "closed": closed });
+                AgentCommandReply {
+                    status: "ok".to_owned(),
+                    output: answer.to_string(),
+                    exit_code: Some(0),
+                }
+            }
         }
     }
 
@@ -343,14 +379,19 @@ impl<E: V3CommandExecutor> V3CommandExecutor for Commands<E> {
     }
 
     fn files(&self) -> Option<Arc<dyn V3FileService>> {
-        self.inner.files()
+        let shared = Arc::clone(&self.shared);
+        let inner = self.inner.files()?;
+        Some(Arc::new(quiet::Files { inner, shared }))
     }
 
     fn stacks(&self) -> Option<Arc<dyn V3StackService>> {
-        self.inner.stacks().map(|inner| {
-            let gate = Arc::clone(&self.shared.stacks);
-            Arc::new(GatedStacks { inner, gate }) as Arc<dyn V3StackService>
-        })
+        let shared = Arc::clone(&self.shared);
+        let inner = self.inner.stacks()?;
+        Some(Arc::new(quiet::Stacks { inner, shared }))
+    }
+
+    fn open_sessions(&self) -> usize {
+        self.inner.open_sessions()
     }
 }
 

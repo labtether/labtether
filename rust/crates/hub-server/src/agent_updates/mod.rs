@@ -17,7 +17,7 @@ use std::sync::Arc;
 use labtether_client_core::agent_updates::{
     AgentUpdateResult, AgentUpdateRun, AgentUpdateStep, AgentUpdates, AgentVersion, StepState,
 };
-use labtether_hub_core::agent_update_report::{UpdateOutcome, UpdateStanding};
+use labtether_hub_core::agent_update_report::{UpdateOutcome, UpdateStanding, UpdateWaits};
 use labtether_hub_core::operations::{
     UpdatePlan, UpdatePlanStatus, UpdateTarget, UpdateTargetState,
 };
@@ -111,7 +111,10 @@ impl AgentUpdateState {
             release: self.releases().describe(),
             automatic,
             automatic_stopped: stopped.flatten(),
-            run: plan.map(|plan| run_record(&plan, &devices)),
+            run: plan.map(|plan| {
+                let details = self.parts().engine.details();
+                run_record(&plan, &devices, |id| details.get(id).agent_update.waits)
+            }),
             devices,
         })
     }
@@ -189,15 +192,35 @@ fn result_text(name: &str, last: &UpdateOutcome) -> String {
     }
 }
 
-fn run_record(plan: &UpdatePlan, devices: &[AgentVersion]) -> AgentUpdateRun {
+/// What a device does before it restarts for its update.
+fn waits_text(name: &str, waits: UpdateWaits) -> String {
+    match waits {
+        UpdateWaits::Work => format!("{name} finishes its work first."),
+        UpdateWaits::Sessions => {
+            format!("Open terminals and screens of {name} close within 5 minutes.")
+        }
+    }
+}
+
+fn run_record(
+    plan: &UpdatePlan,
+    devices: &[AgentVersion],
+    waits: impl Fn(&str) -> Option<UpdateWaits>,
+) -> AgentUpdateRun {
     let step = |target: &UpdateTarget| {
         let device = devices.iter().find(|d| d.asset_id == target.asset_id);
         let name = device.map_or(&target.asset_id, |device| &device.name);
         let (state, message) = match target.state {
             UpdateTargetState::Pending => (StepState::Waiting, String::new()),
-            UpdateTargetState::Running => (StepState::Updating, String::new()),
+            UpdateTargetState::Running => {
+                let waits = waits(&target.asset_id).map(|waits| waits_text(name, waits));
+                (StepState::Updating, waits.unwrap_or_default())
+            }
             UpdateTargetState::Succeeded => (StepState::Updated, target.summary.clone()),
             UpdateTargetState::Failed => (StepState::Failed, target.summary.clone()),
+            UpdateTargetState::Skipped if run::was_busy(target) => {
+                (StepState::Failed, target.summary.clone())
+            }
             UpdateTargetState::Skipped => (
                 StepState::Skipped,
                 format!("{name} was not updated, because the update stopped before it."),

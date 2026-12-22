@@ -188,3 +188,22 @@ fn update_planner_rejects_invalid_configs_and_terminal_mutations() {
         Err(OperationsError::InvalidTransition { .. })
     ));
 }
+
+/// Risk: a person stops a rollout, and the result of the device that was at work is lost, or
+/// the next one starts anyway.
+#[test]
+fn a_stopped_plan_keeps_the_result_of_what_runs() {
+    let mut planner = UpdatePlanner::new();
+    let request = plan_req("stopped", RolloutStrategy::Rolling, 1, 1);
+    planner.create_plan(request, 1).unwrap();
+    planner.start_target("stopped", "node-01", 2).unwrap();
+    let plan = planner.stop_plan("stopped", "Stopped by demo.", 3).unwrap();
+    assert_eq!((plan.counts().running, plan.counts().skipped), (1, 3));
+    assert!(planner.start_target("stopped", "node-02", 4).is_err());
+    let done = UpdateTargetState::Succeeded;
+    let plan = planner.record_target_result("stopped", "node-01", done, "ok", 5);
+    let plan = plan.unwrap();
+    assert_eq!((plan.counts().succeeded, plan.counts().running), (1, 0));
+    assert_eq!(plan.status, UpdatePlanStatus::Halted);
+    assert_eq!(plan.halt_reason, "Stopped by demo.");
+}

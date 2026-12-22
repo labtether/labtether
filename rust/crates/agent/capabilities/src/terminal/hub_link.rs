@@ -33,6 +33,8 @@ const WINDOW_BYTES: u64 = 256 * 1024;
 pub struct HubTerminals {
     policy: Arc<CommandPolicy>,
     shell_env: Vec<(String, String)>,
+    /// The device has one connection at a time, and every shell a name of its own.
+    windows: Arc<Windows>,
 }
 
 impl HubTerminals {
@@ -41,6 +43,7 @@ impl HubTerminals {
         let shell = detect_shell(&policy);
         policy.offers_pty(&shell).then(|| Self {
             shell_env: shell_env(&policy, &shell),
+            windows: Arc::default(),
             policy,
         })
     }
@@ -55,9 +58,13 @@ impl V3Terminals for HubTerminals {
             ),
             sink: HubSink {
                 frames,
-                windows: Arc::default(),
+                windows: Arc::clone(&self.windows),
             },
         })
+    }
+
+    fn open(&self) -> usize {
+        self.windows.lock().len()
     }
 }
 

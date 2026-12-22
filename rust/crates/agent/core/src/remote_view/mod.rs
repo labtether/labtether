@@ -122,6 +122,11 @@ impl RemoteView {
         }
     }
 
+    /// How many people see the screen now.
+    pub fn open_screens(&self) -> usize {
+        MAX_SCREENS - self.screens.available_permits()
+    }
+
     fn offer(&self) -> Offer {
         *self.offer.lock().unwrap_or_else(PoisonError::into_inner)
     }

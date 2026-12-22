@@ -64,7 +64,7 @@ fn update(allow_older: bool) -> Result<String, String> {
         allow_older,
     };
     let version = fetch_and_stage(env, crate::VERSION, &layout, &wanted)?;
-    println!("Agent {version} is ready. Restarting.");
+    println!("Agent {version} is ready. Restarting. What the Hub does on this device now ends.");
     if let Err(problem) = service.restart() {
         abandon(&layout);
         return Err(format!("{problem} The agent was not updated."));

@@ -5,7 +5,7 @@ use labtether_ui_kit::{
     ButtonKind, TextStyles, Tone, key_value, note, section, section_title, sheet, solid,
 };
 use labtether_ui_state::agent_updates::{
-    AgentState, agent_of, agent_state, by_version, run_words, update_all, update_one,
+    AgentState, agent_of, agent_state, by_version, run_words, stop_update, update_all, update_one,
     updated_elsewhere,
 };
 use labtether_ui_state::{AgentUpdates, HubAction, Target};
@@ -30,8 +30,13 @@ pub(super) fn settings_section(ui: &Ui, cx: &Context<DesktopShell>) -> Option<Di
             let ended = updates.run.as_ref().and_then(|run| run.finished_unix);
             let when = ended.map(|unix| format!("{DOT}{}", moment(ui, unix)));
             let summary = format!("{}{}", words.summary, when.unwrap_or_default());
+            let notes = words.notes.into_iter().map(note_line);
             let problems = words.problems.into_iter().map(problem);
-            key_value(label, lines().child(summary).children(problems))
+            let words = lines().child(summary).children(notes).children(problems);
+            let stop = stop_update(updates).and_then(|action| {
+                hub_button(ui, "stop-agent-update", action, ButtonKind::Secondary, cx)
+            });
+            key_value(label, with_button(words, stop))
         }))
         .children(
             by_version(updates)
@@ -63,6 +68,10 @@ pub(super) fn settings_section(ui: &Ui, cx: &Context<DesktopShell>) -> Option<Di
 
 fn lines() -> Div {
     div().flex().flex_col().gap(px(4.0)).whitespace_normal()
+}
+
+fn note_line(text: String) -> Div {
+    div().text_meta().child(text)
 }
 
 fn problem(text: String) -> Div {
@@ -123,7 +132,10 @@ pub(super) fn device_rows(ui: &Ui, asset_id: &str, cx: &Context<DesktopShell>) -
         AgentState::Current => None,
         AgentState::Available => Some(newer),
         AgentState::Waiting => Some(format!("Waiting for {}", updates.release.version)),
-        AgentState::Updating => Some(format!("Updating to {}", updates.release.version)),
+        AgentState::Updating(waits) => {
+            let text = format!("Updating to {}. {waits}", updates.release.version);
+            Some(text.trim_end().trim_end_matches('.').to_owned())
+        }
         AgentState::Blocked(why) => Some(format!("{newer}. {why}")),
     };
     let words = lines()

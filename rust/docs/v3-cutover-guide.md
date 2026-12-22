@@ -233,7 +233,15 @@ On the device itself, `sudo labtether-agent-rs update` does the same. With `--al
 
 The agent accepts only programs that [LabTether signed](../../docs/agent-release-signing.md). It downloads them from its Hub, so a device needs no internet access. It keeps the earlier program until the new one is connected to the Hub. When that takes longer than 120 seconds (`LABTETHER_UPDATE_WAIT_SECS`), or the new program stops three times, the earlier program comes back and the Hub shows why.
 
-The Hub updates one device first and then the others in steps. It stops when a device fails.
+Before the agent restarts, it lets the device finish its work:
+
+- It never cuts off a command, a package update, a Compose run or a file on its way. After 30 minutes without a pause (`LABTETHER_UPDATE_BUSY_SECS`) there is no update, and the agent stays as it is. The Hub goes on with the other devices, and tries this one again after an hour when automatic updates are on.
+- It waits up to 5 minutes for open terminals and Remote View, then closes them. The result names how many.
+- The Hub shows what an update waits for.
+
+`sudo labtether-agent-rs update` does not wait.
+
+The Hub updates one device first and then the others in steps. It stops when a device fails. **Stop** under **Settings** leaves the devices alone that the update has not reached; **Update** goes on with them later. Automatic updates stay stopped until an update works that a person started.
 
 Updated another way:
 

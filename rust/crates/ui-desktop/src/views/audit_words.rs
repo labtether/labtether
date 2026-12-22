@@ -281,6 +281,7 @@ fn target(state: &DesktopState, entry: &AuditLogItem) -> String {
         event if event.starts_with("image.") || event.starts_with("stack.") => id.to_owned(),
         "setting.update" => id.replace(['.', '_'], " "),
         "agent.update.start"
+        | "agent.update.stop"
         | "docker.host.added"
         | "docker.host.removed"
         | "auth.login"

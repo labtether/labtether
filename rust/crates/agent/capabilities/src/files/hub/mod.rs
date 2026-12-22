@@ -140,6 +140,10 @@ impl V3FileService for HubFiles {
     fn disconnected(&self) {
         self.transfers.close_all();
     }
+
+    fn is_busy(&self) -> bool {
+        self.running.load(Ordering::Relaxed) > 0 || self.transfers.are_open()
+    }
 }
 
 /// Collects files and sends them in parts that fit one frame.
