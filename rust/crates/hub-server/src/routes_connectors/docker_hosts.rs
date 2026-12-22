@@ -153,7 +153,7 @@ impl ConnectorsApiState {
                 });
                 let Some(key_pem) = key_pem else {
                     return Ok(Err(format!(
-                        "The saved client key of {} cannot be read. Start the Hub with the LABTETHER_ENCRYPTION_KEY from when the host was added, or remove the host and add it again.",
+                        "The saved client key of {} cannot be read, because the Hub's encryption key is missing or has changed. Put the old key back and restart the Hub, or remove the host and add it again.",
                         row.name
                     )));
                 };

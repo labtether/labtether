@@ -135,4 +135,4 @@ The agent's log:
 
 - [Use your own certificates, a proxy or the CLI, back up, and update](v3-cutover-guide.md)
 - Remove an agent: run the installer with `--uninstall` (`-Uninstall` on Windows).
-- Stop the Hub: `docker compose down`. With `-v` this also deletes the database and the certificates.
+- Stop the Hub: `docker compose down`. With `-v` this also deletes the database, the certificates and the encryption key.

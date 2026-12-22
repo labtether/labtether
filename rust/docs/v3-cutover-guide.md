@@ -56,7 +56,7 @@ cargo xtask cutover-audit
 
 ## Database Migrations, Backup, and Restore
 
-`labtether-hub-rs` reads `DATABASE_URL` and applies SQLx migrations `0001` through `0008` before running `migrate`, `backup`, or `restore`:
+`labtether-hub-rs` reads `DATABASE_URL` and applies SQLx migrations `0001` through `0010` before running `migrate`, `backup`, or `restore`:
 
 ```bash
 export DATABASE_URL="postgres://labtether:replace-with-password@192.0.2.10:5432/labtether"
@@ -73,7 +73,30 @@ cargo run --release -p labtether-hub-rs -- restore --input /var/lib/labtether/ba
 
 In containers, call `/usr/local/bin/labtether-hub-rs` with the same flags (`-o` and `-i` are aliases for `--output` and `--input`).
 
-The JSON snapshot (`HubSnapshot` format version 2) exports and restores all 33 tables from migrations `0001` through `0008` in foreign-key dependency order with atomic `0600` writes. Older format version 1 snapshots (`assets` and `alerts`) remain supported on restore.
+The JSON snapshot (`HubSnapshot` format version 2) exports and restores all 35 tables from migrations `0001` through `0010` in foreign-key dependency order with atomic `0600` writes. Older format version 1 snapshots (`assets` and `alerts`) remain supported on restore.
+
+### The encryption key
+
+The database holds the client keys of Docker hosts only in encrypted form. The key for them is not in the database, so a backup needs both. The Hub makes the key on its first start and keeps it in `encryption.key` in its data folder. It never replaces that file. `LABTETHER_ENCRYPTION_KEY` (32 random bytes in base64) is used instead when the Hub gets it.
+
+With Docker Compose, save both:
+
+```bash
+docker compose exec labtether-hub-rs /usr/local/bin/labtether-hub-rs backup --output /var/lib/labtether/backups/hub.json
+docker compose cp labtether-hub-rs:/var/lib/labtether/backups/hub.json hub.json
+docker compose cp labtether-hub-rs:/var/lib/labtether/encryption.key encryption.key
+```
+
+Keep both files private. To put the key back, stop the Hub first:
+
+```bash
+docker compose stop labtether-hub-rs
+docker compose run --rm --no-deps -T --entrypoint sh labtether-hub-rs \
+  -c 'umask 077; cat > /var/lib/labtether/encryption.key' < encryption.key
+docker compose up -d
+```
+
+Without the right key the Hub still starts. Its log and the Docker host say that the saved client key cannot be read. Put the key back, or remove the host and add it again.
 
 ### Upgrading from PostgreSQL 18 to PostgreSQL 19
 

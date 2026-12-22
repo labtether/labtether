@@ -188,7 +188,7 @@ impl AppState {
         let connectors = ConnectorsApiState::with_tokens(Arc::clone(&api_tokens))
             .with_pg(pg.clone())
             .with_audit(audit.clone())
-            .with_docker_hosts(collector.clone(), DataKey::from_env());
+            .with_docker_hosts(collector.clone(), DataKey::default());
         let realtime = RealtimeApiState::new(
             Arc::clone(&api_tokens),
             Arc::clone(&agents),

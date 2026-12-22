@@ -1,9 +1,11 @@
 //! Thin entry point for the LabTether Rust hub server.
 
 mod addon_init;
+mod encryption_key;
 mod env_bootstrap;
 mod first_start;
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -117,6 +119,10 @@ async fn main() {
                     tls_enabled,
                     strict_pq,
                 );
+                if let Err(err) = encryption_key::prepare(&app_state, &env_get).await {
+                    eprintln!("labtether-hub: {err}");
+                    std::process::exit(1);
+                }
                 if let Err(err) = app_state.hydrate_from_postgres().await {
                     eprintln!("labtether-hub: failed to hydrate postgres domain state: {err}");
                     std::process::exit(1);
@@ -130,13 +136,18 @@ async fn main() {
         },
         None => {
             eprintln!("labtether-hub: store backend = in-memory (DATABASE_URL not set)");
-            AppState::with_store_and_tls(
+            let app_state = AppState::with_store_and_tls(
                 Arc::new(MemoryStore::new()),
                 &api_token,
                 &agent_token,
                 tls_enabled,
                 strict_pq,
-            )
+            );
+            if let Err(err) = encryption_key::prepare(&app_state, &env_get).await {
+                eprintln!("labtether-hub: {err}");
+                std::process::exit(1);
+            }
+            app_state
         }
     };
 
@@ -211,6 +222,8 @@ async fn main() {
         for line in first_start::next_steps(&env_get, addr, false, None) {
             eprintln!("labtether-hub: {line}");
         }
+        // The limit on wrong passwords and tokens counts per client address.
+        let app = app.into_make_service_with_connect_info::<SocketAddr>();
         axum::serve(listener, app)
             .with_graceful_shutdown(shutdown_signal())
             .await

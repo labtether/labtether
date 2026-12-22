@@ -7,9 +7,9 @@ use data_encoding::BASE64;
 use labtether_hub_core::secrets::secret_aad;
 use labtether_pq_crypto::SealKey;
 
-const VARIABLE: &str = "LABTETHER_ENCRYPTION_KEY";
+pub const VARIABLE: &str = "LABTETHER_ENCRYPTION_KEY";
 
-/// `LABTETHER_ENCRYPTION_KEY`: 32 random bytes in base64, as in LabTether 2.x.
+/// 32 random bytes in base64, as in LabTether 2.x.
 #[derive(Clone, Default)]
 pub enum DataKey {
     #[default]
@@ -29,14 +29,6 @@ impl fmt::Debug for DataKey {
 }
 
 impl DataKey {
-    pub fn from_env() -> Self {
-        let key = Self::parse(&std::env::var(VARIABLE).unwrap_or_default());
-        if matches!(key, Self::Invalid) {
-            eprintln!("labtether-hub: {VARIABLE} is not used: it must be 32 bytes in base64");
-        }
-        key
-    }
-
     pub fn parse(text: &str) -> Self {
         let text = text.trim();
         if text.is_empty() {
@@ -56,13 +48,14 @@ impl DataKey {
             Self::Ready(key) => key,
             Self::Missing => {
                 return Err(format!(
-                    "This Hub has no encryption key, so it cannot keep a client key. Set {VARIABLE} to the output of \"openssl rand -base64 32\" and restart the Hub."
+                    "This Hub has no encryption key, so it cannot keep a client key. Set {VARIABLE} to the old key, or to the output of \"openssl rand -base64 32\" if there was none, and restart the Hub."
                 ));
             }
             Self::Invalid => {
-                return Err(format!(
-                    "{VARIABLE} is not 32 bytes in base64. Correct it and restart the Hub."
-                ));
+                return Err(
+                    "The Hub's encryption key is not 32 bytes in base64. Correct it and restart the Hub."
+                        .to_owned(),
+                );
             }
         };
         let place = secret_aad(scope, name, 1).map_err(|err| err.to_string())?;
