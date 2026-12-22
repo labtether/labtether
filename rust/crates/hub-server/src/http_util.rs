@@ -55,7 +55,10 @@ impl ApiError {
     }
 
     pub fn unauthorized() -> Self {
-        Self::new(StatusCode::UNAUTHORIZED, "valid bearer token required")
+        Self::new(
+            StatusCode::UNAUTHORIZED,
+            "This sign-in or key is not valid. Sign in again.",
+        )
     }
 
     pub fn unauthorized_msg(message: impl Into<String>) -> Self {

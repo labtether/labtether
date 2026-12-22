@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use axum::Json;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::HeaderMap;
 use labtether_client_core::hub_records::{AlertRecord, NodeMetrics, NodeRecord};
 use labtether_client_core::{AlertAckResponse, AlertSummary, HeartbeatAck, NodeSummary};
 use labtether_hub_core::HubError;
@@ -13,7 +13,7 @@ use labtether_hub_db::unix_now;
 use labtether_protocol::HeartbeatData;
 use serde::Serialize;
 
-use crate::http_util::extract_bearer;
+use crate::http_util::{ApiError, extract_bearer};
 use crate::ws_broker::HubEvent;
 use crate::{AppState, VERSION};
 
@@ -52,8 +52,8 @@ pub(crate) async fn healthz() -> Json<Health> {
 pub(crate) async fn list_nodes(
     State(state): State<AppState>,
     headers: HeaderMap,
-) -> Result<Json<Vec<NodeRecord>>, StatusCode> {
-    let token = extract_bearer(&headers).ok_or(StatusCode::UNAUTHORIZED)?;
+) -> Result<Json<Vec<NodeRecord>>, ApiError> {
+    let token = extract_bearer(&headers).ok_or_else(ApiError::unauthorized)?;
     let assets = state.engine().list_assets(token).await;
     let assets = assets.map_err(map_hub_error)?;
     let connected = state.ws().agents().list_connected_agents();
@@ -87,8 +87,8 @@ pub(crate) async fn list_nodes(
 pub(crate) async fn list_alerts(
     State(state): State<AppState>,
     headers: HeaderMap,
-) -> Result<Json<Vec<AlertRecord>>, StatusCode> {
-    let token = extract_bearer(&headers).ok_or(StatusCode::UNAUTHORIZED)?;
+) -> Result<Json<Vec<AlertRecord>>, ApiError> {
+    let token = extract_bearer(&headers).ok_or_else(ApiError::unauthorized)?;
     let alerts = state.engine().list_alerts(token).await;
     let alerts = alerts.map_err(map_hub_error)?;
     let now = unix_now();
@@ -119,8 +119,8 @@ pub(crate) async fn ack_alert(
     State(state): State<AppState>,
     Path(asset_id): Path<String>,
     headers: HeaderMap,
-) -> Result<Json<AlertAckResponse>, StatusCode> {
-    let token = extract_bearer(&headers).ok_or(StatusCode::UNAUTHORIZED)?;
+) -> Result<Json<AlertAckResponse>, ApiError> {
+    let token = extract_bearer(&headers).ok_or_else(ApiError::unauthorized)?;
     let acked = state.engine().acknowledge_alert(token, &asset_id).await;
     let acked = acked.map_err(map_hub_error)?;
     let audit = state.audit();
@@ -137,11 +137,11 @@ pub(crate) async fn post_heartbeat(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(heartbeat): Json<HeartbeatData>,
-) -> Result<Json<HeartbeatAck>, StatusCode> {
-    let token = extract_bearer(&headers).ok_or(StatusCode::UNAUTHORIZED)?;
+) -> Result<Json<HeartbeatAck>, ApiError> {
+    let token = extract_bearer(&headers).ok_or_else(ApiError::unauthorized)?;
     let access = state.access();
     if !access.admit_known(token, &heartbeat.asset_id).await {
-        return Err(StatusCode::UNAUTHORIZED);
+        return Err(ApiError::unauthorized());
     }
     let outcome = state.engine().accept_heartbeat(&heartbeat).await;
     let outcome = outcome.map_err(map_hub_error)?;
@@ -160,11 +160,11 @@ pub(crate) async fn post_heartbeat(
     }))
 }
 
-fn map_hub_error(err: HubError) -> StatusCode {
+fn map_hub_error(err: HubError) -> ApiError {
     match err {
-        HubError::Unauthorized => StatusCode::UNAUTHORIZED,
-        HubError::InvalidAsset => StatusCode::BAD_REQUEST,
-        HubError::NotFound(_) => StatusCode::NOT_FOUND,
-        HubError::Storage(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        HubError::Unauthorized => ApiError::unauthorized(),
+        HubError::InvalidAsset => ApiError::bad_request("This device ID is not valid."),
+        HubError::NotFound(id) => ApiError::not_found(format!("There is no open alert for {id}.")),
+        HubError::Storage(_) => ApiError::internal("The Hub could not read its database."),
     }
 }

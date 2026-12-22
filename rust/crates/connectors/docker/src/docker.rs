@@ -19,7 +19,7 @@ use crate::{
 pub fn validate_container_id(id: &str) -> Result<&str, ConnectorError> {
     if !(12..=64).contains(&id.len()) || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(ConnectorError::InvalidContainerId(
-            "expected 12 to 64 hex characters".to_owned(),
+            "This is not a container ID.".to_owned(),
         ));
     }
     Ok(id)

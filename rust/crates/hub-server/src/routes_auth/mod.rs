@@ -330,8 +330,11 @@ fn require_caller(state: &AuthApiState, headers: &HeaderMap) -> Result<Caller, A
     if let Some(caller) = access::current() {
         return Ok(caller);
     }
-    let token = extract_bearer_strict(headers)
-        .ok_or_else(|| auth_err(ApiError::unauthorized_msg("valid bearer token required")))?;
+    let token = extract_bearer_strict(headers).ok_or_else(|| {
+        auth_err(ApiError::unauthorized_msg(
+            "This sign-in or key is not valid. Sign in again.",
+        ))
+    })?;
     if state.api_tokens.verify(token).is_ok() {
         return Ok(Caller::hub_token());
     }
@@ -345,7 +348,9 @@ fn require_caller(state: &AuthApiState, headers: &HeaderMap) -> Result<Caller, A
             AuthError::LockPoisoned => {
                 auth_err(ApiError::internal("authentication state unavailable"))
             }
-            _ => auth_err(ApiError::unauthorized_msg("valid bearer token required")),
+            _ => auth_err(ApiError::unauthorized_msg(
+                "This sign-in or key is not valid. Sign in again.",
+            )),
         })?;
     Ok(Caller::from_principal(principal))
 }
