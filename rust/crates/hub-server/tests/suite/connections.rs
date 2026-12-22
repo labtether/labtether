@@ -236,3 +236,18 @@ async fn without_a_data_key_nothing_is_saved() {
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(get(&hub, CONNECTIONS).await, json!([]));
 }
+
+/// Risk: a server that is starting or stopping closes the connection, and the Hub blames its
+/// TLS settings.
+#[tokio::test]
+async fn a_server_that_hangs_up_gives_no_answer() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await;
+    let listener = listener.expect("bind");
+    let addr = listener.local_addr().expect("address");
+    tokio::spawn(async move { while listener.accept().await.is_ok() {} });
+    let hub = start().await;
+    let address = format!("https://{addr}");
+    let (_, tested) = send(&hub, Method::POST, TEST, proxmox(&address)).await;
+    let why = tested["error"].as_str().unwrap_or_default();
+    assert_eq!(why, "No answer from 127.0.0.1.", "{tested}");
+}

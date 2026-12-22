@@ -131,3 +131,32 @@ async fn a_webhook_secret_is_shown_once() {
     let other = again["secret"].as_str().expect("another secret");
     assert_ne!(other, secret);
 }
+
+/// Risk: a webhook is saved for an address that the Hub never sends to, and nobody learns why
+/// nothing arrives.
+#[tokio::test]
+async fn a_webhook_address_that_is_never_used_is_refused() {
+    let hub = hub().await;
+    let kinds = kinds();
+    let kind = kinds.iter().find(|kind| kind.area == "webhooks");
+    let kind = kind.expect("webhooks");
+    let (new, path) = add(&hub, kind).await;
+    for url in [
+        "http://169.254.169.254/latest",
+        "https://metadata.google.internal/",
+    ] {
+        let mut other = kind.new.clone();
+        other["url"] = url.into();
+        let (status, why) = post(&hub, kind.path, other).await;
+        assert_eq!(
+            (status, &why["field"]),
+            (StatusCode::BAD_REQUEST, &json!("url"))
+        );
+        let change = on_version(&new, &json!({"url": url}));
+        let (status, why) = call(&hub, HUB_TOKEN, Method::PATCH, &path, Some(change)).await;
+        assert_eq!(
+            (status, &why["field"]),
+            (StatusCode::BAD_REQUEST, &json!("url"))
+        );
+    }
+}
