@@ -98,6 +98,7 @@ use session::{Candidate, HubSession, NextDialog};
 pub use store::{HubStore, SavedHub};
 pub use terminal::TerminalRequest;
 use terminal::Terminals;
+pub use views::MIN_WIDTH;
 use views::long_list::LongList;
 
 pub struct DesktopShell {

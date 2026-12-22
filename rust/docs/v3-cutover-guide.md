@@ -140,6 +140,8 @@ The certificate must also name `localhost`, which the health check of the contai
 
 The Hub serves its CA at `/api/v1/ca.crt` and prints the SHA-256 fingerprint in its log at each start.
 
+When `LABTETHER_EXTERNAL_URL` names another host, the Hub makes its server certificate again at the next start, with the same CA and key. It never replaces a `server.crt` in the `certs` folder that another CA signed. If that one does not name the host, the Hub says so in its log.
+
 ### Updating from v3.0.0-alpha.1
 
 - The published port was 8080 and is now 8443. If your `.env` has no `LABTETHER_PORT`, add `LABTETHER_PORT=8080` to keep the old one. Agents and apps that use the old address need this.

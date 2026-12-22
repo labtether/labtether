@@ -1,9 +1,9 @@
 //! One check in front of every route: who is calling, and may they do this.
 //!
-//! The Hub API token, sign-in sessions and API keys all work on every route.
-//! Handlers read the caller with [`current`]. Behind the check, requests carry a
-//! token that exists only inside this process, so each router's own bearer check
-//! still guards it.
+//! The Hub API token, sign-in sessions and API keys all work on every route. Without one of
+//! them, only the routes that [`routes`] calls public go further. Handlers read the caller with
+//! [`current`]. Behind the check, requests carry a token that exists only inside this process,
+//! so each router's own bearer check still guards it.
 
 mod routes;
 
@@ -232,8 +232,8 @@ async fn check(State(gate): State<AccessGate>, mut request: Request, next: Next)
     }
     let identity = extract_bearer(request.headers()).and_then(|token| gate.identify(token));
     let Some((caller, principal)) = identity else {
-        // The router behind answers 401 in its own format.
-        return next.run(request).await;
+        // Here and not in the routers behind, so that a new route cannot forget it.
+        return ApiError::unauthorized().with_no_store().into_response();
     };
     if let Some(principal) = &principal
         && !allowed(&need, principal)

@@ -70,6 +70,8 @@ use gpui::{AnyElement, Context, Div, Entity, IntoElement, SharedString};
 use labtether_ui_state::{DesktopState, Page};
 use long_list::LongList;
 
+pub use frame::MIN_WIDTH;
+
 use crate::DesktopShell;
 use crate::clock::Clock;
 use crate::docker::DockerUi;

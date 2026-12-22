@@ -41,6 +41,7 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
                 .min_h(px(0.0))
                 .pb(px(12.0))
                 .overflow_y_scroll()
+                .restrict_scroll_to_axis()
                 .children(
                     ui.state
                         .menu()

@@ -2,15 +2,13 @@
 
 use gpui::{App, AppContext, QuitMode, TitlebarOptions, WindowOptions, px, size};
 use labtether_ui_desktop::keybindings::register_keybindings;
-use labtether_ui_desktop::{DesktopShell, Environment, HubStore, Startup};
+use labtether_ui_desktop::{DesktopShell, Environment, HubStore, MIN_WIDTH, Startup};
 
 const VERSION: &str = match option_env!("LABTETHER_DESKTOP_VERSION") {
     Some(version) => version,
     None => env!("CARGO_PKG_VERSION"),
 };
 
-/// Below this the sidebar and a page do not fit next to each other.
-const MIN_WIDTH: f32 = 900.0;
 const MIN_HEIGHT: f32 = 600.0;
 
 fn version_flag_requested(args: &[String]) -> bool {

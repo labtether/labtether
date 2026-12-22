@@ -9,7 +9,7 @@ mod silences;
 #[cfg(test)]
 mod tests;
 
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
 
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -136,11 +136,27 @@ impl AdminApiState {
         };
         let mut loaded = AdminRecords::default();
         pg_sync::hydrate_admin_records(pg, &mut loaded, self.alerting.as_deref()).await?;
+        self.resume_alerts().await?;
         let mut guard = self
             .inner
             .write()
             .map_err(|_| "admin state lock poisoned".to_owned())?;
         *guard = loaded;
+        Ok(())
+    }
+
+    /// Tells the rules which alerts are open since before the Hub stopped.
+    async fn resume_alerts(&self) -> Result<(), String> {
+        let Some(alerting) = &self.alerting else {
+            return Ok(());
+        };
+        let alerts = self.store.list_alerts().await;
+        let alerts = alerts.map_err(|err| format!("hydrate open alerts: {err}"))?;
+        let mut engine = alerting.write().unwrap_or_else(PoisonError::into_inner);
+        for alert in alerts.iter().filter(|alert| alert.active) {
+            let started = alert.started_unix.unwrap_or(alert.updated_unix);
+            engine.resume(&alert.asset_id, &alert.summary, started);
+        }
         Ok(())
     }
 

@@ -42,11 +42,13 @@ pub(super) fn equal_rows(
             .map(|index| div().w_full().children(row(&ui, index, cx)))
             .collect::<Vec<_>>()
     };
-    let rows = uniform_list(id, count, cx.processor(build))
+    let mut rows = uniform_list(id, count, cx.processor(build))
         .with_sizing_behavior(ListSizingBehavior::Infer)
         .w_full()
         .min_h(px(0.0))
         .flex_shrink_1();
+    // A sideways move belongs to the view in a narrow window.
+    rows.style().restrict_scroll_to_axis = Some(true);
     PageView::filling(
         sheet()
             .flex_shrink_1()
