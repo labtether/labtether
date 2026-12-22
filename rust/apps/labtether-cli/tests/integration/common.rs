@@ -19,6 +19,11 @@ pub struct Hub {
 }
 
 pub fn hub(answer: impl Fn(&str) -> String + Send + 'static) -> Hub {
+    hub_with_status(move |request| (200, answer(request)))
+}
+
+/// As [`hub`], with the answer's HTTP status.
+pub fn hub_with_status(answer: impl Fn(&str) -> (u16, String) + Send + 'static) -> Hub {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let requests = Arc::new(Mutex::new(Vec::new()));
@@ -44,9 +49,9 @@ pub fn hub(answer: impl Fn(&str) -> String + Send + 'static) -> Hub {
             let target: Vec<&str> = line.split(' ').take(2).collect();
             let request = target.join(" ");
             record.lock().unwrap().push(request.clone());
-            let body = answer(&request);
+            let (status, body) = answer(&request);
             let _ = stream.write_all(
-                format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len())
+                format!("HTTP/1.1 {status} Answer\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len())
                     .as_bytes(),
             );
         }
@@ -88,13 +93,24 @@ pub fn run_against(port: u16, home: &str, args: &[String]) -> Run {
     let env = Env {
         host: Some(format!("http://127.0.0.1:{port}")),
         api_key: Some(Secret::new("test-key")),
+        ..home_env(home)
+    };
+    run_with(&env, args)
+}
+
+/// An environment with a home folder and no LabTether settings.
+pub fn home_env(home: &str) -> Env {
+    Env {
         home: Some(home.to_string()),
         ..Env::default()
-    };
+    }
+}
+
+pub fn run_with(env: &Env, args: &[String]) -> Run {
     let mut out = Out::default();
     let code = execute(
         args,
-        &env,
+        env,
         &mut NoInput,
         &mut out,
         Some(Duration::from_secs(10)),

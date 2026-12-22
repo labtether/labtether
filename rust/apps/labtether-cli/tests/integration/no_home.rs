@@ -25,6 +25,7 @@ fn run(temp: &Path, env: &[(&str, &str)], args: &[&str], stdin: &str) -> Output 
         "USERPROFILE",
         "LABTETHER_HOST",
         "LABTETHER_API_KEY",
+        "LABTETHER_API_TOKEN",
         "LABTETHER_TLS_CA_FILE",
     ] {
         command.env_remove(name);
@@ -68,7 +69,7 @@ fn a_config_in_the_shared_temp_folder_is_not_read() {
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(4), "{stderr}");
-    assert!(stderr.contains("hub host not configured"), "{stderr}");
+    assert!(stderr.contains("No hub address."), "{stderr}");
     let _ = std::fs::remove_dir_all(&temp);
 }
 

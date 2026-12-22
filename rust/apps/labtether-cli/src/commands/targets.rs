@@ -70,7 +70,7 @@ pub fn commands() -> Vec<Command> {
                  When the command has its own flags, quote it or put it after --.",
             )
             .example(
-                "  labtether-cli exec nas01 uptime\n  labtether-cli exec nas01 -- df -h\n  labtether-cli exec --targets nas01,pve01 \"free -m\"",
+                "  labtether-cli-rs exec nas01 uptime\n  labtether-cli-rs exec nas01 -- df -h\n  labtether-cli-rs exec --targets nas01,pve01 \"free -m\"",
             )
             .args(Args::Arbitrary)
             .flag(Flag::string("targets", "", "Device IDs to run on, separated by commas"))

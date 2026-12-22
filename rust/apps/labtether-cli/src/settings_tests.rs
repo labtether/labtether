@@ -201,14 +201,12 @@ fn missing_settings_name_the_fix() {
     let mut env = env_with_home(&home);
     assert_eq!(
         resolve(&env, &Flags::default()).unwrap_err(),
-        CliError::Config(
-            "hub host not configured; run: labtether-cli config set-host <url>".into()
-        )
+        CliError::Config("No hub address. Run: labtether-cli-rs config set-host <url>".into())
     );
     env.host = Some("https://env.example".into());
     assert_eq!(
         resolve(&env, &Flags::default()).unwrap_err(),
-        CliError::Config("API key not configured; run: labtether-cli config set-key".into())
+        CliError::Config("No API key. Run: labtether-cli-rs config set-key".into())
     );
 }
 

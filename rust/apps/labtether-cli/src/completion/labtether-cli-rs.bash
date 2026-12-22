@@ -1,6 +1,6 @@
-# bash completion V2 for labtether-cli                        -*- shell-script -*-
+# bash completion V2 for labtether-cli-rs                        -*- shell-script -*-
 
-__labtether-cli_debug()
+__labtether-cli-rs_debug()
 {
     if [[ -n ${BASH_COMP_DEBUG_FILE-} ]]; then
         echo "$*" >> "${BASH_COMP_DEBUG_FILE}"
@@ -9,41 +9,41 @@ __labtether-cli_debug()
 
 # Macs have bash3 for which the bash-completion package doesn't include
 # _init_completion. This is a minimal version of that function.
-__labtether-cli_init_completion()
+__labtether-cli-rs_init_completion()
 {
     COMPREPLY=()
     _get_comp_words_by_ref "$@" cur prev words cword
 }
 
-# This function calls the labtether-cli program to obtain the completion
+# This function calls the labtether-cli-rs program to obtain the completion
 # results and the directive.  It fills the 'out' and 'directive' vars.
-__labtether-cli_get_completion_results() {
+__labtether-cli-rs_get_completion_results() {
     local requestComp lastParam lastChar args
 
     # Prepare the command to request completions for the program.
-    # Calling ${words[0]} instead of directly labtether-cli allows handling aliases
+    # Calling ${words[0]} instead of directly labtether-cli-rs allows handling aliases
     args=("${words[@]:1}")
     requestComp="${words[0]} __complete ${args[*]}"
 
     lastParam=${words[$((${#words[@]}-1))]}
     lastChar=${lastParam:$((${#lastParam}-1)):1}
-    __labtether-cli_debug "lastParam ${lastParam}, lastChar ${lastChar}"
+    __labtether-cli-rs_debug "lastParam ${lastParam}, lastChar ${lastChar}"
 
     if [[ -z ${cur} && ${lastChar} != = ]]; then
         # If the last parameter is complete (there is a space following it)
         # We add an extra empty parameter so we can indicate this to the go method.
-        __labtether-cli_debug "Adding extra empty parameter"
+        __labtether-cli-rs_debug "Adding extra empty parameter"
         requestComp="${requestComp} ''"
     fi
 
-    # When completing a flag with an = (e.g., labtether-cli -n=<TAB>)
+    # When completing a flag with an = (e.g., labtether-cli-rs -n=<TAB>)
     # bash focuses on the part after the =, so we need to remove
     # the flag part from $cur
     if [[ ${cur} == -*=* ]]; then
         cur="${cur#*=}"
     fi
 
-    __labtether-cli_debug "Calling ${requestComp}"
+    __labtether-cli-rs_debug "Calling ${requestComp}"
     # Use eval to handle any environment variables and such
     out=$(eval "${requestComp}" 2>/dev/null)
 
@@ -55,11 +55,11 @@ __labtether-cli_get_completion_results() {
         # There is not directive specified
         directive=0
     fi
-    __labtether-cli_debug "The completion directive is: ${directive}"
-    __labtether-cli_debug "The completions are: ${out}"
+    __labtether-cli-rs_debug "The completion directive is: ${directive}"
+    __labtether-cli-rs_debug "The completions are: ${out}"
 }
 
-__labtether-cli_process_completion_results() {
+__labtether-cli-rs_process_completion_results() {
     local shellCompDirectiveError=1
     local shellCompDirectiveNoSpace=2
     local shellCompDirectiveNoFileComp=4
@@ -69,36 +69,36 @@ __labtether-cli_process_completion_results() {
 
     if (((directive & shellCompDirectiveError) != 0)); then
         # Error code.  No completion.
-        __labtether-cli_debug "Received error from custom completion go code"
+        __labtether-cli-rs_debug "Received error from custom completion go code"
         return
     else
         if (((directive & shellCompDirectiveNoSpace) != 0)); then
             if [[ $(type -t compopt) == builtin ]]; then
-                __labtether-cli_debug "Activating no space"
+                __labtether-cli-rs_debug "Activating no space"
                 compopt -o nospace
             else
-                __labtether-cli_debug "No space directive not supported in this version of bash"
+                __labtether-cli-rs_debug "No space directive not supported in this version of bash"
             fi
         fi
         if (((directive & shellCompDirectiveKeepOrder) != 0)); then
             if [[ $(type -t compopt) == builtin ]]; then
                 # no sort isn't supported for bash less than < 4.4
                 if [[ ${BASH_VERSINFO[0]} -lt 4 || ( ${BASH_VERSINFO[0]} -eq 4 && ${BASH_VERSINFO[1]} -lt 4 ) ]]; then
-                    __labtether-cli_debug "No sort directive not supported in this version of bash"
+                    __labtether-cli-rs_debug "No sort directive not supported in this version of bash"
                 else
-                    __labtether-cli_debug "Activating keep order"
+                    __labtether-cli-rs_debug "Activating keep order"
                     compopt -o nosort
                 fi
             else
-                __labtether-cli_debug "No sort directive not supported in this version of bash"
+                __labtether-cli-rs_debug "No sort directive not supported in this version of bash"
             fi
         fi
         if (((directive & shellCompDirectiveNoFileComp) != 0)); then
             if [[ $(type -t compopt) == builtin ]]; then
-                __labtether-cli_debug "Activating no file completion"
+                __labtether-cli-rs_debug "Activating no file completion"
                 compopt +o default
             else
-                __labtether-cli_debug "No file completion directive not supported in this version of bash"
+                __labtether-cli-rs_debug "No file completion directive not supported in this version of bash"
             fi
         fi
     fi
@@ -106,7 +106,7 @@ __labtether-cli_process_completion_results() {
     # Separate activeHelp from normal completions
     local completions=()
     local activeHelp=()
-    __labtether-cli_extract_activeHelp
+    __labtether-cli-rs_extract_activeHelp
 
     if (((directive & shellCompDirectiveFilterFileExt) != 0)); then
         # File extension filtering
@@ -119,7 +119,7 @@ __labtether-cli_process_completion_results() {
         done
 
         filteringCmd="_filedir $fullFilter"
-        __labtether-cli_debug "File filtering command: $filteringCmd"
+        __labtether-cli-rs_debug "File filtering command: $filteringCmd"
         $filteringCmd
     elif (((directive & shellCompDirectiveFilterDirs) != 0)); then
         # File completion for directories only
@@ -127,24 +127,24 @@ __labtether-cli_process_completion_results() {
         local subdir
         subdir=${completions[0]}
         if [[ -n $subdir ]]; then
-            __labtether-cli_debug "Listing directories in $subdir"
+            __labtether-cli-rs_debug "Listing directories in $subdir"
             pushd "$subdir" >/dev/null 2>&1 && _filedir -d && popd >/dev/null 2>&1 || return
         else
-            __labtether-cli_debug "Listing directories in ."
+            __labtether-cli-rs_debug "Listing directories in ."
             _filedir -d
         fi
     else
-        __labtether-cli_handle_completion_types
+        __labtether-cli-rs_handle_completion_types
     fi
 
-    __labtether-cli_handle_special_char "$cur" :
-    __labtether-cli_handle_special_char "$cur" =
+    __labtether-cli-rs_handle_special_char "$cur" :
+    __labtether-cli-rs_handle_special_char "$cur" =
 
     # Print the activeHelp statements before we finish
-    __labtether-cli_handle_activeHelp
+    __labtether-cli-rs_handle_activeHelp
 }
 
-__labtether-cli_handle_activeHelp() {
+__labtether-cli-rs_handle_activeHelp() {
     # Print the activeHelp statements
     if ((${#activeHelp[*]} != 0)); then
         if [ -z $COMP_TYPE ]; then
@@ -152,7 +152,7 @@ __labtether-cli_handle_activeHelp() {
             printf "\n";
             printf "%s\n" "${activeHelp[@]}"
             printf "\n"
-            __labtether-cli_reprint_commandLine
+            __labtether-cli-rs_reprint_commandLine
             return
         fi
 
@@ -169,7 +169,7 @@ __labtether-cli_handle_activeHelp() {
                 # To find out, we actually trigger the file completion ourselves;
                 # the call to _filedir will fill COMPREPLY if files match.
                 if (((directive & shellCompDirectiveNoFileComp) == 0)); then
-                    __labtether-cli_debug "Listing files"
+                    __labtether-cli-rs_debug "Listing files"
                     _filedir
                 fi
             fi
@@ -183,7 +183,7 @@ __labtether-cli_handle_activeHelp() {
                 # When there are no completion choices at all, we need
                 # to re-print the command-line since the shell will
                 # not be doing it itself.
-                __labtether-cli_reprint_commandLine
+                __labtether-cli-rs_reprint_commandLine
             fi
         elif [ $COMP_TYPE -eq 37 ] || [ $COMP_TYPE -eq 42 ]; then
             # For completion type: menu-complete/menu-complete-backward and insert-completions
@@ -192,12 +192,12 @@ __labtether-cli_handle_activeHelp() {
             printf "\n"
             printf "%s\n" "${activeHelp[@]}"
 
-            __labtether-cli_reprint_commandLine
+            __labtether-cli-rs_reprint_commandLine
         fi
     fi
 }
 
-__labtether-cli_reprint_commandLine() {
+__labtether-cli-rs_reprint_commandLine() {
     # The prompt format is only available from bash 4.4.
     # We test if it is available before using it.
     if (x=${PS1@P}) 2> /dev/null; then
@@ -211,7 +211,7 @@ __labtether-cli_reprint_commandLine() {
 
 # Separate activeHelp lines from real completions.
 # Fills the $activeHelp and $completions arrays.
-__labtether-cli_extract_activeHelp() {
+__labtether-cli-rs_extract_activeHelp() {
     local activeHelpMarker="_activeHelp_ "
     local endIndex=${#activeHelpMarker}
 
@@ -220,7 +220,7 @@ __labtether-cli_extract_activeHelp() {
 
         if [[ ${comp:0:endIndex} == $activeHelpMarker ]]; then
             comp=${comp:endIndex}
-            __labtether-cli_debug "ActiveHelp found: $comp"
+            __labtether-cli-rs_debug "ActiveHelp found: $comp"
             if [[ -n $comp ]]; then
                 activeHelp+=("$comp")
             fi
@@ -231,8 +231,8 @@ __labtether-cli_extract_activeHelp() {
     done <<<"${out}"
 }
 
-__labtether-cli_handle_completion_types() {
-    __labtether-cli_debug "__labtether-cli_handle_completion_types: COMP_TYPE is $COMP_TYPE"
+__labtether-cli-rs_handle_completion_types() {
+    __labtether-cli-rs_debug "__labtether-cli-rs_handle_completion_types: COMP_TYPE is $COMP_TYPE"
 
     case $COMP_TYPE in
     37|42)
@@ -259,12 +259,12 @@ __labtether-cli_handle_completion_types() {
 
     *)
         # Type: complete (normal completion)
-        __labtether-cli_handle_standard_completion_case
+        __labtether-cli-rs_handle_standard_completion_case
         ;;
     esac
 }
 
-__labtether-cli_handle_standard_completion_case() {
+__labtether-cli-rs_handle_standard_completion_case() {
     local tab=$'\t'
 
     # If there are no completions, we don't need to do anything
@@ -320,16 +320,16 @@ __labtether-cli_handle_standard_completion_case() {
 
     # If there is a single completion left, remove the description text and escape any special characters
     if ((${#COMPREPLY[*]} == 1)); then
-        __labtether-cli_debug "COMPREPLY[0]: ${COMPREPLY[0]}"
+        __labtether-cli-rs_debug "COMPREPLY[0]: ${COMPREPLY[0]}"
         COMPREPLY[0]=$(printf "%q" "${COMPREPLY[0]%%$tab*}")
-        __labtether-cli_debug "Removed description from single completion, which is now: ${COMPREPLY[0]}"
+        __labtether-cli-rs_debug "Removed description from single completion, which is now: ${COMPREPLY[0]}"
     else
         # Format the descriptions
-        __labtether-cli_format_comp_descriptions $longest
+        __labtether-cli-rs_format_comp_descriptions $longest
     fi
 }
 
-__labtether-cli_handle_special_char()
+__labtether-cli-rs_handle_special_char()
 {
     local comp="$1"
     local char=$2
@@ -342,7 +342,7 @@ __labtether-cli_handle_special_char()
     fi
 }
 
-__labtether-cli_format_comp_descriptions()
+__labtether-cli-rs_format_comp_descriptions()
 {
     local tab=$'\t'
     local comp desc maxdesclength
@@ -353,7 +353,7 @@ __labtether-cli_format_comp_descriptions()
         comp=${COMPREPLY[ci]}
         # Properly format the description string which follows a tab character if there is one
         if [[ "$comp" == *$tab* ]]; then
-            __labtether-cli_debug "Original comp: $comp"
+            __labtether-cli-rs_debug "Original comp: $comp"
             desc=${comp#*$tab}
             comp=${comp%%$tab*}
 
@@ -383,12 +383,12 @@ __labtether-cli_format_comp_descriptions()
                 comp+="  ($desc)"
             fi
             COMPREPLY[ci]=$comp
-            __labtether-cli_debug "Final comp: $comp"
+            __labtether-cli-rs_debug "Final comp: $comp"
         fi
     done
 }
 
-__start_labtether-cli()
+__start_labtether-cli-rs()
 {
     local cur prev words cword split
 
@@ -399,28 +399,28 @@ __start_labtether-cli()
     if declare -F _init_completion >/dev/null 2>&1; then
         _init_completion -n =: || return
     else
-        __labtether-cli_init_completion -n =: || return
+        __labtether-cli-rs_init_completion -n =: || return
     fi
 
-    __labtether-cli_debug
-    __labtether-cli_debug "========= starting completion logic =========="
-    __labtether-cli_debug "cur is ${cur}, words[*] is ${words[*]}, #words[@] is ${#words[@]}, cword is $cword"
+    __labtether-cli-rs_debug
+    __labtether-cli-rs_debug "========= starting completion logic =========="
+    __labtether-cli-rs_debug "cur is ${cur}, words[*] is ${words[*]}, #words[@] is ${#words[@]}, cword is $cword"
 
     # The user could have moved the cursor backwards on the command-line.
     # We need to trigger completion from the $cword location, so we need
     # to truncate the command-line ($words) up to the $cword location.
     words=("${words[@]:0:$cword+1}")
-    __labtether-cli_debug "Truncated words[*]: ${words[*]},"
+    __labtether-cli-rs_debug "Truncated words[*]: ${words[*]},"
 
     local out directive
-    __labtether-cli_get_completion_results
-    __labtether-cli_process_completion_results
+    __labtether-cli-rs_get_completion_results
+    __labtether-cli-rs_process_completion_results
 }
 
 if [[ $(type -t compopt) = "builtin" ]]; then
-    complete -o default -F __start_labtether-cli labtether-cli
+    complete -o default -F __start_labtether-cli-rs labtether-cli-rs
 else
-    complete -o default -o nospace -F __start_labtether-cli labtether-cli
+    complete -o default -o nospace -F __start_labtether-cli-rs labtether-cli-rs
 fi
 
 # ex: ts=4 sw=4 et filetype=sh

@@ -7,7 +7,7 @@ use crate::errors::CliError;
 pub fn commands() -> Vec<Command> {
     let mut help_command = leaf("help [command]", "Help about any command", help_run).long(
         "Help provides help for any command in the application.\n\
-         Simply type labtether-cli help [path to command] for full details.",
+         Simply type labtether-cli-rs help [path to command] for full details.",
     );
     help_command.is_help = true;
     // Cobra's scripts, and the hidden `__complete` command they call
@@ -35,7 +35,7 @@ pub fn commands() -> Vec<Command> {
             "Generate the autocompletion script for the specified shell",
         )
         .long(
-            "Generate the autocompletion script for labtether-cli for the specified shell.\n\
+            "Generate the autocompletion script for labtether-cli-rs for the specified shell.\n\
                  See each sub-command's help for details on how to use the generated script.\n",
         )
         .args(Args::None)
@@ -100,17 +100,17 @@ If it is not installed already, you can install it via your OS's package manager
 
 To load completions in your current shell session:
 
-\tsource <(labtether-cli completion bash)
+\tsource <(labtether-cli-rs completion bash)
 
 To load completions for every new session, execute once:
 
 #### Linux:
 
-\tlabtether-cli completion bash > /etc/bash_completion.d/labtether-cli
+\tlabtether-cli-rs completion bash > /etc/bash_completion.d/labtether-cli-rs
 
 #### macOS:
 
-\tlabtether-cli completion bash > $(brew --prefix)/etc/bash_completion.d/labtether-cli
+\tlabtether-cli-rs completion bash > $(brew --prefix)/etc/bash_completion.d/labtether-cli-rs
 
 You will need to start a new shell for this setup to take effect.
 ";
@@ -124,17 +124,17 @@ to enable it.  You can execute the following once:
 
 To load completions in your current shell session:
 
-\tsource <(labtether-cli completion zsh)
+\tsource <(labtether-cli-rs completion zsh)
 
 To load completions for every new session, execute once:
 
 #### Linux:
 
-\tlabtether-cli completion zsh > \"${fpath[1]}/_labtether-cli\"
+\tlabtether-cli-rs completion zsh > \"${fpath[1]}/_labtether-cli-rs\"
 
 #### macOS:
 
-\tlabtether-cli completion zsh > $(brew --prefix)/share/zsh/site-functions/_labtether-cli
+\tlabtether-cli-rs completion zsh > $(brew --prefix)/share/zsh/site-functions/_labtether-cli-rs
 
 You will need to start a new shell for this setup to take effect.
 ";
@@ -143,11 +143,11 @@ const FISH_LONG: &str = "Generate the autocompletion script for the fish shell.
 
 To load completions in your current shell session:
 
-\tlabtether-cli completion fish | source
+\tlabtether-cli-rs completion fish | source
 
 To load completions for every new session, execute once:
 
-\tlabtether-cli completion fish > ~/.config/fish/completions/labtether-cli.fish
+\tlabtether-cli-rs completion fish > ~/.config/fish/completions/labtether-cli-rs.fish
 
 You will need to start a new shell for this setup to take effect.
 ";
@@ -156,7 +156,7 @@ const POWERSHELL_LONG: &str = "Generate the autocompletion script for powershell
 
 To load completions in your current shell session:
 
-\tlabtether-cli completion powershell | Out-String | Invoke-Expression
+\tlabtether-cli-rs completion powershell | Out-String | Invoke-Expression
 
 To load completions for every new session, add the output of the above command
 to your powershell profile.

@@ -48,7 +48,7 @@ pub fn commands() -> Vec<Command> {
         ]),
         Command::new("map", "Show how devices connect")
             .aliases(&["topology"])
-            .example("  labtether-cli map connections pve01\n  labtether-cli map downstream pve01\n  labtether-cli map upstream nas01")
+            .example("  labtether-cli-rs map connections pve01\n  labtether-cli-rs map downstream pve01\n  labtether-cli-rs map upstream nas01")
             .children(vec![
                 leaf("connections <device>", "List a device's connections", |ctx| map_query(ctx, "/api/v2/edges", "asset_id"))
                     .aliases(&["edges"])
