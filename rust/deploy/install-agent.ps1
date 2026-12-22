@@ -1,177 +1,399 @@
+<#
+.SYNOPSIS
+Installs the LabTether agent on Windows and connects it to a Hub.
+
+.DESCRIPTION
+Run it in PowerShell as an administrator. The agent runs as the scheduled task
+"LabTetherAgent" from the next start of Windows on, and right away. To update,
+run the script again with -HubUrl.
+
+.PARAMETER HubUrl
+Hub address, like https://192.0.2.10:8443.
+.PARAMETER Token
+Token for this device. Without it you are asked for one.
+.PARAMETER TokenFile
+Read the token from a file.
+.PARAMETER CaFingerprint
+SHA-256 of the Hub's CA, from the Hub's log. The CA is downloaded from the Hub
+and checked against it.
+.PARAMETER CaCertPath
+Use this CA certificate file instead.
+.PARAMETER Version
+Release to install.
+.PARAMETER DownloadUrl
+Folder with the release files. The default is GitHub.
+.PARAMETER DryRun
+Show what would be done, change nothing.
+.PARAMETER Uninstall
+Remove the program and its task, keep the settings.
+#>
 param(
-    [string]$Version = "",
     [string]$HubUrl = "",
-    [string]$EnrollTokenFile = "",
+    [string]$Token = "",
+    [Alias("EnrollTokenFile")][string]$TokenFile = "",
+    [string]$CaFingerprint = "",
     [string]$CaCertPath = "",
-    [string]$ChecksumUrl = "",
-    [string]$ServiceName = "LabTetherAgent",
-    [string]$InstallDir = "C:\Program Files\LabTether",
+    [string]$Version = "v3.0.0-alpha.1",
+    [string]$DownloadUrl = "",
+    [string]$InstallDir = "$env:ProgramFiles\LabTether",
     [switch]$DryRun,
     [switch]$Uninstall
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
 
-$ReleaseBaseUrl = "https://github.com/labtether/labtether/releases/download"
-$ConfigDir = "C:\ProgramData\LabTether"
-$TokenDest = Join-Path $ConfigDir "agent-token"
-$CaDest = Join-Path $ConfigDir "ca.crt"
+$TaskName = "LabTetherAgent"
+$WaitSeconds = 30
+$ConfigDir = "$env:ProgramData\LabTether"
+$TokenDest = "$ConfigDir\agent-token"
+$CaDest = "$ConfigDir\ca.crt"
+$EnvFile = "$ConfigDir\agent.env"
+$StatusFile = "$ConfigDir\agent-status.json"
+# The Hub gives each device its own credential when it joins with a token.
+$Credential = "$ConfigDir\device-credential.json"
+# The access of this device while a new token is tried. It is complete when it exists.
+$OldAccess = "$ConfigDir\previous-access"
+$AccessFiles = @("agent.env", "agent-token", "ca.crt", "device-credential.json")
+$LogFile = "$ConfigDir\agent.log"
 $BinaryName = "labtether-agent-rs.exe"
-$DestBinary = Join-Path $InstallDir $BinaryName
-$RegPath = "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName"
+$DestBinary = "$InstallDir\$BinaryName"
+$LogCommand = "Get-Content -Tail 50 '$LogFile'"
+$System = "S-1-5-18"
+$Administrators = "S-1-5-32-544"
+$TrustedInstaller = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
+$CreatorOwner = "S-1-3-0"
+# The rights to write, delete, change access and take ownership, also in their generic form.
+$ChangeRights = 0x500D0156
+# The rights to put another folder in the place of one inside: delete inside it, change its
+# access, take ownership. With $DeleteRight also to move the folder itself away.
+$ReplaceRights = 0x100C0040
+$DeleteRight = 0x10000
 
-function Test-SafeUrl([string]$Url, [string]$Label) {
+function Assert-Url([string]$Url, [string]$Label) {
     $uri = $null
-    if (-not [Uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$uri) -or [string]::IsNullOrEmpty($uri.Host)) {
-        throw "$Label is not a valid absolute URL."
+    if (-not [Uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$uri) -or -not $uri.Host -or $Url -match '\s') {
+        throw "$Label must be an address like https://192.0.2.10:8443."
     }
-    if (-not [string]::IsNullOrEmpty($uri.UserInfo)) { throw "$Label must not contain credentials." }
-    if ($uri.Scheme -eq "https") { return $false }
-    if ($uri.Scheme -eq "http" -and $uri.Host -in @("127.0.0.1", "localhost")) { return $true }
-    throw "$Label must use https:// (or http://127.0.0.1 / http://localhost)."
+    if ($uri.UserInfo) { throw "$Label must not contain a user name or password." }
+    $local = $uri.Scheme -eq "http" -and $uri.Host -in @("127.0.0.1", "localhost")
+    if ($uri.Scheme -ne "https" -and -not $local) { throw "$Label must start with https://." }
 }
 
-function Set-LockedAcl([string]$Path, [bool]$IsDirectory) {
-    $acl = if ($IsDirectory) { New-Object Security.AccessControl.DirectorySecurity } else { New-Object Security.AccessControl.FileSecurity }
+function Set-AdminOnlyAccess([string]$Path) {
+    $isDirectory = Test-Path -LiteralPath $Path -PathType Container
+    $acl = if ($isDirectory) { New-Object Security.AccessControl.DirectorySecurity } else { New-Object Security.AccessControl.FileSecurity }
     $acl.SetAccessRuleProtection($true, $false)
-    $inherit = if ($IsDirectory) { [Security.AccessControl.InheritanceFlags]"ContainerInherit,ObjectInherit" } else { [Security.AccessControl.InheritanceFlags]"None" }
-    foreach ($sidStr in @("S-1-5-18", "S-1-5-32-544")) {
-        $sid = New-Object Security.Principal.SecurityIdentifier($sidStr)
+    $inherit = if ($isDirectory) { "ContainerInherit,ObjectInherit" } else { "None" }
+    foreach ($sidText in @($System, $Administrators)) {
+        $sid = New-Object Security.Principal.SecurityIdentifier($sidText)
         $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, "FullControl", $inherit, "None", "Allow")))
     }
+    $acl.SetOwner((New-Object Security.Principal.SecurityIdentifier($Administrators)))
     Set-Acl -LiteralPath $Path -AclObject $acl
 }
 
-function Assert-ScOk([string]$Step) {
-    if ($LASTEXITCODE -ne 0) { throw "sc.exe failed during $Step (exit code $LASTEXITCODE)." }
+# Every account may make folders in ProgramData. Settings from a folder that another
+# account made would tell the agent, which runs as SYSTEM, what to do.
+function Assert-AdminOwned([string]$Path, [string[]]$Owners) {
+    $item = Get-Item -LiteralPath $Path -Force
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "$Path is a link. Delete it and run this script again. Nothing was installed."
+    }
+    $owner = (Get-Acl -LiteralPath $Path).GetOwner([Security.Principal.SecurityIdentifier]).Value
+    if ($owner -notin $Owners) {
+        throw "$Path was made by an account that is not an administrator. Delete it and run this script again. Nothing was installed."
+    }
 }
 
-if ($ServiceName -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$') { throw "Invalid -ServiceName '$ServiceName'." }
-if (-not [IO.Path]::IsPathRooted($InstallDir) -or $InstallDir -match '["\r\n]') { throw "Invalid -InstallDir '$InstallDir'." }
+function Assert-AdminOwnedTree([string]$Path) {
+    Assert-AdminOwned $Path @($System, $Administrators)
+    if (Test-Path -LiteralPath $Path -PathType Container) {
+        foreach ($child in @(Get-ChildItem -LiteralPath $Path -Force)) { Assert-AdminOwnedTree $child.FullName }
+    }
+}
+
+# The program runs as SYSTEM, so no other account may be able to swap it.
+function Assert-OnlyAdminsCanChange([string]$Path) {
+    $trusted = @($System, $Administrators, $TrustedInstaller, $CreatorOwner)
+    Assert-AdminOwned $Path $trusted
+    $rules = (Get-Acl -LiteralPath $Path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+    foreach ($rule in $rules) {
+        if ("$($rule.AccessControlType)" -eq "Allow" -and $rule.IdentityReference.Value -notin $trusted -and
+            ([int]$rule.FileSystemRights -band $ChangeRights)) {
+            throw "Other accounts can change $Path. Choose another folder with -InstallDir. Nothing was installed."
+        }
+    }
+}
+
+# Checks every folder above the one of the program that exists. Whoever can move one of them
+# away can put another program there. Making new folders beside it is harmless, and Windows
+# lets every account do that on drive C. A drive itself cannot be moved away.
+function Assert-OnlyAdminsCanMove([string]$Path) {
+    $trusted = @($System, $Administrators, $TrustedInstaller, $CreatorOwner)
+    $folder = ([IO.DirectoryInfo]$Path).Parent
+    while ($folder) {
+        $name = $folder.FullName
+        $rights = $ReplaceRights
+        if ($folder.Parent) { $rights = $rights -bor $DeleteRight }
+        $folder = $folder.Parent
+        if (-not (Test-Path -LiteralPath $name)) { continue }
+        if ((Get-Item -LiteralPath $name -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "$name is a link. Give -InstallDir the path without links. Nothing was installed."
+        }
+        $acl = Get-Acl -LiteralPath $name
+        $open = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted
+        foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+            # A rule that is only passed on says nothing about this folder.
+            if ("$($rule.AccessControlType)" -eq "Allow" -and "$($rule.PropagationFlags)" -notmatch "InheritOnly" -and
+                $rule.IdentityReference.Value -notin $trusted -and ([int]$rule.FileSystemRights -band $rights)) { $open = $true }
+        }
+        if ($open) {
+            throw "Other accounts can change $name, which holds the program's folder. Choose another folder with -InstallDir. Nothing was installed."
+        }
+    }
+}
+
+# Makes the folder and those above it that are missing. Everybody may write to a new folder
+# directly on a drive, so they are closed to other accounts.
+function New-InstallDir([string]$Path) {
+    if (Test-Path -LiteralPath $Path) { return }
+    $parent = Split-Path -Parent $Path
+    if ($parent) { New-InstallDir $parent }
+    New-Item -ItemType Directory -Path $Path | Out-Null
+    if ($Path -ne "$env:ProgramFiles\LabTether") { Set-AdminOnlyAccess $Path }
+}
+
+function Assert-Administrator {
+    $identity = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+    if (-not $identity.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw "Run this script in PowerShell as an administrator."
+    }
+}
+
+function Remove-AgentTask {
+    if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
+        Stop-ScheduledTask -TaskName $TaskName
+        Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
+    }
+    # Earlier versions of this script made a service with the same name.
+    if (Get-Service -Name $TaskName -ErrorAction SilentlyContinue) {
+        Stop-Service -Name $TaskName -Force -ErrorAction SilentlyContinue
+        sc.exe delete $TaskName | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Could not remove the old $TaskName service." }
+    }
+    Get-Process -Name "labtether-agent-rs" -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -eq $DestBinary } |
+        ForEach-Object { Stop-Process -Id $_.Id -Force; $_.WaitForExit(5000) | Out-Null }
+}
+
+function Get-ExpectedHash([string]$SumsPath, [string]$Name) {
+    $found = @(Get-Content -LiteralPath $SumsPath | ForEach-Object {
+            if ($_ -match '^\s*([0-9a-fA-F]{64})\s+\*?(\S+)\s*$' -and $Matches[2] -eq $Name) { $Matches[1] }
+        })
+    if ($found.Count -ne 1) { throw "SHA256SUMS has no single entry for $Name. Nothing was installed." }
+    return $found[0]
+}
+
+# Keeps other settings in agent.env and replaces the ones this script sets.
+function Write-EnvFile([bool]$HasCa) {
+    $managed = @("LABTETHER_HUB_URL", "LABTETHER_WS_URL", "LABTETHER_API_BASE_URL", "LABTETHER_AGENT_TOKEN",
+        "LABTETHER_AGENT_TOKEN_FILE", "LABTETHER_ENROLLMENT_TOKEN_FILE", "LABTETHER_CA_CERT")
+    $new = @("LABTETHER_HUB_URL=$HubUrl", "LABTETHER_AGENT_TOKEN_FILE=$TokenDest")
+    if ($HasCa) {
+        $managed += "LABTETHER_TLS_CA_FILE"
+        $new += "LABTETHER_TLS_CA_FILE=$CaDest"
+    }
+    $kept = @()
+    if (Test-Path -LiteralPath $EnvFile) {
+        $kept = @(Get-Content -LiteralPath $EnvFile | Where-Object { ($_ -split '=', 2)[0].Trim() -notin $managed })
+    }
+    [IO.File]::WriteAllLines($EnvFile, [string[]]($kept + $new))
+}
+
+function Copy-IfThere([string]$Name, [string]$From, [string]$To) {
+    $source = Join-Path $From $Name
+    if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination (Join-Path $To $Name) -Force }
+}
+
+# Puts the access of this device aside before a new token is tried.
+function Save-OldAccess {
+    $draft = "$OldAccess.new"
+    if (Test-Path -LiteralPath $draft) { Remove-Item -LiteralPath $draft -Recurse -Force }
+    New-Item -ItemType Directory -Path $draft | Out-Null
+    foreach ($name in $AccessFiles) { Copy-IfThere $name $ConfigDir $draft }
+    Rename-Item -LiteralPath $draft -NewName (Split-Path -Leaf $OldAccess)
+    Remove-Item -LiteralPath $Credential -Force
+}
+
+# Renamed first, so that a stop halfway leaves no incomplete copy to put back.
+function Remove-OldAccess {
+    $draft = "$OldAccess.new"
+    if (Test-Path -LiteralPath $draft) { Remove-Item -LiteralPath $draft -Recurse -Force }
+    Rename-Item -LiteralPath $OldAccess -NewName (Split-Path -Leaf $draft)
+    Remove-Item -LiteralPath $draft -Recurse -Force
+}
+
+# Returns $false when the Hub already gave this device a new credential for the new token.
+function Restore-OldAccess {
+    $saved = Join-Path $OldAccess (Split-Path -Leaf $Credential)
+    if ((Test-Path -LiteralPath $Credential) -and
+        (Get-Content -LiteralPath $Credential -Raw) -ne (Get-Content -LiteralPath $saved -Raw)) {
+        Remove-OldAccess
+        return $false
+    }
+    foreach ($name in $AccessFiles) {
+        $path = Join-Path $ConfigDir $name
+        if (-not (Test-Path -LiteralPath (Join-Path $OldAccess $name)) -and (Test-Path -LiteralPath $path)) {
+            Remove-Item -LiteralPath $path -Force
+        }
+        Copy-IfThere $name $OldAccess $ConfigDir
+    }
+    Remove-OldAccess
+    return $true
+}
+
+function Register-AgentTask {
+    # Each start begins a new log.
+    $command = "/d /s /c `"`"$DestBinary`" > `"$LogFile`" 2>&1`""
+    $task = @{
+        TaskName  = $TaskName
+        Action    = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -Argument $command
+        Trigger   = New-ScheduledTaskTrigger -AtStartup
+        Principal = New-ScheduledTaskPrincipal -UserId "S-1-5-18" -LogonType ServiceAccount -RunLevel Highest
+        Settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+            -StartWhenAvailable -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero)
+    }
+    Register-ScheduledTask @task -Force | Out-Null
+    Start-ScheduledTask -TaskName $TaskName
+}
+
+if (-not [IO.Path]::IsPathRooted($InstallDir) -or $InstallDir -match '["%&|<>^\r\n]') { throw "-InstallDir must be a full path." }
 
 if ($Uninstall) {
     if ($DryRun) {
-        Write-Host "[dry-run] Stop/delete service '$ServiceName', remove '$DestBinary'; keep '$ConfigDir'."
+        Write-Output "Would remove $DestBinary and the task $TaskName, and keep $ConfigDir."
         return
     }
-    $existing = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
-    if ($null -ne $existing) {
-        if ($existing.Status -eq "Running") { Stop-Service -Name $ServiceName -Force; Start-Sleep -Seconds 2 }
-        sc.exe delete $ServiceName | Out-Null; Assert-ScOk "delete"
+    Assert-Administrator
+    Remove-AgentTask
+    foreach ($path in @($DestBinary, $StatusFile)) {
+        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
     }
-    if (Test-Path -LiteralPath $DestBinary) { Remove-Item -LiteralPath $DestBinary -Force }
-    Write-Host "Uninstalled $BinaryName. Configuration kept in $ConfigDir."
+    Write-Output "The agent is removed. Its settings are still in $ConfigDir."
     return
 }
 
-if ($Version -notmatch '^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$') { throw "Invalid or missing -Version '$Version'." }
-$allowInsecure = Test-SafeUrl -Url $HubUrl -Label "-HubUrl"
-$hubUri = [Uri]$HubUrl
-$wsScheme = if ($hubUri.Scheme -eq "https") { "wss" } else { "ws" }
-$wsUrl = "$wsScheme`://$($hubUri.Authority)$($hubUri.AbsolutePath.TrimEnd('/'))"
-if ($wsUrl -notmatch '/api/v2/agents/ws$') { $wsUrl = "$wsUrl/api/v2/agents/ws" }
-
-$arch = switch ($env:PROCESSOR_ARCHITECTURE.ToUpperInvariant()) {
-    "AMD64" { "amd64" }
-    "ARM64" { "arm64" }
-    default { throw "Unsupported architecture '$($env:PROCESSOR_ARCHITECTURE)'." }
-}
-$assetName = "labtether-agent-rs-windows-$arch.exe"
-$assetUrl = "$ReleaseBaseUrl/$Version/$assetName"
-if ([string]::IsNullOrEmpty($ChecksumUrl)) {
-    $ChecksumUrl = "$ReleaseBaseUrl/$Version/SHA256SUMS.txt"
-} else {
-    [void](Test-SafeUrl -Url $ChecksumUrl -Label "-ChecksumUrl")
-}
-
-if ($EnrollTokenFile -ne "" -and -not (Test-Path -LiteralPath $EnrollTokenFile -PathType Leaf)) {
-    throw "Enrollment token file not found: $EnrollTokenFile"
-}
-if ($CaCertPath -ne "") {
-    if (-not (Test-Path -LiteralPath $CaCertPath -PathType Leaf)) { throw "CA certificate file not found: $CaCertPath" }
-    if ((Get-Content -LiteralPath $CaCertPath -Raw) -notmatch '-----BEGIN CERTIFICATE-----') {
-        throw "CA certificate file does not contain a PEM certificate."
-    }
+if ($Version -notmatch '^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$') { throw "-Version must look like v3.0.0-alpha.1." }
+$Version = "v" + $Version.TrimStart("v")
+if (-not $HubUrl) { throw "Give the Hub's address with -HubUrl, like https://192.0.2.10:8443." }
+$HubUrl = $HubUrl.TrimEnd("/")
+Assert-Url $HubUrl "-HubUrl"
+if (-not $DownloadUrl) { $DownloadUrl = "https://github.com/labtether/labtether/releases/download/$Version" }
+$DownloadUrl = $DownloadUrl.TrimEnd("/")
+Assert-Url $DownloadUrl "-DownloadUrl"
+if ($env:PROCESSOR_ARCHITECTURE -ne "AMD64") { throw "There is no agent for Windows on $env:PROCESSOR_ARCHITECTURE." }
+$archive = "rust-windows-xwin-amd64-$Version.tar.gz"
+if ($CaCertPath -and $CaFingerprint) { throw "Use -CaCertPath or -CaFingerprint, not both." }
+if ($CaCertPath -and (Get-Content -LiteralPath $CaCertPath -Raw) -notmatch '-----BEGIN CERTIFICATE-----') {
+    throw "$CaCertPath is not a PEM certificate."
 }
 
 if ($DryRun) {
-    Write-Host "[dry-run] arch=$arch service=$ServiceName download=$assetUrl checksum=$ChecksumUrl"
-    Write-Host "[dry-run] install=$DestBinary config=$ConfigDir hub=$HubUrl ws=$wsUrl LABTETHER_TLS_STRICT_PQ=true"
+    Write-Output "Would download $DownloadUrl/$archive, install it as $DestBinary and connect it to $HubUrl."
     return
 }
 
+Assert-Administrator
+if ($TokenFile) { $Token = (Get-Content -LiteralPath $TokenFile -Raw) }
+if (-not $Token -and -not (Test-Path -LiteralPath $TokenDest) -and -not (Test-Path -LiteralPath $Credential) -and
+    -not (Test-Path -LiteralPath $OldAccess)) {
+    $secure = Read-Host -Prompt "Token for this device" -AsSecureString
+    $Token = (New-Object Net.NetworkCredential("", $secure)).Password
+    if (-not $Token) { throw "A token is needed. Nothing was installed." }
+}
+$Token = "$Token".Trim()
+if ($Token -match '\s') { throw "The token must not contain spaces." }
+
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $tmpDir = Join-Path ([IO.Path]::GetTempPath()) ("labtether-install-" + [Guid]::NewGuid().ToString("N"))
-New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
+New-Item -ItemType Directory -Path $tmpDir | Out-Null
+$switching = $false
 try {
-    $tmpSums = Join-Path $tmpDir "SHA256SUMS.txt"
-    $tmpBin = Join-Path $tmpDir $assetName
-    Invoke-WebRequest -Uri $ChecksumUrl -OutFile $tmpSums -UseBasicParsing
-    Invoke-WebRequest -Uri $assetUrl -OutFile $tmpBin -UseBasicParsing
-
-    $found = @()
-    foreach ($line in Get-Content -LiteralPath $tmpSums) {
-        if ($line -match '^\s*([0-9a-fA-F]{64})\s+\*?(\S+)\s*$' -and $Matches[2] -eq $assetName) {
-            $found += $Matches[1].ToLowerInvariant()
-        }
+    Set-AdminOnlyAccess $tmpDir
+    Invoke-WebRequest -Uri "$DownloadUrl/SHA256SUMS" -OutFile "$tmpDir\SHA256SUMS" -UseBasicParsing
+    Invoke-WebRequest -Uri "$DownloadUrl/$archive" -OutFile "$tmpDir\$archive" -UseBasicParsing
+    $expected = Get-ExpectedHash "$tmpDir\SHA256SUMS" $archive
+    if ((Get-FileHash -LiteralPath "$tmpDir\$archive" -Algorithm SHA256).Hash -ne $expected) {
+        throw "The checksum of $archive does not match. Nothing was installed."
     }
-    if ($found.Count -ne 1) { throw "Expected 1 SHA-256 entry for '$assetName'; found $($found.Count)." }
-    $actualHash = (Get-FileHash -LiteralPath $tmpBin -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($actualHash -ne $found[0]) { throw "SHA-256 mismatch for '$assetName': expected $($found[0]), got $actualHash." }
+    & "$env:SystemRoot\System32\tar.exe" -xzf "$tmpDir\$archive" -C $tmpDir "./$BinaryName"
+    if ($LASTEXITCODE -ne 0) { throw "$archive does not contain the agent." }
+    $newBinary = "$tmpDir\$BinaryName"
+    & $newBinary help status | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Agent $Version is too old for this script. Give a newer -Version." }
 
-    if (-not (Test-Path -LiteralPath $ConfigDir)) { New-Item -ItemType Directory -Path $ConfigDir -Force | Out-Null }
-    Set-LockedAcl -Path $ConfigDir -IsDirectory $true
-    if (-not (Test-Path -LiteralPath $InstallDir)) { New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null }
-
-    $existing = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
-    if ($null -ne $existing -and $existing.Status -eq "Running") { Stop-Service -Name $ServiceName -Force; Start-Sleep -Seconds 2 }
-    Copy-Item -LiteralPath $tmpBin -Destination $DestBinary -Force
-
-    if ($EnrollTokenFile -ne "") {
-        $token = (Get-Content -LiteralPath $EnrollTokenFile -Raw).Trim()
-        if ([string]::IsNullOrEmpty($token)) { throw "Enrollment token file is empty." }
-        New-Item -ItemType File -Path $TokenDest -Force | Out-Null
-        Set-LockedAcl -Path $TokenDest -IsDirectory $false
-        Set-Content -LiteralPath $TokenDest -Value $token -NoNewline -Encoding ASCII
-    }
-    if ($CaCertPath -ne "") {
-        Copy-Item -LiteralPath $CaCertPath -Destination $CaDest -Force
-        Set-LockedAcl -Path $CaDest -IsDirectory $false
+    $newCa = "$tmpDir\ca.crt"
+    if ($CaCertPath) {
+        Copy-Item -LiteralPath $CaCertPath -Destination $newCa
+    } elseif ($CaFingerprint) {
+        & $newBinary trust-hub --hub-url $HubUrl --fingerprint $CaFingerprint --out $newCa
+        if ($LASTEXITCODE -ne 0) { throw "Nothing was installed." }
     }
 
-    $binPathArg = "`"$DestBinary`""
-    if ($null -eq $existing) {
-        sc.exe create $ServiceName binPath= $binPathArg start= auto DisplayName= "LabTether Agent" | Out-Null; Assert-ScOk "create"
+    Assert-OnlyAdminsCanMove $InstallDir
+    New-InstallDir $InstallDir
+    Assert-OnlyAdminsCanChange $InstallDir
+    # Once more, because another account could make a missing folder in the meantime.
+    Assert-OnlyAdminsCanMove $InstallDir
+    if (Test-Path -LiteralPath $ConfigDir) {
+        Assert-AdminOwned $ConfigDir @($System, $Administrators)
     } else {
-        sc.exe config $ServiceName binPath= $binPathArg start= auto | Out-Null; Assert-ScOk "config"
+        New-Item -ItemType Directory -Path $ConfigDir | Out-Null
     }
-    sc.exe description $ServiceName "LabTether Agent (Rust)" | Out-Null; Assert-ScOk "description"
-    sc.exe failure $ServiceName reset= 86400 actions= restart/60000/restart/60000/restart/60000 | Out-Null; Assert-ScOk "failure"
-
-    $envMap = [ordered]@{
-        "LABTETHER_API_BASE_URL" = $HubUrl
-        "LABTETHER_WS_URL" = $wsUrl
-        "LABTETHER_TLS_STRICT_PQ" = "true"
+    # Closed to other accounts first, so that nothing can be added after the check.
+    Set-AdminOnlyAccess $ConfigDir
+    Assert-AdminOwnedTree $ConfigDir
+    Remove-AgentTask
+    # An earlier run was cut off, for example by a power failure.
+    if (Test-Path -LiteralPath $OldAccess) { Restore-OldAccess | Out-Null }
+    if ($Token -and (Test-Path -LiteralPath $Credential)) {
+        $switching = $true
+        Save-OldAccess
     }
-    if ($allowInsecure) { $envMap["LABTETHER_ALLOW_INSECURE_TRANSPORT"] = "true" }
-    if ($EnrollTokenFile -ne "") { $envMap["LABTETHER_ENROLLMENT_TOKEN_FILE"] = $TokenDest }
-    if ($CaCertPath -ne "") { $envMap["LABTETHER_TLS_CA_FILE"] = $CaDest }
-
-    $currentEnv = (Get-ItemProperty -Path $RegPath -Name "Environment" -ErrorAction SilentlyContinue).Environment
-    $envList = [System.Collections.Generic.List[string]]@()
-    if ($currentEnv) {
-        foreach ($entry in $currentEnv) {
-            if ($entry -match '^LABTETHER_ENROLLMENT_TOKEN=') { continue }
-            $key = ($entry -split '=', 2)[0]
-            if (-not $envMap.Contains($key)) { $envList.Add($entry) }
-        }
+    if ($Token) {
+        [IO.File]::WriteAllText($TokenDest, $Token)
+        Set-AdminOnlyAccess $TokenDest
     }
-    foreach ($key in $envMap.Keys) { $envList.Add("$key=$($envMap[$key])") }
-    Set-ItemProperty -Path $RegPath -Name "Environment" -Value $envList.ToArray() -Type MultiString
+    $hasCa = Test-Path -LiteralPath $newCa
+    if ($hasCa) { [IO.File]::WriteAllText($CaDest, [IO.File]::ReadAllText($newCa)) }
+    Write-EnvFile $hasCa
 
-    sc.exe start $ServiceName | Out-Null; Assert-ScOk "start"
-    Write-Host "Installed $BinaryName $Version as '$ServiceName' with LABTETHER_TLS_STRICT_PQ=true."
+    if (Test-Path -LiteralPath $StatusFile) { Remove-Item -LiteralPath $StatusFile -Force }
+    Copy-Item -LiteralPath $newBinary -Destination $DestBinary -Force
+    Register-AgentTask
+
+    Write-Output "Installed agent $Version. Connecting to $HubUrl"
+    & $DestBinary status --wait $WaitSeconds
+    if ($LASTEXITCODE -eq 0) {
+        if ($switching) { Remove-OldAccess }
+        $switching = $false
+        return
+    }
+    if ($switching) { throw "The agent did not connect with the new token." }
+    throw "The agent is installed but not connected. It keeps trying. Log: $LogCommand"
 } finally {
-    if (Test-Path -LiteralPath $tmpDir) { Remove-Item -LiteralPath $tmpDir -Recurse -Force }
+    # Whatever stopped this script before the new token worked, the device keeps its access.
+    if ($switching -and (Test-Path -LiteralPath $OldAccess)) {
+        Remove-AgentTask
+        if (Restore-OldAccess) {
+            Write-Output "This device keeps the access it had."
+        } else {
+            Write-Output "This device has its new access. The agent keeps trying. Log: $LogCommand"
+        }
+        if (Test-Path -LiteralPath $StatusFile) { Remove-Item -LiteralPath $StatusFile -Force }
+        if (Test-Path -LiteralPath $DestBinary) { Register-AgentTask }
+    }
+    Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
 }

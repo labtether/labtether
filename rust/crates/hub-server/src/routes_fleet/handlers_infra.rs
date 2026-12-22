@@ -1,6 +1,7 @@
 //! Fleet API handlers for groups, maintenance windows, topology, and services.
 
 use std::collections::BTreeSet;
+use std::sync::PoisonError;
 
 use axum::Json;
 use axum::body::Body;
@@ -8,6 +9,10 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use labtether_hub_db::unix_now;
 
+use crate::access;
+use crate::topology_edges::Edge;
+
+use super::group_edit::{GroupAnswer, not_saved};
 use super::models::{
     CreateGroupRequest, CreateServiceRequest, CreateTopologyEdgeRequest, GroupMaintenanceRequest,
     GroupRecord, MAX_DESC_LEN, MAX_GROUP_ASSETS, MAX_ID_LEN, MAX_NAME_LEN, MAX_REL_LEN,
@@ -22,20 +27,21 @@ use super::{ApiError, FleetApiState, MAX_REQUEST_BYTES, read_json_body, require_
 pub(super) async fn list_groups(
     State(state): State<FleetApiState>,
     headers: HeaderMap,
-) -> Result<Json<Vec<GroupRecord>>, ApiError> {
+) -> Result<Json<Vec<GroupAnswer>>, ApiError> {
     require_bearer(&state, &headers)?;
     let guard = state
         .data
         .read()
         .map_err(|_| ApiError::internal("fleet state lock failed"))?;
-    Ok(Json(guard.groups.values().cloned().collect()))
+    let groups = guard.groups.values().cloned();
+    Ok(Json(groups.map(GroupAnswer::from).collect()))
 }
 
 pub(super) async fn create_group(
     State(state): State<FleetApiState>,
     headers: HeaderMap,
     body: Body,
-) -> Result<(StatusCode, Json<GroupRecord>), ApiError> {
+) -> Result<(StatusCode, Json<GroupAnswer>), ApiError> {
     require_bearer(&state, &headers)?;
     let req: CreateGroupRequest = read_json_body(body, MAX_REQUEST_BYTES).await?;
     let name =
@@ -51,6 +57,8 @@ pub(super) async fn create_group(
     )
     .map_err(ApiError::bad_request)?;
 
+    let _one_at_a_time = state.group_changes.lock().await;
+    let (id, asset_ids) = state.new_group(&name, asset_ids).await?;
     let slug = slugify_ascii(&name);
     let node_count = asset_ids.len() as u32;
     let created_unix = unix_now();
@@ -59,7 +67,6 @@ pub(super) async fn create_group(
             .data
             .write()
             .map_err(|_| ApiError::internal("fleet state lock failed"))?;
-        let id = guard.next_prefixed_id("grp");
         let record = GroupRecord {
             id: id.clone(),
             name,
@@ -77,24 +84,17 @@ pub(super) async fn create_group(
     if let Some(pg) = &state.pg {
         super::pg_sync::persist_group(pg, &record).await?;
     }
-    if let Some(live_groups) = &state.live_groups
-        && let Ok(mgr) = live_groups.read()
-    {
-        let _ = mgr.create_group(
-            &record.id,
-            &record.name,
-            &record.description,
-            labtether_hub_core::groups::GroupProfile::default(),
-            record.created_unix,
-        );
-        for asset_id in &record.asset_ids {
-            let _ = mgr.add_member(&record.id, asset_id);
-        }
+    if let Some(live) = &state.live_groups {
+        super::pg_sync::add_live_group(live, &record);
     }
-    Ok((StatusCode::CREATED, Json(record)))
+    let audit = &state.audit;
+    audit
+        .record("group.create", &record.id, "succeeded", &record.name)
+        .await;
+    Ok((StatusCode::CREATED, Json(record.into())))
 }
 
-fn slugify_ascii(name: &str) -> String {
+pub(super) fn slugify_ascii(name: &str) -> String {
     let mut slug = String::with_capacity(name.len());
     let mut prev_dash = true;
     for ch in name.chars() {
@@ -121,7 +121,7 @@ pub(super) async fn add_group_maintenance(
     Path(group_id): Path<String>,
     headers: HeaderMap,
     body: Body,
-) -> Result<Json<MaintenanceWindowRecord>, ApiError> {
+) -> Result<(StatusCode, Json<MaintenanceWindowRecord>), ApiError> {
     require_bearer(&state, &headers)?;
     let req: GroupMaintenanceRequest = read_json_body(body, MAX_REQUEST_BYTES).await?;
     let name = require_trimmed(&req.name, "maintenance window name", MAX_NAME_LEN)
@@ -132,6 +132,7 @@ pub(super) async fn add_group_maintenance(
         ));
     }
 
+    let _not_deleted_meanwhile = state.group_changes.lock().await;
     let window = {
         let mut guard = state
             .data
@@ -162,22 +163,66 @@ pub(super) async fn add_group_maintenance(
     if let Some(pg) = &state.pg {
         super::pg_sync::persist_maintenance(pg, &window).await?;
     }
-    if let Some(live_groups) = &state.live_groups
-        && let Ok(mgr) = live_groups.read()
-    {
-        let _ = mgr.create_maintenance_window(labtether_hub_core::groups::MaintenanceWindow {
-            id: window.id.clone(),
-            group_id: window.group_id.clone(),
-            reason: window.name.clone(),
-            starts_unix: window.start_unix,
-            ends_unix: window.end_unix,
-            suppress_alerts: window.suppress_alerts,
-            block_power_actions: window.block_actions || window.block_updates,
-            created_by: "api-token".to_owned(),
-            cancelled: false,
-        });
+    if let Some(live) = &state.live_groups {
+        super::pg_sync::add_live_window(live, &window);
     }
-    Ok(Json(window))
+    let audit = &state.audit;
+    audit
+        .record("maintenance.start", &group_id, "succeeded", &window.name)
+        .await;
+    Ok((StatusCode::CREATED, Json(window)))
+}
+
+pub(super) async fn end_group_maintenance(
+    State(state): State<FleetApiState>,
+    Path((group_id, window_id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<StatusCode, ApiError> {
+    require_bearer(&state, &headers)?;
+    let known = state.read(|data| {
+        data.groups.get(&group_id).is_some_and(|group| {
+            let mut windows = group.maintenance_windows.iter();
+            windows.any(|window| window.id == window_id)
+        })
+    });
+    if !known {
+        return Err(ApiError::not_found(
+            "This maintenance window no longer exists.",
+        ));
+    }
+    if let Some(pg) = &state.pg {
+        pg.groups
+            .cancel_maintenance_window(&window_id)
+            .await
+            .map_err(|err| ApiError::internal(format!("end maintenance window: {err}")))?;
+    }
+    state.write(|data| {
+        if let Some(group) = data.groups.get_mut(&group_id) {
+            group.maintenance_windows.retain(|w| w.id != window_id);
+            group.updated_unix = unix_now();
+        }
+    });
+    if let Some(live) = &state.live_groups {
+        let live = live.read().unwrap_or_else(PoisonError::into_inner);
+        // It is already gone when somebody ended it at the same moment.
+        let _ = live.cancel_maintenance_window(&window_id);
+    }
+    let audit = &state.audit;
+    audit
+        .record("maintenance.end", &group_id, "succeeded", &window_id)
+        .await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn topology_edge(edge: Edge) -> TopologyEdge {
+    TopologyEdge {
+        id: edge.id,
+        source_asset_id: edge.source_asset_id,
+        target_asset_id: edge.target_asset_id,
+        relationship_type: edge.relation.to_owned(),
+        label: edge.label,
+        created_unix: edge.created_unix,
+    }
 }
 
 pub(super) async fn get_topology(
@@ -185,18 +230,12 @@ pub(super) async fn get_topology(
     headers: HeaderMap,
 ) -> Result<Json<TopologySnapshot>, ApiError> {
     require_bearer(&state, &headers)?;
-    let (edges, mut nodes) = {
-        let guard = state
-            .data
-            .read()
-            .map_err(|_| ApiError::internal("fleet state lock failed"))?;
-        let mut nodes = BTreeSet::new();
-        for edge in &guard.edges {
-            nodes.insert(edge.source_asset_id.clone());
-            nodes.insert(edge.target_asset_id.clone());
-        }
-        (guard.edges.clone(), nodes)
-    };
+    let edges = state.edges.list();
+    let mut nodes = BTreeSet::new();
+    for edge in &edges {
+        nodes.insert(edge.source_asset_id.clone());
+        nodes.insert(edge.target_asset_id.clone());
+    }
     if let Some(store) = &state.store {
         let assets = store
             .list_assets()
@@ -208,7 +247,7 @@ pub(super) async fn get_topology(
     }
     Ok(Json(TopologySnapshot {
         nodes: nodes.into_iter().collect(),
-        edges,
+        edges: edges.into_iter().map(topology_edge).collect(),
     }))
 }
 
@@ -238,34 +277,43 @@ pub(super) async fn create_topology_edge(
     let label =
         optional_trimmed(&req.label, "label", MAX_NAME_LEN).map_err(ApiError::bad_request)?;
 
-    let edge = {
-        let mut guard = state
-            .data
-            .write()
-            .map_err(|_| ApiError::internal("fleet state lock failed"))?;
-        let duplicate = guard.edges.iter().any(|edge| {
-            edge.source_asset_id == source
-                && edge.target_asset_id == target
-                && edge.relationship_type == relationship_type
-        });
-        if duplicate {
-            return Err(ApiError::conflict("topology edge already exists"));
-        }
-        let edge = TopologyEdge {
-            id: guard.next_prefixed_id("edge"),
-            source_asset_id: source,
-            target_asset_id: target,
-            relationship_type,
-            label,
-            created_unix: unix_now(),
-        };
-        guard.edges.push(edge.clone());
-        edge
-    };
-    if let Some(pg) = &state.pg {
-        super::pg_sync::persist_topology_edge(pg, &edge).await?;
+    let mut edge = Edge::new(source, target, &relationship_type);
+    if !label.is_empty() {
+        edge.label = label;
     }
-    Ok((StatusCode::CREATED, Json(edge)))
+    if state.edges.contains(&edge) {
+        return Err(ApiError::conflict("This connection already exists."));
+    }
+    state
+        .edges
+        .save(edge.clone())
+        .await
+        .map_err(ApiError::internal)?;
+    Ok((StatusCode::CREATED, Json(topology_edge(edge))))
+}
+
+pub(super) async fn delete_topology_edge(
+    State(state): State<FleetApiState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<StatusCode, ApiError> {
+    require_bearer(&state, &headers)?;
+    let actor = access::actor();
+    let work = tokio::spawn(async move {
+        let removed = state.edges.remove(&id).await.map_err(not_saved)?;
+        let edge =
+            removed.ok_or_else(|| ApiError::not_found("This connection no longer exists."))?;
+        let what = format!(
+            "{} {} {}",
+            edge.source_asset_id, edge.relation, edge.target_asset_id
+        );
+        let audit = &state.audit;
+        audit
+            .record_for(&actor, "topology.edge.delete", &id, "succeeded", &what)
+            .await;
+        Ok(StatusCode::NO_CONTENT)
+    });
+    work.await.map_err(|_| not_saved("task stopped"))?
 }
 
 pub(super) async fn list_services(

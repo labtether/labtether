@@ -32,11 +32,12 @@ fn list<'a>(table: &'a Value, key: &str) -> &'a [Value] {
 fn runnable_paths(cmd: &Command, path: CmdPath, root: &Command, out: &mut Vec<(CmdPath, String)>) {
     for (i, child) in cmd.children.iter().enumerate() {
         let child_path = path.child(i);
-        if child.runnable() && !child.hidden {
-            let name = child_path
-                .command_path(root)
-                .trim_start_matches("labtether-cli ")
-                .to_string();
+        let name = child_path
+            .command_path(root)
+            .trim_start_matches("labtether-cli-rs ")
+            .to_string();
+        // The Go CLI has no `v3` commands; v3.rs covers them.
+        if child.runnable() && !child.hidden && !name.starts_with("v3 ") {
             out.push((child_path.clone(), name));
         }
         runnable_paths(child, child_path, root, out);

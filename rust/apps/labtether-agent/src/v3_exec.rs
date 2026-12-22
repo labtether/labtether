@@ -1,6 +1,6 @@
-//! In-process read-only diagnostic command allowlist for v3 Hub agent sessions.
-//!
-//! Executes strictly in-process without spawning shells or external binaries.
+//! The commands a v3 Hub may run on this device: a read-only diagnostic
+//! allowlist answered in-process, and the fixed `sysop.*` device commands in
+//! [`crate::v3_actions`]. No shell is ever started.
 
 use std::time::Instant;
 
@@ -8,23 +8,27 @@ use labtether_agent_core::v3_loop::V3CommandExecutor;
 use labtether_agent_core::ws_transport::AgentCommandReply;
 use labtether_protocol::CommandRequestData;
 
+use crate::v3_actions::HubActions;
+
 const MAX_COMMAND_BYTES: usize = 512;
 const MAX_ECHO_ARGS: usize = 32;
 const REJECTED_MESSAGE: &str = "command not permitted by agent policy";
 
-/// Executes a bounded read-only diagnostic allowlist without spawning processes.
+/// Executes the allowlist and hands device commands to [`HubActions`].
 pub struct HostCommandExecutor {
     hostname: String,
     version: String,
     started_at: Instant,
+    actions: HubActions,
 }
 
 impl HostCommandExecutor {
-    pub fn new(hostname: String, version: String) -> Self {
+    pub fn new(hostname: String, version: String, actions: HubActions) -> Self {
         Self {
             hostname,
             version,
             started_at: Instant::now(),
+            actions,
         }
     }
 }
@@ -32,6 +36,9 @@ impl HostCommandExecutor {
 impl V3CommandExecutor for HostCommandExecutor {
     fn execute(&self, command: CommandRequestData) -> AgentCommandReply {
         let raw = command.command.as_str();
+        if let Some(reply) = self.actions.run(raw) {
+            return reply;
+        }
         if raw.bytes().any(|b| b < 0x20 || b == 0x7f) {
             return rejected_reply();
         }
@@ -126,7 +133,7 @@ fn ok_reply(output: String) -> AgentCommandReply {
     }
 }
 
-fn rejected_reply() -> AgentCommandReply {
+pub(crate) fn rejected_reply() -> AgentCommandReply {
     AgentCommandReply {
         status: "rejected".to_owned(),
         output: REJECTED_MESSAGE.to_owned(),

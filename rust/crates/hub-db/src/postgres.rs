@@ -31,6 +31,8 @@ struct AssetRow {
     platform: String,
     capabilities: Json<Vec<String>>,
     last_seen_unix: i64,
+    device_type: Option<String>,
+    source: Option<String>,
 }
 
 impl From<AssetRow> for StoredAsset {
@@ -42,6 +44,8 @@ impl From<AssetRow> for StoredAsset {
             platform: row.platform,
             capabilities: row.capabilities.0,
             last_seen_unix: row.last_seen_unix,
+            device_type: row.device_type,
+            source: row.source,
         }
     }
 }
@@ -54,6 +58,9 @@ struct AlertRow {
     active: bool,
     acknowledged: bool,
     updated_unix: i64,
+    started_unix: Option<i64>,
+    acknowledged_unix: Option<i64>,
+    resolved_unix: Option<i64>,
 }
 
 impl From<AlertRow> for StoredAlert {
@@ -65,6 +72,9 @@ impl From<AlertRow> for StoredAlert {
             active: row.active,
             acknowledged: row.acknowledged,
             updated_unix: row.updated_unix,
+            started_unix: row.started_unix,
+            acknowledged_unix: row.acknowledged_unix,
+            resolved_unix: row.resolved_unix,
         }
     }
 }
@@ -149,17 +159,31 @@ impl PostgresStore {
 }
 
 impl HubStore for PostgresStore {
+    fn remove_asset<'a>(&'a self, asset_id: &'a str) -> StoreFuture<'a, ()> {
+        Box::pin(async move {
+            // Its alert, groups and update targets go with it.
+            sqlx::query::<Postgres>("DELETE FROM assets WHERE asset_id = $1")
+                .bind(asset_id)
+                .execute(&self.pool)
+                .await?;
+            Ok(())
+        })
+    }
+
     fn upsert_asset(&self, asset: StoredAsset) -> StoreFuture<'_, ()> {
         Box::pin(async move {
             sqlx::query::<Postgres>(
-                "INSERT INTO assets (asset_id, name, status, platform, capabilities, last_seen_unix) \
-                 VALUES ($1, $2, $3, $4, $5, $6) \
+                "INSERT INTO assets (asset_id, name, status, platform, capabilities, last_seen_unix, \
+                     device_type, source) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
                  ON CONFLICT (asset_id) DO UPDATE SET \
                      name = EXCLUDED.name, \
                      status = EXCLUDED.status, \
                      platform = EXCLUDED.platform, \
                      capabilities = EXCLUDED.capabilities, \
-                     last_seen_unix = EXCLUDED.last_seen_unix",
+                     last_seen_unix = EXCLUDED.last_seen_unix, \
+                     device_type = EXCLUDED.device_type, \
+                     source = EXCLUDED.source",
             )
             .bind(asset.asset_id)
             .bind(asset.name)
@@ -167,6 +191,8 @@ impl HubStore for PostgresStore {
             .bind(asset.platform)
             .bind(Json(asset.capabilities))
             .bind(asset.last_seen_unix)
+            .bind(asset.device_type)
+            .bind(asset.source)
             .execute(&self.pool)
             .await?;
             Ok(())
@@ -176,7 +202,8 @@ impl HubStore for PostgresStore {
     fn list_assets(&self) -> StoreFuture<'_, Vec<StoredAsset>> {
         Box::pin(async move {
             let rows = sqlx::query_as::<Postgres, AssetRow>(
-                "SELECT asset_id, name, status, platform, capabilities, last_seen_unix \
+                "SELECT asset_id, name, status, platform, capabilities, last_seen_unix, \
+                     device_type, source \
                  FROM assets \
                  ORDER BY asset_id ASC",
             )
@@ -189,19 +216,26 @@ impl HubStore for PostgresStore {
     fn upsert_alert(&self, alert: StoredAlert) -> StoreFuture<'_, ()> {
         Box::pin(async move {
             sqlx::query::<Postgres>(
-                "INSERT INTO alert_incidents (asset_id, summary, active, acknowledged, updated_unix) \
-                 VALUES ($1, $2, $3, $4, $5) \
+                "INSERT INTO alert_incidents (asset_id, summary, active, acknowledged, updated_unix, \
+                     started_unix, acknowledged_unix, resolved_unix) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
                  ON CONFLICT (asset_id) DO UPDATE SET \
                      summary = EXCLUDED.summary, \
                      active = EXCLUDED.active, \
                      acknowledged = EXCLUDED.acknowledged, \
-                     updated_unix = EXCLUDED.updated_unix",
+                     updated_unix = EXCLUDED.updated_unix, \
+                     started_unix = EXCLUDED.started_unix, \
+                     acknowledged_unix = EXCLUDED.acknowledged_unix, \
+                     resolved_unix = EXCLUDED.resolved_unix",
             )
             .bind(alert.asset_id)
             .bind(alert.summary)
             .bind(alert.active)
             .bind(alert.acknowledged)
             .bind(alert.updated_unix)
+            .bind(alert.started_unix)
+            .bind(alert.acknowledged_unix)
+            .bind(alert.resolved_unix)
             .execute(&self.pool)
             .await?;
             Ok(())
@@ -218,7 +252,10 @@ impl HubStore for PostgresStore {
                      ai.summary, \
                      ai.active, \
                      ai.acknowledged, \
-                     ai.updated_unix \
+                     ai.updated_unix, \
+                     ai.started_unix, \
+                     ai.acknowledged_unix, \
+                     ai.resolved_unix \
                  FROM alert_incidents ai \
                  INNER JOIN assets a ON a.asset_id = ai.asset_id \
                  WHERE ai.asset_id = $1",
@@ -239,7 +276,10 @@ impl HubStore for PostgresStore {
                      ai.summary, \
                      ai.active, \
                      ai.acknowledged, \
-                     ai.updated_unix \
+                     ai.updated_unix, \
+                     ai.started_unix, \
+                     ai.acknowledged_unix, \
+                     ai.resolved_unix \
                  FROM alert_incidents ai \
                  INNER JOIN assets a ON a.asset_id = ai.asset_id \
                  ORDER BY ai.asset_id ASC",
@@ -257,7 +297,8 @@ impl HubStore for PostgresStore {
             let row = sqlx::query_as::<Postgres, AlertRow>(
                 "WITH updated AS ( \
                      UPDATE alert_incidents ai \
-                     SET acknowledged = TRUE, updated_unix = $2 \
+                     SET acknowledged = TRUE, updated_unix = $2, \
+                         acknowledged_unix = COALESCE(ai.acknowledged_unix, $2) \
                      FROM assets a \
                      WHERE ai.asset_id = $1 AND a.asset_id = ai.asset_id \
                      RETURNING \
@@ -266,12 +307,16 @@ impl HubStore for PostgresStore {
                          ai.summary, \
                          ai.active, \
                          ai.acknowledged, \
-                         ai.updated_unix \
+                         ai.updated_unix, \
+                         ai.started_unix, \
+                         ai.acknowledged_unix, \
+                         ai.resolved_unix \
                  ), audited AS ( \
                      INSERT INTO audit_events (event_type, subject, created_unix) \
                      SELECT 'alert.acknowledged', asset_id, $2 FROM updated \
                  ) \
-                 SELECT asset_id, asset_name, summary, active, acknowledged, updated_unix \
+                 SELECT asset_id, asset_name, summary, active, acknowledged, updated_unix, \
+                     started_unix, acknowledged_unix, resolved_unix \
                  FROM updated",
             )
             .bind(asset_id.as_str())

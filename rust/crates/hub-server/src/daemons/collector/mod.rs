@@ -9,12 +9,13 @@ mod poll;
 #[cfg(test)]
 mod tests;
 
+use labtether_connector_docker::ClientIdentity;
 use labtether_connector_integrations::{HomeAssistantConfig, ProbeConfig};
 use labtether_connector_proxmox::ProxmoxConfig;
 use labtether_hub_core::telemetry::{
     MetricPoint, SyntheticCheck, SyntheticKind, SyntheticRegistry, SyntheticResult, TelemetryStore,
 };
-use labtether_hub_db::{HubStore, unix_now};
+use labtether_hub_db::{HubStore, NEVER_SEEN, StoreError, StoredAsset, unix_now};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::sync::{Semaphore, watch};
@@ -51,6 +52,7 @@ pub enum ConnectorTarget {
         name: String,
         base_url: String,
         ca_pem: Option<String>,
+        identity: Option<ClientIdentity>,
         strict_pq: bool,
     },
     Portainer {
@@ -141,7 +143,10 @@ impl ConnectorTarget {
                 ..
             } => vec![token_id.as_str(), token_secret.as_str()],
             Self::HomeAssistant { config, .. } => vec![config.token.as_str()],
-            Self::Docker { .. } | Self::WebService { .. } => Vec::new(),
+            Self::Docker { identity, .. } => {
+                identity.iter().map(|pair| pair.key_pem.as_str()).collect()
+            }
+            Self::WebService { .. } => Vec::new(),
         }
     }
 }
@@ -289,6 +294,14 @@ impl CollectorSupervisor {
         Ok(())
     }
 
+    /// Forgets a Docker host, its last result and its device.
+    pub async fn remove_docker_target(&self, id: &str) -> Result<(), StoreError> {
+        write_lock(&self.targets).remove(id);
+        write_lock(&self.statuses).remove(id);
+        write_lock(&self.synthetics).remove(id);
+        self.store.remove_asset(&poll::docker_asset_id(id)).await
+    }
+
     /// Returns the latest status recorded for every polled target, ordered by ID.
     pub fn list_statuses(&self) -> Vec<ConnectorPollStatus> {
         read_lock(&self.statuses).values().cloned().collect()
@@ -296,7 +309,17 @@ impl CollectorSupervisor {
 
     /// Polls every registered target once with bounded concurrency and fault isolation.
     pub async fn poll_once(&self, now_unix: i64) -> Vec<ConnectorPollStatus> {
-        let targets: Vec<_> = read_lock(&self.targets).values().cloned().collect();
+        let targets = read_lock(&self.targets).values().cloned().collect();
+        self.poll(targets, now_unix).await
+    }
+
+    /// Polls one target now instead of at the next interval.
+    pub async fn poll_target(&self, id: &str, now_unix: i64) {
+        let target = read_lock(&self.targets).get(id).cloned();
+        self.poll(target.into_iter().collect(), now_unix).await;
+    }
+
+    async fn poll(&self, targets: Vec<ConnectorTarget>, now_unix: i64) -> Vec<ConnectorPollStatus> {
         let semaphore = Arc::new(Semaphore::new(self.max_concurrency));
         let timeout = self.timeout;
         let mut tasks = JoinSet::new();
@@ -311,12 +334,14 @@ impl CollectorSupervisor {
         while let Some(Ok(Some((mut status, assets, metrics, mut detail)))) =
             tasks.join_next().await
         {
-            for asset in assets {
-                if let Err(err) = self.store.upsert_asset(asset).await {
-                    detail = poll::sanitize_error(&err.to_string(), &[]);
-                    status.ok = false;
-                    status.last_error = Some(detail.clone());
-                }
+            // Removed while it was asked.
+            if !read_lock(&self.targets).contains_key(&status.id) {
+                continue;
+            }
+            if let Err(err) = self.save_assets(assets).await {
+                detail = poll::sanitize_error(&err.to_string(), &[]);
+                status.ok = false;
+                status.last_error = Some(detail.clone());
             }
             self.record_results(&status, metrics, &detail);
             write_lock(&self.statuses).insert(status.id.clone(), status.clone());
@@ -324,6 +349,24 @@ impl CollectorSupervisor {
         }
         results.sort_by(|a, b| a.id.cmp(&b.id));
         results
+    }
+
+    /// Stores what a connector reported. A device that is not online now keeps the time
+    /// it was last online, which only the store knows after a restart.
+    async fn save_assets(&self, mut assets: Vec<StoredAsset>) -> Result<(), StoreError> {
+        if assets.iter().any(|a| a.last_seen_unix == NEVER_SEEN) {
+            let known = self.store.list_assets().await?;
+            for asset in assets.iter_mut().filter(|a| a.last_seen_unix == NEVER_SEEN) {
+                if let Some(before) = known.iter().find(|a| a.asset_id == asset.asset_id) {
+                    asset.last_seen_unix = before.last_seen_unix;
+                }
+            }
+        }
+        let mut result = Ok(());
+        for asset in assets {
+            result = result.and(self.store.upsert_asset(asset).await);
+        }
+        result
     }
 
     /// Spawns a periodic collector loop that exits when `shutdown` becomes `true`.

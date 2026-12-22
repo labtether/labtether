@@ -4,7 +4,7 @@ use labtether_protocol::HeartbeatData;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
-use super::CommandReply;
+use super::CommandOutcome;
 
 /// Default bounded ring capacity for [`RealtimeEventBus`].
 pub const DEFAULT_EVENT_BUS_CAPACITY: usize = 256;
@@ -34,7 +34,7 @@ pub enum HubEvent {
     CommandCompleted {
         asset_id: String,
         request_id: String,
-        reply: CommandReply,
+        reply: CommandOutcome,
     },
 }
 

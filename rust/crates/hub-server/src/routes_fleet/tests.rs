@@ -12,10 +12,13 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
 use super::{
-    ActionRunRecord, BackupRestoreResponse, FleetApiState, GroupRecord, MaintenanceWindowRecord,
-    SavedActionRecord, ScheduleRecord, ServiceRecord, TopologyEdge, TopologySnapshot,
-    UpdatePlanRecord, WebhookRecord, fleet_router,
+    BackupRestoreResponse, FleetApiState, GroupRecord, MaintenanceWindowRecord, SavedActionRecord,
+    ScheduleRecord, ServiceRecord, TopologyEdge, TopologySnapshot, UpdatePlanRecord, WebhookRecord,
+    fleet_router,
 };
+use crate::audit_log::AuditLog;
+use crate::devices::Devices;
+use crate::topology_edges::TopologyEdges;
 
 struct FleetTestServer {
     addr: SocketAddr,
@@ -179,18 +182,27 @@ async fn all_fleet_endpoints_require_valid_bearer_token() {
 #[tokio::test]
 async fn fleet_crud_round_trips_and_validation() {
     let store = Arc::new(MemoryStore::new());
-    store
-        .upsert_asset(StoredAsset {
-            asset_id: "nas01".to_owned(),
-            name: "nas01".to_owned(),
-            status: "online".to_owned(),
-            platform: "linux".to_owned(),
-            capabilities: vec!["files".to_owned()],
-            last_seen_unix: 1_700_000_000,
-        })
-        .await
-        .expect("seed asset");
-    let server = FleetTestServer::start(FleetApiState::with_store(store, "api-token")).await;
+    for id in ["nas01", "app01"] {
+        store
+            .upsert_asset(StoredAsset {
+                asset_id: id.to_owned(),
+                name: id.to_owned(),
+                status: "online".to_owned(),
+                platform: "linux".to_owned(),
+                capabilities: vec!["files".to_owned()],
+                last_seen_unix: 1_700_000_000,
+                ..StoredAsset::default()
+            })
+            .await
+            .expect("seed asset");
+    }
+    let devices = Devices::new(Arc::default(), Arc::clone(&store) as Arc<dyn HubStore>);
+    let state = FleetApiState::with_store(store, "api-token").with_devices(
+        devices,
+        AuditLog::default(),
+        TopologyEdges::default(),
+    );
+    let server = FleetTestServer::start(state).await;
     let tok = Some("api-token");
 
     // Groups + maintenance window.
@@ -251,7 +263,7 @@ async fn fleet_crud_round_trips_and_validation() {
             Some(&mw_req),
         )
         .await;
-    assert_eq!(status, StatusCode::OK.as_u16());
+    assert_eq!(status, StatusCode::CREATED.as_u16());
     let mw: MaintenanceWindowRecord = serde_json::from_slice(&body).expect("decode mw");
     assert!(mw.block_actions);
 
@@ -279,7 +291,7 @@ async fn fleet_crud_round_trips_and_validation() {
         .await;
     assert_eq!(status, StatusCode::CREATED.as_u16());
     let edge: TopologyEdge = serde_json::from_slice(&body).expect("decode edge");
-    assert_eq!(edge.relationship_type, "runs_on");
+    assert_eq!(edge.relationship_type, "hosted_on");
 
     let (status, _) = server
         .send("POST", "/api/v2/topology/edges", tok, Some(&edge_req))
@@ -314,7 +326,7 @@ async fn fleet_crud_round_trips_and_validation() {
     let services: Vec<ServiceRecord> = serde_json::from_slice(&body).expect("decode services");
     assert_eq!(services, vec![svc]);
 
-    // Actions: blocked under active maintenance window, queued otherwise.
+    // Actions: blocked under active maintenance window, refused while the device is away.
     let blocked_req = encode_json(&json!({
         "name": "Restart NFS",
         "steps": [{"name": "restart", "target": "nas01", "command": "systemctl restart nfs"}]
@@ -356,10 +368,9 @@ async fn fleet_crud_round_trips_and_validation() {
             None,
         )
         .await;
-    assert_eq!(status, StatusCode::OK.as_u16());
-    let run: ActionRunRecord = serde_json::from_slice(&body).expect("decode run");
-    assert_eq!(run.status, "queued");
-    assert_eq!(run.step_count, 1);
+    assert_eq!(status, StatusCode::CONFLICT.as_u16());
+    let refusal = String::from_utf8_lossy(&body);
+    assert!(refusal.contains("app01"), "{refusal}");
 
     let (status, _) = server
         .send("POST", "/api/v2/actions/missing/run", tok, None)
@@ -476,6 +487,7 @@ async fn backup_export_restore_round_trip_and_unavailable_without_store() {
         platform: "linux".to_owned(),
         capabilities: vec!["files".to_owned()],
         last_seen_unix: 1_700_000_000,
+        ..StoredAsset::default()
     };
     store.upsert_asset(nas.clone()).await.expect("upsert asset");
     store
@@ -486,6 +498,7 @@ async fn backup_export_restore_round_trip_and_unavailable_without_store() {
             active: true,
             acknowledged: false,
             updated_unix: 1_700_000_010,
+            ..StoredAlert::default()
         })
         .await
         .expect("upsert alert");
@@ -511,6 +524,7 @@ async fn backup_export_restore_round_trip_and_unavailable_without_store() {
             active: true,
             acknowledged: false,
             updated_unix: 1_700_000_020,
+            ..StoredAlert::default()
         }],
     );
     let dangling_bytes = dangling.to_json_vec().expect("encode dangling");
@@ -536,6 +550,7 @@ async fn backup_export_restore_round_trip_and_unavailable_without_store() {
             restored: true,
             assets: 1,
             alerts: 1,
+            restart_required: false,
         }
     );
     assert_eq!(store.list_assets().await.unwrap(), vec![nas]);

@@ -6,13 +6,14 @@ mod webhook;
 mod tests;
 
 use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use labtether_hub_core::automation::{
-    AutomationError, Job, JobKind, JobPriority, JobQueue, ScheduleClaim, ScheduleManager,
-    WebhookPolicy,
+    AutomationError, Job, JobKind, JobQueue, ScheduleClaim, ScheduleManager, WebhookPolicy,
 };
 use thiserror::Error;
 use tokio::sync::{RwLock, watch};
@@ -82,19 +83,19 @@ pub enum SchedulerError {
 pub struct TickReport {
     pub reclaimed_jobs: usize,
     pub claimed_schedules: usize,
-    pub enqueued_jobs: usize,
-    pub enqueue_errors: usize,
     pub completed_jobs: usize,
     pub failed_jobs: usize,
 }
 
-/// Background worker claiming due schedules, enqueueing deterministic jobs,
-/// and executing queued work with bounded retries.
+/// Runs one due schedule to its end.
+type ScheduleRunner =
+    Arc<dyn Fn(ScheduleClaim) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
+
+/// Background worker that starts due schedules and executes queued work with bounded retries.
 ///
-/// `JobKind::ScheduleRun` validates the claimed payload and marks it succeeded;
+/// Schedules wait until [`SchedulerDaemon::with_runner`] says how to run them.
 /// `JobKind::WebhookDelivery` dispatches [`WebhookJobPayload`] through
-/// [`WebhookDispatcher`]. Other job kinds fail explicitly until an agent
-/// executor is wired to the queue.
+/// [`WebhookDispatcher`]. Other job kinds fail explicitly.
 #[derive(Clone)]
 pub struct SchedulerDaemon {
     config: SchedulerConfig,
@@ -102,6 +103,7 @@ pub struct SchedulerDaemon {
     jobs: Arc<RwLock<JobQueue>>,
     dispatcher: WebhookDispatcher,
     claim_seq: Arc<AtomicU64>,
+    runner: Option<ScheduleRunner>,
 }
 
 impl fmt::Debug for SchedulerDaemon {
@@ -142,7 +144,17 @@ impl SchedulerDaemon {
             jobs,
             dispatcher,
             claim_seq: Arc::new(AtomicU64::new(0)),
+            runner: None,
         })
+    }
+
+    /// Starts every due schedule with `run`.
+    pub fn with_runner(
+        mut self,
+        run: impl Fn(ScheduleClaim) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync + 'static,
+    ) -> Self {
+        self.runner = Some(Arc::new(run));
+        self
     }
 
     /// Creates a daemon and builds its [`WebhookDispatcher`] from `config`.
@@ -166,36 +178,20 @@ impl SchedulerDaemon {
     /// Runs one scheduler tick at `now_unix` without holding locks across I/O.
     pub async fn tick_once(&self, now_unix: i64) -> Result<TickReport, SchedulerError> {
         let mut report = TickReport::default();
-        let claims = {
-            let mut schedules = self.schedules.write().await;
-            schedules.claim_due(now_unix, MAX_CLAIMS_PER_TICK)?
-        };
-        report.claimed_schedules = claims.len();
-
+        if let Some(run) = &self.runner {
+            let claims = self
+                .schedules
+                .write()
+                .await
+                .claim_due(now_unix, MAX_CLAIMS_PER_TICK)?;
+            report.claimed_schedules = claims.len();
+            for claim in claims {
+                tokio::spawn(run(claim));
+            }
+        }
         {
             let mut jobs = self.jobs.write().await;
             report.reclaimed_jobs = jobs.reclaim_stale(now_unix, self.config.lease_secs).len();
-            for claim in claims {
-                let payload = match serde_json::to_value(&claim) {
-                    Ok(value) => value,
-                    Err(_) => {
-                        report.enqueue_errors += 1;
-                        continue;
-                    }
-                };
-                match jobs.enqueue(
-                    claim.job_id,
-                    JobKind::ScheduleRun,
-                    JobPriority::Normal,
-                    payload,
-                    None,
-                    now_unix,
-                ) {
-                    Ok(_) => report.enqueued_jobs += 1,
-                    Err(AutomationError::DuplicateId(_)) => {}
-                    Err(_) => report.enqueue_errors += 1,
-                }
-            }
         }
 
         for _ in 0..MAX_JOBS_PER_TICK {
@@ -247,18 +243,6 @@ impl SchedulerDaemon {
 
     async fn execute_job(&self, job: &Job, now_unix: i64) -> Result<(), String> {
         match job.kind {
-            JobKind::ScheduleRun => {
-                let claim: ScheduleClaim = serde_json::from_value(job.payload.clone())
-                    .map_err(|err| format!("invalid schedule job payload: {err}"))?;
-                let has_action = claim
-                    .action_id
-                    .as_deref()
-                    .is_some_and(|s| !s.trim().is_empty());
-                if !has_action && claim.command.trim().is_empty() {
-                    return Err("schedule job has neither action_id nor command".to_owned());
-                }
-                Ok(())
-            }
             JobKind::WebhookDelivery => {
                 let target: WebhookJobPayload = serde_json::from_value(job.payload.clone())
                     .map_err(|err| format!("invalid webhook job payload: {err}"))?;
@@ -274,7 +258,10 @@ impl SchedulerDaemon {
                         .unwrap_or_else(|| "webhook delivery failed".to_owned()))
                 }
             }
-            JobKind::TerminalCommand | JobKind::ActionRun | JobKind::UpdateRun => {
+            JobKind::ScheduleRun
+            | JobKind::TerminalCommand
+            | JobKind::ActionRun
+            | JobKind::UpdateRun => {
                 Err("no scheduler executor registered for this job kind".to_owned())
             }
         }

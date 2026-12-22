@@ -1,5 +1,6 @@
+# install-agent.sh writes this same unit.
 [Unit]
-Description=LabTether Agent (Rust)
+Description=LabTether Agent
 After=network-online.target
 Wants=network-online.target
 
@@ -11,17 +12,15 @@ StateDirectory=labtether
 StateDirectoryMode=0700
 ConfigurationDirectory=labtether
 ConfigurationDirectoryMode=0700
-Environment=LABTETHER_TLS_STRICT_PQ=true
 EnvironmentFile=-/etc/labtether/agent.env
 ExecStart=/usr/local/bin/labtether-agent-rs
-Restart=on-failure
+Restart=always
 RestartSec=5s
 LimitNOFILE=65536
 NoNewPrivileges=true
-ProtectSystem=strict
-ProtectHome=read-only
+# Package updates write to system folders.
+ProtectSystem=off
 PrivateTmp=true
-ReadWritePaths=/var/lib/labtether /etc/labtether
 
 [Install]
 WantedBy=multi-user.target

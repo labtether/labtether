@@ -1,5 +1,6 @@
 //! Post-quantum-safe secret vault, single-use enrollment tokens, and agent certificate tracking.
 
+mod agent_access;
 mod enrollment;
 mod vault;
 
@@ -13,6 +14,7 @@ use labtether_pq_crypto::PqError;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+pub use agent_access::{DeviceAdmission, DeviceCredentialRecord, OwnAccess};
 pub use enrollment::{AgentCertificateRecord, EnrollmentManager, EnrollmentTokenRecord};
 pub use vault::{SecretMetadata, SecretVault, secret_aad};
 
@@ -37,6 +39,14 @@ pub enum SecretsError {
     TokenExpired,
     #[error("enrollment token already used")]
     TokenAlreadyUsed,
+    #[error("enrollment token belongs to another device")]
+    TokenOfOtherDevice,
+    #[error("device {0} already has a credential")]
+    DeviceExists(String),
+    #[error("device credential belongs to another device")]
+    CredentialOfOtherDevice,
+    #[error("device credential revoked")]
+    DeviceRevoked,
     #[error("enrollment token revoked")]
     TokenRevoked,
     #[error("invalid SHA-256 certificate fingerprint")]

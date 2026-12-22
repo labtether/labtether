@@ -449,5 +449,6 @@ fn sample_token(
         used_unix: None,
         used_by_asset_id: None,
         revoked: false,
+        asset_id: None,
     }
 }

@@ -8,7 +8,10 @@ use std::fmt;
 use sqlx::PgPool;
 use thiserror::Error;
 
-pub use ops::{PgPowerRequestRow, PgRuntimeSettingRow, PgServiceCatalogRow, PgUpdatePlanRow};
+pub use ops::{
+    PgPowerRequestRow, PgRuntimeSettingRow, PgServiceCatalogRow, PgUpdatePlanProgress,
+    PgUpdatePlanRow,
+};
 pub use telemetry::{
     PgAuditChainRow, PgLogEntryRow, PgMetricPointRow, PgSyntheticCheckRow, PgSyntheticResultRow,
 };

@@ -1,5 +1,6 @@
 //! Hub authentication, RBAC roles, password hashing, sessions, and scoped API keys.
 
+mod accounts;
 mod password;
 mod service;
 #[cfg(test)]
@@ -22,6 +23,12 @@ pub const DEFAULT_SESSION_TTL_SECS: i64 = 24 * 60 * 60;
 pub const SESSION_COOKIE_NAME: &str = "labtether_session";
 /// Prefix tag on generated LabTether API keys (`lt_<prefix>_<secret>`).
 pub const API_KEY_PREFIX_TAG: &str = "lt_";
+/// Owner of API keys made with the Hub API token instead of a person's account.
+///
+/// It is never stored as an account in [`AuthService`], so nobody can sign in as it.
+pub const HUB_KEY_OWNER_ID: &str = "usr-system-admin";
+/// Shortest password accepted for a new account.
+pub const MIN_PASSWORD_CHARS: usize = 8;
 
 const ADMIN_ONLY_CATEGORIES: &[&str] = &[
     "users",
@@ -116,6 +123,10 @@ pub enum AuthError {
     ApiKeyRevoked,
     #[error("cryptographic operation failed")]
     CryptoFailed,
+    #[error("this is the only admin who can sign in")]
+    LastAdmin,
+    #[error("an account already exists")]
+    AccountExists,
     #[error("auth state lock poisoned")]
     LockPoisoned,
 }
@@ -255,6 +266,8 @@ pub struct ApiKeyRecord {
     pub id: String,
     pub user_id: String,
     pub name: String,
+    /// Highest role this key may act with. The owner's role caps it further.
+    pub role: Role,
     pub key_prefix: String,
     pub key_hash: String,
     pub scopes: Vec<String>,
@@ -272,6 +285,9 @@ pub struct Principal {
     pub role: Role,
     pub scopes: Vec<String>,
     pub auth_method: AuthMethod,
+    /// Identifier of the API key used, when the caller signed in with one.
+    #[serde(default)]
+    pub key_id: Option<String>,
 }
 
 impl Principal {

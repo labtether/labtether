@@ -41,6 +41,7 @@ async fn auth_whoami_crud_audit_logs_and_health() {
         platform: "linux".into(),
         capabilities: vec![],
         last_seen_unix: unix_now(),
+        ..StoredAsset::default()
     };
     store.upsert_asset(asset).await.unwrap();
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -66,12 +67,19 @@ async fn auth_whoami_crud_audit_logs_and_health() {
     let (st, w) = get("/api/v2/whoami").await;
     assert_eq!((st, w["user_id"].as_str()), (200, Some("demo-admin")));
     assert_eq!(
-        post("/api/v2/users", r#"{"username":"op1","role":"operator"}"#)
-            .await
-            .0,
+        post(
+            "/api/v2/users",
+            r#"{"username":"op1","role":"operator","password":"correct horse 42"}"#
+        )
+        .await
+        .0,
         201
     );
-    let (st, k) = post("/api/v2/api-keys", r#"{"name":"ci"}"#).await;
+    let (st, k) = post(
+        "/api/v2/api-keys",
+        r#"{"name":"ci","role":"viewer","scopes":["assets:read"]}"#,
+    )
+    .await;
     let del = format!("/api/v2/api-keys/{}", k["id"].as_str().unwrap());
     assert_eq!((st, req(a, "DELETE", &del, "tok", "").await.0), (201, 204));
     let (st, rule) = post(
@@ -133,8 +141,7 @@ async fn auth_whoami_crud_audit_logs_and_health() {
         r#"{{"matcher":"severity=critical","ends_unix":{}}}"#,
         unix_now() + 60
     );
-    let (st, kv_resp) = post("/api/v2/alerts/silences", &kv_sil).await;
-    assert_eq!(st, 201);
-    assert_eq!(kv_resp["matchers"]["severity"], "critical");
+    // Device alerts have no severity rule, so this silence would cover nothing.
+    assert_eq!(post("/api/v2/alerts/silences", &kv_sil).await.0, 400);
     let _ = tx.send(());
 }

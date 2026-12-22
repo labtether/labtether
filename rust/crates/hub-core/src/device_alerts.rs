@@ -1,0 +1,166 @@
+//! Opening, updating and closing a device's alert as its status changes.
+
+use std::sync::{Arc, RwLock};
+
+use labtether_hub_db::{HubStore, NEVER_SEEN, StoreError, StoredAlert, StoredAsset};
+
+use crate::alerting::AlertingEngine;
+use crate::groups::GroupManager;
+
+/// Whether an alert says that the device is gone or that it reported a problem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AlertKind {
+    Offline,
+    Status,
+}
+
+impl AlertKind {
+    /// Reads the kind from the stored summary, including summaries of older Hubs.
+    pub fn of_summary(summary: &str) -> Self {
+        if summary.to_ascii_lowercase().contains("offline") {
+            Self::Offline
+        } else {
+            Self::Status
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Offline => "offline",
+            Self::Status => "status",
+        }
+    }
+
+    pub fn severity(self) -> &'static str {
+        match self {
+            Self::Offline => "critical",
+            Self::Status => "warning",
+        }
+    }
+}
+
+type SuppressionSources = (Arc<RwLock<GroupManager>>, Arc<RwLock<AlertingEngine>>);
+
+/// Reads silences and maintenance windows that keep a device's alert from opening.
+#[derive(Debug, Clone, Default)]
+pub struct AlertSuppression {
+    sources: Option<SuppressionSources>,
+}
+
+impl AlertSuppression {
+    pub fn new(groups: Arc<RwLock<GroupManager>>, alerting: Arc<RwLock<AlertingEngine>>) -> Self {
+        Self {
+            sources: Some((groups, alerting)),
+        }
+    }
+
+    pub fn is_silenced(&self, asset_id: &str, now: i64) -> bool {
+        self.sources.as_ref().is_some_and(|(_, alerting)| {
+            let engine = alerting.read().unwrap_or_else(|err| err.into_inner());
+            engine.is_silenced("", asset_id, now)
+        })
+    }
+
+    pub fn is_suppressed(&self, asset_id: &str, now: i64) -> bool {
+        let in_maintenance = self.sources.as_ref().is_some_and(|(groups, _)| {
+            let groups = groups.read().unwrap_or_else(|err| err.into_inner());
+            groups.is_in_maintenance(asset_id, now).suppress_alerts
+        });
+        in_maintenance || self.is_silenced(asset_id, now)
+    }
+}
+
+/// Whether `status` is one that needs an alert.
+pub fn is_alert_status(status: &str) -> bool {
+    matches!(
+        status.trim().to_ascii_lowercase().as_str(),
+        "degraded" | "offline" | "error"
+    )
+}
+
+/// Alert text for a status the device reported itself.
+pub fn status_summary(status: &str) -> String {
+    let lower = status.trim().to_ascii_lowercase();
+    let mut chars = lower.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_ascii_uppercase().to_string() + chars.as_str()
+    })
+}
+
+/// Alert text for a device or connector that stopped answering `age_secs` ago.
+pub fn offline_summary(asset: &StoredAsset, age_secs: i64) -> String {
+    if asset.last_seen_unix == NEVER_SEEN {
+        return "Offline".to_owned();
+    }
+    let minutes = (age_secs.max(60) + 30) / 60;
+    let unit = if minutes == 1 { "minute" } else { "minutes" };
+    let what = if asset.asset_id.contains(':') {
+        "answer"
+    } else {
+        "heartbeat"
+    };
+    format!("Offline, no {what} for {minutes} {unit}")
+}
+
+/// Opens, changes or closes the alert of `asset` to match its status.
+///
+/// Returns the alert when it changed. An open alert keeps its start time and its
+/// acknowledgement. While `suppressed`, no new alert opens.
+pub async fn apply_device_status(
+    store: &dyn HubStore,
+    asset: &StoredAsset,
+    summary: &str,
+    suppressed: bool,
+    now: i64,
+) -> Result<Option<StoredAlert>, StoreError> {
+    let status = asset.status.trim().to_ascii_lowercase();
+    let open = store
+        .get_alert(&asset.asset_id)
+        .await?
+        .filter(|alert| alert.active);
+    let changed = if is_alert_status(&status) {
+        match open {
+            Some(mut alert) => {
+                if AlertKind::of_summary(&alert.summary) == AlertKind::of_summary(summary) {
+                    return Ok(None);
+                }
+                alert.asset_name = display_name(asset);
+                alert.summary = summary.to_owned();
+                alert.updated_unix = now;
+                alert
+            }
+            None if suppressed => return Ok(None),
+            None => StoredAlert {
+                asset_id: asset.asset_id.clone(),
+                asset_name: display_name(asset),
+                summary: summary.to_owned(),
+                active: true,
+                updated_unix: now,
+                started_unix: Some(now),
+                ..StoredAlert::default()
+            },
+        }
+    } else if status == "online" {
+        let Some(mut alert) = open else {
+            return Ok(None);
+        };
+        alert.asset_name = display_name(asset);
+        alert.active = false;
+        alert.updated_unix = now;
+        alert.resolved_unix = Some(now);
+        alert
+    } else {
+        return Ok(None);
+    };
+    store.upsert_alert(changed.clone()).await?;
+    Ok(Some(changed))
+}
+
+fn display_name(asset: &StoredAsset) -> String {
+    let name = asset.name.trim();
+    if name.is_empty() {
+        asset.asset_id.clone()
+    } else {
+        name.to_owned()
+    }
+}

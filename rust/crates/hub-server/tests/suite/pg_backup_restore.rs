@@ -1,4 +1,4 @@
-//! Live PostgreSQL 19 test verifying full 33-table backup -> wipe -> restore -> Hub restart,
+//! Live PostgreSQL 19 test verifying full backup -> wipe -> restore -> Hub restart,
 //! plus format version 1 backwards-compatible restore and sub-router PG persistence/hydration.
 
 use std::sync::Arc;
@@ -54,7 +54,7 @@ async fn req_json(method: Method, url: &str, body: Option<Value>) -> (StatusCode
 /// rules, schedules, webhooks, audit events) or failing to re-hydrate sub-routers on restart
 /// causes catastrophic data loss during PostgreSQL 19 disaster recovery.
 #[tokio::test]
-async fn postgres_33_table_backup_wipe_restore_survives_hub_restart() {
+async fn postgres_all_table_backup_wipe_restore_survives_hub_restart() {
     let Some(db) = TestPgDb::from_env("pg19_backup")
         .await
         .expect("create isolated test db")
@@ -76,6 +76,7 @@ async fn postgres_33_table_backup_wipe_restore_survives_hub_restart() {
         platform: "linux".to_owned(),
         capabilities: vec!["terminal".to_owned(), "files".to_owned()],
         last_seen_unix: now,
+        ..StoredAsset::default()
     })
     .await
     .expect("seed asset");
@@ -86,6 +87,7 @@ async fn postgres_33_table_backup_wipe_restore_survives_hub_restart() {
         active: true,
         acknowledged: false,
         updated_unix: now,
+        ..StoredAlert::default()
     })
     .await
     .expect("seed alert");
@@ -104,7 +106,7 @@ async fn postgres_33_table_backup_wipe_restore_survives_hub_restart() {
     let (st, _) = req_json(
         Method::POST,
         &format!("{base}/api/v2/users"),
-        Some(json!({ "username": "alice", "role": "operator" })),
+        Some(json!({ "username": "alice", "role": "operator", "password": "correct horse 42" })),
     )
     .await;
     assert_eq!(st, StatusCode::CREATED);
@@ -165,16 +167,13 @@ async fn postgres_33_table_backup_wipe_restore_survives_hub_restart() {
     .await;
     assert_eq!(st, StatusCode::CREATED);
 
-    // Export full format v2 snapshot covering all 33 tables.
-    let snapshot = pg
-        .export_snapshot()
-        .await
-        .expect("export 33-table snapshot");
+    // Export full format v2 snapshot covering all tables.
+    let snapshot = pg.export_snapshot().await.expect("export full snapshot");
     assert_eq!(snapshot.format_version, SNAPSHOT_FORMAT_VERSION);
     assert_eq!(snapshot.tables.len(), ALL_BACKUP_TABLES.len());
     let raw_bytes = snapshot.to_json_vec().expect("serialize v2 snapshot");
 
-    // Stop Hub and wipe ALL 33 tables.
+    // Stop Hub and wipe ALL tables.
     drop(hub);
     for table in ALL_BACKUP_TABLES.iter().rev() {
         let sql = format!("DELETE FROM {table}");
@@ -191,7 +190,7 @@ async fn postgres_33_table_backup_wipe_restore_survives_hub_restart() {
     let decoded = HubSnapshot::from_json_slice(&raw_bytes).expect("decode v2 snapshot");
     pg.restore_snapshot(decoded)
         .await
-        .expect("restore 33-table snapshot");
+        .expect("restore full snapshot");
 
     drop(repos);
     drop(pg);

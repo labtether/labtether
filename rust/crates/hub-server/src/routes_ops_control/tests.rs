@@ -132,13 +132,14 @@ async fn power_actions_respect_maintenance_windows_and_allow_wake_with_valid_mac
             Some(&wake_req),
         )
         .await;
-    assert_eq!(status, StatusCode::ACCEPTED.as_u16());
+    assert_eq!(status, StatusCode::OK.as_u16());
     let wake: PowerRequest = serde_json::from_slice(&body).expect("decode wake request");
     assert_eq!(wake.asset_id, "node-01");
     assert_eq!(wake.action, PowerAction::Wake);
-    assert_eq!(wake.status, PowerRequestStatus::Allowed);
+    assert_eq!(wake.status, PowerRequestStatus::Dispatched);
     assert_eq!(wake.mac_address.as_deref(), Some("aa:bb:cc:dd:ee:ff"));
 
+    answer_commands(&server, "node-01", "ok", "{\"status\":\"accepted\"}");
     let forced_reboot = encode_json(&json!({
         "action": "reboot",
         "reason": "emergency recovery",
@@ -152,22 +153,28 @@ async fn power_actions_respect_maintenance_windows_and_allow_wake_with_valid_mac
             Some(&forced_reboot),
         )
         .await;
-    assert_eq!(status, StatusCode::ACCEPTED.as_u16());
+    assert_eq!(status, StatusCode::OK.as_u16());
 
-    // Outside any maintenance window, reboot succeeds without force.
-    let (status, body) = server
-        .send(
-            "POST",
-            "/api/v2/assets/node-02/power",
-            auth,
-            Some(&reboot_req),
-        )
-        .await;
-    assert_eq!(status, StatusCode::ACCEPTED.as_u16());
-    let allowed: PowerRequest = serde_json::from_slice(&body).expect("decode allowed reboot");
-    assert_eq!(allowed.asset_id, "node-02");
-    assert_eq!(allowed.action, PowerAction::Reboot);
-    assert_eq!(allowed.status, PowerRequestStatus::Allowed);
+    // Risk: a restart that never reached the device is reported as done.
+    let path = "/api/v2/assets/node-02/power";
+    let (status, body) = server.send("POST", path, auth, Some(&reboot_req)).await;
+    assert_eq!(status, StatusCode::CONFLICT.as_u16());
+    let err: ErrorBody = serde_json::from_slice(&body).expect("decode refusal");
+    assert_eq!(err.error, "node-02 is not connected.");
+
+    answer_commands(&server, "node-02", "error", "{\"error\":\"Access denied\"}");
+    let (status, body) = server.send("POST", path, auth, Some(&reboot_req)).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY.as_u16());
+    let err: ErrorBody = serde_json::from_slice(&body).expect("decode failure");
+    assert_eq!(err.error, "node-02 could not restart: Access denied.");
+    let (_, body) = server.send("GET", path, auth, None).await;
+    let history: Vec<PowerRequest> = serde_json::from_slice(&body).expect("decode history");
+    assert!(
+        history
+            .iter()
+            .all(|entry| entry.action == PowerAction::Reboot
+                && entry.status == PowerRequestStatus::Failed)
+    );
 
     let (status, body) = server
         .send("GET", "/api/v2/assets/NODE-01/power", auth, None)
@@ -177,14 +184,38 @@ async fn power_actions_respect_maintenance_windows_and_allow_wake_with_valid_mac
     assert_eq!(history.len(), 4);
     assert_eq!(history[0].status, PowerRequestStatus::Blocked);
     assert_eq!(history[1].status, PowerRequestStatus::Blocked);
-    assert_eq!(history[2].status, PowerRequestStatus::Allowed);
-    assert_eq!(history[3].status, PowerRequestStatus::Allowed);
+    assert_eq!(history[2].status, PowerRequestStatus::Dispatched);
+    assert_eq!(history[3].status, PowerRequestStatus::Succeeded);
+}
+
+/// Connects a device that can use power actions and gives every command the same answer.
+fn answer_commands(
+    server: &OpsTestServer,
+    asset_id: &str,
+    status: &'static str,
+    output: &'static str,
+) {
+    let (tx, mut rx) = mpsc::channel(8);
+    let agents = Arc::clone(server.state.agents());
+    agents
+        .register_session(asset_id, "linux", vec!["power".to_owned()], tx)
+        .expect("register agent");
+    tokio::spawn(async move {
+        while let Some(BrokerFrame::Command { request_id, .. }) = rx.recv().await {
+            let reply = CommandReply {
+                status: status.to_owned(),
+                output: output.to_owned(),
+                exit_code: None,
+            };
+            agents.resolve_reply(&request_id, reply);
+        }
+    });
 }
 
 /// Risk: accepting path traversal, NUL bytes, or misreporting disconnected agents
 /// enables unauthorized directory listing or hanging requests.
 #[tokio::test]
-async fn file_list_rejects_traversal_handles_disconnected_404_and_replies_200() {
+async fn file_list_rejects_traversal_and_disconnected_devices() {
     let server = OpsTestServer::start(OpsControlState::with_token("api-token")).await;
     let auth = Some("Bearer api-token");
 
@@ -225,7 +256,7 @@ async fn file_list_rejects_traversal_handles_disconnected_404_and_replies_200() 
             Some(&ok_req),
         )
         .await;
-    assert_eq!(status, StatusCode::NOT_FOUND.as_u16());
+    assert_eq!(status, StatusCode::CONFLICT.as_u16());
 
     let (tx, mut rx) = mpsc::channel(8);
     server
@@ -354,7 +385,8 @@ async fn rollouts_create_list_advance_and_missing_plan_404() {
         "strategy": "canary",
         "target_assets": ["node-01", "node-02", "node-03"],
         "batch_size": 2,
-        "failure_threshold": 1
+        "failure_threshold": 1,
+        "dry_run": true
     }));
     let (status, body) = server
         .send("POST", "/api/v2/updates/rollouts", auth, Some(&create_req))
@@ -432,6 +464,21 @@ async fn rollouts_create_list_advance_and_missing_plan_404() {
     assert_eq!(status, StatusCode::OK.as_u16());
     let done: UpdatePlan = serde_json::from_slice(&body).expect("decode finished plan");
     assert_eq!(done.status, UpdatePlanStatus::Succeeded);
+
+    // A real rollout does not start while its device is away.
+    let real = encode_json(&json!({
+        "plan_id": "plan-02",
+        "name": "Security patches",
+        "strategy": "all_at_once",
+        "target_assets": ["node-01"],
+        "batch_size": 1,
+        "failure_threshold": 1
+    }));
+    let path = "/api/v2/updates/rollouts";
+    server.send("POST", path, auth, Some(&real)).await;
+    let path = "/api/v2/updates/rollouts/plan-02/advance";
+    let (status, _) = server.send("POST", path, auth, None).await;
+    assert_eq!(status, StatusCode::CONFLICT.as_u16());
 
     let (status, _) = server
         .send(

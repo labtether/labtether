@@ -9,6 +9,7 @@ use data_encoding::{BASE64URL_NOPAD, HEXLOWER};
 use labtether_protocol::canonical_enrollment_asset_id;
 use serde::{Deserialize, Serialize};
 
+use super::agent_access::{StoredCredential, check_device, revoke_credentials_of_token};
 use super::{SecretsError, constant_time_eq, sha256_bytes, validate_trimmed_field, wipe_bytes};
 
 const TOKEN_RANDOM_BYTES: usize = 32;
@@ -28,6 +29,9 @@ pub struct EnrollmentTokenRecord {
     pub used_unix: Option<i64>,
     pub used_by_asset_id: Option<String>,
     pub revoked: bool,
+    /// The only device that may use this token. It may then replace that device's access.
+    #[serde(default)]
+    pub asset_id: Option<String>,
 }
 
 impl fmt::Debug for EnrollmentTokenRecord {
@@ -42,6 +46,7 @@ impl fmt::Debug for EnrollmentTokenRecord {
             .field("used_unix", &self.used_unix)
             .field("used_by_asset_id", &self.used_by_asset_id)
             .field("revoked", &self.revoked)
+            .field("asset_id", &self.asset_id)
             .finish()
     }
 }
@@ -58,21 +63,22 @@ pub struct AgentCertificateRecord {
     pub revoked_unix: Option<i64>,
 }
 
-struct StoredToken {
-    hash_bytes: [u8; 32],
-    record: EnrollmentTokenRecord,
+pub(super) struct StoredToken {
+    pub(super) hash_bytes: [u8; 32],
+    pub(super) record: EnrollmentTokenRecord,
 }
 
 #[derive(Default)]
-struct EnrollmentState {
-    tokens: BTreeMap<String, StoredToken>,
-    certificates: BTreeMap<String, AgentCertificateRecord>,
+pub(super) struct EnrollmentState {
+    pub(super) tokens: BTreeMap<String, StoredToken>,
+    pub(super) certificates: BTreeMap<String, AgentCertificateRecord>,
+    pub(super) credentials: BTreeMap<String, StoredCredential>,
 }
 
 /// Thread-safe manager for single-use enrollment tokens and agent certificate records.
 #[derive(Default)]
 pub struct EnrollmentManager {
-    inner: RwLock<EnrollmentState>,
+    pub(super) inner: RwLock<EnrollmentState>,
 }
 
 impl fmt::Debug for EnrollmentManager {
@@ -104,6 +110,22 @@ impl EnrollmentManager {
         ttl_secs: i64,
         now: i64,
     ) -> Result<(String, EnrollmentTokenRecord), SecretsError> {
+        self.issue_token_for(label, created_by, ttl_secs, now, None)
+    }
+
+    /// Like [`Self::issue_token`], for the device `asset_id` only.
+    pub fn issue_token_for(
+        &self,
+        label: &str,
+        created_by: &str,
+        ttl_secs: i64,
+        now: i64,
+        asset_id: Option<&str>,
+    ) -> Result<(String, EnrollmentTokenRecord), SecretsError> {
+        let asset_id = asset_id.map(canonical_enrollment_asset_id);
+        if asset_id.as_deref() == Some("") {
+            return Err(SecretsError::InvalidInput("asset_id must not be empty"));
+        }
         let label = validate_trimmed_field(
             label,
             "enrollment token label must not be empty",
@@ -143,6 +165,7 @@ impl EnrollmentManager {
             used_unix: None,
             used_by_asset_id: None,
             revoked: false,
+            asset_id,
         };
         guard.tokens.insert(
             id,
@@ -154,8 +177,13 @@ impl EnrollmentManager {
         Ok((plaintext, record))
     }
 
-    /// Marks an issued enrollment token as revoked so it cannot be redeemed.
-    pub fn revoke_token(&self, token_id: &str) -> Result<EnrollmentTokenRecord, SecretsError> {
+    /// Marks an issued enrollment token as revoked so it cannot be redeemed, and revokes the
+    /// credential of the device that joined with it.
+    pub fn revoke_token(
+        &self,
+        token_id: &str,
+        now: i64,
+    ) -> Result<EnrollmentTokenRecord, SecretsError> {
         let token_id = validate_trimmed_field(
             token_id,
             "enrollment token ID must not be empty",
@@ -167,7 +195,9 @@ impl EnrollmentManager {
             .get_mut(token_id)
             .ok_or_else(|| SecretsError::NotFound(token_id.to_owned()))?;
         entry.record.revoked = true;
-        Ok(entry.record.clone())
+        let record = entry.record.clone();
+        revoke_credentials_of_token(&mut guard, token_id, now);
+        Ok(record)
     }
 
     /// Redeems a single-use enrollment token and registers the agent certificate atomically.
@@ -202,7 +232,12 @@ impl EnrollmentManager {
 
         let candidate_hash = sha256_bytes(plaintext.as_bytes());
         let mut guard = self.inner.write().map_err(|_| SecretsError::LockPoisoned)?;
-        let token_id = find_token_id_constant_time(&guard.tokens, &candidate_hash)
+        let hashes = guard
+            .tokens
+            .iter()
+            .map(|(id, token)| (id, &token.hash_bytes));
+        let token_id = find_by_hash(hashes, &candidate_hash)
+            .cloned()
             .ok_or(SecretsError::InvalidToken)?;
 
         {
@@ -219,6 +254,7 @@ impl EnrollmentManager {
             if now >= token.record.expires_unix {
                 return Err(SecretsError::TokenExpired);
             }
+            check_device(&guard, &token.record, &asset_id)?;
         }
 
         let duplicate = guard.certificates.iter().any(|(existing_asset, cert)| {
@@ -351,20 +387,27 @@ fn allocate_token_id(existing: &BTreeMap<String, StoredToken>) -> Result<String,
     }
 }
 
-fn find_token_id_constant_time(
-    tokens: &BTreeMap<String, StoredToken>,
+/// Compares every stored hash, so the time taken says nothing about a match.
+pub(super) fn find_by_hash<'a, T>(
+    hashes: impl Iterator<Item = (T, &'a [u8; 32])>,
     candidate: &[u8; 32],
-) -> Option<String> {
-    let mut matched_id: Option<String> = None;
-    for (id, stored) in tokens {
-        if constant_time_eq(&stored.hash_bytes, candidate) == 1 {
-            matched_id = Some(id.clone());
+) -> Option<T> {
+    let mut found = None;
+    for (item, hash) in hashes {
+        if constant_time_eq(hash, candidate) == 1 {
+            found = Some(item);
         }
     }
-    matched_id
+    found
 }
 
-fn normalize_fingerprint_sha256(raw: &str) -> Result<(String, [u8; 32]), SecretsError> {
+pub(super) fn random_bytes<const N: usize>() -> Result<[u8; N], SecretsError> {
+    let mut bytes = [0_u8; N];
+    rand::fill(&mut bytes).map_err(|_| SecretsError::RandomGenerationFailed)?;
+    Ok(bytes)
+}
+
+pub(super) fn normalize_fingerprint_sha256(raw: &str) -> Result<(String, [u8; 32]), SecretsError> {
     let trimmed = raw.trim();
     let without_prefix = if let Some(rest) = trimmed.strip_prefix("sha256:") {
         rest

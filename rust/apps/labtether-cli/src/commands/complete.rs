@@ -34,19 +34,19 @@ fn script(ctx: &mut Ctx, text: &str) -> Result<(), CliError> {
 }
 
 pub fn bash(ctx: &mut Ctx) -> Result<(), CliError> {
-    script(ctx, include_str!("../completion/labtether-cli.bash"))
+    script(ctx, include_str!("../completion/labtether-cli-rs.bash"))
 }
 
 pub fn zsh(ctx: &mut Ctx) -> Result<(), CliError> {
-    script(ctx, include_str!("../completion/labtether-cli.zsh"))
+    script(ctx, include_str!("../completion/labtether-cli-rs.zsh"))
 }
 
 pub fn fish(ctx: &mut Ctx) -> Result<(), CliError> {
-    script(ctx, include_str!("../completion/labtether-cli.fish"))
+    script(ctx, include_str!("../completion/labtether-cli-rs.fish"))
 }
 
 pub fn powershell(ctx: &mut Ctx) -> Result<(), CliError> {
-    script(ctx, include_str!("../completion/labtether-cli.ps1"))
+    script(ctx, include_str!("../completion/labtether-cli-rs.ps1"))
 }
 
 /// Cobra's hidden `__complete` command. Cobra adds it to the tree only when
@@ -340,15 +340,15 @@ fn completions(
     }
     // The commands' own argument completion (Cobra's ValidArgsFunction).
     match path.command_path(root).as_str() {
-        "labtether-cli help" => {
+        "labtether-cli-rs help" => {
             let (target, _, err) = find::find(root, &final_args);
             if err.is_none() {
                 command_names(target.resolve(root), &typed, &mut out);
             }
             directive = DIRECTIVE_NO_FILE;
         }
-        name if name == "labtether-cli completion"
-            || name.starts_with("labtether-cli completion ") =>
+        name if name == "labtether-cli-rs completion"
+            || name.starts_with("labtether-cli-rs completion ") =>
         {
             directive = DIRECTIVE_NO_FILE;
         }

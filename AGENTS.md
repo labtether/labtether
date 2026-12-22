@@ -138,7 +138,7 @@ Read user-facing text once against this list before you ship it.
 - `rust/crates/connectors/*` — Proxmox, Docker, storage, and integration connectors
 - `rust/crates/ui-state`, `rust/crates/ui-kit`, `rust/crates/ui-desktop` — GPUI desktop UI (all 19 pages)
 - `rust/apps/*` — `labtether-hub-rs`, `labtether-agent-rs`, `labtether-cli-rs`, `labtether-desktop`
-- `rust/deploy/` — hardened Dockerfiles, `docker-compose.v3.yml`, and agent installers
+- `rust/deploy/` — hardened Dockerfiles, `docker-compose.v3.yml` (`docker-compose.build.yml` builds its image from source), and agent installers; the setup guide is `rust/docs/set-up-labtether.md`
 - `rust/xtask/` — workspace verification, affected-crate selector, cutover audit, iOS XCFramework builder
 - `services/push-relay/` — Cloudflare Worker push relay for the iOS app
 

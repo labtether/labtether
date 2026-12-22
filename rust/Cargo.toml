@@ -64,7 +64,7 @@ default-members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "3.0.0-alpha.1"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/labtether/labtether"
@@ -137,6 +137,7 @@ uniffi = "0.33.0"
 ureq = { version = "3.5.2", default-features = false, features = ["rustls-no-provider"] }
 url = "2.5.8"
 windows-sys = "0.61.2"
+x509-parser = { version = "0.18.1", default-features = false }
 
 # Test-only dependencies.
 rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "pem", "aws_lc_rs"] }

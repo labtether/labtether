@@ -26,7 +26,7 @@ pub fn commands() -> Vec<Command> {
         ]),
         Command::new("issues", "List and resolve issues")
             .aliases(&["incidents"])
-            .example("  labtether-cli issues list\n  labtether-cli issues investigate <id>\n  labtether-cli issues resolve <id>")
+            .example("  labtether-cli-rs issues list\n  labtether-cli-rs issues investigate <id>\n  labtether-cli-rs issues resolve <id>")
             .children(vec![
                 leaf("list", "List issues", issues_list),
                 get_leaf("get <id>", "Show one issue", |ctx| by_id(ctx, "/api/v2/incidents/")),

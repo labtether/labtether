@@ -7,9 +7,12 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
-use labtether_hub_db::{HubStore, MemoryStore, StoreError};
+use labtether_hub_core::TokenRegistry;
+use labtether_hub_db::{HubStore, MemoryStore, NEVER_SEEN, StoreError};
 use serde_json::{Map, Value, json};
 
+use crate::access;
+use crate::audit_log::AuditLog;
 use crate::http_util::{ct_eq, extract_bearer};
 
 const JSONRPC_VERSION: &str = "2.0";
@@ -21,20 +24,38 @@ const ERR_INVALID_REQUEST: i64 = -32600;
 const ERR_METHOD_NOT_FOUND: i64 = -32601;
 const ERR_INVALID_PARAMS: i64 = -32602;
 const ERR_INTERNAL: i64 = -32603;
+/// The caller lacks a scope that the tool needs.
+const ERR_NOT_ALLOWED: i64 = -32001;
 
 /// Shared state for the bearer-authenticated MCP JSON-RPC endpoint.
 #[derive(Clone)]
 pub struct McpState {
     bearer_token: Arc<str>,
+    api_tokens: Option<Arc<TokenRegistry>>,
     store: Arc<dyn HubStore>,
+    audit: AuditLog,
 }
 
 impl McpState {
     pub fn new(store: Arc<dyn HubStore>, bearer_token: impl Into<String>) -> Self {
         Self {
             bearer_token: Arc::from(bearer_token.into()),
+            api_tokens: None,
             store,
+            audit: AuditLog::default(),
         }
+    }
+
+    /// Writes changes to the Hub's shared audit log.
+    pub fn with_audit(mut self, audit: AuditLog) -> Self {
+        self.audit = audit;
+        self
+    }
+
+    /// Accepts every token of the shared registry too, so the Hub's own check in front works.
+    pub fn with_tokens(mut self, api_tokens: Arc<TokenRegistry>) -> Self {
+        self.api_tokens = Some(api_tokens);
+        self
     }
 
     pub fn in_memory(bearer_token: impl Into<String>) -> Self {
@@ -48,6 +69,11 @@ impl McpState {
     fn authorize(&self, headers: &HeaderMap) -> bool {
         let expected = self.bearer_token.as_bytes();
         let candidate = extract_bearer(headers);
+        if let (Some(registry), Some(token)) = (&self.api_tokens, candidate)
+            && registry.verify(token).is_ok()
+        {
+            return true;
+        }
         matches!(candidate.map(str::as_bytes), Some(t) if !expected.is_empty() && ct_eq(t, expected))
     }
 }
@@ -112,7 +138,7 @@ fn handle_initialize(id: Value, params: Option<&Value>) -> Response {
         json!({
             "protocolVersion": MCP_PROTOCOL_VERSION,
             "capabilities": { "tools": { "listChanged": false } },
-            "serverInfo": { "name": "LabTether", "version": env!("CARGO_PKG_VERSION") }
+            "serverInfo": { "name": "LabTether", "version": crate::VERSION }
         }),
     )
 }
@@ -179,9 +205,30 @@ async fn handle_tools_call(state: &McpState, id: Value, params: Option<&Value>) 
         Some(Value::Object(map)) => map,
         Some(_) => return rpc_error(id, ERR_INVALID_PARAMS, "arguments must be an object"),
     };
+    // The route itself needs only one scope, so each tool asks for what its data needs.
+    let scopes: &[&str] = match name {
+        "list_nodes" => &["assets:read"],
+        "list_alerts" => &["alerts:read"],
+        "acknowledge_alert" => &["alerts:write"],
+        "export_snapshot_summary" => &["assets:read", "alerts:read"],
+        _ => &[],
+    };
+    for scope in scopes {
+        if let Err(refusal) = access::require(scope) {
+            return rpc_error(id, ERR_NOT_ALLOWED, refusal.message());
+        }
+    }
     match name {
         "list_nodes" => match state.store.list_assets().await {
-            Ok(assets) => tool_json(id, &assets),
+            Ok(assets) => {
+                let mut nodes = json!(assets);
+                for node in nodes.as_array_mut().into_iter().flatten() {
+                    if node["last_seen_unix"] == NEVER_SEEN {
+                        node["last_seen_unix"] = Value::Null;
+                    }
+                }
+                tool_json(id, &nodes)
+            }
             Err(_) => rpc_error(id, ERR_INTERNAL, "failed to list nodes"),
         },
         "list_alerts" => {
@@ -209,7 +256,13 @@ async fn handle_tools_call(state: &McpState, id: Value, params: Option<&Value>) 
                 Err(msg) => return rpc_error(id, ERR_INVALID_PARAMS, msg),
             };
             match state.store.acknowledge_alert(&asset_id).await {
-                Ok(alert) => tool_json(id, &alert),
+                Ok(alert) => {
+                    let audit = &state.audit;
+                    audit
+                        .record("alert.acknowledged", &alert.asset_id, "applied", "")
+                        .await;
+                    tool_json(id, &alert)
+                }
                 Err(StoreError::NotFound(_)) => rpc_result(
                     id,
                     json!({
@@ -382,6 +435,7 @@ mod tests {
                 platform: "linux".into(),
                 capabilities: vec!["metrics".into()],
                 last_seen_unix: unix_now(),
+                ..StoredAsset::default()
             })
             .await
             .unwrap();
@@ -393,6 +447,7 @@ mod tests {
                 active: true,
                 acknowledged: false,
                 updated_unix: unix_now(),
+                ..StoredAlert::default()
             })
             .await
             .unwrap();

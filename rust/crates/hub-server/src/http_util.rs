@@ -1,9 +1,12 @@
 //! Shared HTTP error envelopes, bearer verification, JSON body parsing,
 //! constant-time equality, and post-quantum HTTPS client construction for `hub-server`.
 
+use std::future::Future;
+use std::time::Duration;
+
 use axum::Json;
 use axum::body::{Body, to_bytes};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use http_body_util::Full;
 use hyper::body::Bytes;
@@ -20,10 +23,37 @@ use serde::{Deserialize, Serialize};
 /// Shared outbound post-quantum HTTPS client type for webhooks and push relay calls.
 pub type PqHttpClient = Client<HttpsConnector<HttpConnector>, Full<Bytes>>;
 
+/// Longest wait for work on a device before the Hub answers that it is still running.
+pub const ANSWER_WITHIN: Duration = Duration::from_secs(20);
+
+/// Most names in one sentence.
+const MAX_LISTED: usize = 10;
+
+/// Joins names for a sentence, such as "nas01, nas02 and 3 more".
+pub fn listed(names: &[String]) -> String {
+    let shown = names[..names.len().min(MAX_LISTED)].join(", ");
+    match names.len().saturating_sub(MAX_LISTED) {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
+    }
+}
+
 /// Standard JSON error payload returned by Hub API sub-routers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ErrorBody {
     pub error: String,
+    /// Tells a program which refusal this is, where `error` alone is not enough.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+}
+
+impl ErrorBody {
+    pub fn new(error: impl Into<String>) -> Self {
+        Self {
+            error: error.into(),
+            code: None,
+        }
+    }
 }
 
 /// Shared structured API error converted directly into an Axum HTTP response.
@@ -32,6 +62,8 @@ pub struct ApiError {
     status: StatusCode,
     message: String,
     no_store: bool,
+    code: Option<&'static str>,
+    retry_after_secs: Option<u64>,
 }
 
 impl ApiError {
@@ -40,6 +72,8 @@ impl ApiError {
             status,
             message: message.into(),
             no_store: false,
+            code: None,
+            retry_after_secs: None,
         }
     }
 
@@ -48,8 +82,21 @@ impl ApiError {
         self
     }
 
+    pub fn with_code(mut self, code: &'static str) -> Self {
+        self.code = Some(code);
+        self
+    }
+
+    pub fn with_retry_after(mut self, seconds: u64) -> Self {
+        self.retry_after_secs = Some(seconds);
+        self
+    }
+
     pub fn unauthorized() -> Self {
-        Self::new(StatusCode::UNAUTHORIZED, "valid bearer token required")
+        Self::new(
+            StatusCode::UNAUTHORIZED,
+            "This sign-in or key is not valid. Sign in again.",
+        )
     }
 
     pub fn unauthorized_msg(message: impl Into<String>) -> Self {
@@ -88,6 +135,10 @@ impl ApiError {
         Self::new(StatusCode::SERVICE_UNAVAILABLE, message)
     }
 
+    pub fn bad_gateway(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::BAD_GATEWAY, message)
+    }
+
     pub fn gateway_timeout(message: impl Into<String>) -> Self {
         Self::new(StatusCode::GATEWAY_TIMEOUT, message)
     }
@@ -99,18 +150,41 @@ impl ApiError {
     pub fn status(&self) -> StatusCode {
         self.status
     }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let body = Json(ErrorBody {
             error: self.message,
+            code: self.code.map(str::to_owned),
         });
+        let mut response = (self.status, body).into_response();
+        let headers = response.headers_mut();
         if self.no_store {
-            (self.status, [(header::CACHE_CONTROL, "no-store")], body).into_response()
-        } else {
-            (self.status, body).into_response()
+            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         }
+        if let Some(seconds) = self.retry_after_secs {
+            headers.insert(header::RETRY_AFTER, HeaderValue::from(seconds));
+        }
+        response
+    }
+}
+
+/// Runs `work` to its end even when the client goes away.
+///
+/// Returns its result, or `None` when it is still running after [`ANSWER_WITHIN`].
+pub async fn finish_or_continue<T: Send + 'static>(
+    work: impl Future<Output = T> + Send + 'static,
+) -> Result<Option<T>, ApiError> {
+    let mut task = tokio::spawn(work);
+    match tokio::time::timeout(ANSWER_WITHIN, &mut task).await {
+        Ok(Ok(done)) => Ok(Some(done)),
+        Ok(Err(_)) => Err(ApiError::internal("The Hub could not finish this.")),
+        Err(_) => Ok(None),
     }
 }
 
@@ -121,6 +195,13 @@ pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
         diff |= usize::from(a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0));
     }
     diff == 0
+}
+
+/// Returns `prefix-` followed by 16 random hex digits.
+pub fn random_id(prefix: &str) -> String {
+    let mut bytes = [0_u8; 8];
+    aws_lc_rs::rand::fill(&mut bytes).expect("system random generator");
+    format!("{prefix}-{}", data_encoding::HEXLOWER.encode(&bytes))
 }
 
 /// Extracts a non-empty `Authorization: Bearer <token>` value without whitespace.

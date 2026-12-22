@@ -147,5 +147,27 @@ pub fn all(settings: &Settings, commands: &Commands) -> Features {
     features
 }
 
+/// The pages behind the commands a v3 Hub sends: the device lists, services,
+/// packages and power. The other pages speak only the older protocol.
+pub fn hub_commands(settings: &Settings, commands: &Commands) -> Features {
+    let mut features = Features::new();
+    disks::register(&mut features, settings);
+    network::register(&mut features, settings);
+    #[cfg(target_os = "windows")]
+    windows_pages::register(&mut features, settings);
+    #[cfg(target_os = "linux")]
+    {
+        processes::register(&mut features, settings);
+        cron::register(&mut features, settings, commands);
+        packages::register(&mut features, settings, commands);
+        power::register(&mut features, settings, commands);
+        services::register(&mut features, settings, commands);
+        users::register(&mut features, settings, commands);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = commands;
+    features
+}
+
 #[cfg(test)]
 mod tests;

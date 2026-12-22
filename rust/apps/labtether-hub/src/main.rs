@@ -1,8 +1,12 @@
 //! Thin entry point for the LabTether Rust hub server.
 
 mod addon_init;
+mod auto_certs;
+mod encryption_key;
 mod env_bootstrap;
+mod first_start;
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,7 +14,6 @@ use labtether_hub_db::cli_migrate::{parse_db_cli_command, run_db_cli_command};
 use labtether_hub_db::{MemoryStore, PostgresStore};
 use labtether_hub_server::daemons::alert_evaluator::{AlertEvaluatorConfig, AlertEvaluatorDaemon};
 use labtether_hub_server::daemons::maintenance::{MaintenanceConfig, MaintenanceDaemon};
-use labtether_hub_server::daemons::scheduler::{SchedulerConfig, SchedulerDaemon};
 use labtether_hub_server::{
     AppState, parse_healthcheck_args, router, run_healthcheck, serve_pq_tls,
 };
@@ -42,6 +45,7 @@ async fn main() {
             std::process::exit(2);
         }
     }
+    let args = env_bootstrap::healthcheck_args_with_auto_ca(&env_get, args);
     match parse_healthcheck_args(&args) {
         Ok(Some(cfg)) => match run_healthcheck(&cfg).await {
             Ok(report) => {
@@ -116,6 +120,10 @@ async fn main() {
                     tls_enabled,
                     strict_pq,
                 );
+                if let Err(err) = encryption_key::prepare(&app_state, &env_get).await {
+                    eprintln!("labtether-hub: {err}");
+                    std::process::exit(1);
+                }
                 if let Err(err) = app_state.hydrate_from_postgres().await {
                     eprintln!("labtether-hub: failed to hydrate postgres domain state: {err}");
                     std::process::exit(1);
@@ -129,22 +137,25 @@ async fn main() {
         },
         None => {
             eprintln!("labtether-hub: store backend = in-memory (DATABASE_URL not set)");
-            AppState::with_store_and_tls(
+            let app_state = AppState::with_store_and_tls(
                 Arc::new(MemoryStore::new()),
                 &api_token,
                 &agent_token,
                 tls_enabled,
                 strict_pq,
-            )
+            );
+            if let Err(err) = encryption_key::prepare(&app_state, &env_get).await {
+                eprintln!("labtether-hub: {err}");
+                std::process::exit(1);
+            }
+            app_state
         }
     };
 
-    if let Some(ca_path) =
-        non_empty_env("LABTETHER_CA_CERT").or_else(|| non_empty_env("LABTETHER_HEALTHCHECK_CA"))
-        && let Ok(pem) = std::fs::read_to_string(&ca_path)
-    {
-        state.parity().set_ca_pem(Some(pem));
-    }
+    first_start::create_admin_account(&state, &env_get).await;
+
+    let ca_pem = first_start::load_ca_pem(&env_get, tls_material.as_ref());
+    state.parity().set_ca_pem(ca_pem.clone());
 
     let listener = TcpListener::bind(addr).await.unwrap_or_else(|err| {
         eprintln!("failed to bind {addr}: {err}");
@@ -164,14 +175,8 @@ async fn main() {
     );
     daemon_handles.push(alert_daemon.spawn(daemon_shutdown_rx.clone()));
 
-    // Wire SchedulerDaemon to live shared ScheduleManager and JobQueue.
-    if let Ok(scheduler) = SchedulerDaemon::from_config(
-        SchedulerConfig::default(),
-        Arc::clone(state.schedules()),
-        Arc::clone(state.jobs()),
-    ) {
-        daemon_handles.push(scheduler.spawn(daemon_shutdown_rx.clone()));
-    }
+    // Schedules, webhooks and health checks.
+    daemon_handles.extend(state.spawn_workers(daemon_shutdown_rx.clone()));
 
     // Spawn CollectorDaemon sharing HubStore, TelemetryStore, and SyntheticRegistry.
     daemon_handles.push(
@@ -181,7 +186,7 @@ async fn main() {
             .spawn(Duration::from_secs(60), daemon_shutdown_rx.clone()),
     );
 
-    // Spawn cleanly-cancellable maintenance loops (sessions, retention, webhook retries).
+    // Spawn cleanly-cancellable maintenance loops (sessions, retention).
     let maintenance = MaintenanceDaemon::new(
         MaintenanceConfig::default(),
         Arc::clone(state.auth().auth()),
@@ -189,10 +194,16 @@ async fn main() {
         Arc::clone(state.telemetry()),
         Arc::clone(state.synthetics()),
         Arc::clone(state.ops_control().settings()),
-        Arc::clone(state.jobs()),
         state.pg_repos().cloned(),
     );
     daemon_handles.push(maintenance.spawn(daemon_shutdown_rx));
+
+    // After a restored backup nothing may save what the Hub still has in memory.
+    let (restore_hold, workers) = (state.restore_hold().clone(), daemon_shutdown_tx.clone());
+    tokio::spawn(async move {
+        restore_hold.restored().await;
+        let _ = workers.send(true);
+    });
 
     let app = router(state);
     let server_result = if let Some(tls) = tls_material {
@@ -200,6 +211,9 @@ async fn main() {
             "labtether-hub: listening on https://{addr} (PQ TLS 1.3, strict_pq={})",
             tls.strict_pq
         );
+        for line in first_start::next_steps(&env_get, addr, true, ca_pem.as_deref()) {
+            eprintln!("labtether-hub: {line}");
+        }
         serve_pq_tls(
             listener,
             app,
@@ -212,6 +226,11 @@ async fn main() {
         .map_err(|err| format!("hub TLS server exited with error: {err}"))
     } else {
         eprintln!("labtether-hub: listening on http://{addr}");
+        for line in first_start::next_steps(&env_get, addr, false, None) {
+            eprintln!("labtether-hub: {line}");
+        }
+        // The limit on wrong passwords and tokens counts per client address.
+        let app = app.into_make_service_with_connect_info::<SocketAddr>();
         axum::serve(listener, app)
             .with_graceful_shutdown(shutdown_signal())
             .await

@@ -16,7 +16,7 @@ pub fn commands() -> Vec<Command> {
     vec![
         Command::new("devices", "List devices and show their details")
             .aliases(&["assets"])
-            .example("  labtether-cli devices list\n  labtether-cli devices list --online\n  labtether-cli devices get nas01")
+            .example("  labtether-cli-rs devices list\n  labtether-cli-rs devices list --online\n  labtether-cli-rs devices get nas01")
             .children(vec![
                 leaf("list", "List the devices this API key can reach", devices_list)
                     .flag(Flag::bool("online", "Show only online devices")),

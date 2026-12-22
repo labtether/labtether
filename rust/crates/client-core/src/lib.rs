@@ -1,12 +1,16 @@
 //! Shared typed Hub HTTP client for LabTether desktop, CLI, and mobile clients.
 
+pub mod docker_hosts;
 pub mod endpoints;
+pub mod hub_calls;
+pub mod hub_records;
+mod optional_time;
 pub mod raw_http;
 pub mod v3_mutations;
 
 pub use raw_http::{RawHttpHeader, RawHttpResponse};
 
-use http::header::{AUTHORIZATION, CONTENT_TYPE};
+use http::header::{AUTHORIZATION, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
 use http::{Method, Request, StatusCode};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
@@ -55,6 +59,8 @@ pub struct NodeSummary {
     pub status: String,
     pub platform: String,
     pub capabilities: Vec<String>,
+    /// When the device was last online. `0` when it never was; the Hub sends `null` then.
+    #[serde(default, with = "optional_time")]
     pub last_seen_unix: i64,
 }
 
@@ -227,6 +233,42 @@ impl HubClient {
         body: Option<&Req>,
         token: Option<&str>,
     ) -> Result<Resp, ClientError> {
+        let answer = self.exchange(method, path, body, token, None).await?;
+        // A `204 No Content` answer has no body.
+        let payload: &[u8] = if answer.body.is_empty() {
+            b"null"
+        } else {
+            &answer.body
+        };
+        Ok(serde_json::from_slice(payload)?)
+    }
+
+    /// Reads a list only when it changed since the answer that carried `known`.
+    ///
+    /// Returns `None` when it did not. Otherwise returns the list and the tag to pass next time.
+    pub async fn read_if_changed<Resp: for<'de> Deserialize<'de>>(
+        &self,
+        path: &str,
+        known: Option<&str>,
+    ) -> Result<Option<(Resp, Option<String>)>, ClientError> {
+        let token = self.token.as_deref();
+        let answer = self
+            .exchange(Method::GET, path, None::<&()>, token, known)
+            .await?;
+        if answer.unchanged {
+            return Ok(None);
+        }
+        Ok(Some((serde_json::from_slice(&answer.body)?, answer.tag)))
+    }
+
+    async fn exchange<Req: Serialize>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Req>,
+        token: Option<&str>,
+        known: Option<&str>,
+    ) -> Result<Answer, ClientError> {
         let target = self
             .base_url
             .join(path)
@@ -242,6 +284,9 @@ impl HubClient {
         if let Some(bearer) = token {
             builder = builder.header(AUTHORIZATION, format!("Bearer {bearer}"));
         }
+        if let Some(tag) = known {
+            builder = builder.header(IF_NONE_MATCH, tag);
+        }
         let req = builder
             .body(Full::new(payload))
             .map_err(|e| ClientError::Transport(e.to_string()))?;
@@ -252,6 +297,8 @@ impl HubClient {
             .await
             .map_err(|e| ClientError::Transport(e.to_string()))?;
         let status = resp.status();
+        let tag = resp.headers().get(ETAG);
+        let tag = tag.and_then(|tag| tag.to_str().ok()).map(str::to_owned);
         let collected = resp
             .into_body()
             .collect()
@@ -264,15 +311,27 @@ impl HubClient {
         if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
             return Err(ClientError::Unauthorized);
         }
-        if !status.is_success() {
+        let unchanged = known.is_some() && status == StatusCode::NOT_MODIFIED;
+        if !unchanged && !status.is_success() {
             let message = String::from_utf8_lossy(&collected).trim().to_owned();
             return Err(ClientError::HttpStatus {
                 status: status.as_u16(),
                 message,
             });
         }
-        Ok(serde_json::from_slice(&collected)?)
+        Ok(Answer {
+            body: collected,
+            tag,
+            unchanged,
+        })
     }
+}
+
+/// What came back for one request.
+struct Answer {
+    body: Bytes,
+    tag: Option<String>,
+    unchanged: bool,
 }
 
 #[cfg(test)]

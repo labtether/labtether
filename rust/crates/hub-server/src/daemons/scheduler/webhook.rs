@@ -23,7 +23,7 @@ pub const SIGNATURE_HEADER: &str = "x-labtether-signature";
 
 const MAX_RESPONSE_DRAIN_BYTES: usize = 64 * 1024;
 
-type PreparedRequest = (Uri, String, Request<Full<Bytes>>);
+type PreparedRequest = (Uri, Option<String>, Request<Full<Bytes>>);
 
 /// Result of a single outbound webhook delivery attempt.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +35,11 @@ pub struct DeliveryOutcome {
 }
 
 impl DeliveryOutcome {
+    /// The Hub had a reason not to send it.
+    pub(crate) fn not_sent(reason: &str) -> Self {
+        Self::failed(None, None, reason)
+    }
+
     fn failed(status_code: Option<u16>, signature: Option<String>, msg: impl Into<String>) -> Self {
         Self {
             delivered: false,
@@ -143,13 +148,7 @@ impl WebhookDispatcher {
             }
             let resp = match self.http.request(req).await {
                 Ok(resp) => resp,
-                Err(err) => {
-                    return DeliveryOutcome::failed(
-                        None,
-                        Some(signature),
-                        format!("transport error: {err}"),
-                    );
-                }
+                Err(_) => return DeliveryOutcome::failed(None, signature, no_answer(&uri)),
             };
             let status = resp.status();
             let _ = drain_response_bounded(resp.into_body()).await;
@@ -157,20 +156,20 @@ impl WebhookDispatcher {
                 DeliveryOutcome {
                     delivered: true,
                     status_code: Some(status.as_u16()),
-                    signature: Some(signature),
+                    signature,
                     error: None,
                 }
             } else {
                 DeliveryOutcome::failed(
                     Some(status.as_u16()),
-                    Some(signature),
-                    format!("webhook returned HTTP status {}", status.as_u16()),
+                    signature,
+                    format!("The server answered {}.", status.as_u16()),
                 )
             }
         })
         .await;
 
-        sent.unwrap_or_else(|_| DeliveryOutcome::failed(None, None, "webhook delivery timed out"))
+        sent.unwrap_or_else(|_| DeliveryOutcome::failed(None, None, no_answer(&uri)))
     }
 
     /// Serializes `payload` to JSON and dispatches it via [`Self::deliver`].
@@ -196,6 +195,11 @@ impl WebhookDispatcher {
     }
 }
 
+fn no_answer(uri: &Uri) -> String {
+    format!("No answer from {}.", uri.host().unwrap_or("the server"))
+}
+
+/// An empty secret means that the webhook is sent without a signature.
 fn prepare_request(
     policy: WebhookPolicy,
     url: &str,
@@ -204,18 +208,24 @@ fn prepare_request(
     timestamp_unix: i64,
 ) -> Result<PreparedRequest, String> {
     let normalized = validate_webhook_url(url, policy).map_err(|err| err.to_string())?;
-    let signer = WebhookSigner::new(signing_secret).map_err(|err| err.to_string())?;
     let uri: Uri = normalized
         .parse()
         .map_err(|_| "invalid webhook uri".to_owned())?;
-    let signature = signer.sign_timestamped(timestamp_unix, payload);
-    let sig_value = HeaderValue::from_str(&signature)
-        .map_err(|_| "generated signature header was invalid".to_owned())?;
-    let req = Request::builder()
+    let mut req = Request::builder()
         .method(Method::POST)
         .uri(uri.clone())
-        .header(CONTENT_TYPE, "application/json")
-        .header(HeaderName::from_static(SIGNATURE_HEADER), sig_value)
+        .header(CONTENT_TYPE, "application/json");
+    let signature = if signing_secret.is_empty() {
+        None
+    } else {
+        let signer = WebhookSigner::new(signing_secret).map_err(|err| err.to_string())?;
+        let signature = signer.sign_timestamped(timestamp_unix, payload);
+        let value = HeaderValue::from_str(&signature)
+            .map_err(|_| "generated signature header was invalid".to_owned())?;
+        req = req.header(HeaderName::from_static(SIGNATURE_HEADER), value);
+        Some(signature)
+    };
+    let req = req
         .body(Full::new(Bytes::copy_from_slice(payload)))
         .map_err(|err| err.to_string())?;
     Ok((uri, signature, req))
@@ -229,8 +239,9 @@ async fn validate_resolved_target(uri: &Uri, allow_private: bool) -> Result<(), 
         .strip_prefix('[')
         .and_then(|s| s.strip_suffix(']'))
         .unwrap_or(host);
+    let encrypted = uri.scheme_str() == Some("https");
     if let Ok(ip) = clean.parse::<IpAddr>() {
-        return validate_resolved_ip(ip, allow_private).map_err(|err| err.to_string());
+        return validate_ip(ip, allow_private, encrypted);
     }
     let port = uri.port_u16().unwrap_or(match uri.scheme_str() {
         Some("https") => 443,
@@ -238,13 +249,22 @@ async fn validate_resolved_target(uri: &Uri, allow_private: bool) -> Result<(), 
     });
     let addrs: Vec<_> = tokio::net::lookup_host((clean, port))
         .await
-        .map_err(|err| format!("dns lookup failed: {err}"))?
+        .map_err(|_| format!("The address {clean} was not found."))?
         .collect();
     if addrs.is_empty() {
-        return Err("webhook host did not resolve".to_owned());
+        return Err(format!("The address {clean} was not found."));
     }
     for addr in addrs {
-        validate_resolved_ip(addr.ip(), allow_private).map_err(|err| err.to_string())?;
+        validate_ip(addr.ip(), allow_private, encrypted)?;
+    }
+    Ok(())
+}
+
+/// Without encryption, a webhook may only go to the person's own network.
+fn validate_ip(ip: IpAddr, allow_private: bool, encrypted: bool) -> Result<(), String> {
+    validate_resolved_ip(ip, allow_private).map_err(|err| err.to_string())?;
+    if !encrypted && validate_resolved_ip(ip, false).is_ok() {
+        return Err("Use https for an address outside your network.".to_owned());
     }
     Ok(())
 }

@@ -33,7 +33,14 @@ pub fn decode(status: u16, body: &[u8]) -> Result<Value, ClientError> {
     // Not an envelope: the answer is shown with its secrets hidden.
     let unreadable =
         || ClientError::Failed(format!("status {status}: {}", unreadable_answer_text(body)));
-    let top: Value = serde_json::from_slice(body).map_err(|_| unreadable())?;
+    let top: Value = serde_json::from_slice(body).map_err(|_| match status {
+        // A route the Hub does not have answers 404 without an envelope.
+        404 | 405 => ClientError::Status {
+            status,
+            message: String::new(),
+        },
+        _ => unreadable(),
+    })?;
     let envelope = match &top {
         Value::Null => None,
         Value::Object(_) => Some(Envelope::deserialize(&top).map_err(|_| unreadable())?),
@@ -109,6 +116,19 @@ mod tests {
             "unauthorized (status 401)"
         );
         assert_eq!(decode(500, b"{}").unwrap_err().to_string(), " (status 500)");
+    }
+
+    // Fault: a command the Hub has no route for ended as "status 404: " and
+    // exit 1 instead of saying so.
+    #[test]
+    fn a_missing_route_is_a_404_without_a_message() {
+        assert_eq!(
+            decode(404, b""),
+            Err(ClientError::Status {
+                status: 404,
+                message: String::new()
+            })
+        );
     }
 
     // Fault: a body the Go CLI cannot read as its envelope (HTML, or a field

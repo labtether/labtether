@@ -6,7 +6,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::types::Json;
-use sqlx::{PgPool, Postgres};
+use sqlx::{PgConnection, PgPool, Postgres};
 
 use crate::store::StoreError;
 
@@ -44,6 +44,26 @@ impl From<DbAssetGroupRow> for PgAssetGroupRow {
     }
 }
 
+/// A changed group and the saved targets that name it, stored together.
+#[derive(Debug, Clone)]
+pub struct PgGroupEdit {
+    pub group: PgAssetGroupRow,
+    /// `None` leaves the members as they are.
+    pub members: Option<Vec<String>>,
+    pub targets: PgSavedTargets,
+}
+
+/// New targets of what is saved, as JSON by the id of what they belong to.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PgSavedTargets {
+    /// New `targets` by schedule id.
+    pub schedule_targets: Vec<(String, Value)>,
+    /// New `steps` by action id.
+    pub action_steps: Vec<(String, Value)>,
+    /// New `plan_targets` by update plan id.
+    pub plan_targets: Vec<(String, Value)>,
+}
+
 /// Row stored in `maintenance_windows`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, sqlx::FromRow)]
 pub struct PgMaintenanceWindowRow {
@@ -54,6 +74,7 @@ pub struct PgMaintenanceWindowRow {
     pub ends_unix: i64,
     pub suppress_alerts: bool,
     pub block_power_actions: bool,
+    pub block_updates: Option<bool>,
     pub created_by: String,
     pub cancelled: bool,
 }
@@ -117,6 +138,32 @@ impl fmt::Debug for PgGroupsRepo {
     }
 }
 
+async fn write_targets(tx: &mut PgConnection, targets: &PgSavedTargets) -> Result<(), StoreError> {
+    for (update, rows) in [
+        (
+            "UPDATE schedules SET targets = $2 WHERE id = $1",
+            &targets.schedule_targets,
+        ),
+        (
+            "UPDATE saved_actions SET steps = $2 WHERE id = $1",
+            &targets.action_steps,
+        ),
+        (
+            "UPDATE update_plans SET plan_targets = $2 WHERE plan_id = $1",
+            &targets.plan_targets,
+        ),
+    ] {
+        for (id, value) in rows {
+            sqlx::query::<Postgres>(update)
+                .bind(id)
+                .bind(value)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    Ok(())
+}
+
 impl PgGroupsRepo {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
@@ -157,6 +204,53 @@ impl PgGroupsRepo {
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().map(PgAssetGroupRow::from).collect())
+    }
+
+    /// Changes a group and what names it, or nothing at all.
+    pub async fn edit_group(&self, edit: &PgGroupEdit) -> Result<(), StoreError> {
+        let group = &edit.group;
+        let mut tx = self.pool.begin().await?;
+        sqlx::query::<Postgres>(
+            "UPDATE asset_groups \
+             SET name = $2, description = $3, profile = $4, updated_unix = $5 \
+             WHERE id = $1",
+        )
+        .bind(&group.id)
+        .bind(&group.name)
+        .bind(&group.description)
+        .bind(&group.profile)
+        .bind(group.updated_unix)
+        .execute(&mut *tx)
+        .await?;
+        if let Some(members) = &edit.members {
+            sqlx::query::<Postgres>(
+                "DELETE FROM asset_group_members WHERE group_id = $1 AND asset_id <> ALL($2)",
+            )
+            .bind(&group.id)
+            .bind(members)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query::<Postgres>(
+                "INSERT INTO asset_group_members (group_id, asset_id) \
+                 SELECT $1, unnest($2::text[]) \
+                 ON CONFLICT (group_id, asset_id) DO NOTHING",
+            )
+            .bind(&group.id)
+            .bind(members)
+            .execute(&mut *tx)
+            .await?;
+        }
+        write_targets(&mut tx, &edit.targets).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Changes all of these targets, or none.
+    pub async fn save_targets(&self, targets: &PgSavedTargets) -> Result<(), StoreError> {
+        let mut tx = self.pool.begin().await?;
+        write_targets(&mut tx, targets).await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     /// Deletes a group by `id`; memberships, maintenance windows, and failover policies cascade.
@@ -214,9 +308,9 @@ impl PgGroupsRepo {
         sqlx::query::<Postgres>(
             "INSERT INTO maintenance_windows ( \
                  id, group_id, reason, starts_unix, ends_unix, \
-                 suppress_alerts, block_power_actions, created_by, cancelled \
+                 suppress_alerts, block_power_actions, block_updates, created_by, cancelled \
              ) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         )
         .bind(window.id)
         .bind(window.group_id)
@@ -225,6 +319,7 @@ impl PgGroupsRepo {
         .bind(window.ends_unix)
         .bind(window.suppress_alerts)
         .bind(window.block_power_actions)
+        .bind(window.block_updates)
         .bind(window.created_by)
         .bind(window.cancelled)
         .execute(&self.pool)
@@ -239,7 +334,7 @@ impl PgGroupsRepo {
         let rows = sqlx::query_as::<Postgres, PgMaintenanceWindowRow>(
             "SELECT \
                  id, group_id, reason, starts_unix, ends_unix, \
-                 suppress_alerts, block_power_actions, created_by, cancelled \
+                 suppress_alerts, block_power_actions, block_updates, created_by, cancelled \
              FROM maintenance_windows \
              ORDER BY starts_unix ASC, id ASC",
         )
@@ -277,6 +372,7 @@ impl PgGroupsRepo {
                  mw.ends_unix, \
                  mw.suppress_alerts, \
                  mw.block_power_actions, \
+                 mw.block_updates, \
                  mw.created_by, \
                  mw.cancelled \
              FROM maintenance_windows mw \

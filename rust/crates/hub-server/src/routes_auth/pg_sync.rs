@@ -2,46 +2,18 @@
 
 use std::sync::RwLock;
 
-use labtether_hub_core::auth::{AuthService, Role, UserRecord};
 use labtether_hub_core::secrets::{
-    AgentCertificateRecord, EnrollmentManager, EnrollmentTokenRecord,
+    AgentCertificateRecord, DeviceCredentialRecord, EnrollmentManager, EnrollmentTokenRecord,
 };
 use labtether_hub_db::pg_auth::PgSessionRow;
 use labtether_hub_db::pg_secrets::PgEnrollmentTokenRow;
 
 use crate::pg_backing::PgHubRepos;
 
-pub(super) async fn hydrate_auth(
+pub(super) async fn hydrate_enrollment(
     pg: &PgHubRepos,
-    auth: &RwLock<AuthService>,
     enrollment: &RwLock<EnrollmentManager>,
 ) -> Result<(), String> {
-    let users = pg
-        .auth
-        .list_users()
-        .await
-        .map_err(|e| format!("hydrate auth users: {e}"))?;
-    {
-        let guard = auth.write().map_err(|_| "auth lock poisoned".to_owned())?;
-        for u in users {
-            let role = match u.role.as_str() {
-                "admin" => Role::Admin,
-                "operator" => Role::Operator,
-                _ => Role::Viewer,
-            };
-            let record = UserRecord {
-                id: u.id,
-                username: u.username,
-                display_name: u.display_name,
-                role,
-                disabled: u.disabled,
-                created_unix: u.created_unix,
-                updated_unix: u.updated_unix,
-            };
-            let _ = guard.import_user_with_hash(record, &u.password_hash);
-        }
-    }
-
     let tokens = pg
         .secrets
         .list_enrollment_tokens()
@@ -52,6 +24,11 @@ pub(super) async fn hydrate_auth(
         .list_agent_certs()
         .await
         .map_err(|e| format!("hydrate agent certs: {e}"))?;
+    let credentials = pg
+        .secrets
+        .list_device_credentials()
+        .await
+        .map_err(|e| format!("hydrate device credentials: {e}"))?;
     {
         let guard = enrollment
             .write()
@@ -67,6 +44,7 @@ pub(super) async fn hydrate_auth(
                 used_unix: t.used_unix,
                 used_by_asset_id: t.used_by_asset_id,
                 revoked: t.revoked,
+                asset_id: t.asset_id,
             });
         }
         for c in certs {
@@ -78,6 +56,18 @@ pub(super) async fn hydrate_auth(
                 not_after_unix: c.not_after_unix,
                 revoked: c.revoked,
                 revoked_unix: c.revoked_unix,
+            });
+        }
+        for row in credentials {
+            let _ = guard.import_credential(DeviceCredentialRecord {
+                id: row.id,
+                credential_hash: row.credential_hash,
+                asset_id: row.asset_id,
+                token_id: row.token_id,
+                created_unix: row.created_unix,
+                first_used_unix: row.first_used_unix,
+                revoked: row.revoked,
+                revoked_unix: row.revoked_unix,
             });
         }
     }
@@ -103,9 +93,11 @@ pub(super) async fn persist_session(
         .await;
 }
 
-pub(super) async fn persist_enrollment_token(pg: &PgHubRepos, record: &EnrollmentTokenRecord) {
-    let _ = pg
-        .secrets
+pub(super) async fn persist_enrollment_token(
+    pg: &PgHubRepos,
+    record: &EnrollmentTokenRecord,
+) -> Result<(), String> {
+    pg.secrets
         .insert_enrollment_token(&PgEnrollmentTokenRow {
             id: record.id.clone(),
             token_hash: record.token_hash.clone(),
@@ -116,6 +108,9 @@ pub(super) async fn persist_enrollment_token(pg: &PgHubRepos, record: &Enrollmen
             used_unix: record.used_unix,
             used_by_asset_id: record.used_by_asset_id.clone(),
             revoked: record.revoked,
+            asset_id: record.asset_id.clone(),
         })
-        .await;
+        .await
+        .map(|_| ())
+        .map_err(|err| err.to_string())
 }

@@ -4,8 +4,11 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use labtether_hub_core::alerting::{AlertingEngine, MetricSample, NotificationEventKind};
+use labtether_hub_core::device_alerts::{
+    AlertSuppression, apply_device_status, is_alert_status, offline_summary, status_summary,
+};
 use labtether_hub_core::groups::GroupManager;
-use labtether_hub_db::{HubStore, StoredAlert, StoredAsset, unix_now};
+use labtether_hub_db::{HubStore, unix_now};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -50,7 +53,7 @@ pub struct AlertEvaluatorDaemon {
     config: AlertEvaluatorConfig,
     store: Arc<dyn HubStore>,
     alerting: Arc<RwLock<AlertingEngine>>,
-    groups: Arc<RwLock<GroupManager>>,
+    suppression: AlertSuppression,
     events: RealtimeEventBus,
 }
 
@@ -65,8 +68,8 @@ impl AlertEvaluatorDaemon {
         Self {
             config,
             store,
+            suppression: AlertSuppression::new(groups, Arc::clone(&alerting)),
             alerting,
-            groups,
             events,
         }
     }
@@ -96,32 +99,46 @@ impl AlertEvaluatorDaemon {
         };
 
         for mut asset in assets {
-            if !is_heartbeat_tracked_status(&asset.status) {
-                continue;
-            }
             let age_secs = now_unix.saturating_sub(asset.last_seen_unix);
-            if age_secs <= self.config.heartbeat_timeout_secs {
-                continue;
+            if is_heartbeat_tracked_status(&asset.status)
+                && age_secs > self.config.heartbeat_timeout_secs
+            {
+                asset.status = "offline".to_owned();
+                self.store
+                    .upsert_asset(asset.clone())
+                    .await
+                    .map_err(|err| err.to_string())?;
+                report.marked_offline += 1;
             }
 
-            let suppressed = self.is_alert_suppressed(&asset.asset_id, now_unix)?;
-            asset.status = "offline".to_owned();
-            self.store
-                .upsert_asset(asset.clone())
-                .await
-                .map_err(|err| err.to_string())?;
-            report.marked_offline += 1;
-
-            if suppressed {
+            // Every sweep compares status and alert, so an alert also opens when a silence
+            // ends and closes when a connector reaches its host again.
+            let suppressed = self.suppression.is_suppressed(&asset.asset_id, now_unix);
+            if suppressed && is_alert_status(&asset.status) {
                 report.suppressed_by_maintenance += 1;
-                continue;
             }
-            self.open_offline_alert(&asset, age_secs, now_unix).await?;
+            let summary = if asset.status.trim().eq_ignore_ascii_case("offline") {
+                offline_summary(&asset, age_secs)
+            } else {
+                status_summary(&asset.status)
+            };
+            let store = self.store.as_ref();
+            if let Some(alert) = apply_device_status(store, &asset, &summary, suppressed, now_unix)
+                .await
+                .map_err(|err| err.to_string())?
+            {
+                self.events.publish(HubEvent::AlertChanged {
+                    asset_id: alert.asset_id,
+                    active: alert.active,
+                    acknowledged: alert.acknowledged,
+                    summary: alert.summary,
+                });
+            }
         }
 
         let mut intents = Vec::new();
         for sample in samples {
-            let suppressed = self.is_alert_suppressed(&sample.asset_id, now_unix)?;
+            let suppressed = self.suppression.is_suppressed(&sample.asset_id, now_unix);
             if suppressed {
                 report.suppressed_by_maintenance += 1;
             }
@@ -179,55 +196,6 @@ impl AlertEvaluatorDaemon {
             }
         })
     }
-
-    fn is_alert_suppressed(&self, asset_id: &str, now_unix: i64) -> Result<bool, String> {
-        let guard = self
-            .groups
-            .read()
-            .map_err(|_| "group manager lock poisoned".to_owned())?;
-        Ok(guard.is_in_maintenance(asset_id, now_unix).suppress_alerts)
-    }
-
-    async fn open_offline_alert(
-        &self,
-        asset: &StoredAsset,
-        age_secs: i64,
-        now_unix: i64,
-    ) -> Result<(), String> {
-        let acknowledged = match self
-            .store
-            .get_alert(&asset.asset_id)
-            .await
-            .map_err(|err| err.to_string())?
-        {
-            Some(existing) if existing.active => existing.acknowledged,
-            _ => false,
-        };
-        let display_name = if asset.name.trim().is_empty() {
-            asset.asset_id.as_str()
-        } else {
-            asset.name.trim()
-        };
-        let summary = format!("{display_name} missed heartbeats for {age_secs}s (offline)");
-        self.store
-            .upsert_alert(StoredAlert {
-                asset_id: asset.asset_id.clone(),
-                asset_name: display_name.to_owned(),
-                summary: summary.clone(),
-                active: true,
-                acknowledged,
-                updated_unix: now_unix,
-            })
-            .await
-            .map_err(|err| err.to_string())?;
-        self.events.publish(HubEvent::AlertChanged {
-            asset_id: asset.asset_id.clone(),
-            active: true,
-            acknowledged,
-            summary,
-        });
-        Ok(())
-    }
 }
 
 fn is_heartbeat_tracked_status(status: &str) -> bool {
@@ -243,7 +211,7 @@ mod tests {
     use std::time::Duration;
 
     use labtether_hub_core::alerting::{
-        AlertRule, AlertingEngine, Comparator, MetricSample, Severity,
+        AlertRule, AlertSilence, AlertingEngine, Comparator, MetricSample, Severity,
     };
     use labtether_hub_core::groups::{GroupManager, GroupProfile, MaintenanceWindow};
     use labtether_hub_db::{HubStore, MemoryStore, StoredAlert, StoredAsset};
@@ -261,6 +229,7 @@ mod tests {
             platform: "linux".to_owned(),
             capabilities: vec!["metrics".to_owned()],
             last_seen_unix,
+            ..StoredAsset::default()
         };
         store.upsert_asset(item).await.unwrap();
     }
@@ -366,6 +335,7 @@ mod tests {
             active: true,
             acknowledged: true,
             updated_unix: 905,
+            ..StoredAlert::default()
         };
         env.store.upsert_alert(degraded).await.unwrap();
 
@@ -395,18 +365,30 @@ mod tests {
             "node-01",
             true,
             false,
-            "nas01 missed heartbeats for 100s",
+            "Offline, no heartbeat for 2 minutes",
         );
         check_alert(
             &mut env.rx,
             "node-02",
             true,
             true,
-            "pve01 missed heartbeats for 100s",
+            "Offline, no heartbeat for 2 minutes",
         );
         assert!(matches!(env.rx.try_recv(), Err(TryRecvError::Empty)));
         let r2 = env.daemon.evaluate_once(&[], 1_020).await.unwrap();
         assert_eq!(r2.marked_offline, 0);
+    }
+
+    /// Risk: a device that was never online gets an alert with an invented duration.
+    #[tokio::test]
+    async fn a_device_that_was_never_online_gets_no_duration() {
+        let mut env = setup(90);
+        seed(&env.store, "proxmox:pve:node:pve02", "pve02", "offline", 0).await;
+        env.daemon.evaluate_once(&[], 1_000).await.unwrap();
+        let id = "proxmox:pve:node:pve02";
+        check_alert(&mut env.rx, id, true, false, "Offline");
+        let alert = env.store.get_alert(id).await.unwrap().unwrap();
+        assert_eq!(alert.summary, "Offline");
     }
 
     /// Risk: active maintenance windows fail to suppress offline and metric alerts,
@@ -456,7 +438,51 @@ mod tests {
             (after.metric_notifications, after.suppressed_by_maintenance),
             (1, 0)
         );
+        // The device is still down when the window ends, so its alert opens now.
+        check_alert(&mut env.rx, "node-01", true, false, "Offline");
         check_alert(&mut env.rx, "node-01", true, false, "High Memory");
+    }
+
+    /// Risk: an alert stays open for ever after the device is back, or a silence on the
+    /// device does not cover its offline alert.
+    #[tokio::test]
+    async fn recovery_closes_the_alert_and_a_silence_holds_it_back() {
+        let mut env = setup(90);
+        seed(&env.store, "node-01", "nas01", "online", 900).await;
+        env.daemon.evaluate_once(&[], 1_000).await.unwrap();
+        check_alert(&mut env.rx, "node-01", true, false, "Offline");
+        env.daemon.evaluate_once(&[], 1_015).await.unwrap();
+        assert!(matches!(env.rx.try_recv(), Err(TryRecvError::Empty)));
+
+        seed(&env.store, "node-01", "nas01", "online", 1_020).await;
+        env.daemon.evaluate_once(&[], 1_030).await.unwrap();
+        check_alert(&mut env.rx, "node-01", false, false, "Offline");
+        let closed = env.store.get_alert("node-01").await.unwrap().unwrap();
+        assert_eq!(
+            (closed.started_unix, closed.resolved_unix),
+            (Some(1_000), Some(1_030))
+        );
+
+        let silence = AlertSilence {
+            id: "s1".to_owned(),
+            asset_id: Some("node-01".to_owned()),
+            rule_id: None,
+            reason: String::new(),
+            starts_unix: 1_100,
+            ends_unix: 1_300,
+            created_by: "demo".to_owned(),
+            cancelled: false,
+        };
+        env.alerting
+            .write()
+            .unwrap()
+            .create_silence(silence)
+            .unwrap();
+        env.daemon.evaluate_once(&[], 1_200).await.unwrap();
+        assert_eq!(env.store.list_assets().await.unwrap()[0].status, "offline");
+        assert!(matches!(env.rx.try_recv(), Err(TryRecvError::Empty)));
+        env.daemon.evaluate_once(&[], 1_300).await.unwrap();
+        check_alert(&mut env.rx, "node-01", true, false, "Offline");
     }
 
     /// Risk: transient spikes fire before `for_secs`, sustained breaches emit duplicate

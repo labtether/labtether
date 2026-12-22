@@ -317,6 +317,7 @@ mod tests {
                 platform: "linux".to_owned(),
                 capabilities: vec!["terminal".to_owned()],
                 last_seen_unix: 1_700_000_000,
+                ..StoredAsset::default()
             }],
             Vec::new(),
         );

@@ -1,4 +1,6 @@
-//! HTTP route handlers for `/api/v2` admin, identity, alert policy, log, audit, and health routes.
+//! HTTP route handlers for `/api/v2` alert rule, log, audit, and health routes.
+
+use std::collections::BTreeMap;
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -6,145 +8,17 @@ use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use labtether_hub_db::unix_now;
 
-use super::models::{
-    AlertRule, AlertSilence, ApiKeyRecord, HealthCheck, LogEntry, UserRecord, WhoamiResponse,
-};
+use crate::access;
+use crate::http_util::listed;
+
+use super::models::{AlertRule, AuditEvent, HealthCheck, LogEntry};
 use super::{AdminApiState, MAX_LOG_BYTES, bad, err, lock_err, pg_sync, push_cap};
 
 const DEFAULT_LIMIT: usize = 200;
 const MAX_LIMIT: usize = 1_000;
 
-pub(super) async fn whoami(State(s): State<AdminApiState>, h: HeaderMap) -> Response {
-    if !s.auth(&h) {
-        return err(StatusCode::UNAUTHORIZED, "unauthorized", "bad token");
-    }
-    Json(WhoamiResponse {
-        user_id: s.principal.to_string(),
-        role: s.role.to_string(),
-        auth_type: "bearer_token".into(),
-        scopes: vec!["*".into()],
-    })
-    .into_response()
-}
-
-pub(super) async fn list_users(State(s): State<AdminApiState>, h: HeaderMap) -> Response {
-    s.rd(&h, |g| Json(g.users.clone()).into_response())
-}
-
-pub(super) async fn list_keys(State(s): State<AdminApiState>, h: HeaderMap) -> Response {
-    s.rd(&h, |g| Json(g.keys.clone()).into_response())
-}
-
 pub(super) async fn list_rules(State(s): State<AdminApiState>, h: HeaderMap) -> Response {
     s.rd(&h, |g| Json(g.rules.clone()).into_response())
-}
-
-pub(super) async fn list_silences(State(s): State<AdminApiState>, h: HeaderMap) -> Response {
-    s.rd(&h, |g| Json(g.silences.clone()).into_response())
-}
-
-pub(super) async fn create_user(
-    State(s): State<AdminApiState>,
-    h: HeaderMap,
-    Json(mut u): Json<UserRecord>,
-) -> Response {
-    if !s.auth(&h) {
-        return err(StatusCode::UNAUTHORIZED, "unauthorized", "bad token");
-    }
-    u.username = u.username.trim().to_ascii_lowercase();
-    let Some(role) = parse_role(&u.role) else {
-        return bad("invalid role");
-    };
-    if u.username.is_empty() {
-        return bad("username is required");
-    }
-    u.role = role.into();
-    u.auth_provider = fallback(&u.auth_provider, "local");
-    u.created_unix = unix_now();
-    let (created, ev) = {
-        let Ok(mut g) = s.inner.write() else {
-            return lock_err();
-        };
-        if g.users.iter().any(|x| x.username == u.username) {
-            return err(StatusCode::CONFLICT, "conflict", "username exists");
-        }
-        u.id = g.id("user");
-        let ev = g.audit(&s.principal, "auth.user.created", &u.id, u.username.clone());
-        g.users.push(u.clone());
-        (u, ev)
-    };
-    if let Some(pg) = &s.pg {
-        if let Err(msg) = pg_sync::persist_user(pg, &created).await {
-            return err(StatusCode::INTERNAL_SERVER_ERROR, "storage_error", &msg);
-        }
-        pg_sync::persist_audit(pg, &ev).await;
-    }
-    (StatusCode::CREATED, Json(created)).into_response()
-}
-
-pub(super) async fn create_key(
-    State(s): State<AdminApiState>,
-    h: HeaderMap,
-    Json(mut k): Json<ApiKeyRecord>,
-) -> Response {
-    if !s.auth(&h) {
-        return err(StatusCode::UNAUTHORIZED, "unauthorized", "bad token");
-    }
-    k.name = k.name.trim().into();
-    let now = unix_now();
-    let Some(role) = parse_role(&k.role) else {
-        return bad("invalid role");
-    };
-    if k.name.is_empty() || k.expires_unix.is_some_and(|e| e <= now) {
-        return bad("invalid API key");
-    }
-    k.role = role.into();
-    k.scopes = clean_list(k.scopes);
-    k.allowed_assets = clean_list(k.allowed_assets);
-    k.created_unix = now;
-    k.revoked = false;
-    let (created, ev) = {
-        let Ok(mut g) = s.inner.write() else {
-            return lock_err();
-        };
-        k.id = g.id("key");
-        let ev = g.audit(&s.principal, "api_key.created", &k.id, k.name.clone());
-        g.keys.push(k.clone());
-        (k, ev)
-    };
-    if let Some(pg) = &s.pg {
-        if let Err(msg) = pg_sync::persist_api_key(pg, &created).await {
-            return err(StatusCode::INTERNAL_SERVER_ERROR, "storage_error", &msg);
-        }
-        pg_sync::persist_audit(pg, &ev).await;
-    }
-    (StatusCode::CREATED, Json(created)).into_response()
-}
-
-pub(super) async fn delete_key(
-    State(s): State<AdminApiState>,
-    Path(id): Path<String>,
-    h: HeaderMap,
-) -> Response {
-    if !s.auth(&h) {
-        return err(StatusCode::UNAUTHORIZED, "unauthorized", "bad token");
-    }
-    let (rem_id, ev) = {
-        let Ok(mut g) = s.inner.write() else {
-            return lock_err();
-        };
-        let Some(pos) = g.keys.iter().position(|k| k.id == id) else {
-            return err(StatusCode::NOT_FOUND, "not_found", "API key not found");
-        };
-        let rem = g.keys.remove(pos);
-        let ev = g.audit(&s.principal, "api_key.deleted", &rem.id, rem.name);
-        (rem.id, ev)
-    };
-    if let Some(pg) = &s.pg {
-        let _ = pg.auth.revoke_api_key(&rem_id).await;
-        pg_sync::persist_audit(pg, &ev).await;
-    }
-    StatusCode::NO_CONTENT.into_response()
 }
 
 pub(super) async fn create_rule(
@@ -181,83 +55,106 @@ pub(super) async fn create_rule(
     r.kind = r.metric.clone();
     r.target_scope = r.asset_id.clone().unwrap_or_else(|| "fleet".into());
     r.updated_unix = r.created_unix;
-    let (created, ev) = {
+    let created = {
         let Ok(mut g) = s.inner.write() else {
             return lock_err();
         };
         r.id = g.id("rule");
-        let ev = g.audit(&s.principal, "alert.rule.created", &r.id, r.name.clone());
         g.rules.push(r.clone());
-        (r, ev)
+        r
     };
     if let Some(engine_lock) = &s.alerting
         && let Ok(mut engine) = engine_lock.write()
     {
         let _ = engine.create_rule(pg_sync::to_core_rule(&created));
     }
-    if let Some(pg) = &s.pg {
-        if let Err(msg) = pg_sync::persist_rule(pg, &created).await {
-            return err(StatusCode::INTERNAL_SERVER_ERROR, "storage_error", &msg);
-        }
-        pg_sync::persist_audit(pg, &ev).await;
+    if let Some(pg) = &s.pg
+        && let Err(msg) = pg_sync::persist_rule(pg, &created).await
+    {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "storage_error", &msg);
     }
+    let audit = s.accounts.audit();
+    audit
+        .record("alert.rule.created", &created.id, "applied", &created.name)
+        .await;
     (StatusCode::CREATED, Json(created)).into_response()
 }
 
-pub(super) async fn create_silence(
+pub(super) async fn delete_rule(
     State(s): State<AdminApiState>,
+    Path(id): Path<String>,
     h: HeaderMap,
-    Json(mut sil): Json<AlertSilence>,
 ) -> Response {
     if !s.auth(&h) {
         return err(StatusCode::UNAUTHORIZED, "unauthorized", "bad token");
     }
-    let now = unix_now();
-    sil.matcher = sil.matcher.trim().into();
-    sil.reason = sil.reason.trim().into();
-    if sil.starts_unix == 0 {
-        sil.starts_unix = now;
-    }
-    if sil.matcher.is_empty() || sil.ends_unix <= sil.starts_unix {
-        return bad("invalid silence window");
-    }
-    sil.created_by = s.principal.to_string();
-    sil.created_unix = now;
-    if sil.matchers.is_empty() {
-        let (key, value) = match sil.matcher.split_once('=') {
-            Some((k, v)) if !k.trim().is_empty() && !v.trim().is_empty() => {
-                (k.trim().to_owned(), v.trim().to_owned())
+    let actor = access::actor();
+    // The database and the memory must not differ when the client goes away halfway.
+    let work = tokio::spawn(async move { s.remove_rule(&id, &actor).await });
+    work.await.unwrap_or_else(|_| not_saved("task stopped"))
+}
+
+fn not_saved(failure: impl std::fmt::Display) -> Response {
+    eprintln!("labtether-hub: alert rule not deleted: {failure}");
+    err(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "storage_error",
+        "The Hub could not save this. Try again.",
+    )
+}
+
+impl AdminApiState {
+    async fn remove_rule(&self, id: &str, actor: &str) -> Response {
+        // Gone from the list first, so that nobody silences it meanwhile.
+        let rule = {
+            let Ok(mut g) = self.inner.write() else {
+                return lock_err();
+            };
+            let Some(at) = g.rules.iter().position(|rule| rule.id == id) else {
+                let gone = "This alert rule no longer exists.";
+                return err(StatusCode::NOT_FOUND, "not_found", gone);
+            };
+            let now = unix_now();
+            let for_rule = |matchers: &BTreeMap<String, String>| {
+                matchers.get("rule_id").is_some_and(|rule| rule == id)
+            };
+            let silences = g.silences.iter();
+            let silences = silences.filter(|s| s.ends_unix > now && for_rule(&s.matchers));
+            let users: Vec<String> = silences
+                .map(|silence| match silence.reason.as_str() {
+                    "" => "an alert silence".to_owned(),
+                    reason => format!("alert silence {reason}"),
+                })
+                .collect();
+            if !users.is_empty() {
+                let name = &g.rules[at].name;
+                let used = format!(
+                    "{name} is still used by {}. Delete those first.",
+                    listed(&users)
+                );
+                return err(StatusCode::CONFLICT, "rule_in_use", &used);
             }
-            _ => ("asset_id".to_owned(), sil.matcher.clone()),
+            g.rules.remove(at)
         };
-        sil.matchers.insert(key, value);
-    }
-    let (created, ev) = {
-        let Ok(mut g) = s.inner.write() else {
-            return lock_err();
-        };
-        sil.id = g.id("silence");
-        let ev = g.audit(
-            &s.principal,
-            "alert.silence.created",
-            &sil.id,
-            sil.matcher.clone(),
-        );
-        g.silences.push(sil.clone());
-        (sil, ev)
-    };
-    if let Some(engine_lock) = &s.alerting
-        && let Ok(mut engine) = engine_lock.write()
-    {
-        let _ = engine.create_silence(pg_sync::to_core_silence(&created));
-    }
-    if let Some(pg) = &s.pg {
-        if let Err(msg) = pg_sync::persist_silence(pg, &created).await {
-            return err(StatusCode::INTERNAL_SERVER_ERROR, "storage_error", &msg);
+        if let Some(pg) = &self.pg
+            && let Err(failure) = pg.alerting.delete_rule(id).await
+        {
+            if let Ok(mut g) = self.inner.write() {
+                g.rules.push(rule);
+            }
+            return not_saved(failure);
         }
-        pg_sync::persist_audit(pg, &ev).await;
+        if let Some(engine) = &self.alerting
+            && let Ok(mut engine) = engine.write()
+        {
+            let _ = engine.delete_rule(id);
+        }
+        let audit = self.accounts.audit();
+        audit
+            .record_for(actor, "alert.rule.deleted", id, "applied", &rule.name)
+            .await;
+        StatusCode::NO_CONTENT.into_response()
     }
-    (StatusCode::CREATED, Json(created)).into_response()
 }
 
 pub(super) async fn list_logs(State(s): State<AdminApiState>, h: HeaderMap, uri: Uri) -> Response {
@@ -324,17 +221,12 @@ pub(super) async fn list_audit(State(s): State<AdminApiState>, h: HeaderMap, uri
     let Some(limit) = parse_limit(uri.query().unwrap_or_default()) else {
         return bad("invalid limit");
     };
-    s.rd(&h, |g| {
-        Json(
-            g.audit
-                .iter()
-                .rev()
-                .take(limit)
-                .cloned()
-                .collect::<Vec<_>>(),
-        )
-        .into_response()
-    })
+    if !s.auth(&h) {
+        return err(StatusCode::UNAUTHORIZED, "unauthorized", "bad token");
+    }
+    let entries = s.accounts.audit().latest(limit);
+    let events: Vec<AuditEvent> = entries.into_iter().map(AuditEvent::from).collect();
+    Json(events).into_response()
 }
 
 pub(super) async fn health_checks(State(s): State<AdminApiState>, h: HeaderMap) -> Response {
@@ -380,15 +272,6 @@ pub(super) async fn health_checks(State(s): State<AdminApiState>, h: HeaderMap) 
     .into_response()
 }
 
-fn parse_role(raw: &str) -> Option<&'static str> {
-    match fallback(raw, "viewer").to_ascii_lowercase().as_str() {
-        "admin" => Some("admin"),
-        "operator" => Some("operator"),
-        "viewer" => Some("viewer"),
-        _ => None,
-    }
-}
-
 fn fallback(raw: &str, dflt: &str) -> String {
     let t = raw.trim();
     if t.is_empty() { dflt } else { t }.into()
@@ -397,14 +280,6 @@ fn fallback(raw: &str, dflt: &str) -> String {
 fn norm_level(raw: &str) -> String {
     let l = raw.trim().to_ascii_lowercase();
     if l == "warning" { "warn".into() } else { l }
-}
-
-fn clean_list(items: Vec<String>) -> Vec<String> {
-    items
-        .into_iter()
-        .map(|s| s.trim().into())
-        .filter(|s: &String| !s.is_empty())
-        .collect()
 }
 
 fn qparam(q: &str, key: &str) -> Option<String> {

@@ -1,5 +1,7 @@
 # LabTether v3 Cutover Guide
 
+New to LabTether? Start with [Set up LabTether](set-up-labtether.md).
+
 Run the Rust + GPUI v3 stack alongside the Go/Next.js v2 Hub until verification passes on your test hosts.
 
 ## Architecture
@@ -54,7 +56,7 @@ cargo xtask cutover-audit
 
 ## Database Migrations, Backup, and Restore
 
-`labtether-hub-rs` reads `DATABASE_URL` and applies SQLx migrations `0001` through `0008` before running `migrate`, `backup`, or `restore`:
+`labtether-hub-rs` reads `DATABASE_URL` and applies SQLx migrations `0001` through `0010` before running `migrate`, `backup`, or `restore`:
 
 ```bash
 export DATABASE_URL="postgres://labtether:replace-with-password@192.0.2.10:5432/labtether"
@@ -71,7 +73,32 @@ cargo run --release -p labtether-hub-rs -- restore --input /var/lib/labtether/ba
 
 In containers, call `/usr/local/bin/labtether-hub-rs` with the same flags (`-o` and `-i` are aliases for `--output` and `--input`).
 
-The JSON snapshot (`HubSnapshot` format version 2) exports and restores all 33 tables from migrations `0001` through `0008` in foreign-key dependency order with atomic `0600` writes. Older format version 1 snapshots (`assets` and `alerts`) remain supported on restore.
+The JSON snapshot (`HubSnapshot` format version 2) exports and restores all 35 tables from migrations `0001` through `0010` in foreign-key dependency order with atomic `0600` writes. Older format version 1 snapshots (`assets` and `alerts`) remain supported on restore.
+
+An admin can also do this over the API, without stopping the Hub first: `GET /api/v2/backup/export` and `POST /api/v2/backup/restore`. After that restore the Hub disconnects all devices and answers every request with "A backup was restored. Restart the Hub to use it.", until you run `docker compose restart labtether-hub-rs`.
+
+### The encryption key
+
+The database holds the client keys of Docker hosts and the secrets of webhooks only in encrypted form. The key for them is not in the database, so a backup needs both. The Hub makes the key on its first start and keeps it in `encryption.key` in its data folder. It never replaces that file. `LABTETHER_ENCRYPTION_KEY` (32 random bytes in base64) is used instead when the Hub gets it.
+
+With Docker Compose, save both:
+
+```bash
+docker compose exec labtether-hub-rs /usr/local/bin/labtether-hub-rs backup --output /var/lib/labtether/backups/hub.json
+docker compose cp labtether-hub-rs:/var/lib/labtether/backups/hub.json hub.json
+docker compose cp labtether-hub-rs:/var/lib/labtether/encryption.key encryption.key
+```
+
+Keep both files private. To put the key back, stop the Hub first:
+
+```bash
+docker compose stop labtether-hub-rs
+docker compose run --rm --no-deps -T --entrypoint sh labtether-hub-rs \
+  -c 'umask 077; cat > /var/lib/labtether/encryption.key' < encryption.key
+docker compose up -d
+```
+
+Without the right key the Hub still starts. Its log, the Docker host and the webhook say that the saved secret cannot be read, and the webhook sends nothing. Put the key back, or remove the host or webhook and add it again.
 
 ### Upgrading from PostgreSQL 18 to PostgreSQL 19
 
@@ -84,19 +111,7 @@ PostgreSQL major versions are not binary-compatible on disk, and `postgres:19-al
 
 ## Hub Server and Docker Compose v3
 
-Direct server launch with strict post-quantum TLS 1.3:
-
-```bash
-export LABTETHER_LISTEN_ADDR="0.0.0.0:8080"
-export DATABASE_URL="postgres://labtether:replace-with-password@192.0.2.10:5432/labtether"
-export LABTETHER_API_TOKEN="replace-with-api-token"
-export LABTETHER_AGENT_TOKEN="replace-with-agent-token"
-export LABTETHER_TLS_CERT="/etc/labtether/certs/hub.crt"
-export LABTETHER_TLS_KEY="/etc/labtether/certs/hub.key"
-export LABTETHER_TLS_STRICT_PQ="true"
-
-/usr/local/bin/labtether-hub-rs
-```
+[Set up LabTether](set-up-labtether.md) has the usual setup with Docker Compose. In a copy of this repo, `make hub-up` builds the image from source and starts the same stack from `rust/deploy/` with its `.env`.
 
 Build container images from the repo root (build context is `rust/`):
 
@@ -105,47 +120,129 @@ docker build -f rust/deploy/Dockerfile.hub -t labtether-hub-rs:local rust
 docker build -f rust/deploy/Dockerfile.agent -t labtether-agent-rs:local rust
 ```
 
-Start PostgreSQL 19 and the v3 Hub stack from `rust/deploy/`:
+### Certificates
+
+| `.env` | What the Hub does |
+| --- | --- |
+| nothing (`LABTETHER_TLS_MODE=auto`) | Makes its own CA and certificate and keeps them in the `hub-data` volume. The certificate names `localhost` and the host in `LABTETHER_EXTERNAL_URL`. |
+| `LABTETHER_TLS_CERT` and `LABTETHER_TLS_KEY` | Uses your certificate. These win over `LABTETHER_TLS_MODE`. |
+| `LABTETHER_TLS_MODE=disabled` | Serves plain HTTP. Only for a proxy on the same machine that handles HTTPS. |
+
+To use your own certificate, copy `hub.crt`, `hub.key` and `ca.crt` into the `hub-certs` volume, readable by user `65532`, and add this to `.env`:
 
 ```bash
-cat > .env <<'EOF'
-POSTGRES_PASSWORD=replace-with-url-safe-password
-LABTETHER_API_TOKEN=replace-with-api-token
-LABTETHER_AGENT_TOKEN=replace-with-agent-token
 LABTETHER_TLS_CERT=/etc/labtether/certs/hub.crt
 LABTETHER_TLS_KEY=/etc/labtether/certs/hub.key
-LABTETHER_TLS_STRICT_PQ=true
-EOF
+LABTETHER_HEALTHCHECK_CA=/etc/labtether/certs/ca.crt
+```
 
-docker compose -f docker-compose.v3.yml up -d --build
+The certificate must also name `localhost`, which the health check of the container uses.
+
+The Hub serves its CA at `/api/v1/ca.crt` and prints the SHA-256 fingerprint in its log at each start.
+
+### Updating from v3.0.0-alpha.1
+
+- The published port was 8080 and is now 8443. If your `.env` has no `LABTETHER_PORT`, add `LABTETHER_PORT=8080` to keep the old one. Agents and apps that use the old address need this.
+- The compose file now uses the published image instead of building it. `LABTETHER_HUB_IMAGE` selects another one.
+- Your own certificates in `hub-certs` keep working with the same `.env`.
+- Without `LABTETHER_TLS_CERT` the Hub used plain HTTP and now makes its own certificates. Behind a proxy that handles HTTPS, set `LABTETHER_TLS_MODE=disabled`.
+- With `LABTETHER_TLS_MODE=auto` the Hub makes its server certificate once more, because Python 3.13 and newer, and so Home Assistant, refuse the old one. The CA, its fingerprint and the server's key stay the same.
+- Schedules, actions and update plans that name a device now hold its ID. A name that matches no device, or several, gets the ending `(unknown device)` and receives no commands. Make those again with the device you want.
+- `LABTETHER_ADMIN_PASSWORD` creates an account only when the Hub has none. It never changes an existing password.
+
+### Without Docker
+
+```bash
+export LABTETHER_LISTEN_ADDR="0.0.0.0:8443"
+export LABTETHER_EXTERNAL_URL="https://192.0.2.10:8443"
+export LABTETHER_TLS_MODE="auto"
+export LABTETHER_DATA_DIR="/var/lib/labtether"
+export DATABASE_URL="postgres://labtether:replace-with-password@192.0.2.10:5432/labtether"
+export LABTETHER_API_TOKEN="replace-with-api-token"
+export LABTETHER_AGENT_TOKEN="replace-with-agent-token"
+
+/usr/local/bin/labtether-hub-rs
 ```
 
 `docker-compose.v3.yml` probes `/healthz` with `/usr/local/bin/labtether-hub-rs healthcheck`, which negotiates strict post-quantum TLS 1.3 (`X25519MLKEM768`) directly without shipping `curl` in the container image.
 
-## CLI v3
+## Agent
 
-The `v3` namespace defaults to `--strict-pq` (`LABTETHER_TLS_STRICT_PQ=true`) and rejects plaintext HTTP to non-loopback hosts with exit code `2`.
+`install-agent.sh` and `install-agent.ps1` download a release, check it against `SHA256SUMS`, trust the Hub's CA by its fingerprint and start the agent. Run them with `--help` (`Get-Help` on Windows) for all options, and again to update.
+
+The agent reads `/etc/labtether/agent.env` (`C:\ProgramData\LabTether\agent.env` on Windows). The process environment wins over the file.
+
+| Setting | What it is for |
+| --- | --- |
+| `LABTETHER_HUB_URL` | The Hub's address |
+| `LABTETHER_AGENT_TOKEN_FILE` | File with the token (`LABTETHER_AGENT_TOKEN` holds the token itself) |
+| `LABTETHER_TLS_CA_FILE` | The Hub's CA certificate |
+
+A device joins with an enrollment token, made for one device, or with the Hub's `LABTETHER_AGENT_TOKEN`. After an enrollment token the Hub gives the device its own credential. The agent saves it as `/var/lib/labtether/device-credential.json` (`C:\ProgramData\LabTether\device-credential.json` on Windows), connects with it and then deletes the token file. Keep that file: without it the device needs a new token. When the Hub says the device is already connected, revoke its access there first, then run the installer again.
+
+`labtether-agent-rs settings wizard` asks for all three settings. `labtether-agent-rs status` says whether the device is connected and exits with 0 when it is.
+
+In a container, with a volume for the device's credential:
 
 ```bash
-export LABTETHER_HOST="https://hub.example.test:8080"
-export LABTETHER_API_TOKEN="replace-with-api-token"
-
-labtether-cli-rs v3 --ca-cert /etc/labtether/certs/ca.pem health
-labtether-cli-rs v3 --ca-cert /etc/labtether/certs/ca.pem nodes --json
-labtether-cli-rs v3 --ca-cert /etc/labtether/certs/ca.pem alerts
-labtether-cli-rs v3 --ca-cert /etc/labtether/certs/ca.pem ack-alert nas01
-labtether-cli-rs v3 --ca-cert /etc/labtether/certs/ca.pem logs --asset nas01 --limit 50
-labtether-cli-rs v3 --ca-cert /etc/labtether/certs/ca.pem audit --limit 50
+docker run -d --name labtether-agent --hostname nas01 \
+  -v ./ca.crt:/etc/labtether/ca.crt:ro \
+  -v labtether-agent:/var/lib/labtether \
+  -e LABTETHER_HUB_URL=https://192.0.2.10:8443 \
+  -e LABTETHER_AGENT_TOKEN=replace-with-agent-token \
+  -e LABTETHER_TLS_CA_FILE=/etc/labtether/ca.crt \
+  labtether-agent-rs:local
 ```
 
-Other `v3` commands: `whoami`, `groups`, `topology`, `services`, `actions`, `run-action <id>`, `schedules`, `webhooks`.
+## CLI v3
+
+Save the address, the CA and an API key once. Every command uses them, `v3` too:
+
+```bash
+labtether-cli-rs config set-host https://192.0.2.10:8443
+labtether-cli-rs config set-ca ca.crt
+labtether-cli-rs config set-key
+
+labtether-cli-rs v3 health
+labtether-cli-rs v3 nodes --json
+labtether-cli-rs v3 alerts
+labtether-cli-rs v3 ack-alert nas01
+labtether-cli-rs v3 logs --asset nas01 --limit 50
+labtether-cli-rs v3 audit --limit 50
+```
+
+`labtether-cli-rs v3 --help` lists the other commands. A LabTether 3 Hub answers the `v3` commands; the others need a LabTether 2 Hub or say "This hub does not support this command."
+
+Flags win over environment variables, and these win over the saved settings:
+
+| Saved with | Variable | Flag |
+| --- | --- | --- |
+| `config set-host` | `LABTETHER_HOST` | `--host` (or `--hub-url`) |
+| `config set-key` | `LABTETHER_API_KEY` (or `LABTETHER_API_TOKEN`) | `--api-key-file` |
+| `config set-ca` | `LABTETHER_TLS_CA_FILE` | `--tls-ca-file` (or `--ca-cert`) |
+
+`v3 --token` still works but is deprecated: a key on the command line stays in the shell history.
+
+The `v3` commands require a post-quantum key exchange. `--no-strict-pq` or `LABTETHER_TLS_STRICT_PQ=false` turns that off. Plain HTTP works only to the same machine.
+
+Exit codes, for every command:
+
+| Code | Meaning |
+| --- | --- |
+| 0 | It worked |
+| 1 | It failed, or the command line is wrong |
+| 2 | The Hub rejected the API key, or the key does not allow this |
+| 3 | Not found, or this Hub does not support the command |
+| 4 | A setting is missing or wrong: address, key, CA file |
+
+Up to v3.0.0-alpha.1 the `v3` commands used 2 for a wrong setting and 3 for a rejected key.
 
 ## GPUI Desktop
 
 `labtether-desktop` defaults `LABTETHER_TLS_STRICT_PQ` to `true` when unset. Pass `LABTETHER_TLS_STRICT_PQ=false` only when connecting to a non-PQ legacy server.
 
 ```bash
-export LABTETHER_HUB_URL="https://hub.example.test:8080"
+export LABTETHER_HUB_URL="https://hub.example.test:8443"
 export LABTETHER_API_TOKEN="replace-with-api-token"
 export LABTETHER_CA_CERT="/etc/labtether/certs/ca.pem"
 export LABTETHER_TLS_STRICT_PQ="true"

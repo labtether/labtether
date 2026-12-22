@@ -1,16 +1,14 @@
-//! Cleanly-cancellable background maintenance loops for session/presence cleanup,
-//! telemetry/log retention pruning, and pending webhook delivery retry.
+//! Cleanly-cancellable background maintenance loops for session/presence cleanup
+//! and telemetry/log retention pruning.
 
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use labtether_hub_core::auth::AuthService;
-use labtether_hub_core::automation::{JobKind, JobPriority, JobQueue};
 use labtether_hub_core::operations::RuntimeSettingsStore;
 use labtether_hub_core::telemetry::{SyntheticRegistry, TelemetryStore};
 use labtether_hub_db::unix_now;
-use serde_json::json;
-use tokio::sync::{RwLock as AsyncRwLock, watch};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::{self, MissedTickBehavior};
 
@@ -22,7 +20,6 @@ use crate::routes_parity::ParityApiState;
 pub struct MaintenanceConfig {
     pub session_cleanup_interval: Duration,
     pub retention_interval: Duration,
-    pub webhook_retry_interval: Duration,
 }
 
 impl Default for MaintenanceConfig {
@@ -30,7 +27,6 @@ impl Default for MaintenanceConfig {
         Self {
             session_cleanup_interval: Duration::from_secs(60),
             retention_interval: Duration::from_secs(300),
-            webhook_retry_interval: Duration::from_secs(15),
         }
     }
 }
@@ -44,7 +40,6 @@ pub struct MaintenanceDaemon {
     telemetry: Arc<RwLock<TelemetryStore>>,
     synthetics: Arc<RwLock<SyntheticRegistry>>,
     settings: Arc<RwLock<RuntimeSettingsStore>>,
-    jobs: Arc<AsyncRwLock<JobQueue>>,
     pg: Option<Arc<PgHubRepos>>,
 }
 
@@ -57,7 +52,6 @@ impl MaintenanceDaemon {
         telemetry: Arc<RwLock<TelemetryStore>>,
         synthetics: Arc<RwLock<SyntheticRegistry>>,
         settings: Arc<RwLock<RuntimeSettingsStore>>,
-        jobs: Arc<AsyncRwLock<JobQueue>>,
         pg: Option<Arc<PgHubRepos>>,
     ) -> Self {
         Self {
@@ -67,7 +61,6 @@ impl MaintenanceDaemon {
             telemetry,
             synthetics,
             settings,
-            jobs,
             pg,
         }
     }
@@ -117,55 +110,11 @@ impl MaintenanceDaemon {
             if let Ok(n) = pg.telemetry_ops.prune_logs_before(cutoff).await {
                 pruned += usize::try_from(n).unwrap_or(0);
             }
-        }
-        pruned
-    }
-
-    /// Re-enqueues due pending PostgreSQL webhook deliveries into the shared [`JobQueue`].
-    pub async fn retry_webhooks_once(&self, now_unix: i64) -> usize {
-        let Some(pg) = &self.pg else {
-            return 0;
-        };
-        let Ok(due) = pg
-            .automation
-            .list_pending_webhook_deliveries(now_unix, 32)
-            .await
-        else {
-            return 0;
-        };
-        let Ok(webhooks) = pg.automation.list_webhooks().await else {
-            return 0;
-        };
-        let mut enqueued = 0usize;
-        let mut queue = self.jobs.write().await;
-        for delivery in due {
-            let Some(wh) = webhooks
-                .iter()
-                .find(|w| w.id == delivery.webhook_id && w.enabled)
-            else {
-                continue;
-            };
-            let payload = json!({
-                "url": wh.url,
-                "secret": wh.secret_ciphertext,
-                "body": delivery.payload,
-            });
-            let job_id = format!("wh-retry-{}-{}", delivery.id, delivery.attempt_count);
-            if queue
-                .enqueue(
-                    job_id,
-                    JobKind::WebhookDelivery,
-                    JobPriority::Normal,
-                    payload,
-                    None,
-                    now_unix,
-                )
-                .is_ok()
-            {
-                enqueued += 1;
+            if let Ok(n) = pg.automation.prune_webhook_deliveries_before(cutoff).await {
+                pruned += usize::try_from(n).unwrap_or(0);
             }
         }
-        enqueued
+        pruned
     }
 
     /// Spawns periodic maintenance sweeps until `shutdown` signals `true` or closes.
@@ -178,10 +127,6 @@ impl MaintenanceDaemon {
             .config
             .retention_interval
             .max(Duration::from_millis(10));
-        let webhook_period = self
-            .config
-            .webhook_retry_interval
-            .max(Duration::from_millis(10));
 
         tokio::spawn(async move {
             if *shutdown.borrow() {
@@ -189,10 +134,8 @@ impl MaintenanceDaemon {
             }
             let mut session_tick = time::interval(session_period);
             let mut retention_tick = time::interval(retention_period);
-            let mut webhook_tick = time::interval(webhook_period);
             session_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
             retention_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
-            webhook_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
             loop {
                 tokio::select! {
@@ -214,12 +157,6 @@ impl MaintenanceDaemon {
                         }
                         let _ = self.prune_retention_once(unix_now()).await;
                     }
-                    _ = webhook_tick.tick() => {
-                        if *shutdown.borrow() {
-                            break;
-                        }
-                        let _ = self.retry_webhooks_once(unix_now()).await;
-                    }
                 }
             }
         })
@@ -233,11 +170,10 @@ mod tests {
 
     use labtether_hub_core::TokenRegistry;
     use labtether_hub_core::auth::{AuthService, Role};
-    use labtether_hub_core::automation::JobQueue;
     use labtether_hub_core::operations::RuntimeSettingsStore;
     use labtether_hub_core::telemetry::{MetricPoint, SyntheticRegistry, TelemetryStore};
     use labtether_hub_db::MemoryStore;
-    use tokio::sync::{RwLock as AsyncRwLock, watch};
+    use tokio::sync::watch;
 
     use super::{MaintenanceConfig, MaintenanceDaemon};
     use crate::routes_connectors::ConnectorsApiState;
@@ -284,14 +220,12 @@ mod tests {
             MaintenanceConfig {
                 session_cleanup_interval: Duration::from_millis(25),
                 retention_interval: Duration::from_millis(25),
-                webhook_retry_interval: Duration::from_millis(25),
             },
             auth,
             parity,
             Arc::clone(&telemetry),
             Arc::new(RwLock::new(SyntheticRegistry::default())),
             Arc::new(RwLock::new(RuntimeSettingsStore::new())),
-            Arc::new(AsyncRwLock::new(JobQueue::default())),
             None,
         );
 

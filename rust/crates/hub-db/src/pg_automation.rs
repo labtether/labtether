@@ -295,6 +295,24 @@ impl PgAutomationRepo {
         Ok(())
     }
 
+    /// Replaces the stored secret of a webhook, unless it changed in the meantime.
+    pub async fn replace_webhook_secret(
+        &self,
+        id: &str,
+        old: &str,
+        new: &str,
+    ) -> Result<bool, StoreError> {
+        let result = sqlx::query::<Postgres>(
+            "UPDATE webhooks SET secret_ciphertext = $3 WHERE id = $1 AND secret_ciphertext = $2",
+        )
+        .bind(id)
+        .bind(old)
+        .bind(new)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
     pub async fn list_webhooks(&self) -> Result<Vec<PgWebhookRow>, StoreError> {
         let rows = sqlx::query_as::<Postgres, PgWebhookRow>(
             "SELECT id, name, url, secret_ciphertext, events, allow_private, enabled, \

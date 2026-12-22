@@ -1,13 +1,25 @@
-# LabTether v3 Rust Hub + PostgreSQL 19 Compose stack.
-# Run from rust/deploy/ with a .env file defining:
-#   POSTGRES_PASSWORD=replace-with-url-safe-password
-#   LABTETHER_API_TOKEN=replace-with-api-token
-#   LABTETHER_AGENT_TOKEN=replace-with-agent-token
-# Optional TLS settings (mount cert/key into hub-certs at /etc/labtether/certs):
+# LabTether Hub and PostgreSQL 19. Setup guide: rust/docs/set-up-labtether.md
+#
+# Put these in a .env file beside this one:
+#   POSTGRES_PASSWORD=       letters and numbers only
+#   LABTETHER_API_TOKEN=     full access to the Hub, for the desktop app and CLI
+#   LABTETHER_AGENT_TOKEN=   devices connect with it
+#   LABTETHER_EXTERNAL_URL=  the address other devices use, https://192.0.2.10:8443
+#   LABTETHER_BIND_HOST=0.0.0.0
+#     Only this machine can reach the Hub until you set LABTETHER_BIND_HOST=0.0.0.0.
+# Optional:
+#   LABTETHER_ADMIN_PASSWORD=  creates the account "admin" when the Hub has none
+#   LABTETHER_PORT=8443
+#
+# The Hub makes its own certificates and keeps them in the hub-data volume.
+# To use your own, copy them into the hub-certs volume and set:
 #   LABTETHER_TLS_CERT=/etc/labtether/certs/hub.crt
 #   LABTETHER_TLS_KEY=/etc/labtether/certs/hub.key
-#   LABTETHER_TLS_STRICT_PQ=true
-# Example public hostname when placing behind a proxy: https://hub.example.test:8080
+#   LABTETHER_HEALTHCHECK_CA=/etc/labtether/certs/ca.crt
+# Behind a proxy that handles HTTPS: LABTETHER_TLS_MODE=disabled
+#
+# Updating from v3.0.0-alpha.1: the default port was 8080 and is now 8443. If
+# your .env has no LABTETHER_PORT, add LABTETHER_PORT=8080 to keep the old one.
 
 x-default-logging: &default-logging
   driver: json-file
@@ -57,10 +69,7 @@ services:
           pids: 128
 
   labtether-hub-rs:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile.hub
-    image: ${LABTETHER_HUB_IMAGE:-labtether-hub-rs:local}
+    image: ${LABTETHER_HUB_IMAGE:-ghcr.io/labtether/labtether:v3.0.0-alpha.1}
     user: "65532:65532"
     restart: unless-stopped
     logging: *default-logging
@@ -76,6 +85,10 @@ services:
         condition: service_healthy
     environment:
       LABTETHER_LISTEN_ADDR: ${LABTETHER_LISTEN_ADDR:-0.0.0.0:8080}
+      LABTETHER_EXTERNAL_URL: ${LABTETHER_EXTERNAL_URL:-}
+      LABTETHER_PUBLISHED_PORT: ${LABTETHER_PORT:-8443}
+      LABTETHER_DATA_DIR: /var/lib/labtether
+      LABTETHER_TLS_MODE: ${LABTETHER_TLS_MODE:-auto}
       LABTETHER_TLS_STRICT_PQ: ${LABTETHER_TLS_STRICT_PQ:-true}
       LABTETHER_TLS_CERT: ${LABTETHER_TLS_CERT:-}
       LABTETHER_TLS_KEY: ${LABTETHER_TLS_KEY:-}
@@ -83,9 +96,12 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER:-labtether}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-labtether}
       LABTETHER_API_TOKEN: ${LABTETHER_API_TOKEN:?set LABTETHER_API_TOKEN in .env}
       LABTETHER_AGENT_TOKEN: ${LABTETHER_AGENT_TOKEN:?set LABTETHER_AGENT_TOKEN in .env}
+      LABTETHER_ADMIN_USERNAME: ${LABTETHER_ADMIN_USERNAME:-admin}
+      LABTETHER_ADMIN_PASSWORD: ${LABTETHER_ADMIN_PASSWORD:-}
     ports:
-      - "${LABTETHER_BIND_HOST:-127.0.0.1}:${LABTETHER_PORT:-8080}:8080"
+      - "${LABTETHER_BIND_HOST:-127.0.0.1}:${LABTETHER_PORT:-8443}:8080"
     volumes:
+      - hub-data:/var/lib/labtether
       - hub-certs:/etc/labtether/certs:ro
       - hub-backups:/var/lib/labtether/backups
     networks:
@@ -112,6 +128,7 @@ services:
 
 volumes:
   postgres-data:
+  hub-data:
   hub-certs:
   hub-backups:
 

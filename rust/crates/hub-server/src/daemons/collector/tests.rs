@@ -184,6 +184,7 @@ async fn poll_once_upserts_assets_and_isolates_failures() {
             name: "docker01".to_owned(),
             base_url: base_url.clone(),
             ca_pem: None,
+            identity: None,
             strict_pq: false,
         },
         ConnectorTarget::TrueNas {

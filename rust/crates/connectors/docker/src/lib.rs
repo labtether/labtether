@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+mod access;
 mod docker;
 mod models;
 mod portainer;
@@ -23,10 +24,12 @@ use serde::de::DeserializeOwned;
 use thiserror::Error;
 use url::Url;
 
+pub use access::{ClientIdentity, DockerAddress};
 pub use docker::{DockerClient, validate_container_id};
 pub use models::{
     ContainerAction, ContainerPort, DockerContainer, DockerContainerConfig, DockerContainerInspect,
-    DockerContainerState, DockerImage, PortainerEndpoint, PortainerStack, PortainerStackGitConfig,
+    DockerContainerState, DockerImage, DockerVersion, PortainerEndpoint, PortainerStack,
+    PortainerStackGitConfig,
 };
 pub use portainer::PortainerClient;
 
@@ -110,6 +113,7 @@ pub(crate) fn validate_base_url(base_url: &str) -> Result<Url, ConnectorError> {
 
 pub(crate) fn build_http_client(
     ca_pem: Option<&[u8]>,
+    identity: Option<&ClientIdentity>,
     strict_pq: bool,
 ) -> Result<HttpClient, ConnectorError> {
     let roots = match ca_pem {
@@ -118,15 +122,19 @@ pub(crate) fn build_http_client(
         }
         None => native_root_cert_store().unwrap_or_else(|_| RootCertStore::empty()),
     };
-    build_http_client_with_roots(roots, strict_pq)
+    build_http_client_with_roots(roots, identity, strict_pq)
 }
 
 pub(crate) fn build_http_client_with_roots(
     roots: RootCertStore,
+    identity: Option<&ClientIdentity>,
     strict_pq: bool,
 ) -> Result<HttpClient, ConnectorError> {
-    let tls_config =
+    let mut tls_config =
         pq_client_config(roots, strict_pq).map_err(|err| ConnectorError::Tls(err.to_string()))?;
+    if let Some(identity) = identity {
+        access::use_identity(&mut tls_config, identity)?;
+    }
     let connector = HttpsConnectorBuilder::new()
         .with_tls_config(tls_config)
         .https_or_http()
@@ -186,7 +194,7 @@ async fn send_once(
     let resp = http
         .request(req)
         .await
-        .map_err(|err| ConnectorError::Transport(err.to_string()))?;
+        .map_err(|err| access::connection_error(&err))?;
     let status = resp.status();
     let declared_too_large = resp
         .headers()
@@ -214,7 +222,7 @@ async fn send_once(
 async fn read_body_bounded(mut body: Incoming, limit: usize) -> Result<Vec<u8>, ConnectorError> {
     let mut buf = Vec::new();
     while let Some(frame_result) = body.frame().await {
-        let frame = frame_result.map_err(|err| ConnectorError::Transport(err.to_string()))?;
+        let frame = frame_result.map_err(|err| access::connection_error(&err))?;
         if let Ok(data) = frame.into_data() {
             let next_len = buf
                 .len()

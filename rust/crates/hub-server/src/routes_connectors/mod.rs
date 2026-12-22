@@ -1,6 +1,8 @@
 //! Authenticated connector API sub-router for Proxmox VE, Docker, Portainer,
 //! TrueNAS, Proxmox Backup Server, Home Assistant, and SSRF-safe web probes.
 
+mod containers;
+mod docker_hosts;
 mod errors;
 mod handlers;
 mod models;
@@ -16,16 +18,18 @@ use std::sync::{Arc, RwLock};
 
 use axum::Router;
 use axum::http::HeaderMap;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use labtether_connector_docker::{DockerClient, PortainerClient};
 use labtether_connector_integrations::{HomeAssistantClient, ProbeConfig, WebServiceProbe};
 use labtether_connector_proxmox::ProxmoxClient;
 use labtether_connector_storage::{PbsClient, TrueNasClient};
 use labtether_hub_core::TokenRegistry;
 
+use crate::audit_log::AuditLog;
 use crate::http_util;
 use crate::pg_backing::PgHubRepos;
 
+use docker_hosts::DockerHosts;
 use errors::ApiError;
 use handlers::{
     docker_container_action, docker_containers, homeassistant_states, list_connectors,
@@ -34,6 +38,7 @@ use handlers::{
 use models::{normalize_registration, sanitize_summary_url};
 
 pub(super) use crate::http_util::read_json_body;
+pub(crate) use containers::list_error as docker_host_error;
 pub use models::{
     ConnectorKind, ConnectorSummary, DockerActionResponse, ErrorBody, ProbeRequest,
     ProxmoxGuestSummary,
@@ -75,7 +80,9 @@ impl Default for ConnectorRegistry {
 pub struct ConnectorsApiState {
     api_tokens: Arc<TokenRegistry>,
     pg: Option<Arc<PgHubRepos>>,
+    audit: AuditLog,
     inner: Arc<RwLock<ConnectorRegistry>>,
+    hosts: DockerHosts,
 }
 
 impl fmt::Debug for ConnectorsApiState {
@@ -103,7 +110,9 @@ impl ConnectorsApiState {
         Self {
             api_tokens,
             pg: None,
+            audit: AuditLog::default(),
             inner: Arc::new(RwLock::new(ConnectorRegistry::default())),
+            hosts: DockerHosts::default(),
         }
     }
 
@@ -112,11 +121,17 @@ impl ConnectorsApiState {
         self
     }
 
+    /// Writes container actions to the Hub's shared audit log.
+    pub fn with_audit(mut self, audit: AuditLog) -> Self {
+        self.audit = audit;
+        self
+    }
+
     pub fn pg_repos(&self) -> Option<&Arc<PgHubRepos>> {
         self.pg.as_ref()
     }
 
-    /// Hydrates connector registry metadata from PostgreSQL when configured.
+    /// Connects the Docker hosts that were saved in PostgreSQL.
     pub async fn hydrate_from_pg(&self) -> Result<(), String> {
         let Some(pg) = &self.pg else {
             return Ok(());
@@ -126,7 +141,7 @@ impl ConnectorsApiState {
             .list_services()
             .await
             .map_err(|e| format!("hydrate connectors metadata: {e}"))?;
-        Ok(())
+        self.load_docker_hosts().await
     }
 
     pub fn allow_token(&self, token: &str) {
@@ -280,6 +295,22 @@ pub fn connectors_router(state: ConnectorsApiState) -> Router {
         .route(
             "/api/v2/connectors/proxmox/{id}/nodes/{node}/guests",
             get(proxmox_node_guests),
+        )
+        .route(
+            "/api/v2/connectors/docker",
+            get(docker_hosts::list).post(docker_hosts::add),
+        )
+        .route(
+            "/api/v2/connectors/docker/test",
+            post(docker_hosts::test_new),
+        )
+        .route(
+            "/api/v2/connectors/docker/{id}",
+            delete(docker_hosts::remove),
+        )
+        .route(
+            "/api/v2/connectors/docker/{id}/test",
+            post(docker_hosts::test_saved),
         )
         .route(
             "/api/v2/connectors/docker/{id}/containers",

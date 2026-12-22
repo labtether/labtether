@@ -10,13 +10,17 @@ use labtether_hub_core::operations::{
     CreateUpdatePlanRequest, UpdatePlan, UpdatePlanStatus, UpdatePlanner, UpdateTargetState,
 };
 use labtether_hub_db::unix_now;
+use tokio::task::JoinSet;
+
+use crate::access;
+use crate::http_util::finish_or_continue;
 
 use super::models::{
     AdvanceRolloutRequest, CreateRolloutRequest, MAX_REQUEST_BYTES, MAX_ROLLOUT_SCOPES,
     MAX_ROLLOUT_TARGETS, MAX_SUMMARY_BYTES, RolloutTargetOutcome,
 };
 use super::{
-    ApiError, DEFAULT_ACTOR_ID, OpsControlState, map_operations_error, read_json_body, read_lock,
+    ApiError, OpsControlState, map_operations_error, read_json_body, read_lock,
     read_optional_json_body, require_asset_id, require_bearer, write_lock,
 };
 
@@ -46,7 +50,7 @@ pub(super) async fn create_rollout(
         failure_threshold: req.failure_threshold,
         scopes: req.scopes,
         dry_run: req.dry_run,
-        created_by: DEFAULT_ACTOR_ID.to_owned(),
+        created_by: access::actor(),
     };
 
     let plan = {
@@ -59,6 +63,10 @@ pub(super) async fn create_rollout(
     if let Some(pg) = &state.pg {
         super::pg_sync::persist_rollout_plan(pg, &plan).await?;
     }
+    let audit = &state.audit;
+    audit
+        .record("rollout.create", &plan.plan_id, "succeeded", &plan.name)
+        .await;
     Ok((StatusCode::CREATED, Json(plan)))
 }
 
@@ -86,6 +94,19 @@ pub(super) async fn advance_rollout(
     let normalized_outcomes = validate_rollout_outcomes(&req.outcomes)?;
     let now = unix_now();
     let plan_key = plan_id.trim();
+    if normalized_outcomes.is_empty() {
+        let (assets, dry_run) = {
+            let updates = read_lock(&state.updates);
+            let assets = updates
+                .next_stage_assets(plan_key)
+                .map_err(map_operations_error)?;
+            let plan = updates.get_plan(plan_key);
+            (assets, plan.is_some_and(|plan| plan.dry_run))
+        };
+        if !assets.is_empty() && !dry_run {
+            return update_stage(state, plan_key, assets).await.map(Json);
+        }
+    }
 
     let updated = {
         let mut updates = write_lock(&state.updates);
@@ -143,7 +164,86 @@ pub(super) async fn advance_rollout(
     if let Some(pg) = &state.pg {
         super::pg_sync::persist_rollout_plan(pg, &updated).await?;
     }
+    let audit = &state.audit;
+    audit
+        .record("rollout.advance", plan_key, "succeeded", &updated.name)
+        .await;
     Ok(Json(updated))
+}
+
+/// Sends the update to every device of a stage and records each answer.
+///
+/// Answers with the plan as it is when the devices need longer than a request may last.
+async fn update_stage(
+    state: OpsControlState,
+    plan_key: &str,
+    assets: Vec<String>,
+) -> Result<UpdatePlan, ApiError> {
+    if !assets.iter().any(|id| state.devices.is_connected(id)) {
+        return Err(ApiError::conflict(match assets.as_slice() {
+            [only] => format!("{only} is not connected."),
+            _ => "None of the next devices is connected.".to_owned(),
+        }));
+    }
+    state.fleet.check_updates_allowed(&assets)?;
+    let names = assets.join(", ");
+    {
+        let mut updates = write_lock(&state.updates);
+        for asset_id in &assets {
+            updates
+                .start_target(plan_key, asset_id, unix_now())
+                .map_err(map_operations_error)?;
+        }
+    }
+    let plan_id = plan_key.to_owned();
+    let ops = state.clone();
+    let actor = access::actor();
+    let work = async move {
+        let audit = &ops.audit;
+        audit
+            .record_for(&actor, "rollout.advance", &plan_id, "started", &names)
+            .await;
+        let mut running = JoinSet::new();
+        for asset_id in assets {
+            let devices = ops.devices.clone();
+            running.spawn(async move {
+                let result = devices
+                    .run(&asset_id, "install its updates", "sysop.packages.update:")
+                    .await;
+                (asset_id, result.err().map(|err| err.to_string()))
+            });
+        }
+        while let Some(Ok((asset_id, error))) = running.join_next().await {
+            let (next, word) = match error {
+                None => (UpdateTargetState::Succeeded, "succeeded"),
+                Some(_) => (UpdateTargetState::Failed, "failed"),
+            };
+            let detail = error.unwrap_or_default();
+            write_lock(&ops.updates)
+                .record_target_result(&plan_id, &asset_id, next, &detail, unix_now())
+                .map_err(map_operations_error)?;
+            let audit = &ops.audit;
+            audit
+                .record_for(&actor, "packages.update", &asset_id, word, &detail)
+                .await;
+        }
+        save_plan(&ops, &plan_id).await
+    };
+    match finish_or_continue(work).await? {
+        Some(result) => result,
+        None => save_plan(&state, plan_key).await,
+    }
+}
+
+async fn save_plan(state: &OpsControlState, plan_key: &str) -> Result<UpdatePlan, ApiError> {
+    let plan = read_lock(&state.updates)
+        .get_plan(plan_key)
+        .cloned()
+        .ok_or_else(|| ApiError::not_found(format!("record not found: {plan_key}")))?;
+    if let Some(pg) = &state.pg {
+        super::pg_sync::persist_rollout_plan(pg, &plan).await?;
+    }
+    Ok(plan)
 }
 
 fn validate_rollout_outcomes(

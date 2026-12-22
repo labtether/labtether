@@ -14,10 +14,6 @@
 
 </div>
 
-<p align="center">
-  <img src="screenshots/dashboard.png" alt="LabTether dashboard" width="900" />
-</p>
-
 LabTether brings Proxmox, TrueNAS, Docker, Home Assistant, and host metrics into
 one self-hosted Rust hub with a native GPUI desktop app, CLI, cross-platform
 agents, and a companion iOS app. Every connection uses TLS 1.3 with hybrid
@@ -42,30 +38,25 @@ post-quantum key exchange (`X25519MLKEM768`) and `AES-256-GCM` encryption at res
 - **Push relay (`services/push-relay`):** Cloudflare Worker forwarding APNs
   alerts and Live Activity updates without placing Apple keys on self-hosted hubs.
 
-## Run the v3 Hub with Docker Compose
+## Set up LabTether
 
-You need Docker with Compose 2.33.1 or newer. From `rust/deploy/`:
+[Set up LabTether](rust/docs/set-up-labtether.md) goes from an empty folder to
+the first connected device in six steps: get the compose file, write the
+settings, start the Hub, connect the desktop app, add a device, check it.
 
-```bash
-cat > .env <<'EOF'
-POSTGRES_PASSWORD=replace-with-url-safe-password
-LABTETHER_API_TOKEN=replace-with-api-token
-LABTETHER_AGENT_TOKEN=replace-with-agent-token
-LABTETHER_TLS_CERT=/etc/labtether/certs/hub.crt
-LABTETHER_TLS_KEY=/etc/labtether/certs/hub.key
-LABTETHER_TLS_STRICT_PQ=true
-EOF
+You need a Linux machine with Docker and the Compose plugin for the Hub. The Hub
+makes its own certificates and listens on port 8443.
 
-docker compose -f docker-compose.v3.yml up -d --build
-```
+- Use your own certificates, back up, update and use the CLI:
+  [v3 Deployment & Operations Guide](rust/docs/v3-cutover-guide.md)
+- Build the image from this repo: `make hub-up`
 
-Full deployment, backup/restore, CLI, agent installer, and GPUI desktop
-instructions live in [rust/docs/v3-cutover-guide.md](rust/docs/v3-cutover-guide.md).
+## Agents and programs
 
-## Install agents
-
-- **Linux / macOS:** `rust/deploy/install-agent.sh`
+- **Linux and macOS:** `rust/deploy/install-agent.sh`
 - **Windows:** `rust/deploy/install-agent.ps1`
+
+Each release has them for these platforms, with a `SHA256SUMS` file:
 
 | Platform | Binary |
 |---|---|
@@ -83,6 +74,7 @@ instructions live in [rust/docs/v3-cutover-guide.md](rust/docs/v3-cutover-guide.
 ## Help
 
 - [Docs](https://labtether.com/docs)
+- [Set up LabTether](rust/docs/set-up-labtether.md)
 - [v3 Deployment & Operations Guide](rust/docs/v3-cutover-guide.md)
 - [Known issues](KNOWN_ISSUES.md) and [support](SUPPORT.md)
 - [Changelog](CHANGELOG.md)

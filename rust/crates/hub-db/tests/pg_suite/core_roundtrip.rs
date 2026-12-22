@@ -31,6 +31,7 @@ async fn postgres_migrations_alerts_and_backup_restore_round_trip() {
         platform: "linux".to_owned(),
         capabilities: vec!["terminal".to_owned()],
         last_seen_unix: 1_700_000_001,
+        ..StoredAsset::default()
     };
     store
         .upsert_asset(nas_initial)
@@ -44,6 +45,7 @@ async fn postgres_migrations_alerts_and_backup_restore_round_trip() {
         platform: "linux".to_owned(),
         capabilities: vec!["terminal".to_owned(), "files".to_owned()],
         last_seen_unix: 1_700_000_010,
+        ..StoredAsset::default()
     };
     let pve = StoredAsset {
         asset_id: "node-02".to_owned(),
@@ -52,6 +54,7 @@ async fn postgres_migrations_alerts_and_backup_restore_round_trip() {
         platform: "linux".to_owned(),
         capabilities: vec!["docker".to_owned()],
         last_seen_unix: 1_700_000_012,
+        ..StoredAsset::default()
     };
     store
         .upsert_asset(nas_updated.clone())
@@ -70,6 +73,7 @@ async fn postgres_migrations_alerts_and_backup_restore_round_trip() {
             active: true,
             acknowledged: false,
             updated_unix: 1_700_000_020,
+            ..StoredAlert::default()
         })
         .await
         .expect("insert alert");

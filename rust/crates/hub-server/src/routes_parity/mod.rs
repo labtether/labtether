@@ -3,9 +3,10 @@
 //! and `/api/v2/assets/{id}` system-operations sub-routes.
 
 mod assets_v2;
-mod docker_web;
+mod docker;
 pub mod push;
 mod push_relay;
+mod web_services;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, PoisonError, RwLock};
@@ -21,6 +22,8 @@ use labtether_hub_db::{HubStore, StoredAsset, unix_now};
 use labtether_protocol::canonical_enrollment_asset_id;
 use serde::{Deserialize, Serialize};
 
+use crate::audit_log::AuditLog;
+use crate::devices::Devices;
 use crate::http_util::{ApiError, read_json_body, require_bearer};
 use crate::routes_connectors::ConnectorsApiState;
 use crate::routes_v2_compat::V2CompatState;
@@ -93,9 +96,8 @@ struct ParityRecords {
     pending_agents: BTreeMap<String, PendingAgentRecord>,
     devices: BTreeMap<String, push::StoredDeviceRegistration>,
     live_activities: BTreeMap<(String, String), push::StoredLiveActivity>,
-    web_overrides: BTreeMap<(String, String), docker_web::WebServiceOverride>,
-    web_alt_urls: BTreeMap<String, docker_web::WebServiceAltUrl>,
-    docker_stacks: Vec<docker_web::DockerStackRecord>,
+    web_overrides: BTreeMap<(String, String), web_services::WebServiceOverride>,
+    web_alt_urls: BTreeMap<String, web_services::WebServiceAltUrl>,
 }
 
 impl ParityRecords {
@@ -110,9 +112,10 @@ impl ParityRecords {
 pub struct ParityApiState {
     api_tokens: Arc<TokenRegistry>,
     store: Arc<dyn HubStore>,
-    agents: Arc<AgentBroker>,
     connectors: ConnectorsApiState,
     v2_compat: V2CompatState,
+    devices: Devices,
+    audit: AuditLog,
     push_relay: Option<Arc<PushRelayForwarder>>,
     inner: Arc<RwLock<ParityRecords>>,
 }
@@ -135,13 +138,20 @@ impl ParityApiState {
         let push_relay = push::PushRelayForwarder::from_env().map(Arc::new);
         Self {
             api_tokens,
+            devices: Devices::new(agents, Arc::clone(&store)),
+            audit: AuditLog::default(),
             store,
-            agents,
             connectors,
             v2_compat,
             push_relay,
             inner: Arc::new(RwLock::new(records)),
         }
+    }
+
+    /// Writes device commands to the Hub's shared audit log.
+    pub fn with_audit(mut self, audit: AuditLog) -> Self {
+        self.audit = audit;
+        self
     }
 
     pub fn set_ca_pem(&self, pem: Option<String>) {
@@ -217,45 +227,47 @@ pub fn parity_router(state: ParityApiState) -> Router {
         )
         .route("/api/v1/agents/approve", post(approve_pending_agent))
         .route("/api/v1/agents/reject", post(reject_pending_agent))
-        .route("/api/v1/docker/hosts", get(docker_web::list_docker_hosts))
+        .route("/api/v1/docker/hosts", get(docker::list_docker_hosts))
         .route(
             "/api/v1/docker/hosts/{id}/containers",
-            get(docker_web::list_docker_host_containers),
+            get(docker::list_docker_host_containers),
         )
         .route(
             "/api/v1/docker/hosts/{id}/stacks",
-            get(docker_web::list_docker_host_stacks),
+            get(docker::list_docker_host_stacks),
         )
-        .route("/api/v1/docker/stacks", get(docker_web::list_docker_stacks))
+        .route("/api/v1/docker/stacks", get(docker::list_docker_stacks))
         .route(
             "/api/v1/docker/containers/{id}/{action}",
-            post(docker_web::docker_container_lifecycle),
+            post(docker::docker_container_lifecycle),
         )
-        .route("/api/v1/services/web", get(docker_web::list_web_services))
+        .route("/api/v1/services/web", get(web_services::list_web_services))
         .route(
             "/api/v1/services/web/categories",
-            get(docker_web::list_web_service_categories),
+            get(web_services::list_web_service_categories),
         )
         .route(
             "/api/v1/services/web/overrides",
-            post(docker_web::upsert_web_service_override)
-                .delete(docker_web::delete_web_service_override),
+            post(web_services::upsert_web_service_override)
+                .delete(web_services::delete_web_service_override),
         )
         .route(
             "/api/v1/services/web/sync",
-            post(docker_web::sync_web_services),
+            post(web_services::sync_web_services),
         )
         .route(
             "/api/v1/services/web/alt-urls",
-            get(docker_web::list_web_service_alt_urls).post(docker_web::create_web_service_alt_url),
+            get(web_services::list_web_service_alt_urls)
+                .post(web_services::create_web_service_alt_url),
         )
         .route(
             "/api/v1/services/web/alt-urls/",
-            get(docker_web::list_web_service_alt_urls).post(docker_web::create_web_service_alt_url),
+            get(web_services::list_web_service_alt_urls)
+                .post(web_services::create_web_service_alt_url),
         )
         .route(
             "/api/v1/services/web/alt-urls/{id}",
-            delete(docker_web::delete_web_service_alt_url),
+            delete(web_services::delete_web_service_alt_url),
         )
         .route("/api/v2/assets/{id}", get(assets_v2::get_asset_detail))
         .route(
@@ -306,7 +318,7 @@ async fn discover(State(state): State<ParityApiState>) -> Json<DiscoverResponse>
     let (tls_enabled, strict_pq) = state.read_records(|r| (r.tls_enabled, r.strict_pq));
     Json(DiscoverResponse {
         name: "LabTether Hub".to_owned(),
-        version: env!("CARGO_PKG_VERSION").to_owned(),
+        version: crate::VERSION.to_owned(),
         protocol_version: 3,
         tls_enabled,
         strict_pq,
@@ -381,6 +393,7 @@ async fn approve_pending_agent(
             platform: pending.platform,
             capabilities: Vec::new(),
             last_seen_unix: unix_now(),
+            ..StoredAsset::default()
         })
         .await
         .map_err(|e| ApiError::internal(e.to_string()))?;

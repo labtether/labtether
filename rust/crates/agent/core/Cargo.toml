@@ -38,6 +38,9 @@ tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync"
 tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+labtether-cli-platform.workspace = true
+
 [dev-dependencies]
 rcgen.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
