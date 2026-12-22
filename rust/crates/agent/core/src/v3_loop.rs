@@ -113,6 +113,11 @@ pub trait V3CommandExecutor: Send + Sync + 'static {
     fn stacks(&self) -> Option<Arc<dyn V3StackService>> {
         None
     }
+
+    /// How many terminals and screens people have open on this device.
+    fn open_sessions(&self) -> usize {
+        self.terminals().map_or(0, |shells| shells.open())
+    }
 }
 
 /// Supplies heartbeat payloads sent on connect and each heartbeat interval.

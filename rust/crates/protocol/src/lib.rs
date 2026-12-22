@@ -12,6 +12,9 @@
 //! - A `null` in place of text, a number or a boolean is an error here. Go
 //!   ignores it. Neither side writes one.
 
+/// Why an agent did not update itself: its work did not end in time. The Hub tries again later.
+pub const AGENT_STAYED_BUSY: &str = "It was still busy after 30 minutes";
+
 mod agent_runtime;
 pub mod cron;
 mod device_files;

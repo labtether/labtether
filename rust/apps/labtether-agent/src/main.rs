@@ -285,6 +285,7 @@ async fn run_v3_daemon(
         }
         () = wait_for_signal() => {
             log::info!("stopping v3 agent");
+            updates.stop_waiting();
             let _ = shutdown.send(true);
         }
         () = updates.restart_wanted() => {

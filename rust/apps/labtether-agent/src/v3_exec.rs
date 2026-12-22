@@ -118,6 +118,12 @@ impl V3CommandExecutor for HostCommandExecutor {
     fn stacks(&self) -> Option<Arc<dyn V3StackService>> {
         self.actions.stacks()
     }
+
+    fn open_sessions(&self) -> usize {
+        let shells = self.terminals().map_or(0, |shells| shells.open());
+        let screens = self.screen.as_ref().map_or(0, |view| view.open_screens());
+        shells + screens
+    }
 }
 
 fn has_shell_metachar(text: &str) -> bool {

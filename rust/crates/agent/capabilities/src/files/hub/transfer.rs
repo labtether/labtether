@@ -86,6 +86,10 @@ impl Transfers {
         lock(&self.open).clear();
     }
 
+    pub(super) fn are_open(&self) -> bool {
+        !lock(&self.open).is_empty()
+    }
+
     fn start(&self, open: &mut Table, files: &HubFiles, id: &str) -> Result<(), FileFailure> {
         if id.is_empty() || id.len() > MAX_ID_BYTES || open.contains_key(id) {
             return Err(bad_request("This transfer cannot be opened."));
