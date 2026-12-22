@@ -167,8 +167,8 @@ async fn audit(hub: &TestHub) -> Vec<[String; 4]> {
     let text = |entry: &Value, key: &str| entry[key].as_str().expect("text").to_owned();
     let mut entries: Vec<_> = list
         .iter()
-        .filter(|entry| text(entry, "action").starts_with("file."))
-        .map(|entry| ["action", "actor", "outcome", "detail"].map(|key| text(entry, key)))
+        .filter(|entry| text(entry, "event_type").starts_with("file."))
+        .map(|entry| ["event_type", "actor_id", "decision", "summary"].map(|key| text(entry, key)))
         .collect();
     entries.sort();
     entries
