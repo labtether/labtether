@@ -3,6 +3,7 @@ resolver = "3"
 members = [
   "crates/protocol",
   "crates/pq-crypto",
+  "crates/release-trust",
   "crates/agent/capabilities",
   "crates/agent/config",
   "crates/agent/core",
@@ -11,6 +12,7 @@ members = [
   "crates/agent/windows-sys",
   "crates/agent/platform",
   "crates/agent/security",
+  "crates/agent/update",
   "crates/cli/client",
   "crates/cli/platform",
   "crates/client-core",
@@ -36,6 +38,7 @@ members = [
 default-members = [
   "crates/protocol",
   "crates/pq-crypto",
+  "crates/release-trust",
   "crates/agent/capabilities",
   "crates/agent/config",
   "crates/agent/core",
@@ -44,6 +47,7 @@ default-members = [
   "crates/agent/windows-sys",
   "crates/agent/platform",
   "crates/agent/security",
+  "crates/agent/update",
   "crates/cli/client",
   "crates/cli/platform",
   "crates/client-core",
@@ -74,6 +78,7 @@ publish = false
 # Internal workspace crates (single source, no cross-repo git-rev pins).
 labtether-protocol = { path = "crates/protocol" }
 labtether-pq-crypto = { path = "crates/pq-crypto" }
+labtether-release-trust = { path = "crates/release-trust" }
 labtether-agent-capabilities = { path = "crates/agent/capabilities" }
 labtether-agent-config = { path = "crates/agent/config" }
 labtether-agent-core = { path = "crates/agent/core" }
@@ -82,6 +87,7 @@ labtether-agent-macos-sys = { path = "crates/agent/macos-sys" }
 labtether-agent-windows-sys = { path = "crates/agent/windows-sys" }
 labtether-agent-platform = { path = "crates/agent/platform" }
 labtether-agent-security = { path = "crates/agent/security" }
+labtether-agent-update = { path = "crates/agent/update" }
 labtether-cli-client = { path = "crates/cli/client" }
 labtether-cli-platform = { path = "crates/cli/platform" }
 labtether-client-core = { path = "crates/client-core" }
@@ -125,6 +131,7 @@ rustix = { version = "1.1.6", default-features = false, features = ["event", "st
 rustls = { version = "0.23.49", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
 rustls-native-certs = "0.8.5"
 rustls-pki-types = { version = "1.16.0", features = ["std"] }
+semver = "1.0.28"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["raw_value"] }
 sha2 = "0.11"
