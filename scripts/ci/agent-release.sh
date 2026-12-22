@@ -38,6 +38,8 @@ cmd_collect() {
   cp "${win}/labtether-agent-rs.exe" "${start}-windows-amd64.exe"
   "${KEY_TOOL}" manifest --folder "${out}" --version "${VERSION}"
   cat "${out}/${MANIFEST}"
+  [[ "$(jq '.files | length' "${out}/${MANIFEST}")" == 4 ]] \
+    || fail "The list does not have the four agent programs."
   {
     echo "manifest_sha256=$(sha256_of "${out}/${MANIFEST}")"
     echo "key_tool_sha256=$(sha256_of "${KEY_TOOL}")"

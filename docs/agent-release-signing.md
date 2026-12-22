@@ -9,7 +9,8 @@ Hub.
 
 A release holds, next to the archives for people:
 
-- the agent programs, such as `labtether-agent-rs-3.0.1-linux-amd64`
+- the agent programs, such as `labtether-agent-rs-3.0.1-linux-amd64`; the
+  installers download the same files
 - `agent-manifest.json`: the version and, for each program, its system,
   processor, name, size and SHA-256
 - `agent-manifest.json.sig`: the signatures on that list, one per key

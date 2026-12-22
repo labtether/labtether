@@ -29,6 +29,27 @@ fn signed(manifest: &[u8], keys: &[&ReleaseKey]) -> Vec<u8> {
     serde_json::to_vec(&SignatureFile { signatures }).unwrap()
 }
 
+/// Risk: agents look for other names than the release and the installers have. The same names are
+/// in scripts/ci/test_release_names.py.
+#[test]
+fn programs_have_the_names_of_the_release() {
+    let name = |system, arch| program_name("v3.0.1", system, arch);
+    assert_eq!(
+        [
+            name(System::Linux, "amd64"),
+            name(System::Linux, "arm64"),
+            name(System::MacOs, "universal"),
+            name(System::Windows, "amd64"),
+        ],
+        [
+            "labtether-agent-rs-3.0.1-linux-amd64",
+            "labtether-agent-rs-3.0.1-linux-arm64",
+            "labtether-agent-rs-3.0.1-macos-universal",
+            "labtether-agent-rs-3.0.1-windows-amd64.exe",
+        ]
+    );
+}
+
 /// Risk: whoever controls the Hub or a proxy makes every device run their program.
 #[test]
 fn only_an_unchanged_release_signed_with_a_built_in_key_is_accepted() {

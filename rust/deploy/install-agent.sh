@@ -311,17 +311,18 @@ fi
 check_url "--hub-url" "${HUB_URL}"
 DOWNLOAD_URL="${DOWNLOAD_URL:-${RELEASE_BASE}/${VERSION}}"
 check_url "--download-url" "${DOWNLOAD_URL}"
-ARCHIVE="rust-${OS}-${ARCH}-${VERSION}.tar.gz"
+# The same file that an agent downloads when it updates itself.
+PROGRAM="labtether-agent-rs-${VERSION#v}-${OS/darwin/macos}-${ARCH}"
 if [ -n "${CA_CERT}" ] && [ -n "${CA_FINGERPRINT}" ]; then die "Use --ca-cert or --ca-fingerprint, not both."; fi
 if [ -n "${CA_CERT}" ]; then grep -q -- '-----BEGIN CERTIFICATE-----' "${CA_CERT}" || die "${CA_CERT} is not a PEM certificate."; fi
 
 if [ "${DRY_RUN}" -eq 1 ]; then
-  printf 'Would download %s/%s, install it as %s and connect it to %s.\n' "${DOWNLOAD_URL}" "${ARCHIVE}" "${BIN_DEST}" "${HUB_URL}"
+  printf 'Would download %s/%s, install it as %s and connect it to %s.\n' "${DOWNLOAD_URL}" "${PROGRAM}" "${BIN_DEST}" "${HUB_URL}"
   exit 0
 fi
 
 [ "$(id -u)" -eq 0 ] || die "Run this script with sudo."
-for tool in curl tar; do command -v "${tool}" >/dev/null 2>&1 || die "This script needs ${tool}."; done
+command -v curl >/dev/null 2>&1 || die "This script needs curl."
 if [ "${OS}" = "linux" ]; then
   command -v systemctl >/dev/null 2>&1 || die "This script needs systemd. Run the agent in a container instead."
   if systemctl is-active --quiet labtether-agent.service; then
@@ -347,12 +348,11 @@ umask 077
 TMP_DIR="$(mktemp -d)"
 CA_NEW="${TMP_DIR}/ca.crt"
 download "${DOWNLOAD_URL}/SHA256SUMS" "${TMP_DIR}/SHA256SUMS"
-download "${DOWNLOAD_URL}/${ARCHIVE}" "${TMP_DIR}/${ARCHIVE}"
-verify_checksum "${TMP_DIR}/SHA256SUMS" "${TMP_DIR}/${ARCHIVE}" "${ARCHIVE}"
-tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "${TMP_DIR}" ./labtether-agent-rs || die "${ARCHIVE} does not contain the agent."
+download "${DOWNLOAD_URL}/${PROGRAM}" "${TMP_DIR}/${PROGRAM}"
+verify_checksum "${TMP_DIR}/SHA256SUMS" "${TMP_DIR}/${PROGRAM}" "${PROGRAM}"
 # Install first: /tmp may not allow programs to run.
 install -d -m 0755 "${INSTALL_DIR}"
-install -m 0755 "${TMP_DIR}/labtether-agent-rs" "${BIN_DEST}.new"
+install -m 0755 "${TMP_DIR}/${PROGRAM}" "${BIN_DEST}.new"
 if ! "${BIN_DEST}.new" help status >/dev/null 2>&1; then
   rm -f "${BIN_DEST}.new"
   die "Agent ${VERSION} is too old for this script. Give a newer --version."

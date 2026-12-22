@@ -299,14 +299,15 @@ if (-not $DownloadUrl) { $DownloadUrl = "https://github.com/labtether/labtether/
 $DownloadUrl = $DownloadUrl.TrimEnd("/")
 Assert-Url $DownloadUrl "-DownloadUrl"
 if ($env:PROCESSOR_ARCHITECTURE -ne "AMD64") { throw "There is no agent for Windows on $env:PROCESSOR_ARCHITECTURE." }
-$archive = "rust-windows-xwin-amd64-$Version.tar.gz"
+# The same file that an agent downloads when it updates itself.
+$program = "labtether-agent-rs-$($Version.Substring(1))-windows-amd64.exe"
 if ($CaCertPath -and $CaFingerprint) { throw "Use -CaCertPath or -CaFingerprint, not both." }
 if ($CaCertPath -and (Get-Content -LiteralPath $CaCertPath -Raw) -notmatch '-----BEGIN CERTIFICATE-----') {
     throw "$CaCertPath is not a PEM certificate."
 }
 
 if ($DryRun) {
-    Write-Output "Would download $DownloadUrl/$archive, install it as $DestBinary and connect it to $HubUrl."
+    Write-Output "Would download $DownloadUrl/$program, install it as $DestBinary and connect it to $HubUrl."
     return
 }
 
@@ -328,14 +329,12 @@ $switching = $false
 try {
     Set-AdminOnlyAccess $tmpDir
     Invoke-WebRequest -Uri "$DownloadUrl/SHA256SUMS" -OutFile "$tmpDir\SHA256SUMS" -UseBasicParsing
-    Invoke-WebRequest -Uri "$DownloadUrl/$archive" -OutFile "$tmpDir\$archive" -UseBasicParsing
-    $expected = Get-ExpectedHash "$tmpDir\SHA256SUMS" $archive
-    if ((Get-FileHash -LiteralPath "$tmpDir\$archive" -Algorithm SHA256).Hash -ne $expected) {
-        throw "The checksum of $archive does not match. Nothing was installed."
+    Invoke-WebRequest -Uri "$DownloadUrl/$program" -OutFile "$tmpDir\$program" -UseBasicParsing
+    $expected = Get-ExpectedHash "$tmpDir\SHA256SUMS" $program
+    if ((Get-FileHash -LiteralPath "$tmpDir\$program" -Algorithm SHA256).Hash -ne $expected) {
+        throw "The checksum of $program does not match. Nothing was installed."
     }
-    & "$env:SystemRoot\System32\tar.exe" -xzf "$tmpDir\$archive" -C $tmpDir "./$BinaryName"
-    if ($LASTEXITCODE -ne 0) { throw "$archive does not contain the agent." }
-    $newBinary = "$tmpDir\$BinaryName"
+    $newBinary = "$tmpDir\$program"
     & $newBinary help status | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Agent $Version is too old for this script. Give a newer -Version." }
 
