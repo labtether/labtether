@@ -15,6 +15,18 @@ pub struct KeyPress {
     pub down: bool,
 }
 
+impl KeyPress {
+    /// The character of this key. `None` for Enter, Ctrl, the arrows and so on.
+    pub fn letter(self) -> Option<char> {
+        const UNICODE: std::ops::RangeInclusive<u32> = 0x0100_0100..=0x0110_ffff;
+        match self.keysym {
+            number @ (0x20..=0x7e | 0xa0..=0xff) => char::from_u32(number),
+            number if UNICODE.contains(&number) => char::from_u32(number - 0x0100_0000),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Modifiers {
     pub shift: bool,

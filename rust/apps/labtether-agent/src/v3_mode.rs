@@ -15,7 +15,7 @@ use labtether_agent_config::files::{
     MAX_CA_FILE_BYTES, MAX_SECRET_FILE_BYTES, read_bounded, read_trimmed,
 };
 use labtether_agent_config::{Environment, LogLevel};
-use labtether_agent_core::remote_view::{self, RemoteView};
+use labtether_agent_core::remote_view::{OwnScreen, RemoteView, screen_server};
 use labtether_agent_core::v3_loop::{
     DeviceAccess, V3AgentLoopConfig, V3HeartbeatProvider, run_v3_agent_loop,
 };
@@ -45,6 +45,8 @@ pub struct V3RuntimeConfig {
     pub heartbeat_interval: Duration,
     pub version: String,
     pub log_level: LogLevel,
+    /// `LABTETHER_REMOTE_VIEW`: `off`, `ask` or `on`. The agent shows the screen itself.
+    pub own_screen: Option<String>,
     /// `LABTETHER_REMOTE_VIEW_VNC`: the VNC server on this device that shows its screen.
     pub screen_server: Option<String>,
 }
@@ -93,6 +95,7 @@ pub fn v3_config_from(
         heartbeat_interval,
         version: version.trim().to_owned(),
         log_level,
+        own_screen: env.get("LABTETHER_REMOTE_VIEW").map(str::to_owned),
         screen_server: env.get("LABTETHER_REMOTE_VIEW_VNC").map(str::to_owned),
     }))
 }
@@ -234,11 +237,11 @@ impl HostHeartbeatProvider {
         }
     }
 
-    /// The screen is offered only while its VNC server runs.
+    /// The screen is offered only while it can be shown.
     fn capabilities(&self) -> Vec<String> {
         let mut capabilities = self.capabilities.clone();
-        if self.screen.as_ref().is_some_and(|it| it.is_available()) {
-            capabilities.push(remote_view::CAPABILITY.to_owned());
+        if let Some(screen) = &self.screen {
+            capabilities.extend(screen.capabilities());
         }
         capabilities
     }
@@ -330,15 +333,22 @@ pub async fn run_v3(
     ExitCode::SUCCESS
 }
 
-/// A mistake in this setting must not take the device offline.
+/// A mistake in these settings must not take the device offline.
 fn screen_of(cfg: &V3RuntimeConfig) -> Option<Arc<RemoteView>> {
-    match remote_view::screen_server(cfg.screen_server.as_deref()?) {
-        Ok(server) => Some(Arc::new(RemoteView::new(server, cfg.transport.clone()))),
-        Err(error) => {
-            log::error!("Remote View is off: LABTETHER_REMOTE_VIEW_VNC: {error}");
-            None
-        }
-    }
+    let wrong = |name: &str, error: String| log::error!("Remote View is off: {name}: {error}");
+    let own = OwnScreen::read(cfg.own_screen.as_deref().unwrap_or_default());
+    let own = own.unwrap_or_else(|error| {
+        wrong("LABTETHER_REMOTE_VIEW", error);
+        None
+    });
+    let server = cfg.screen_server.as_deref().and_then(|setting| {
+        let server = screen_server(setting);
+        server
+            .map_err(|error| wrong("LABTETHER_REMOTE_VIEW_VNC", error))
+            .ok()
+    });
+    (own.is_some() || server.is_some())
+        .then(|| Arc::new(RemoteView::new(own, server, cfg.transport.clone())))
 }
 
 #[cfg(test)]

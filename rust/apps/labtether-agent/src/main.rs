@@ -22,7 +22,7 @@ mod windows_host;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use labtether_agent_config::{ConfigWarning, Environment, HostFacts};
+use labtether_agent_config::{ConfigWarning, Environment, HostFacts, LogLevel};
 use labtether_agent_core::{Agent, Timing};
 #[cfg(unix)]
 use tokio::signal::unix::{SignalKind, signal};
@@ -129,6 +129,11 @@ fn main() -> ExitCode {
     {
         println!("labtether-agent-rs {VERSION}");
         return ExitCode::SUCCESS;
+    }
+    // Runs as the person who is signed in, who cannot read the settings of the agent.
+    if cli_args == ["screen"] {
+        logger::init(LogLevel::Info);
+        return labtether_agent_screen::run();
     }
     let hub_env = v3_setup::load_environment(!cli_args.is_empty());
     match cli_args.first().map(String::as_str) {

@@ -8,7 +8,9 @@ use futures_util::stream::SplitStream;
 use futures_util::{SinkExt, StreamExt};
 use http::HeaderValue;
 use labtether_client_core::remote_view::{REMOTE_VIEW_PATH, TICKET_HEADER};
-use labtether_rfb::{Client, Event, KeyPress, Mode, RfbError, Tile};
+use labtether_rfb::{
+    Client, Event, KeyPress, Mode, PointerKind, Rect, RfbError, TextProblem, Tile,
+};
 use tokio::runtime::Builder;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::time::{Instant, sleep_until, timeout};
@@ -20,6 +22,8 @@ use crate::live_events::Socket;
 
 /// From the ticket to the first word of the picture. The Hub gives the device 15 seconds.
 const SIGN_IN_TIME: Duration = Duration::from_secs(30);
+/// Somebody at the device has 45 seconds to allow it.
+const ANSWER_TIME: Duration = Duration::from_secs(60);
 /// The Hub sends a ping every 20 seconds.
 const SILENCE: Duration = Duration::from_secs(65);
 const CLOSE_TIME: Duration = Duration::from_secs(2);
@@ -36,7 +40,9 @@ pub(super) enum Command {
         x: u32,
         y: u32,
     },
-    Clipboard(Vec<u8>),
+    Clipboard(String),
+    /// One part of the screen, or all of it. The rest is not sent any more.
+    LookAt(Option<Rect>),
     /// The last picture is on the screen of the person, so there may be a next one.
     Drawn,
 }
@@ -50,8 +56,13 @@ pub(super) enum Update {
         width: u32,
         height: u32,
     },
+    /// Where each monitor lies on the screen.
+    Monitors(Vec<Rect>),
+    Pointer(PointerKind),
     /// Text that was copied on the device.
     Clipboard(String),
+    /// What became of a [`Command::Clipboard`].
+    Copied(Result<(), TextProblem>),
     /// Nothing comes after this.
     Ended(End),
 }
@@ -159,6 +170,7 @@ async fn show(
         updates,
         outgoing,
         is_ready: false,
+        ready_by: Instant::now() + SIGN_IN_TIME,
         is_drawn: true,
         is_whole: false,
         has_asked: true,
@@ -187,6 +199,7 @@ struct Viewer<'a> {
     updates: &'a UnboundedSender<Update>,
     outgoing: UnboundedSender<Vec<u8>>,
     is_ready: bool,
+    ready_by: Instant,
     /// The person sees the last picture that went to them.
     is_drawn: bool,
     /// The copy of the screen holds all of an update, and not only its upper half.
@@ -201,13 +214,12 @@ impl Viewer<'_> {
         mut from_hub: SplitStream<Socket>,
         mut commands: UnboundedReceiver<Command>,
     ) -> Option<End> {
-        let ready_by = Instant::now() + SIGN_IN_TIME;
         let mut heard = Instant::now();
         loop {
             let limit = if self.is_ready {
                 heard + SILENCE
             } else {
-                ready_by
+                self.ready_by
             };
             tokio::select! {
                 message = from_hub.next() => {
@@ -246,6 +258,7 @@ impl Viewer<'_> {
     fn receive(&mut self, bytes: &[u8]) -> Result<(), End> {
         for event in self.client.receive(bytes)? {
             match event {
+                Event::Greeted => self.ready_by = Instant::now() + ANSWER_TIME,
                 Event::Ready { .. } => {
                     self.is_ready = true;
                     self.tell(Update::Ready);
@@ -255,6 +268,8 @@ impl Viewer<'_> {
                     self.has_asked = false;
                 }
                 Event::Resized => {}
+                Event::Screens(monitors) => self.tell(Update::Monitors(monitors)),
+                Event::Pointer(kind) => self.tell(Update::Pointer(kind)),
                 Event::Clipboard(text) => self.tell(Update::Clipboard(text)),
             }
         }
@@ -275,7 +290,14 @@ impl Viewer<'_> {
             match command {
                 Command::Press(key) => self.client.press(key),
                 Command::Point { buttons, x, y } => self.client.point(buttons, x, y),
-                Command::Clipboard(text) => self.client.send_clipboard(&text),
+                Command::Clipboard(text) => {
+                    let sent = self.client.send_clipboard(&text);
+                    self.tell(Update::Copied(sent));
+                }
+                Command::LookAt(part) => {
+                    self.client.look_at(part);
+                    self.has_asked = true;
+                }
                 Command::Drawn => {
                     self.is_drawn = true;
                     self.show_changes();
@@ -347,6 +369,7 @@ mod tests {
             updates: &updates,
             outgoing: mpsc::unbounded_channel().0,
             is_ready: false,
+            ready_by: Instant::now(),
             is_drawn: true,
             is_whole: false,
             has_asked: true,

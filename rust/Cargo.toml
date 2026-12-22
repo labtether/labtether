@@ -11,6 +11,7 @@ members = [
   "crates/agent/macos-sys",
   "crates/agent/windows-sys",
   "crates/agent/platform",
+  "crates/agent/screen",
   "crates/agent/security",
   "crates/cli/client",
   "crates/cli/platform",
@@ -45,6 +46,7 @@ default-members = [
   "crates/agent/macos-sys",
   "crates/agent/windows-sys",
   "crates/agent/platform",
+  "crates/agent/screen",
   "crates/agent/security",
   "crates/cli/client",
   "crates/cli/platform",
@@ -85,6 +87,7 @@ labtether-agent-local-api = { path = "crates/agent/local-api" }
 labtether-agent-macos-sys = { path = "crates/agent/macos-sys" }
 labtether-agent-windows-sys = { path = "crates/agent/windows-sys" }
 labtether-agent-platform = { path = "crates/agent/platform" }
+labtether-agent-screen = { path = "crates/agent/screen" }
 labtether-agent-security = { path = "crates/agent/security" }
 labtether-cli-client = { path = "crates/cli/client" }
 labtether-cli-platform = { path = "crates/cli/platform" }
@@ -152,6 +155,29 @@ x509-parser = { version = "0.18.1", default-features = false }
 
 # Test-only dependencies.
 rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "pem", "aws_lc_rs"] }
+
+# The helper that shows the screen of a device. Its windows load the libraries of the desktop
+# when they open, so the agent still builds and runs where there is none.
+arboard = { version = "3.7.0", default-features = false }
+ashpd = { version = "0.14.3", default-features = false, features = ["remote_desktop", "screencast", "tokio"] }
+cosmic-text = "0.19.0"
+softbuffer = { version = "0.4.8", default-features = false, features = ["wayland", "wayland-dlopen", "x11", "x11-dlopen"] }
+windows-capture = "2.0.1"
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "wayland", "wayland-dlopen", "x11"] }
+x11rb = { version = "0.14.0", features = ["damage", "randr", "xfixes", "xkb", "xtest"] }
+xkeysym = "0.2.1"
+
+# The same for macOS, only for `labtether-agent-macos-sys`.
+block2 = "0.6.2"
+dispatch2 = "0.3.1"
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSPasteboard", "std"] }
+objc2-core-foundation = "0.3.2"
+objc2-core-graphics = "0.3.2"
+objc2-core-media = "0.3.2"
+objc2-core-video = "0.3.2"
+objc2-foundation = "0.3.2"
+objc2-screen-capture-kit = "0.3.2"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

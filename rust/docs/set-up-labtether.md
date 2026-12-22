@@ -119,19 +119,38 @@ sudo labtether-agent-rs status
 
 ## See the screen of a device
 
-Remote View shows the screen that a VNC server on the device offers. Add its address to the agent's settings:
+Remote View is off until you turn it on in the settings of the device:
 
 ```text
-LABTETHER_REMOTE_VIEW_VNC=127.0.0.1:5900
+LABTETHER_REMOTE_VIEW=ask
 ```
+
+With `ask`, the person at the device allows it each time. With `on`, the screen opens without a question. Either way a notice on the screen says who is watching, with a button that ends it.
 
 - Linux: `/etc/labtether/agent.env`, then `sudo systemctl restart labtether-agent-rs`
 - macOS: `/etc/labtether/agent.env`, then `sudo launchctl kickstart -k system/com.labtether.agent`
 - Windows: `C:\ProgramData\LabTether\agent.env`, then restart the device
 
-The address must be on the device itself. When the VNC server answers, the device has a Remote View button in the desktop app. The app asks for the VNC password each time and does not save it.
+The device then has a Remote View button in the desktop app, for the roles operator and admin.
 
-This needs the role operator or admin. A viewer sees how devices are doing, but not their screens, files, terminals, processes, cron jobs or service logs.
+A viewer sees how devices are doing, but not their screens, files, terminals, processes, cron jobs or service logs.
+
+The agent shows the screen of the person who is signed in at the device. The login screen and a locked screen are not shown.
+
+- Linux with X11: works after the next sign-in.
+- Linux with Wayland: the desktop asks the person each time, also with `on`. It needs the packages `gstreamer1.0-tools` and `gstreamer1.0-pipewire` (their names on Debian and Ubuntu).
+- macOS: allow `labtether-agent-rs` under System Settings > Privacy & Security, in Screen & System Audio Recording and, for typing and clicking, in Accessibility.
+- Windows: windows of programs that run as administrator are shown and do not take keys and clicks.
+
+### With a VNC server
+
+A device can show the screen of its own VNC server instead, for example at the login screen:
+
+```text
+LABTETHER_REMOTE_VIEW_VNC=127.0.0.1:5900
+```
+
+The address must be on the device itself. The app asks for the VNC password each time and does not save it. With both settings, the VNC server is used while nobody is signed in.
 
 ## When it does not connect
 

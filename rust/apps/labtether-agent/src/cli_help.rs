@@ -32,6 +32,15 @@ Usage:
   labtether-agent-rs healthcheck [--timeout-secs <seconds>]
 ";
 
+const SCREEN_HELP: &str = "\
+Show the screen of this session to people who have access to this device on the Hub.
+It starts with each session and shows nothing until LABTETHER_REMOTE_VIEW in the
+settings of the agent is 'ask' or 'on'.
+
+Usage:
+  labtether-agent-rs screen
+";
+
 pub(crate) fn print_version<W: Write>(settings: &Settings, out: &mut W) {
     let version = settings.version.trim();
     let version = if version.is_empty() { "dev" } else { version };
@@ -77,6 +86,10 @@ pub(crate) fn print_top_level_help<W: Write>(settings: &Settings, out: &mut W) {
         out,
         "  healthcheck Exit 0 when the agent is healthy (for containers)"
     );
+    let _ = writeln!(
+        out,
+        "  screen      Show the screen of this session (starts by itself)"
+    );
     let _ = writeln!(out, "  help        Show this help message");
     let _ = writeln!(out);
     let _ = writeln!(
@@ -111,6 +124,10 @@ pub(crate) fn print_subcommand_help<W: Write>(
             let _ = out.write_all(TRUST_HUB_HELP.as_bytes());
             0
         }
+        "screen" => {
+            let _ = out.write_all(SCREEN_HELP.as_bytes());
+            0
+        }
         "healthcheck" => {
             let _ = out.write_all(HEALTHCHECK_HELP.as_bytes());
             0
@@ -120,7 +137,7 @@ pub(crate) fn print_subcommand_help<W: Write>(
             let _ = writeln!(out);
             let _ = writeln!(
                 out,
-                "Available commands: settings, identity, status, trust-hub, healthcheck"
+                "Available commands: settings, identity, status, trust-hub, screen, healthcheck"
             );
             1
         }

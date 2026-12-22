@@ -1,27 +1,13 @@
 //! The viewer's side: signs in, asks for changes and draws them on a [`Screen`].
 
+use crate::extension::{ANY_TEXT, POINTER_KIND, PointerKind};
 use crate::keyboard::KeyPress;
-use crate::password::{self, CHALLENGE_BYTES};
 use crate::reader::{Reader, be16, be32};
 use crate::screen::{Rect, Screen};
 use crate::zrle::Zrle;
-use crate::{
-    MAX_CLIPBOARD_BYTES, RfbError, VERSION_3_7, VERSION_3_8, VERSION_BYTES, from_viewer, security,
-};
+use crate::{MAX_CLIPBOARD_BYTES, RfbError, encoding, from_latin1, from_viewer, latin1};
 
-/// The longest text a screen server says about itself.
-const MAX_TEXT_BYTES: usize = 4 * 1024;
-const MAX_REASON_CHARS: usize = 200;
-
-mod encoding {
-    pub const RAW: i32 = 0;
-    pub const COPY_RECT: i32 = 1;
-    pub const ZRLE: i32 = 16;
-    /// The screen has a new size.
-    pub const DESKTOP_SIZE: i32 = -223;
-    /// The shape of the pointer, sent apart from the picture.
-    pub const CURSOR: i32 = -239;
-}
+mod sign_in;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -32,14 +18,28 @@ pub enum Mode {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
+    /// The device answered. It may still ask somebody there before it goes on.
+    Greeted,
     /// Signed in. The picture follows.
     Ready { name: String },
     /// The screen has a new size. Everything on it is sent again.
     Resized,
     /// All of one update is on the screen.
     Updated,
+    /// Where each monitor lies on the screen.
+    Screens(Vec<Rect>),
+    /// What the pointer on the device looks like from now on.
+    Pointer(PointerKind),
     /// Text that was copied on the device.
     Clipboard(String),
+}
+
+/// Why text cannot go to the clipboard of the device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextProblem {
+    TooLong,
+    /// VNC knows only Latin-1.
+    Letters,
 }
 
 enum Step {
@@ -70,6 +70,9 @@ pub struct Client {
     speaks_3_8: bool,
     zrle: Zrle,
     screen: Screen,
+    /// The part of the screen that the person looks at. `None` is all of it.
+    view: Option<Rect>,
+    any_text: bool,
 }
 
 impl Client {
@@ -84,6 +87,8 @@ impl Client {
             speaks_3_8: true,
             zrle: Zrle::new(),
             screen: Screen::default(),
+            view: None,
+            any_text: false,
         }
     }
 
@@ -135,22 +140,37 @@ impl Client {
         self.output.extend_from_slice(&y.to_be_bytes());
     }
 
-    /// Puts text on the clipboard of the device. It is in the form that [`latin1`] gives.
-    pub fn send_clipboard(&mut self, text: &[u8]) {
-        if self.mode == Mode::ViewOnly || text.len() > MAX_CLIPBOARD_BYTES {
-            return;
+    /// Looks at one part of the screen from now on, or at all of it, and asks for that part.
+    /// The rest is not sent any more.
+    pub fn look_at(&mut self, view: Option<Rect>) {
+        self.view = view;
+        self.ask(false);
+    }
+
+    /// Puts text on the clipboard of the device.
+    pub fn send_clipboard(&mut self, text: &str) -> Result<(), TextProblem> {
+        let text = if self.any_text {
+            text.replace("\r\n", "\n").into_bytes()
+        } else {
+            latin1(text).ok_or(TextProblem::Letters)?
+        };
+        if text.len() > MAX_CLIPBOARD_BYTES {
+            return Err(TextProblem::TooLong);
         }
-        self.output
-            .extend_from_slice(&[from_viewer::CUT_TEXT, 0, 0, 0]);
-        self.output
-            .extend_from_slice(&(text.len() as u32).to_be_bytes());
-        self.output.extend_from_slice(text);
+        if self.mode == Mode::Control {
+            self.output
+                .extend_from_slice(&[from_viewer::CUT_TEXT, 0, 0, 0]);
+            self.output
+                .extend_from_slice(&(text.len() as u32).to_be_bytes());
+            self.output.extend_from_slice(&text);
+        }
+        Ok(())
     }
 
     /// Does one step. `false` when it needs more bytes for it.
     fn advance(&mut self, events: &mut Vec<Event>) -> Result<bool, RfbError> {
         match &mut self.step {
-            Step::Version => self.version(),
+            Step::Version => self.version(events),
             Step::SignIns => self.sign_ins(),
             Step::Refusal => self.refusal(),
             Step::Challenge => self.challenge(),
@@ -179,139 +199,6 @@ impl Client {
                 Ok(true)
             }
         }
-    }
-
-    fn version(&mut self) -> Result<bool, RfbError> {
-        let start = self.input.waiting();
-        let known = start.len().min(4);
-        if start[..known] != b"RFB "[..known] {
-            return Err(RfbError::NotRfb);
-        }
-        let Some(version) = self.input.take(VERSION_BYTES) else {
-            return Ok(false);
-        };
-        let number = |part: &[u8]| std::str::from_utf8(part).ok()?.parse::<u32>().ok();
-        let (Some(major), Some(minor)) = (number(&version[4..7]), number(&version[8..11])) else {
-            return Err(RfbError::NotRfb);
-        };
-        if (major, minor) < (3, 7) {
-            return Err(RfbError::TooOld);
-        }
-        self.speaks_3_8 = (major, minor) >= (3, 8);
-        let answer = if self.speaks_3_8 {
-            VERSION_3_8
-        } else {
-            VERSION_3_7
-        };
-        self.output.extend_from_slice(answer);
-        self.step = Step::SignIns;
-        Ok(true)
-    }
-
-    fn sign_ins(&mut self) -> Result<bool, RfbError> {
-        let Some(count) = self.input.peek(1).map(|bytes| usize::from(bytes[0])) else {
-            return Ok(false);
-        };
-        let Some(offered) = self.input.take(1 + count) else {
-            return Ok(false);
-        };
-        let has = |kind| offered[1..].contains(&kind);
-        // Without a password when the server allows that, so that nobody is asked for nothing.
-        let (choice, next) = if count == 0 {
-            self.step = Step::Refusal;
-            return Ok(true);
-        } else if has(security::NONE) {
-            (security::NONE, Step::SignInResult)
-        } else if !has(security::VNC_PASSWORD) {
-            return Err(RfbError::UnknownSignIn);
-        } else if self.password.is_none() {
-            return Err(RfbError::PasswordNeeded);
-        } else {
-            (security::VNC_PASSWORD, Step::Challenge)
-        };
-        self.output.push(choice);
-        self.step = next;
-        if choice == security::NONE {
-            self.password = None;
-            if !self.speaks_3_8 {
-                self.signed_in();
-            }
-        }
-        Ok(true)
-    }
-
-    fn refusal(&mut self) -> Result<bool, RfbError> {
-        let Some(length) = self.input.peek(4).map(|bytes| be32(bytes, 0) as usize) else {
-            return Ok(false);
-        };
-        let Some(reason) = self.input.peek(4 + length.min(MAX_TEXT_BYTES)) else {
-            return Ok(false);
-        };
-        let reason: String = from_latin1(&reason[4..])
-            .chars()
-            .filter(|letter| !letter.is_control())
-            .take(MAX_REASON_CHARS)
-            .collect();
-        Err(RfbError::Refused(reason))
-    }
-
-    fn challenge(&mut self) -> Result<bool, RfbError> {
-        let Some(challenge) = self.input.take(CHALLENGE_BYTES) else {
-            return Ok(false);
-        };
-        let password = self.password.as_deref().unwrap_or_default();
-        self.output
-            .extend_from_slice(&password::answer(password, challenge));
-        self.step = Step::SignInResult;
-        Ok(true)
-    }
-
-    fn sign_in_result(&mut self) -> Result<bool, RfbError> {
-        let Some(result) = self.input.take(4).map(|bytes| be32(bytes, 0)) else {
-            return Ok(false);
-        };
-        if result == 0 {
-            self.signed_in();
-            return Ok(true);
-        }
-        if self.password.is_some() {
-            return Err(RfbError::WrongPassword);
-        }
-        if !self.speaks_3_8 {
-            return Err(RfbError::Refused("no reason given".to_owned()));
-        }
-        self.step = Step::Refusal;
-        Ok(true)
-    }
-
-    fn signed_in(&mut self) {
-        self.password = None;
-        // Leave other viewers of the same screen connected.
-        self.output.push(1);
-        self.step = Step::Description;
-    }
-
-    fn description(&mut self, events: &mut Vec<Event>) -> Result<bool, RfbError> {
-        const FIXED: usize = 24;
-        let Some(start) = self.input.peek(FIXED) else {
-            return Ok(false);
-        };
-        let (width, height) = (be16(start, 0), be16(start, 2));
-        let name = be32(start, 20) as usize;
-        if name > MAX_TEXT_BYTES {
-            return Err(RfbError::BadData);
-        }
-        let Some(all) = self.input.take(FIXED + name) else {
-            return Ok(false);
-        };
-        let name = String::from_utf8_lossy(&all[FIXED..]).into_owned();
-        self.screen.resize(u32::from(width), u32::from(height))?;
-        self.set_format();
-        self.set_encodings();
-        self.ask(false);
-        self.step = Step::Message;
-        events.push(Event::Ready { name });
-        Ok(true)
     }
 
     fn set_format(&mut self) {
@@ -346,11 +233,14 @@ impl Client {
             encoding::ZRLE,
             encoding::RAW,
             encoding::DESKTOP_SIZE,
+            encoding::SCREENS,
+            ANY_TEXT,
         ];
         if self.mode == Mode::Control {
             // The person's own pointer is the pointer. Without this the server draws a second
             // one that follows late. A person who only watches does see the one on the device.
             encodings.push(encoding::CURSOR);
+            encodings.push(POINTER_KIND);
         }
         self.output
             .extend_from_slice(&[from_viewer::SET_ENCODINGS, 0, 0, encodings.len() as u8]);
@@ -360,17 +250,15 @@ impl Client {
     }
 
     fn ask(&mut self, only_changes: bool) {
-        let (width, height) = (self.screen.width() as u16, self.screen.height() as u16);
-        self.output.extend_from_slice(&[
-            from_viewer::UPDATE_REQUEST,
-            u8::from(only_changes),
-            0,
-            0,
-            0,
-            0,
-        ]);
-        self.output.extend_from_slice(&width.to_be_bytes());
-        self.output.extend_from_slice(&height.to_be_bytes());
+        let whole = self.screen.whole();
+        let view = self.view.map_or(whole, |view| view.overlap(whole));
+        let view = if view.is_empty() { whole } else { view };
+        self.output
+            .extend_from_slice(&[from_viewer::UPDATE_REQUEST, u8::from(only_changes)]);
+        for number in [view.x, view.y, view.width, view.height] {
+            self.output
+                .extend_from_slice(&(number as u16).to_be_bytes());
+        }
     }
 
     fn message(&mut self, events: &mut Vec<Event>) -> Result<bool, RfbError> {
@@ -407,7 +295,12 @@ impl Client {
                     let Some(text) = self.input.take(8 + length) else {
                         return Ok(false);
                     };
-                    events.push(Event::Clipboard(from_latin1(&text[8..])));
+                    let text = &text[8..];
+                    events.push(Event::Clipboard(if self.any_text {
+                        String::from_utf8_lossy(text).into_owned()
+                    } else {
+                        from_latin1(text)
+                    }));
                 }
             }
             _ => return Err(RfbError::BadData),
@@ -437,9 +330,43 @@ impl Client {
         match encoding {
             encoding::DESKTOP_SIZE => {
                 self.input.skip(HEAD);
-                self.screen.resize(rect.width, rect.height)?;
-                self.ask(false);
-                events.push(Event::Resized);
+                self.resize(rect, events)?;
+                self.step = next;
+            }
+            encoding::SCREENS => {
+                const SCREEN: usize = 16;
+                let Some(count) = self.input.peek(HEAD + 1).map(|start| start[HEAD]) else {
+                    return Ok(false);
+                };
+                let length = HEAD + 4 + usize::from(count) * SCREEN;
+                let Some(all) = self.input.take(length) else {
+                    return Ok(false);
+                };
+                let screens = all[HEAD + 4..].as_chunks::<SCREEN>().0;
+                let two = |bytes: &[u8], at| u32::from(be16(bytes, at));
+                let screens = screens.iter().map(|screen| Rect {
+                    x: two(screen, 4),
+                    y: two(screen, 6),
+                    width: two(screen, 8),
+                    height: two(screen, 10),
+                });
+                let screens: Vec<Rect> = screens.collect();
+                if (rect.width, rect.height) != (self.screen.width(), self.screen.height()) {
+                    self.resize(rect, events)?;
+                }
+                let on_screen = |screen: &Rect| !screen.is_empty() && self.screen.contains(*screen);
+                let screens = screens.into_iter().filter(on_screen).collect();
+                events.push(Event::Screens(screens));
+                self.step = next;
+            }
+            ANY_TEXT => {
+                self.input.skip(HEAD);
+                self.any_text = true;
+                self.step = next;
+            }
+            POINTER_KIND => {
+                self.input.skip(HEAD);
+                events.push(Event::Pointer(PointerKind::of(rect.x)));
                 self.step = next;
             }
             encoding::CURSOR => {
@@ -482,6 +409,15 @@ impl Client {
         Ok(true)
     }
 
+    /// The screen has a new size and is asked for again, all of it.
+    fn resize(&mut self, size: Rect, events: &mut Vec<Event>) -> Result<(), RfbError> {
+        self.screen.resize(size.width, size.height)?;
+        self.view = None;
+        self.ask(false);
+        events.push(Event::Resized);
+        Ok(())
+    }
+
     /// Draws the rows that are there, so that a large picture does not wait in memory.
     fn raw(&mut self, rect: Rect, parts: u16) -> Result<bool, RfbError> {
         let row_bytes = rect.width as usize * 4;
@@ -515,18 +451,4 @@ impl Client {
         };
         Ok(true)
     }
-}
-
-/// VNC sends text as Latin-1, where each byte is the character with that number.
-fn from_latin1(bytes: &[u8]) -> String {
-    bytes.iter().copied().map(char::from).collect()
-}
-
-/// Text in the form that VNC sends. `None` when a character does not exist there.
-pub fn latin1(text: &str) -> Option<Vec<u8>> {
-    let lines = text.replace("\r\n", "\n");
-    lines
-        .chars()
-        .map(|letter| u8::try_from(u32::from(letter)).ok())
-        .collect()
 }

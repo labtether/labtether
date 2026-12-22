@@ -17,6 +17,7 @@ labtether-agent-config.workspace = true
 labtether-agent-core.workspace = true
 labtether-agent-local-api.workspace = true
 labtether-agent-platform.workspace = true
+labtether-agent-screen.workspace = true
 labtether-protocol.workspace = true
 jiff.workspace = true
 log.workspace = true

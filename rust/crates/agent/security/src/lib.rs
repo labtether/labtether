@@ -41,6 +41,8 @@ mod readonly;
 #[cfg(target_os = "linux")]
 mod run;
 #[cfg(target_os = "linux")]
+pub mod screen_stream;
+#[cfg(target_os = "linux")]
 mod stream;
 
 pub use log_sanitize::sanitize_log_value;

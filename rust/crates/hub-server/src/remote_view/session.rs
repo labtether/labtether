@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket, close_code};
+use data_encoding::BASE64URL_NOPAD;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use labtether_protocol::CommandRequestData;
@@ -37,7 +38,7 @@ enum End {
     AccessEnded,
     NotVnc,
     TooLong,
-    /// The device could not show its screen, in its own words.
+    /// The device could not show its screen, or closed it, in its own words.
     Refused(String),
 }
 
@@ -104,7 +105,7 @@ impl Session {
             .issue(session, OPEN_TIMEOUT)
             .ok_or_else(|| End::Refused("The Hub is busy. Try again.".to_owned()))?;
         let request = CommandRequestData {
-            command: format!("{OPEN_COMMAND}:{secret}"),
+            command: self.open_command(&secret),
             timeout: OPEN_TIMEOUT.as_secs() as i64,
             ..CommandRequestData::default()
         };
@@ -125,6 +126,16 @@ impl Session {
             }
             Err(_) => Err(End::DeviceOffline),
         }
+    }
+
+    /// Also says who wants to see the screen, for the person at the device.
+    fn open_command(&self, secret: &str) -> String {
+        let mode = match self.mode {
+            Mode::ViewOnly => "view",
+            Mode::Control => "control",
+        };
+        let person = BASE64URL_NOPAD.encode(self.actor.as_bytes());
+        format!("{OPEN_COMMAND}:{secret}:{mode}:{person}")
     }
 
     /// Passes on what the person sends, as far as they may.
@@ -202,7 +213,7 @@ impl Session {
                         return End::PersonLeft;
                     }
                 }
-                Some(Ok(Message::Close(_))) => return End::ScreenServerLeft,
+                Some(Ok(Message::Close(frame))) => return closed_by_device(frame.as_ref()),
                 Some(Ok(_)) => {}
                 Some(Err(_)) | None => return End::DeviceOffline,
             }
@@ -260,6 +271,17 @@ impl Session {
         audit
             .record_for(&self.actor, action, &self.device, outcome, detail)
             .await;
+    }
+}
+
+/// The agent says why it closed its own picture. A VNC server gives no reason.
+fn closed_by_device(frame: Option<&CloseFrame>) -> End {
+    let words = frame.map_or("", |frame| frame.reason.as_str());
+    let words: String = words.chars().filter(|it| !it.is_control()).collect();
+    if words.trim().is_empty() {
+        End::ScreenServerLeft
+    } else {
+        End::Refused(words)
     }
 }
 
