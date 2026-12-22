@@ -38,7 +38,7 @@ pub(crate) fn router(state: Notifications, tokens: Arc<TokenRegistry>) -> Router
         .with_state(state)
 }
 
-/// The check in front of all routes lets a caller without a sign-in through to here.
+/// Guards the routes a second time, behind the check in front of all of them.
 async fn signed_in(
     State(tokens): State<Arc<TokenRegistry>>,
     request: Request,

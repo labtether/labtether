@@ -113,8 +113,8 @@ async fn api_key_is_limited_to_its_scopes_until_deleted() {
 }
 
 /// Risk: somebody who can reach the Hub, without a sign-in, reads where its alerts go, sends
-/// them to a server of their own, or stops them. The check in front of the routes leaves it
-/// to each router to refuse a caller it does not know.
+/// them to a server of their own, or stops them. Or a route that nobody guarded, or that does
+/// not exist, says more than "sign in".
 #[tokio::test]
 async fn notifications_need_a_sign_in() {
     let hub = TestHub::start(HUB_TOKEN, "agent-token").await;
@@ -144,6 +144,8 @@ async fn notifications_need_a_sign_in() {
             assert_eq!(status, StatusCode::UNAUTHORIZED, "{case}");
         }
     }
+    let (status, _) = call(&hub, "", Method::GET, "/api/v2/made-up", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
     let (_, seen) = call(&hub, HUB_TOKEN, Method::GET, area, None).await;
     assert_eq!(seen["channels"].as_array().map(Vec::len), Some(1));
     assert_eq!(seen["channels"][0]["enabled"], true);
