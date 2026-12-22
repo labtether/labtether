@@ -18,6 +18,7 @@ use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep};
 
 use super::{AgentUpdateState, result_text};
+use crate::access::HUB_TOKEN_NAME;
 use crate::devices::DeviceError;
 use crate::http_util::{ApiError, listed, random_id};
 use crate::routes_ops_control::{AGENT_SCOPE, map_operations_error};
@@ -155,7 +156,11 @@ impl AgentUpdateState {
     pub(super) async fn stop(&self, person: &str) -> Result<(), ApiError> {
         let plan = self.latest_plan().filter(is_running);
         let plan = plan.ok_or_else(|| ApiError::conflict("No update of agents is running."))?;
-        let reason = format!("{STOPPED_BY}{person}.");
+        let name = match person {
+            HUB_TOKEN_NAME => "the Hub API token",
+            person => person,
+        };
+        let reason = format!("{STOPPED_BY}{name}.");
         let stop = |planner: &mut UpdatePlanner| {
             let stopped = planner.stop_plan(&plan.plan_id, &reason, unix_now());
             stopped.map(|_| ()).map_err(map_operations_error)

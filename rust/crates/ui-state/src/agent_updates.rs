@@ -140,6 +140,8 @@ pub fn run_words(updates: &AgentUpdates) -> Option<RunWords> {
         steps.map(|step| step.name.as_str()).collect()
     };
     let (updated, total) = (names(StepState::Updated).len(), run.devices.len());
+    let failed = run.devices.iter().filter(|s| s.state == StepState::Failed);
+    let mut problems: Vec<String> = failed.map(|step| step.message.clone()).collect();
     let summary = if run.is_running() {
         match names(StepState::Updating).as_slice() {
             [] => format!("Getting {} ready", run.version),
@@ -147,15 +149,11 @@ pub fn run_words(updates: &AgentUpdates) -> Option<RunWords> {
         }
     } else {
         match run.devices.as_slice() {
-            [only] if !only.message.is_empty() => only.message.clone(),
+            [only] if only.state == StepState::Updated => only.message.clone(),
+            [_] => format!("Not updated to {}", run.version),
             _ => format!("{updated} of {total} devices updated to {}", run.version),
         }
     };
-    let mut problems: Vec<String> = Vec::new();
-    if total > 1 {
-        let failed = run.devices.iter().filter(|s| s.state == StepState::Failed);
-        problems.extend(failed.map(|step| step.message.clone()));
-    }
     problems.extend(run.problem.clone());
     let skipped = names(StepState::Skipped);
     if !run.is_running() && !skipped.is_empty() && total > 1 {
@@ -241,5 +239,10 @@ mod tests {
         assert_eq!(words.summary, "0 of 2 devices updated to 3.0.1");
         let expected = ["nas01 still has 3.0.0", "Not started after that: nas02"];
         assert_eq!(words.problems, expected);
+
+        updates.run.as_mut().unwrap().devices.truncate(1);
+        let words = run_words(&updates).unwrap();
+        assert_eq!(words.summary, "Not updated to 3.0.1");
+        assert_eq!(words.problems, ["nas01 still has 3.0.0"]);
     }
 }
