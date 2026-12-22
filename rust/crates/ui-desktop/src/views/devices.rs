@@ -174,6 +174,7 @@ fn details(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Div {
                             shell.open_logs_of(logs_of.clone(), cx)
                         })),
                 )
+                .children(super::files::open_button(ui, node, cx))
                 .children(power_button(ui, node, target.clone(), cx))
                 .child(div().flex_1())
                 .children(device_menu(ui, node, target, cx)),

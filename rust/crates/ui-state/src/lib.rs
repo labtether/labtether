@@ -4,6 +4,7 @@ mod access;
 mod admin_ui;
 mod automation_ui;
 mod connection;
+pub mod files;
 pub mod forms;
 mod hub_action;
 mod infra;
@@ -18,12 +19,12 @@ mod topology;
 
 use std::collections::HashMap;
 
+use files::FileDialog;
 use forms::OpenForm;
 
 pub use access::{
-    AccessState, DEFAULT_TERMINAL_MAX_LINES, FileBreadcrumb, FileBrowserState, FileEntry,
-    RemoteProtocol, RemoteSessionSummary, RemoteViewState, TerminalBuffer, TerminalSessionSummary,
-    format_byte_size, normalize_posix_path, safe_parent_path,
+    AccessState, DEFAULT_TERMINAL_MAX_LINES, RemoteProtocol, RemoteSessionSummary, RemoteViewState,
+    TerminalBuffer, TerminalSessionSummary,
 };
 pub use admin_ui::{
     AdminUiState, ApiKeyItem, AuditFilter, AuditLogItem, AuditOutcome, EnrollmentTokenItem,
@@ -246,6 +247,8 @@ pub enum Dialog {
     /// Sets up or changes the Hub, using [`DesktopState::connect_form`].
     Connection,
     Form(Box<OpenForm>),
+    /// Something about one file or folder.
+    File(Box<FileDialog>),
 }
 
 #[derive(Debug, Clone, PartialEq)]

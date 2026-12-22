@@ -198,6 +198,15 @@ impl<'a> ActionMenu<'a> {
         self.push(label, false, run)
     }
 
+    /// Like [`Self::item`], for something that cannot be undone.
+    pub fn danger_item(
+        self,
+        label: &'static str,
+        run: impl Fn(&mut DesktopShell, &mut Window, &mut Context<DesktopShell>) + 'static,
+    ) -> Self {
+        self.push(label, true, run)
+    }
+
     pub fn when(self, condition: bool, add: impl FnOnce(Self) -> Self) -> Self {
         if condition { add(self) } else { self }
     }

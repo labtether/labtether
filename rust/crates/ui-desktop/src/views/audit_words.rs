@@ -2,6 +2,7 @@
 
 use labtether_ui_state::{AuditLogItem, AuditOutcome, DesktopState};
 
+use super::file_words;
 use super::words::event_words;
 
 /// The actor that the Hub writes for its own API token.
@@ -12,6 +13,9 @@ const SHORT_ID: usize = 12;
 /// One line of the audit log.
 pub(super) fn sentence(state: &DesktopState, entry: &AuditLogItem) -> String {
     let who = actor(state, &entry.actor);
+    if let Some(words) = file_words::sentence(&who, state.device_name(&entry.target), entry) {
+        return words;
+    }
     let target = target(state, entry);
     if let Some(words) = whole_sentence(entry, &target) {
         return words;

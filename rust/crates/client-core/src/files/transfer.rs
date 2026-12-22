@@ -263,12 +263,12 @@ impl HubClient {
         path: &str,
         part: Option<&[u8]>,
     ) -> Result<Vec<u8>, ClientError> {
-        let kind = RawHttpHeader {
+        let headers = [RawHttpHeader {
             name: "content-type".to_owned(),
             value: "application/octet-stream".to_owned(),
-        };
+        }];
         let path = format!("/{path}");
-        let call = self.send_raw_request(method, &path, &[kind], part, MAX_PART_BYTES);
+        let call = self.send_raw_request(method, &path, &headers, part, MAX_PART_BYTES);
         let RawHttpResponse { status, body, .. } = within(PART, call).await?;
         match status {
             200..=299 => Ok(body),

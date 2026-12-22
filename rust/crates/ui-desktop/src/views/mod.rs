@@ -13,6 +13,7 @@ mod containers;
 mod dashboard;
 mod devices;
 mod dialogs;
+mod file_words;
 mod files;
 mod forms;
 mod frame;
@@ -96,6 +97,13 @@ impl PageView {
         self
     }
 
+    fn toolbar_if(self, toolbar: Option<impl IntoElement>) -> Self {
+        match toolbar {
+            Some(toolbar) => self.toolbar(toolbar),
+            None => self,
+        }
+    }
+
     pub fn panel(mut self, key: impl Into<SharedString>, panel: Option<impl IntoElement>) -> Self {
         self.panel = panel.map(|panel| (key.into(), panel.into_any_element()));
         self
@@ -110,7 +118,7 @@ fn render_page(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
         Page::Services => services::render(ui, cx),
         Page::Containers => containers::render(ui, cx),
         Page::Terminal => terminal::render(),
-        Page::Files => files::render(),
+        Page::Files => files::render(ui, cx),
         Page::RemoteView => remote_view::render(),
         Page::Logs => logs::render(ui, cx),
         Page::Alerts => alerts::render(ui, cx),

@@ -1,7 +1,8 @@
-//! Pure GPUI-free state models for Terminal, Files and Remote View.
+//! Pure GPUI-free state models for Terminal and Remote View.
 
 use std::collections::VecDeque;
 
+use crate::files::FilesState;
 use crate::logs::LogStreamState;
 
 pub const DEFAULT_TERMINAL_MAX_LINES: usize = 2_000;
@@ -103,149 +104,6 @@ impl TerminalBuffer {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct FileEntry {
-    pub name: String,
-    pub path: String,
-    pub is_dir: bool,
-    pub size_bytes: u64,
-    pub modified_unix: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FileBreadcrumb {
-    pub label: String,
-    pub path: String,
-}
-
-/// Normalizes a POSIX path rooted at `/`, clamping `..` at `/` and failing closed on NUL bytes.
-pub fn normalize_posix_path(raw: &str) -> String {
-    if raw.contains('\0') {
-        return "/".into();
-    }
-    let mut parts = Vec::new();
-    for seg in raw.split('/') {
-        match seg {
-            "" | "." => {}
-            ".." => {
-                let _ = parts.pop();
-            }
-            name => parts.push(name),
-        }
-    }
-    if parts.is_empty() {
-        "/".into()
-    } else {
-        format!("/{}", parts.join("/"))
-    }
-}
-
-/// Returns the normalized parent directory of `path`, clamped at `/`.
-pub fn safe_parent_path(path: &str) -> String {
-    match normalize_posix_path(path).rsplit_once('/') {
-        Some(("", _)) | None => "/".into(),
-        Some((parent, _)) => parent.into(),
-    }
-}
-
-pub fn format_byte_size(bytes: u64) -> String {
-    match bytes {
-        b if b >= 1 << 30 => format!("{:.1} GiB", b as f64 / (1_u64 << 30) as f64),
-        b if b >= 1 << 20 => format!("{:.1} MiB", b as f64 / (1_u64 << 20) as f64),
-        b if b >= 1 << 10 => format!("{:.1} KiB", b as f64 / (1_u64 << 10) as f64),
-        b => format!("{b} B"),
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FileBrowserState {
-    pub asset_id: Option<String>,
-    pub current_path: String,
-    pub entries: Vec<FileEntry>,
-    pub selected_path: Option<String>,
-}
-
-impl Default for FileBrowserState {
-    fn default() -> Self {
-        Self {
-            asset_id: None,
-            current_path: "/".into(),
-            entries: Vec::new(),
-            selected_path: None,
-        }
-    }
-}
-
-impl FileBrowserState {
-    pub fn can_go_parent(&self) -> bool {
-        normalize_posix_path(&self.current_path) != "/"
-    }
-
-    pub fn set_path(&mut self, path: impl AsRef<str>) {
-        let next = normalize_posix_path(path.as_ref());
-        if self.current_path != next {
-            self.current_path = next;
-            self.selected_path = None;
-        }
-    }
-
-    pub fn navigate_parent(&mut self) -> bool {
-        let parent = safe_parent_path(&self.current_path);
-        let changed = parent != self.current_path;
-        if changed {
-            self.set_path(parent);
-        }
-        changed
-    }
-
-    pub fn set_entries(&mut self, mut entries: Vec<FileEntry>) {
-        entries
-            .iter_mut()
-            .for_each(|e| e.path = normalize_posix_path(&e.path));
-        entries.sort_by(|a, b| (!a.is_dir, &a.name, &a.path).cmp(&(!b.is_dir, &b.name, &b.path)));
-        self.entries = entries;
-        if self.selected_entry().is_none() {
-            self.selected_path = None;
-        }
-    }
-
-    pub fn select_entry(&mut self, path: Option<String>) -> bool {
-        let Some(raw) = path else {
-            self.selected_path = None;
-            return true;
-        };
-        let next = normalize_posix_path(&raw);
-        let exists = self.entries.iter().any(|e| e.path == next);
-        if exists {
-            self.selected_path = Some(next);
-        }
-        exists
-    }
-
-    pub fn selected_entry(&self) -> Option<&FileEntry> {
-        let sel = self.selected_path.as_deref()?;
-        self.entries.iter().find(|e| e.path == sel)
-    }
-
-    pub fn breadcrumbs(&self) -> Vec<FileBreadcrumb> {
-        let mut out = vec![FileBreadcrumb {
-            label: "/".into(),
-            path: "/".into(),
-        }];
-        let mut cur = String::new();
-        for seg in normalize_posix_path(&self.current_path).split('/') {
-            if !seg.is_empty() {
-                cur = format!("{cur}/{seg}");
-                out.push(FileBreadcrumb {
-                    label: seg.into(),
-                    path: cur.clone(),
-                });
-            }
-        }
-        out
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum RemoteProtocol {
     Vnc,
@@ -327,7 +185,7 @@ impl RemoteViewState {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AccessState {
     pub terminal: TerminalBuffer,
-    pub files: FileBrowserState,
+    pub files: FilesState,
     pub remote: RemoteViewState,
     pub logs: LogStreamState,
 }
@@ -353,33 +211,6 @@ mod tests {
         assert!(b.select_session(Some("s2".into())) && b.lines().is_empty());
         b.set_sessions(vec![mk("s1", "nas01")]);
         assert!(b.active_session().is_none() && TerminalBuffer::new(0).lines().is_empty());
-    }
-
-    /// Risk: `..` segments or NUL bytes escape `/` or leave stale selection.
-    #[test]
-    fn files_clamp_parent_and_sort() {
-        let fe = |n: &str, p: &str, d: bool| FileEntry {
-            name: n.into(),
-            path: p.into(),
-            is_dir: d,
-            ..Default::default()
-        };
-        assert_eq!(normalize_posix_path("/../../etc"), "/etc");
-        assert_eq!(normalize_posix_path("/srv/\0x"), "/");
-        assert_eq!(safe_parent_path("/"), "/");
-        assert_eq!(safe_parent_path("/srv/data/../logs/"), "/srv");
-        let mut f = FileBrowserState::default();
-        assert!(!f.navigate_parent());
-        f.set_path("/srv/data");
-        assert_eq!(f.breadcrumbs().len(), 3);
-        f.set_entries(vec![
-            fe("a.txt", "/srv/data/a.txt", false),
-            fe("dir", "/srv/data/dir", true),
-        ]);
-        assert!(f.entries[0].is_dir && f.select_entry(Some("/srv/data/a.txt".into())));
-        f.set_entries(vec![fe("dir", "/srv/data/dir", true)]);
-        assert!(f.selected_path.is_none() && f.navigate_parent() && f.current_path == "/srv");
-        assert!(f.navigate_parent() && f.current_path == "/" && !f.navigate_parent());
     }
 
     /// Risk: stale remote consoles stay active after their device is gone.
