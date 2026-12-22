@@ -1,6 +1,6 @@
 //! The Containers page: a container and its log, and the forms.
 
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
 use labtether_client_core::containers::{ContainerDetailRecord, LogLineRecord};
 use labtether_client_core::stacks::{StackAnswer, StackDevice, StackList, StackRecord, StackText};
 use labtether_ui_state::docker::{DockerRequest, LogState};
@@ -252,6 +252,18 @@ fn the_log_on_screen_belongs_to_its_container(cx: &mut TestAppContext) {
     assert_eq!(rows(&view, cx), (0, None));
     say(&answers, lines(second, 0, 3), cx);
     assert_eq!(rows(&view, cx).0, 3);
+}
+
+/// Risk: in a small window the panel takes the room of the names, and the list says nothing.
+#[gpui::test]
+fn names_stay_on_screen_beside_the_panel(cx: &mut TestAppContext) {
+    let (_view, _hub, _answers, cx) = mount(state(), cx);
+    cx.simulate_resize(size(px(1000.0), px(700.0)));
+    click(cx, "nav-containers");
+    click(cx, "container-row-c1");
+    assert!(cx.debug_bounds("container-detail").is_some());
+    let name = cx.debug_bounds("container-name-c1").unwrap();
+    assert!(name.size.width >= px(140.0), "{name:?}");
 }
 
 /// Risk: a person sees buttons that the Hub refuses, such as one that reads passwords.

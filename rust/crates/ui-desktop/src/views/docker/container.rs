@@ -52,7 +52,9 @@ pub(in crate::views) fn details(ui: &Ui, cx: &Context<DesktopShell>) -> Option<D
     rows.extend(usage(ui, container));
     match detail {
         // The Hub does not tell this person how the container is set up.
-        _ if !ui.state.can_look_inside("docker:read") => {}
+        _ if !ui.state.can_look_inside("docker:read") => {
+            rows.extend(lines("Ports", container.ports.clone()));
+        }
         None => rows.push(key_value("Details", "Loading")),
         Some(Err(reason)) => rows.push(key_value("Details", reason.clone())),
         Some(Ok(detail)) => rows.extend(facts(ui, container, detail, cx)),
@@ -187,13 +189,15 @@ fn facts(
         ("Networks", networks.collect()),
         ("Mounts", mounts.collect()),
     ] {
-        if !lines.is_empty() {
-            let lines = lines.into_iter().map(|line| div().child(line));
-            let lines = div().flex().flex_col().gap(px(4.0)).children(lines);
-            rows.push(key_value(label, lines));
-        }
+        rows.extend(self::lines(label, lines));
     }
     rows
+}
+
+fn lines(label: &'static str, lines: Vec<String>) -> Option<Div> {
+    let shown = lines.iter().map(|line| div().child(line.clone()));
+    let shown = div().flex().flex_col().gap(px(4.0)).children(shown);
+    (!lines.is_empty()).then(|| key_value(label, shown))
 }
 
 fn cpu_words(usage: UsageRecord) -> String {
