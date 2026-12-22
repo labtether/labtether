@@ -12,7 +12,7 @@ use hyper::server::conn::http1;
 use hyper::service::{Service, service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
-use labtether_pq_crypto::pq_server_config;
+use labtether_pq_crypto::{ServerIdentity, pq_server_config_with_identity};
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, watch};
@@ -87,6 +87,28 @@ where
     .await
 }
 
+/// Like [`serve_pq_tls`], for a certificate that is replaced while the server runs.
+pub async fn serve_pq_tls_with_identity<F>(
+    listener: TcpListener,
+    app: Router,
+    identity: Arc<ServerIdentity>,
+    strict_pq: bool,
+    shutdown: F,
+) -> Result<(), String>
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    let acceptor = pq_acceptor(identity, strict_pq)?;
+    serve_pq_tls_with_acceptor(listener, app, acceptor, shutdown).await;
+    Ok(())
+}
+
+fn pq_acceptor(identity: Arc<ServerIdentity>, strict_pq: bool) -> Result<TlsAcceptor, String> {
+    let config = pq_server_config_with_identity(identity, strict_pq)
+        .map_err(|err| format!("failed to build post-quantum TLS server config: {err}"))?;
+    Ok(TlsAcceptor::from(Arc::new(config)))
+}
+
 /// Serves an Axum [`Router`] over post-quantum TLS 1.3 with explicit connection and HTTP/1 limits.
 pub async fn serve_pq_tls_with_limits<F>(
     listener: TcpListener,
@@ -100,9 +122,9 @@ pub async fn serve_pq_tls_with_limits<F>(
 where
     F: Future<Output = ()> + Send + 'static,
 {
-    let server_config = pq_server_config(certs, key, strict_pq)
+    let identity = ServerIdentity::new(certs, key)
         .map_err(|err| format!("failed to build post-quantum TLS server config: {err}"))?;
-    let acceptor = TlsAcceptor::from(Arc::new(server_config));
+    let acceptor = pq_acceptor(Arc::new(identity), strict_pq)?;
     serve_pq_tls_with_acceptor_and_limits(listener, app, acceptor, limits, shutdown).await;
     Ok(())
 }

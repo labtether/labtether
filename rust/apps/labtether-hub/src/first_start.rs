@@ -44,7 +44,7 @@ pub fn load_ca_pem(
     let named = non_empty_env_with(get, "LABTETHER_CA_CERT")
         .or_else(|| non_empty_env_with(get, "LABTETHER_HEALTHCHECK_CA"))
         .map(std::path::PathBuf::from);
-    let path = named.or_else(|| tls.and_then(|mat| mat.auto_ca_path.clone()))?;
+    let path = named.or_else(|| tls.and_then(|mat| Some(mat.auto_certs.as_ref()?.ca_path())))?;
     match std::fs::read_to_string(&path) {
         Ok(pem) => Some(pem),
         Err(err) => {

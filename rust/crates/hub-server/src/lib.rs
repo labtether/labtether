@@ -75,7 +75,7 @@ pub use routes_v2_compat::{SecurityPostureResponse, V2CompatState, v2_compat_rou
 pub use routes_ws::{WsApiState, ws_router};
 pub use startup::OwnerSetup;
 pub use test_hub::TestHub;
-pub use tls::{TlsServeLimits, serve_pq_tls, serve_pq_tls_with_limits};
+pub use tls::{TlsServeLimits, serve_pq_tls, serve_pq_tls_with_identity, serve_pq_tls_with_limits};
 
 /// The LabTether release this Hub belongs to: the release build's tag, else the workspace
 /// version, which `tests::version_is_the_release_version` keeps equal to the `VERSION` file.

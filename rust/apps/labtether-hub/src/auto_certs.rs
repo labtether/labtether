@@ -1,24 +1,46 @@
 //! The certificates the Hub makes for itself with `LABTETHER_TLS_MODE=auto`.
 //!
 //! An ECDSA P-256 CA and a server certificate under `${LABTETHER_DATA_DIR:-/data}/certs`.
-//! The server certificate is made again when `LABTETHER_EXTERNAL_URL` changes, and `ca.crt`
-//! is copied into `LABTETHER_CA_SHARE_DIR` with mode `0600`.
+//! The server certificate is made again when `LABTETHER_EXTERNAL_URL` changes and before it
+//! runs out, also while the Hub runs. `ca.crt` is copied into `LABTETHER_CA_SHARE_DIR` with
+//! mode `0600`.
 
 use std::fs;
 use std::net::IpAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use labtether_pq_crypto::load_pem_certs;
+use labtether_pq_crypto::{ServerIdentity, load_pem_certs};
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
-    Issuer, KeyPair, KeyUsagePurpose, PKCS_ECDSA_P256_SHA256, SanType,
+    Issuer, KeyPair, KeyUsagePurpose, PKCS_ECDSA_P256_SHA256, SanType, date_time_ymd,
 };
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 use url::Url;
+use x509_parser::certificate::X509Certificate;
 use x509_parser::oid_registry::OID_X509_EXT_AUTHORITY_KEY_IDENTIFIER;
 use x509_parser::parse_x509_certificate;
 
 use crate::env_bootstrap::load_pair;
+
+const DAY: i64 = 24 * 60 * 60;
+/// Apple systems refuse a server certificate that starts after June 2019 and is valid for more
+/// than 825 days.
+const LONGEST: i64 = 825 * DAY;
+const VALID_FOR: i64 = 820 * DAY;
+const RENEW_BEFORE_END: i64 = 365 * DAY;
+/// 2026-12-01, when this rule was written. A clock before it is not set yet, as on a board
+/// without a battery that has not reached a time server.
+const CLOCK_FLOOR: i64 = 1_796_083_200;
+const CHECK_EVERY: Duration = Duration::from_secs(60);
+const RETRY_AFTER: Duration = Duration::from_secs(60 * 60);
+
+/// The clock of this machine in seconds since 1970.
+pub fn system_clock() -> i64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |time| time.as_secs().cast_signed())
+}
 
 fn write_file_mode(path: &Path, contents: &[u8], mode: u32) -> Result<(), String> {
     if let Some(parent) = path.parent() {
@@ -93,7 +115,7 @@ fn generate_ca() -> Result<(String, String), String> {
     Ok((cert.pem(), key.serialize_pem()))
 }
 
-fn leaf_params(sans: &[String]) -> Result<CertificateParams, String> {
+fn leaf_params(sans: &[String], clock: i64) -> Result<CertificateParams, String> {
     let mut params = CertificateParams::new(Vec::<String>::new())
         .map_err(|err| format!("failed to build leaf cert params: {err}"))?;
     params.distinguished_name = DistinguishedName::new();
@@ -108,6 +130,10 @@ fn leaf_params(sans: &[String]) -> Result<CertificateParams, String> {
         .collect::<Result<_, _>>()?;
     // Python 3.13 and newer refuse a server certificate without it.
     params.use_authority_key_identifier_extension = true;
+    // A day in the past, for clients with a clock that is behind.
+    let start = clock.max(CLOCK_FLOOR) - DAY;
+    params.not_before = date_time_ymd(1970, 1, 1) + Duration::from_secs(start.cast_unsigned());
+    params.not_after = params.not_before + Duration::from_secs(VALID_FOR.cast_unsigned());
     Ok(params)
 }
 
@@ -128,93 +154,155 @@ fn sign_leaf(
     Ok(cert.pem())
 }
 
-/// Whether the Hub's CA issued this server certificate without naming the CA's key, as Hubs
-/// up to v3.0.0-alpha.1 did. A certificate from anybody else is not the Hub's to replace.
-fn lacks_authority_key_id(server_cert: &Path, ca_cert_pem: &str) -> bool {
-    let first = |pem: &[u8]| load_pem_certs(pem).ok()?.into_iter().next();
-    let server = fs::read(server_cert).ok().and_then(|pem| first(&pem));
-    let (Some(server), Some(ca)) = (server, first(ca_cert_pem.as_bytes())) else {
-        return false;
-    };
-    let (Ok((_, server)), Ok((_, ca))) =
-        (parse_x509_certificate(&server), parse_x509_certificate(&ca))
+/// Whether the Hub must sign this certificate again. One that another CA signed is not the
+/// Hub's to replace, so the answer is no.
+fn must_sign_again(
+    leaf: &CertificateDer<'_>,
+    ca: &CertificateDer<'_>,
+    names_changed: bool,
+    clock: i64,
+) -> bool {
+    let (Ok((_, leaf)), Ok((_, ca))) = (parse_x509_certificate(leaf), parse_x509_certificate(ca))
     else {
         return false;
     };
-    server.issuer().as_raw() == ca.subject().as_raw()
-        && server
-            .extensions()
-            .iter()
-            .all(|item| item.oid != OID_X509_EXT_AUTHORITY_KEY_IDENTIFIER)
+    leaf.issuer().as_raw() == ca.subject().as_raw()
+        && leaf.verify_signature(Some(ca.public_key())).is_ok()
+        && (names_changed || is_outdated(&leaf, clock))
 }
 
-/// Loads the CA and the server certificate of the Hub, and makes what is missing. The CA and
-/// the server's key stay the same for good, because clients trust or pin them.
-pub fn ensure_auto_certs(
-    certs_dir: &Path,
-    external_url: Option<&str>,
-    ca_share_dir: Option<&Path>,
-) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), String> {
-    fs::create_dir_all(certs_dir)
-        .map_err(|err| format!("failed to create '{}': {err}", certs_dir.display()))?;
-    let ca_cert_path = certs_dir.join("ca.crt");
-    let ca_key_path = certs_dir.join("ca.key");
-    let server_cert_path = certs_dir.join("server.crt");
-    let server_key_path = certs_dir.join("server.key");
-    let sans_marker_path = certs_dir.join("server.sans");
+/// Hubs up to v3.0.0-alpha.1 did not name the CA's key and made the certificate valid from
+/// 1975 to 4096. Apple systems accept that only because it starts before July 2019.
+///
+/// A certificate from the future was made while the clock was ahead. Making it again lets
+/// clients in as soon as the clock is right. While the clock is not set, a certificate that
+/// starts later than the clock is fine and stays.
+fn is_outdated(leaf: &X509Certificate<'_>, clock: i64) -> bool {
+    let start = leaf.validity().not_before.timestamp();
+    let end = leaf.validity().not_after.timestamp();
+    let mut extensions = leaf.extensions().iter();
+    !extensions.any(|item| item.oid == OID_X509_EXT_AUTHORITY_KEY_IDENTIFIER)
+        || end - start > LONGEST
+        || end - clock.max(CLOCK_FLOOR) < RENEW_BEFORE_END
+        || (clock >= CLOCK_FLOOR && start > clock)
+}
 
-    let (ca_cert_pem, ca_key_pem) = if ca_cert_path.is_file() && ca_key_path.is_file() {
-        (
-            fs::read_to_string(&ca_cert_path)
-                .map_err(|err| format!("failed to read '{}': {err}", ca_cert_path.display()))?,
-            fs::read_to_string(&ca_key_path)
-                .map_err(|err| format!("failed to read '{}': {err}", ca_key_path.display()))?,
-        )
-    } else {
-        let (cert, key) = generate_ca()?;
-        write_file_mode(&ca_cert_path, cert.as_bytes(), 0o644)?;
-        write_file_mode(&ca_key_path, key.as_bytes(), 0o600)?;
-        (cert, key)
-    };
+fn read_text(path: &Path) -> Result<String, String> {
+    fs::read_to_string(path).map_err(|err| format!("failed to read '{}': {err}", path.display()))
+}
 
-    let sans = collect_sans(external_url);
-    let sans_marker = sans.join("\n");
-    let existing_marker = fs::read_to_string(&sans_marker_path).unwrap_or_default();
-    if !server_cert_path.is_file()
-        || !server_key_path.is_file()
-        || existing_marker.trim() != sans_marker
-        || lacks_authority_key_id(&server_cert_path, &ca_cert_pem)
-    {
-        let saved_key = fs::read_to_string(&server_key_path).ok();
-        let leaf_key = match saved_key.and_then(|pem| KeyPair::from_pem(&pem).ok()) {
-            Some(key) => key,
-            None => {
-                let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)
-                    .map_err(|err| format!("failed to generate server key: {err}"))?;
-                write_file_mode(&server_key_path, key.serialize_pem().as_bytes(), 0o600)?;
-                key
-            }
+/// Where the Hub keeps its own certificates, and what it needs to make them.
+pub struct AutoCerts {
+    pub dir: PathBuf,
+    pub external_url: Option<String>,
+    pub ca_share_dir: Option<PathBuf>,
+}
+
+impl AutoCerts {
+    pub fn ca_path(&self) -> PathBuf {
+        self.dir.join("ca.crt")
+    }
+
+    /// Loads the CA and the server certificate of the Hub, and makes what is missing. The CA
+    /// and the server's key stay the same for good, because clients trust or pin them.
+    pub fn load(
+        &self,
+        clock: i64,
+    ) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), String> {
+        fs::create_dir_all(&self.dir)
+            .map_err(|err| format!("failed to create '{}': {err}", self.dir.display()))?;
+        let ca_cert_path = self.ca_path();
+        let ca_key_path = self.dir.join("ca.key");
+        let server_cert_path = self.dir.join("server.crt");
+        let server_key_path = self.dir.join("server.key");
+        let sans_marker_path = self.dir.join("server.sans");
+
+        let (ca_cert_pem, ca_key_pem) = if ca_cert_path.is_file() && ca_key_path.is_file() {
+            (read_text(&ca_cert_path)?, read_text(&ca_key_path)?)
+        } else {
+            let (cert, key) = generate_ca()?;
+            write_file_mode(&ca_cert_path, cert.as_bytes(), 0o644)?;
+            write_file_mode(&ca_key_path, key.as_bytes(), 0o600)?;
+            (cert, key)
         };
-        let leaf_cert = sign_leaf(&leaf_params(&sans)?, &leaf_key, &ca_cert_pem, &ca_key_pem)?;
-        // Under another name first, so a power cut leaves a whole certificate.
-        let new_cert_path = certs_dir.join("server.crt.new");
-        write_file_mode(&new_cert_path, leaf_cert.as_bytes(), 0o644)?;
-        fs::rename(&new_cert_path, &server_cert_path)
-            .map_err(|err| format!("failed to write '{}': {err}", server_cert_path.display()))?;
-        write_file_mode(&sans_marker_path, sans_marker.as_bytes(), 0o600)?;
+        let ca_certs = load_pem_certs(ca_cert_pem.as_bytes())
+            .map_err(|err| format!("invalid cert '{}': {err}", ca_cert_path.display()))?;
+
+        let sans = collect_sans(self.external_url.as_deref());
+        let sans_marker = sans.join("\n");
+        let names_changed = !server_key_path.is_file()
+            || fs::read_to_string(&sans_marker_path)
+                .unwrap_or_default()
+                .trim()
+                != sans_marker;
+        let is_new = !server_cert_path.is_file();
+        let sign = is_new || {
+            let pem = fs::read(&server_cert_path).unwrap_or_default();
+            let chain = load_pem_certs(&pem).unwrap_or_default();
+            chain
+                .first()
+                .is_some_and(|leaf| must_sign_again(leaf, &ca_certs[0], names_changed, clock))
+        };
+        if sign {
+            let saved_key = fs::read_to_string(&server_key_path).ok();
+            let leaf_key = match saved_key.and_then(|pem| KeyPair::from_pem(&pem).ok()) {
+                Some(key) => key,
+                None => {
+                    let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)
+                        .map_err(|err| format!("failed to generate server key: {err}"))?;
+                    write_file_mode(&server_key_path, key.serialize_pem().as_bytes(), 0o600)?;
+                    key
+                }
+            };
+            let params = leaf_params(&sans, clock)?;
+            let leaf_cert = sign_leaf(&params, &leaf_key, &ca_cert_pem, &ca_key_pem)?;
+            // Under another name first, so a power cut leaves a whole certificate.
+            let new_cert_path = self.dir.join("server.crt.new");
+            write_file_mode(&new_cert_path, leaf_cert.as_bytes(), 0o644)?;
+            fs::rename(&new_cert_path, &server_cert_path).map_err(|err| {
+                format!("failed to write '{}': {err}", server_cert_path.display())
+            })?;
+            write_file_mode(&sans_marker_path, sans_marker.as_bytes(), 0o600)?;
+            if !is_new {
+                let end = params.not_after.date();
+                eprintln!("labtether-hub: renewed the server certificate, valid until {end}");
+            }
+        }
+
+        if let Some(share_dir) = &self.ca_share_dir {
+            write_file_mode(&share_dir.join("ca.crt"), ca_cert_pem.as_bytes(), 0o600)?;
+        }
+
+        let (mut certs, key) = load_pair(&server_cert_path, &server_key_path)?;
+        // Sent along so an app can show the CA's fingerprint and ask to trust it.
+        certs.extend(ca_certs);
+        Ok((certs, key))
     }
 
-    if let Some(share_dir) = ca_share_dir {
-        write_file_mode(&share_dir.join("ca.crt"), ca_cert_pem.as_bytes(), 0o600)?;
+    /// Renews the certificate of the running Hub before it runs out. New connections get the
+    /// new one, and open connections stay open.
+    pub async fn keep_fresh(self, identity: Arc<ServerIdentity>) {
+        loop {
+            tokio::time::sleep(CHECK_EVERY).await;
+            if let Err(err) = self.renew_if_due(&identity, system_clock()) {
+                eprintln!("labtether-hub: could not renew the server certificate: {err}");
+                tokio::time::sleep(RETRY_AFTER).await;
+            }
+        }
     }
 
-    let (mut certs, key) = load_pair(&server_cert_path, &server_key_path)?;
-    // Sent along so an app can show the CA's fingerprint and ask to trust it.
-    certs.extend(
-        load_pem_certs(ca_cert_pem.as_bytes())
-            .map_err(|err| format!("invalid cert '{}': {err}", ca_cert_path.display()))?,
-    );
-    Ok((certs, key))
+    fn renew_if_due(&self, identity: &ServerIdentity, clock: i64) -> Result<(), String> {
+        let chain = identity.certs();
+        let is_due = chain.split_first().is_some_and(|(leaf, issuers)| {
+            let mut issuers = issuers.iter();
+            issuers.any(|ca| must_sign_again(leaf, ca, false, clock))
+        });
+        if !is_due {
+            return Ok(());
+        }
+        let (certs, key) = self.load(clock)?;
+        identity.replace(certs, key).map_err(|err| err.to_string())
+    }
 }
 
 #[cfg(test)]
@@ -224,7 +312,23 @@ mod tests {
 
     use super::*;
 
-    const URL: Option<&str> = Some("https://192.0.2.10:8443");
+    const NOW: i64 = CLOCK_FLOOR + 100 * DAY;
+
+    fn auto_certs(dir: &Path) -> AutoCerts {
+        AutoCerts {
+            dir: dir.to_owned(),
+            external_url: Some("https://192.0.2.10:8443".to_owned()),
+            ca_share_dir: None,
+        }
+    }
+
+    /// First and last second of a certificate, in days from `NOW`.
+    fn valid_days(der: &CertificateDer<'_>) -> (i64, i64) {
+        let (_, cert) = parse_x509_certificate(der).expect("certificate");
+        let valid = cert.validity();
+        let [start, end] = [valid.not_before, valid.not_after].map(|time| time.timestamp() - NOW);
+        (start / DAY, end / DAY)
+    }
 
     /// Issuer, key identifier of the issuer and public key of the server certificate.
     fn server_parts(certs: &Path) -> (Vec<u8>, Option<Vec<u8>>, Vec<u8>) {
@@ -261,16 +365,18 @@ mod tests {
         (ca.subject().as_raw().to_vec(), key_id)
     }
 
-    /// Risk: Python 3.13 and newer, and so Home Assistant, refuse the Hub's certificate. Or an
-    /// update makes a new CA or key, and every client that trusts the old one is locked out.
+    /// Risk: Python 3.13 and newer, and so Home Assistant, refuse the Hub's certificate, or
+    /// Safari and iOS do because it is valid for too long. Or an update makes a new CA or key, and every client that trusts the old
+    /// one is locked out.
     #[test]
-    fn server_certificates_name_the_key_of_their_ca() {
+    fn clients_accept_the_server_certificate_and_keep_their_trust() {
         let dir = std::env::temp_dir().join(format!("lt-auto-certs-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let (fresh, old) = (dir.join("fresh"), dir.join("old"));
-        ensure_auto_certs(&fresh, URL, None).expect("fresh");
-        let (issuer, key_id, _) = server_parts(&fresh);
-        assert_eq!((issuer, key_id), ca_parts(&fresh));
+        let (fresh, old) = (auto_certs(&dir.join("fresh")), auto_certs(&dir.join("old")));
+        let (chain, _) = fresh.load(NOW).expect("fresh");
+        let (issuer, key_id, _) = server_parts(&fresh.dir);
+        assert_eq!((issuer, key_id), ca_parts(&fresh.dir));
+        assert_eq!(valid_days(&chain[0]), (-1, 819));
 
         // A folder of an older Hub, with a CA that has another name and kind of identifier.
         let mut ca = ca_cert_params();
@@ -279,41 +385,64 @@ mod tests {
         ca.key_identifier_method = KeyIdMethod::Sha384;
         let ca_key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).expect("CA key");
         let ca_pem = ca.self_signed(&ca_key).expect("CA").pem();
-        let sans = collect_sans(URL);
-        let mut params = leaf_params(&sans).expect("params");
-        params.use_authority_key_identifier_extension = false;
+        let sans = collect_sans(old.external_url.as_deref());
+        let mut params = leaf_params(&sans, NOW).expect("params");
+        params.not_before = ca.not_before;
+        params.not_after = ca.not_after;
         let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).expect("key");
         let ca_key_pem = ca_key.serialize_pem();
-        let leaf = sign_leaf(&params, &key, &ca_pem, &ca_key_pem).expect("sign");
+        let too_long = sign_leaf(&params, &key, &ca_pem, &ca_key_pem).expect("sign");
         for (name, text) in [
-            ("ca.crt", ca_pem),
-            ("ca.key", ca_key_pem),
-            ("server.crt", leaf),
-            ("server.key", key.serialize_pem()),
-            ("server.sans", sans.join("\n")),
+            ("ca.crt", &ca_pem),
+            ("ca.key", &ca_key_pem),
+            ("server.crt", &too_long),
+            ("server.key", &key.serialize_pem()),
+            ("server.sans", &sans.join("\n")),
         ] {
-            write_file_mode(&old.join(name), text.as_bytes(), 0o600).expect(name);
+            write_file_mode(&old.dir.join(name), text.as_bytes(), 0o600).expect(name);
         }
-        let read = |name: &str| fs::read(old.join(name)).expect("file");
+        let read = |name: &str| fs::read(old.dir.join(name)).expect("file");
         let kept = ["ca.crt", "ca.key", "server.key"].map(read);
-        let (_, no_key_id, public_key) = server_parts(&old);
-        assert_eq!(no_key_id, None);
+        let (_, _, public_key) = server_parts(&old.dir);
 
-        ensure_auto_certs(&old, URL, None).expect("update");
-        let (issuer, key_id, same_public_key) = server_parts(&old);
-        assert_eq!((issuer, key_id), ca_parts(&old));
-        assert_eq!(same_public_key, public_key);
-        assert_eq!(["ca.crt", "ca.key", "server.key"].map(read), kept);
+        let (chain, _) = old.load(NOW).expect("update");
+        assert_eq!(valid_days(&chain[0]), (-1, 819));
         let updated = read("server.crt");
-        ensure_auto_certs(&old, URL, None).expect("next start");
+        old.load(NOW).expect("next start");
         assert_eq!(read("server.crt"), updated, "made once");
 
-        // The owner put a certificate from another CA there.
-        let other_ca = fs::read_to_string(fresh.join("ca.crt")).expect("other CA");
-        let other_key = fs::read_to_string(fresh.join("ca.key")).expect("other CA key");
+        let mut params = leaf_params(&sans, NOW).expect("params");
+        params.use_authority_key_identifier_extension = false;
+        let no_key_id = sign_leaf(&params, &key, &ca_pem, &ca_key_pem).expect("sign");
+        fs::write(old.dir.join("server.crt"), &no_key_id).expect("no key identifier");
+        let (chain, server_key) = old.load(NOW).expect("update");
+        let (issuer, key_id, _) = server_parts(&old.dir);
+        assert_eq!((issuer, key_id), ca_parts(&old.dir));
+
+        // The Hub keeps running, and its clock is wrong for a while.
+        let identity = ServerIdentity::new(chain, server_key).expect("identity");
+        for (what, clock, want) in [
+            ("a year and a day left", NOW + 453 * DAY, (-1, 819)),
+            ("less than a year left", NOW + 455 * DAY, (454, 1274)),
+            ("years ahead", NOW + 9000 * DAY, (8999, 9819)),
+            ("right again", NOW + 456 * DAY, (455, 1275)),
+            ("not set", 0, (455, 1275)),
+        ] {
+            old.renew_if_due(&identity, clock).expect(what);
+            assert_eq!(valid_days(&identity.certs()[0]), want, "{what}");
+        }
+        let (_, _, same_public_key) = server_parts(&old.dir);
+        assert_eq!(same_public_key, public_key);
+        assert_eq!(["ca.crt", "ca.key", "server.key"].map(read), kept);
+
+        // The owner put a certificate from another CA there. It stays, whatever it lacks.
+        let [other_ca, other_key] = ["ca.crt", "ca.key"].map(|name| fresh.dir.join(name));
+        let [other_ca, other_key] = [other_ca, other_key].map(|path| read_text(&path));
+        let (other_ca, other_key) = (other_ca.expect("CA"), other_key.expect("CA key"));
         let own = sign_leaf(&params, &key, &other_ca, &other_key).expect("sign");
-        fs::write(old.join("server.crt"), &own).expect("own certificate");
-        ensure_auto_certs(&old, URL, None).expect("own");
+        fs::write(old.dir.join("server.crt"), &own).expect("own certificate");
+        fs::write(old.dir.join("server.sans"), "localhost").expect("other names");
+        old.load(NOW + 9000 * DAY).expect("own");
         assert_eq!(read("server.crt"), own.as_bytes());
         let _ = fs::remove_dir_all(&dir);
     }

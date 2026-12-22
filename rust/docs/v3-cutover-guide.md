@@ -140,6 +140,15 @@ The certificate must also name `localhost`, which the health check of the contai
 
 The Hub serves its CA at `/api/v1/ca.crt` and prints the SHA-256 fingerprint in its log at each start.
 
+With `LABTETHER_TLS_MODE=auto` the server certificate starts one day in the past and is valid for 820 days. The Hub checks it at its start and every minute while it runs, and signs it again with the same CA and the same key when:
+
+- less than a year is left
+- it is valid for more than 825 days, like those of older Hubs
+- it starts in the future, because the Hub's clock was wrong when it was made
+- `LABTETHER_EXTERNAL_URL` names another host, at the next start
+
+New connections get the new certificate and open connections stay open. If the Hub's clock is years ahead, clients refuse the certificate until the clock is right. Within a minute after that the Hub makes a valid one. A `server.crt` in the `certs` folder that another CA signed is never replaced.
+
 ### Updating from v3.0.0-alpha.1
 
 - The published port was 8080 and is now 8443. If your `.env` has no `LABTETHER_PORT`, add `LABTETHER_PORT=8080` to keep the old one. Agents and apps that use the old address need this.

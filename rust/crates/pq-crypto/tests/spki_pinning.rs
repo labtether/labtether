@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use labtether_pq_crypto::{
-    PqError, extract_spki_der, pq_client_config_with_spki_pin, pq_server_config, spki_sha256,
+    PqError, ServerIdentity, extract_spki_der, pq_client_config_with_spki_pin, pq_server_config,
+    pq_server_config_with_identity, spki_sha256,
 };
 use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, IsCa, KeyPair};
 use rustls::crypto::aws_lc_rs;
@@ -179,4 +180,55 @@ async fn spki_pin_handshakes_enforce_pin_chain_and_strict_pq() {
             .await
             .is_err()
     );
+}
+
+/// Risk: a Hub that renews its certificate while it runs closes the open connections, keeps
+/// the old certificate until a restart, or locks out the apps that pin its key.
+#[tokio::test]
+async fn a_renewed_certificate_keeps_open_connections_and_pins() {
+    let key = KeyPair::generate().expect("server key");
+    let private_key = || PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der()));
+    let [old, new] = [2029, 2031].map(|year| {
+        let mut params = CertificateParams::new(vec!["localhost".to_owned()]).expect("params");
+        params.not_after = rcgen::date_time_ymd(year, 1, 1);
+        params.self_signed(&key).expect("certificate").der().clone()
+    });
+    let pin = spki_sha256(&old).expect("pin");
+    let identity = Arc::new(ServerIdentity::new(vec![old.clone()], private_key()).expect("old"));
+    let server = pq_server_config_with_identity(Arc::clone(&identity), true).expect("server");
+    let acceptor = TlsAcceptor::from(Arc::new(server));
+    let connector = TlsConnector::from(Arc::new(
+        pq_client_config_with_spki_pin(pin, true).expect("client"),
+    ));
+    let connect = async || {
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let name = ServerName::try_from("localhost").expect("name");
+        let (client, server) =
+            tokio::join!(connector.connect(name, client), acceptor.accept(server));
+        (client.expect("client"), server.expect("server"))
+    };
+
+    let (mut client, mut server) = connect().await;
+    let shown = |tls: &tokio_rustls::client::TlsStream<tokio::io::DuplexStream>| {
+        tls.get_ref().1.peer_certificates().map(<[_]>::to_vec)
+    };
+    assert_eq!(shown(&client), Some(vec![old]));
+
+    let other = generate_ca_and_leaf("localhost");
+    assert!(
+        identity
+            .replace(vec![new.clone()], other.server_key)
+            .is_err()
+    );
+    identity
+        .replace(vec![new.clone()], private_key())
+        .expect("new");
+
+    client.write_all(b"still open").await.expect("write");
+    client.flush().await.expect("flush");
+    let mut got = [0u8; 10];
+    server.read_exact(&mut got).await.expect("read");
+    assert_eq!(&got, b"still open");
+    let (client, _server) = connect().await;
+    assert_eq!(shown(&client), Some(vec![new]));
 }

@@ -88,6 +88,8 @@ docker compose cp labtether-hub-rs:/var/lib/labtether/certs/ca.crt ca.crt
 | Chrome on Linux | Settings, Privacy and security, Security, Manage certificates |
 | Firefox | Settings, Privacy & Security, View Certificates, Authorities, Import |
 
+The Hub's certificate is valid for 820 days, because Apple systems refuse a new one that is valid for more than 825. The Hub renews it when less than a year is left, without a restart. The CA stays the same, so you trust it once.
+
 Then open the address again. If you go past the warning instead, the connection is encrypted, but the browser does not check that it is your Hub that answers.
 
 The Hub accepts only connections with post-quantum key exchange (`X25519MLKEM768`). These browsers have it: Chrome and Edge from version 131, Firefox from 132, Safari on macOS 26 and iOS 26. An older one shows its own page about a failed secure connection. Update it to sign in.
