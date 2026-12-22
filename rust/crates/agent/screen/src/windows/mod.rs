@@ -1,6 +1,7 @@
 //! The session at the screen of a Windows device.
 
 mod capture;
+mod desk;
 mod input;
 
 use labtether_agent_platform::screen::Obstacle;

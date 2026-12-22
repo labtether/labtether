@@ -1,174 +1,81 @@
-//! Reads the screen with Desktop Duplication, which gives a picture of a monitor whenever
-//! something on it changed.
+//! What one viewer has seen of the monitors, and the pointer on top.
 
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use labtether_agent_windows_sys::screen::{self, Monitor, PointerShape};
+use labtether_agent_windows_sys::input;
+use labtether_agent_windows_sys::screen::{self, PointerShape};
 use labtether_rfb::{Canvas, Overlay, PointerKind, Rect};
-use windows_capture::dxgi_duplication_api::{
-    DxgiDuplicationApi, DxgiDuplicationFormat, Error as Failure,
-};
 
+use super::desk::{self, Desk};
 use crate::source::{Screen, Stop};
 
-const PIXEL_BYTES: usize = 4;
 /// One picture of a screen with 60 pictures a second.
 const ONE_PICTURE: Duration = Duration::from_millis(16);
 /// How long a new monitor may take to give its first picture.
 const FIRST_PICTURE: Duration = Duration::from_secs(1);
-/// Windows takes the screen away while it asks for a password or changes its size.
-const TRY_AGAIN: Duration = Duration::from_millis(250);
+/// The shortest time that Windows offers for turning the monitors off is a minute.
+const STAY_ON: Duration = Duration::from_secs(20);
 
 pub struct Capture {
-    /// Empty while Windows does not let anybody see the screen.
-    views: Vec<View>,
+    desk: Arc<Mutex<Desk>>,
     size: (u32, u32),
     monitors: Vec<Rect>,
-    /// The corner of the picture on the desktop, which may start left of 0.
     origin: (i32, i32),
-    tried: Instant,
-}
-
-/// One monitor.
-struct View {
-    place: Rect,
-    frames: DxgiDuplicationApi,
-    has_picture: bool,
+    /// The number of the last picture on the canvas.
+    seen: u64,
+    has_all: bool,
+    kept_on: Instant,
 }
 
 impl Capture {
     pub fn open() -> Result<Self, Stop> {
-        let mut capture = Self {
-            views: Vec::new(),
-            size: (0, 0),
-            monitors: Vec::new(),
-            origin: (0, 0),
-            tried: Instant::now(),
-        };
-        capture.look_at_layout().map_err(Stop::lost)?;
-        Ok(capture)
-    }
-
-    fn look_at_layout(&mut self) -> Result<(), String> {
-        self.tried = Instant::now();
-        self.views.clear();
-        let mut found = screen::monitors().map_err(|error| error.to_string())?;
-        // From left to right, as people count them.
-        found.sort_by_key(|monitor| (monitor.left, monitor.top));
-        let edge = |side: fn(&Monitor) -> i32| found.iter().map(side);
-        let (Some(left), Some(top), Some(right), Some(bottom)) = (
-            edge(|it| it.left).min(),
-            edge(|it| it.top).min(),
-            edge(|it| it.right).max(),
-            edge(|it| it.bottom).max(),
-        ) else {
-            return Err("there is no monitor".to_owned());
-        };
-        self.origin = (left, top);
-        self.size = (right.abs_diff(left), bottom.abs_diff(top));
-        let place = |monitor: &Monitor| Rect {
-            x: monitor.left.abs_diff(left),
-            y: monitor.top.abs_diff(top),
-            width: monitor.right.abs_diff(monitor.left),
-            height: monitor.bottom.abs_diff(monitor.top),
-        };
-        self.monitors = found.iter().map(place).collect();
-        let views = found.iter().map(|monitor| -> Result<View, String> {
-            let handle = windows_capture::monitor::Monitor::from_raw_hmonitor(monitor.handle);
-            let formats = [DxgiDuplicationFormat::Bgra8];
-            let frames = DxgiDuplicationApi::new_options(handle, &formats);
-            Ok(View {
-                place: place(monitor),
-                frames: frames.map_err(|error| error.to_string())?,
-                has_picture: false,
-            })
-        });
-        self.views = views.collect::<Result<_, _>>()?;
-        Ok(())
+        // The picture of a monitor that is off is black.
+        input::wake();
+        screen::stay_on();
+        let shared = desk::open().map_err(Stop::lost)?;
+        let desk = desk::lock(&shared);
+        let (size, monitors, origin) = (desk.size, desk.monitors.clone(), desk.origin);
+        drop(desk);
+        Ok(Self {
+            desk: shared,
+            size,
+            monitors,
+            origin,
+            seen: 0,
+            has_all: false,
+            kept_on: Instant::now(),
+        })
     }
 
     /// Gets what is new on each monitor. `true` when the screen has a new size.
     fn collect(&mut self, canvas: &mut Canvas, most: Duration) -> bool {
-        if self.views.is_empty() {
-            if self.tried.elapsed() < TRY_AGAIN {
-                thread::sleep(most);
-                return false;
-            }
-            // It works again when Windows is done with its question.
-            if self.look_at_layout().is_err() {
-                self.views.clear();
-                return false;
-            }
+        let mut desk = desk::lock(&self.desk);
+        if !desk.is_there() {
+            drop(desk);
+            thread::sleep(most);
+            return false;
         }
-        let is_new = (canvas.width(), canvas.height()) != self.size;
+        let is_new = (canvas.width(), canvas.height()) != desk.size;
         if is_new {
-            *canvas = Canvas::new(self.size.0, self.size.1);
+            *canvas = Canvas::new(desk.size.0, desk.size.1);
+            self.seen = 0;
         }
-        let share = most / self.views.len().max(1) as u32;
-        let results = self
-            .views
-            .iter_mut()
-            .map(|view| view.collect(canvas, share));
-        if results.fold(false, |lost, result| lost | result.is_err()) {
-            self.views.clear();
+        self.size = desk.size;
+        self.origin = desk.origin;
+        self.monitors.clone_from(&desk.monitors);
+        // Another viewer may have got a picture that this one has not seen.
+        if desk.count == self.seen {
+            desk.collect(most);
         }
+        for view in desk.views.iter().filter(|view| view.number > self.seen) {
+            canvas.put(view.place, &view.pixels, view.stride);
+        }
+        self.seen = desk.count;
+        self.has_all = desk.views.iter().all(|view| view.number > 0);
         is_new
     }
-}
-
-impl View {
-    fn collect(&mut self, canvas: &mut Canvas, most: Duration) -> Result<(), Failure> {
-        let turn = self.frames.duplication_desc().Rotation.0;
-        let mut frame = match self.frames.acquire_next_frame(most.as_millis() as u32) {
-            Ok(frame) => frame,
-            Err(Failure::Timeout) => return Ok(()),
-            Err(error) => {
-                log::info!("Windows took the screen away: {error}");
-                return Err(error);
-            }
-        };
-        // Only the pointer moved.
-        if frame.frame_info().LastPresentTime == 0 {
-            return Ok(());
-        }
-        let (width, height) = (frame.width() as usize, frame.height() as usize);
-        let mut pixels = frame.buffer()?;
-        let stride = pixels.row_pitch() as usize;
-        let pixels: &[u8] = pixels.as_raw_buffer();
-        if turn > 1 {
-            let (pixels, stride) = turned(pixels, stride, (width, height), turn);
-            canvas.put(self.place, &pixels, stride);
-        } else {
-            canvas.put(self.place, pixels, stride);
-        }
-        self.has_picture = true;
-        Ok(())
-    }
-}
-
-/// Windows gives the picture of an upright monitor as if the monitor lay on its side. `turn` is
-/// 2, 3 or 4 for one, two or three quarters of a circle.
-fn turned(
-    pixels: &[u8],
-    stride: usize,
-    (width, height): (usize, usize),
-    turn: i32,
-) -> (Vec<u8>, usize) {
-    let across = if turn == 3 { width } else { height };
-    let mut upright = vec![0; width * height * PIXEL_BYTES];
-    for (y, row) in pixels.chunks(stride).take(height).enumerate() {
-        for (x, pixel) in row.chunks_exact(PIXEL_BYTES).take(width).enumerate() {
-            let (to_x, to_y) = match turn {
-                2 => (height - 1 - y, x),
-                3 => (width - 1 - x, height - 1 - y),
-                _ => (y, width - 1 - x),
-            };
-            let start = (to_y * across + to_x) * PIXEL_BYTES;
-            upright[start..start + PIXEL_BYTES].copy_from_slice(pixel);
-        }
-    }
-    (upright, across * PIXEL_BYTES)
 }
 
 impl Screen for Capture {
@@ -181,6 +88,10 @@ impl Screen for Capture {
     }
 
     fn wait(&mut self, canvas: &mut Canvas, area: Rect, most: Duration) -> Result<(), Stop> {
+        if self.kept_on.elapsed() >= STAY_ON {
+            screen::stay_on();
+            self.kept_on = Instant::now();
+        }
         let until = Instant::now() + most;
         let kind = self.pointer();
         loop {
@@ -198,7 +109,7 @@ impl Screen for Capture {
             return Ok(());
         }
         let until = Instant::now() + FIRST_PICTURE;
-        while self.views.iter().any(|view| !view.has_picture) && Instant::now() < until {
+        while !self.has_all && Instant::now() < until {
             self.collect(canvas, ONE_PICTURE);
         }
         Ok(())
