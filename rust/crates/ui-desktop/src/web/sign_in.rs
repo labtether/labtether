@@ -253,7 +253,10 @@ impl DesktopShell {
 
     /// Opens the pages for this person. Somebody else does not see what the last one had open.
     fn enter(&mut self, username: String, window: &mut Window, cx: &mut Context<Self>) {
-        if self.state.settings.username.as_ref() != Some(&username) {
+        let last = self.state.settings.username.as_ref();
+        // A page that was just loaded has nothing but its address, which can name a device.
+        let is_new_page = last.is_none() && !self.state.has_synced();
+        if !is_new_page && last != Some(&username) {
             self.state.clear_hub_data();
             self.state.palette.close();
             self.state.dialog = None;

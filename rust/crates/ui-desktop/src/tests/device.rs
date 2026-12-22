@@ -42,6 +42,16 @@ fn asked(hub: &FakeHub) -> Option<PartQuery> {
     query.map(|query| query.part)
 }
 
+/// Risk: a browser window that is narrower than a page squeezes the name of a device away.
+#[gpui::test]
+fn a_page_keeps_its_width_in_a_narrow_window(cx: &mut TestAppContext) {
+    let (_view, _hub, _answers, cx) = mount(state_with_agents(), cx);
+    cx.simulate_resize(gpui::size(gpui::px(390.0), gpui::px(800.0)));
+    click(cx, "nav-devices");
+    let row = cx.debug_bounds("device-row-node-nas01").unwrap();
+    assert!(row.size.width > gpui::px(600.0), "{row:?}");
+}
+
 /// Risk: a click stops a process without a question or stops another one than the row says, or
 /// the list still shows it as if nothing happened.
 #[gpui::test]
