@@ -29,7 +29,7 @@ pub(super) fn equal_rows(
     id: &'static str,
     count: usize,
     headings: Option<Div>,
-    row: Row,
+    row: impl Fn(&Ui, usize, &Context<DesktopShell>) -> Option<AnyElement> + 'static,
     cx: &Context<DesktopShell>,
 ) -> PageView {
     let build = move |shell: &mut DesktopShell,

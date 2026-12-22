@@ -15,6 +15,7 @@ pub mod people;
 pub mod raw_http;
 pub mod recordings;
 pub mod remote_view;
+pub mod terminal;
 pub mod v3_mutations;
 
 pub use diagnose::TransportFailure;

@@ -182,9 +182,23 @@ pub enum AgentWsFrame {
         request_id: String,
         reply: AgentCommandReply,
     },
+    /// Opens a shell. Sent only to a device that offers a terminal.
+    TerminalStart {
+        session_id: String,
+        cols: i64,
+        rows: i64,
+    },
+    TerminalStarted {
+        session_id: String,
+    },
     TerminalChunk {
         session_id: String,
         data: String,
+    },
+    /// The person has received this many more bytes of output.
+    TerminalAck {
+        session_id: String,
+        bytes: u64,
     },
     TerminalResize {
         session_id: String,
@@ -265,6 +279,9 @@ impl AgentWsSession {
             reply,
         };
         send_ws(&mut self.socket, &frame).await
+    }
+    pub async fn send_frame(&mut self, frame: &AgentWsFrame) -> Result<(), WsTransportError> {
+        send_ws(&mut self.socket, frame).await
     }
     pub async fn recv_frame(&mut self) -> Result<Option<AgentWsFrame>, WsTransportError> {
         recv_ws(&mut self.socket).await

@@ -82,4 +82,6 @@ pub fn register_keybindings(cx: &mut App) {
     labtether_ui_kit::bind_text_input_keys(cx);
     labtether_ui_kit::bind_menu_keys(cx);
     cx.bind_keys(default_keybindings());
+    let terminal = crate::terminal::key_bindings(cx);
+    cx.bind_keys(terminal);
 }

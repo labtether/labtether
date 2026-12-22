@@ -36,6 +36,7 @@ impl DesktopShell {
             audit_list: &self.audit_list,
             remote: &self.remote,
             player: self.player(),
+            terminals: &self.terminals,
             clock,
             version: &self.version,
         }
@@ -47,6 +48,7 @@ impl Render for DesktopShell {
         self.say_what_is_on_screen();
         self.close_unseen_player(window, cx);
         self.open_next_dialog(window, cx);
+        self.focus_new_terminal(window, cx);
         let clock = Clock::system();
         let ui = self.ui(&clock);
         let gutter = gutter(window);

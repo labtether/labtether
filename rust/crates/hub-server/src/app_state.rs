@@ -203,7 +203,8 @@ impl AppState {
             Arc::clone(&agents),
             Arc::clone(&terminals),
         )
-        .with_audit(audit.clone());
+        .with_audit(audit.clone())
+        .with_devices(devices.clone());
         let settings = Arc::new(RwLock::new(RuntimeSettingsStore::default()));
         let recordings = Recordings::new(
             pg.as_ref(),

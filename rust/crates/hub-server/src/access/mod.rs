@@ -134,6 +134,19 @@ pub fn actor() -> String {
     current().map_or_else(|| HUB_TOKEN_NAME.to_owned(), |caller| caller.name)
 }
 
+/// Tells one caller's open terminals from another's. Two people never share a key, and an
+/// API key has its own.
+pub(crate) fn owner_key() -> String {
+    let Some(caller) = current() else {
+        return HUB_TOKEN_NAME.to_owned();
+    };
+    match (caller.kind, caller.key_id) {
+        (AuthKind::ApiToken, _) => HUB_TOKEN_NAME.to_owned(),
+        (AuthKind::Session, _) => format!("person:{}", caller.id),
+        (AuthKind::ApiKey, key) => format!("key:{}", key.unwrap_or(caller.id)),
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct AccessGate {
     api_tokens: Arc<TokenRegistry>,

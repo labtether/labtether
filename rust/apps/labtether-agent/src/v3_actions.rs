@@ -4,9 +4,11 @@
 //! already used and answered by the same page, so nothing here starts a
 //! program. Anything not in the table is refused.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use labtether_agent_config::Settings;
+use labtether_agent_core::v3_loop::V3Terminals;
 use labtether_agent_core::ws_transport::AgentCommandReply;
 use labtether_agent_core::{Features, RequestContext};
 use labtether_protocol::{
@@ -120,6 +122,7 @@ fn is_name(name: &str) -> bool {
 /// The device commands this build and this machine can carry out.
 pub struct HubActions {
     features: Features,
+    terminals: Option<Arc<dyn V3Terminals>>,
     asset_id: String,
     next_id: AtomicU64,
 }
@@ -130,18 +133,25 @@ impl HubActions {
         commands: &labtether_agent_capabilities::Commands,
         asset_id: String,
     ) -> Self {
-        Self::with_features(
-            labtether_agent_capabilities::hub_commands(settings, commands),
-            asset_id,
-        )
+        let features = labtether_agent_capabilities::hub_commands(settings, commands);
+        Self {
+            terminals: labtether_agent_capabilities::hub_terminals(commands),
+            ..Self::with_features(features, asset_id)
+        }
     }
 
     pub fn with_features(features: Features, asset_id: String) -> Self {
         Self {
             features,
+            terminals: None,
             asset_id,
             next_id: AtomicU64::new(1),
         }
+    }
+
+    /// The shells of this device, when it offers a terminal.
+    pub fn terminals(&self) -> Option<Arc<dyn V3Terminals>> {
+        self.terminals.clone()
     }
 
     /// The words the Hub reads before it offers an action for this device.
@@ -159,6 +169,7 @@ impl HubActions {
                     .filter(|(kind, _)| self.features.handles(kind))
                     .map(|(_, word)| word),
             )
+            .chain(self.terminals.is_some().then_some("terminal"))
             .map(str::to_owned)
             .collect()
     }

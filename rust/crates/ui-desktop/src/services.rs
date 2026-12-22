@@ -8,6 +8,7 @@ use tokio::sync::mpsc;
 
 use crate::live::{HubUpdate, LiveHubConfig, LiveHubWorker};
 use crate::live_incidents::IncidentCommand;
+use crate::terminal::TerminalRequest;
 
 /// What is on screen. The Hub is asked often for that, and seldom for the rest.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +46,9 @@ pub trait PlatformServices: Send + Sync {
     fn incidents(&self, command: IncidentCommand) {
         let _ = command;
     }
+
+    /// Opens a shell on a device. It ends with its tab, or when this connection ends.
+    fn open_terminal(&self, _request: TerminalRequest) {}
 }
 
 /// Talks to a Hub over post-quantum HTTPS.
@@ -83,5 +87,9 @@ impl PlatformServices for LivePlatformServices {
 
     fn incidents(&self, command: IncidentCommand) {
         self.worker.incidents(command);
+    }
+
+    fn open_terminal(&self, request: TerminalRequest) {
+        self.worker.open_terminal(request);
     }
 }

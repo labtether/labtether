@@ -1,107 +1,6 @@
-//! Pure GPUI-free state models for Terminal, Files and Remote View.
-
-use std::collections::VecDeque;
+//! Pure GPUI-free state models for Files and Remote View.
 
 use crate::logs::LogStreamState;
-
-pub const DEFAULT_TERMINAL_MAX_LINES: usize = 2_000;
-
-fn push_bounded<T>(buf: &mut VecDeque<T>, max: usize, item: T) -> bool {
-    if max == 0 {
-        return false;
-    }
-    if buf.len() >= max {
-        buf.pop_front();
-    }
-    buf.push_back(item);
-    true
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct TerminalSessionSummary {
-    pub session_id: String,
-    pub asset_id: String,
-    pub asset_name: String,
-    pub shell: String,
-    pub status: String,
-    pub started_unix: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TerminalBuffer {
-    pub sessions: Vec<TerminalSessionSummary>,
-    pub active_session_id: Option<String>,
-    lines: VecDeque<String>,
-    max_lines: usize,
-}
-
-impl Default for TerminalBuffer {
-    fn default() -> Self {
-        Self::new(DEFAULT_TERMINAL_MAX_LINES)
-    }
-}
-
-impl TerminalBuffer {
-    pub fn new(max_lines: usize) -> Self {
-        Self {
-            sessions: Vec::new(),
-            active_session_id: None,
-            lines: VecDeque::new(),
-            max_lines,
-        }
-    }
-
-    pub fn lines(&self) -> &VecDeque<String> {
-        &self.lines
-    }
-
-    pub fn set_sessions(&mut self, mut sessions: Vec<TerminalSessionSummary>) {
-        sessions
-            .sort_by(|a, b| (&a.asset_name, &a.session_id).cmp(&(&b.asset_name, &b.session_id)));
-        self.sessions = sessions;
-        if self.active_session().is_none() {
-            self.active_session_id = None;
-            self.clear();
-        }
-    }
-
-    /// Selects an existing session, clearing buffered output when switching to a different one.
-    pub fn select_session(&mut self, session_id: Option<String>) -> bool {
-        let Some(id) = session_id
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty())
-        else {
-            self.active_session_id = None;
-            self.clear();
-            return true;
-        };
-        if !self.sessions.iter().any(|s| s.session_id == id) {
-            return false;
-        }
-        if self.active_session_id.as_deref() != Some(id.as_str()) {
-            self.active_session_id = Some(id);
-            self.clear();
-        }
-        true
-    }
-
-    pub fn active_session(&self) -> Option<&TerminalSessionSummary> {
-        let id = self.active_session_id.as_deref()?;
-        self.sessions.iter().find(|s| s.session_id == id)
-    }
-
-    pub fn append_line(&mut self, line: impl Into<String>) {
-        push_bounded(&mut self.lines, self.max_lines, line.into());
-    }
-
-    pub fn append_chunk(&mut self, chunk: &str) {
-        chunk.lines().for_each(|l| self.append_line(l));
-    }
-
-    pub fn clear(&mut self) {
-        self.lines.clear();
-    }
-}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FileEntry {
@@ -326,7 +225,6 @@ impl RemoteViewState {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AccessState {
-    pub terminal: TerminalBuffer,
     pub files: FileBrowserState,
     pub remote: RemoteViewState,
     pub logs: LogStreamState,
@@ -335,25 +233,6 @@ pub struct AccessState {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Risk: unbounded terminal history exhausts memory or leaks output across sessions.
-    #[test]
-    fn terminal_bounds_and_isolates_sessions() {
-        let mk = |id: &str, name: &str| TerminalSessionSummary {
-            session_id: id.into(),
-            asset_name: name.into(),
-            ..Default::default()
-        };
-        let mut b = TerminalBuffer::new(3);
-        b.set_sessions(vec![mk("s2", "pve01"), mk("s1", "nas01")]);
-        assert!(!b.select_session(Some("x".into())) && b.select_session(Some("s1".into())));
-        b.append_chunk("a\r\nb\nc\nd\n");
-        assert!(b.lines().iter().eq(["b", "c", "d"]));
-        assert!(b.select_session(Some("s1".into())) && b.lines().len() == 3);
-        assert!(b.select_session(Some("s2".into())) && b.lines().is_empty());
-        b.set_sessions(vec![mk("s1", "nas01")]);
-        assert!(b.active_session().is_none() && TerminalBuffer::new(0).lines().is_empty());
-    }
 
     /// Risk: `..` segments or NUL bytes escape `/` or leave stale selection.
     #[test]

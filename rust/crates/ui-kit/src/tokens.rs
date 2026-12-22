@@ -176,13 +176,13 @@ pub const LIGHT: Palette = Palette {
 
 static LIGHT_THEME: AtomicBool = AtomicBool::new(false);
 
+pub(crate) fn light_theme_in_use() -> bool {
+    LIGHT_THEME.load(Ordering::Relaxed)
+}
+
 /// The palette in use.
 pub fn theme() -> &'static Palette {
-    if LIGHT_THEME.load(Ordering::Relaxed) {
-        &LIGHT
-    } else {
-        &DARK
-    }
+    if light_theme_in_use() { &LIGHT } else { &DARK }
 }
 
 /// Changes the palette for the whole app. The caller redraws its windows afterwards.

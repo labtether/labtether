@@ -201,6 +201,18 @@ impl AgentBroker {
             .collect()
     }
 
+    /// The live connection of `asset_id` and its outbound queue. The queue is weak, so
+    /// whoever keeps it never holds a connection that was replaced.
+    pub fn connection(
+        &self,
+        asset_id: &str,
+    ) -> Option<(AgentSessionInfo, mpsc::WeakSender<BrokerFrame>)> {
+        let canonical = canonical_enrollment_asset_id(asset_id);
+        let guard = self.lock_inner();
+        let session = guard.sessions.get(&canonical)?;
+        Some((session.info.clone(), session.outbound.downgrade()))
+    }
+
     /// Queues a frame on an agent's bounded outbound channel without blocking.
     pub fn try_send_frame(&self, asset_id: &str, frame: BrokerFrame) -> Result<(), BrokerError> {
         let canonical = canonical_enrollment_asset_id(asset_id);

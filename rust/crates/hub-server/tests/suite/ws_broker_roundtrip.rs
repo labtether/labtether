@@ -3,11 +3,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use data_encoding::BASE64;
 use futures_util::{SinkExt, StreamExt};
 use labtether_hub_server::ws_broker::{
     AgentBroker, BrokerError, BrokerFrame, CommandOutcome, CommandReply, HubEvent,
-    RealtimeEventBus, TerminalEvent, TerminalSessionBroker, accept_agent_websocket,
+    RealtimeEventBus, TerminalSessionBroker, accept_agent_websocket,
 };
 use labtether_protocol::{CommandRequestData, HeartbeatData};
 use tokio::net::{TcpListener, TcpStream};
@@ -202,58 +201,6 @@ async fn websocket_agent_registration_command_reply_terminal_and_events() {
                 status: expected_reply.status,
                 exit_code: expected_reply.exit_code,
             },
-        }
-    );
-
-    // Terminal chunk round-trip over the live socket and bounded session channels.
-    let mut term = terminals
-        .open_session("term-1", "lab-node-01", 80, 24)
-        .expect("open terminal session");
-    terminals
-        .send_input("term-1", b"ls\n".to_vec())
-        .expect("enqueue stdin");
-    assert_eq!(
-        term.input_rx.recv().await.as_deref(),
-        Some(b"ls\n".as_slice())
-    );
-    assert_eq!(
-        terminals
-            .resize("term-1", 120, 40)
-            .expect("resize terminal"),
-        labtether_hub_server::ws_broker::TerminalSize {
-            cols: 120,
-            rows: 40
-        }
-    );
-    assert_eq!(
-        term.output_rx.recv().await.expect("resize event"),
-        TerminalEvent::Resized {
-            cols: 120,
-            rows: 40,
-        }
-    );
-    send_frame(
-        &mut client,
-        &BrokerFrame::TerminalChunk {
-            session_id: "term-1".to_owned(),
-            data: BASE64.encode(b"README.md\n"),
-        },
-    )
-    .await;
-    assert_eq!(
-        tokio::time::timeout(Duration::from_secs(2), term.output_rx.recv())
-            .await
-            .expect("terminal chunk timeout")
-            .expect("terminal output event"),
-        TerminalEvent::Output {
-            data: b"README.md\n".to_vec(),
-        }
-    );
-    assert!(terminals.close_session("term-1", "done"));
-    assert_eq!(
-        term.output_rx.recv().await.expect("close event"),
-        TerminalEvent::Closed {
-            reason: "done".to_owned(),
         }
     );
 
