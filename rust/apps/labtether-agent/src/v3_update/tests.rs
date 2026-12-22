@@ -95,7 +95,7 @@ fn a_restarting_agent_takes_no_new_command() {
 /// agent for ever.
 #[test]
 fn work_is_never_cut_off_and_open_terminals_only_after_a_while() {
-    let minutes = |count| Duration::from_secs(count * 60);
+    let minutes = |count: u64| Duration::from_secs(count * 60);
     assert_eq!(next(false, 0, minutes(0)), Next::Restart);
     assert_eq!(next(false, 2, minutes(4)), Next::Wait(Waits::Sessions));
     assert_eq!(next(false, 2, minutes(5)), Next::Restart);
