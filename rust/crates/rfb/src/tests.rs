@@ -23,7 +23,7 @@ fn description(width: u16, height: u16) -> Vec<u8> {
 /// A client that is signed in without a password.
 fn open(mode: Mode, width: u16, height: u16) -> Client {
     let mut client = Client::new(mode, None);
-    client.receive(HELLO).expect("version");
+    assert_eq!(client.receive(HELLO), Ok(vec![Event::Greeted]));
     client.receive(&[1, 1]).expect("sign-ins");
     client.receive(&[0; 4]).expect("signed in");
     let events = client.receive(&description(width, height)).expect("size");
@@ -261,7 +261,7 @@ fn everything_sent() -> Vec<u8> {
         down: true,
     });
     client.point(1, 10, 9_999);
-    client.send_clipboard(b"text");
+    client.send_clipboard("text").expect("Latin-1");
     client.ask_for_changes();
     client.take_output()
 }

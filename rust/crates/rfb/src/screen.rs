@@ -19,16 +19,28 @@ pub struct Rect {
 }
 
 impl Rect {
-    const fn right(self) -> u32 {
+    pub const fn right(self) -> u32 {
         self.x + self.width
     }
 
-    const fn bottom(self) -> u32 {
+    pub const fn bottom(self) -> u32 {
         self.y + self.height
     }
 
-    pub(crate) const fn is_empty(self) -> bool {
+    pub const fn is_empty(self) -> bool {
         self.width == 0 || self.height == 0
+    }
+
+    /// What both have in common, which is empty when they do not touch.
+    #[must_use]
+    pub fn overlap(self, other: Self) -> Self {
+        let (x, y) = (self.x.max(other.x), self.y.max(other.y));
+        Self {
+            x,
+            y,
+            width: self.right().min(other.right()).saturating_sub(x),
+            height: self.bottom().min(other.bottom()).saturating_sub(y),
+        }
     }
 }
 
@@ -84,7 +96,11 @@ impl Screen {
     }
 
     #[cfg(test)]
-    pub(crate) fn whole(&self) -> Rect {
+    pub(crate) fn pixels(&self) -> &[u8] {
+        &self.pixels
+    }
+
+    pub fn whole(&self) -> Rect {
         Rect {
             x: 0,
             y: 0,
