@@ -214,7 +214,7 @@ fn row(ui: &Ui, container: &ContainerItem, cx: &Context<DesktopShell>) -> impl I
                 .flex_1()
                 .min_w(px(0.0))
                 .truncate()
-                .child(format!("{DOT}{}", container.image)),
+                .child(format!("{DOT}{}", docker::image_name(&container.image))),
         );
     let actions = if container.status == ContainerStatus::Running {
         vec![ContainerAction::Restart, ContainerAction::Stop]

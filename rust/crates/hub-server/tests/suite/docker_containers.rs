@@ -142,6 +142,24 @@ async fn an_update_goes_back_when_the_new_container_stops() {
     assert_eq!(now[0].body["Env"], json!(["TOKEN=s3cret"]));
 }
 
+/// Risk: the old image is gone, so its command and variables count as set by the person. The new
+/// container then runs the old command on the new image, and the Hub says that it was updated.
+#[tokio::test]
+async fn an_update_does_not_guess_the_settings_of_a_lost_image() {
+    let engine = Engine::default();
+    let (hub, _docker) = hub_with(&engine).await;
+    let app = engine.add_running("app", "app:1", json!({}));
+    engine.build("app:1");
+    let path = format!("{HOST}/containers/{app}/update");
+    let (status, refused) = post(&hub, HUB_TOKEN, &path, Value::Null).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    let reason = refused["error"].as_str().unwrap_or_default();
+    assert!(reason.starts_with("docker01 no longer has the image that app was made from"));
+    let all = engine.containers();
+    assert_eq!((all.len(), all[0].id.as_str()), (1, app.as_str()));
+    assert!(all[0].running);
+}
+
 /// Risk: somebody who may only start and stop containers takes over the host with a mount, or
 /// reads the passwords of a container.
 #[tokio::test]

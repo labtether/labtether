@@ -97,6 +97,13 @@ impl Engine {
         id
     }
 
+    /// Somebody builds another image with this name, and Docker drops the old one.
+    pub fn build(&self, image: &str) {
+        let mut world = self.world();
+        let id = format!("sha256:{}", world.next());
+        world.images.insert(image.to_owned(), id);
+    }
+
     pub async fn start(&self) -> FakeDocker {
         let version = json!({"Version": "29.0.0", "ApiVersion": "1.52"});
         let routes = Router::new()

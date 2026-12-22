@@ -12,7 +12,7 @@ use labtether_ui_kit::{
 use labtether_ui_state::docker::{ContainerKey, DockerAction, DockerVerb, DockerView, StackKey};
 use labtether_ui_state::{ContainerAction, ContainerItem, ContainerStatus, HubAction, Target};
 
-use super::size_words;
+use super::{image_name, size_words};
 use crate::DesktopShell;
 use crate::views::Ui;
 use crate::views::parts::{
@@ -26,6 +26,7 @@ pub(in crate::views) fn details(ui: &Ui, cx: &Context<DesktopShell>) -> Option<D
     let container = infra.containers.iter().find(|item| key.names(item))?;
     let detail = infra.docker.detail.as_ref();
     let known = detail.and_then(|detail| detail.as_ref().ok());
+    let known = known.filter(|_| ui.state.can_look_inside("docker:read"));
     let tone = container_tone(container.status);
     let state = match container.detail.as_str() {
         "" => container.status.label(),
@@ -42,8 +43,10 @@ pub(in crate::views) fn details(ui: &Ui, cx: &Context<DesktopShell>) -> Option<D
         &container.host_name,
         cx,
     );
+    // The one that the container was made with, also when that name went to a newer image.
+    let image = known.map_or(&container.image, |detail| &detail.image);
     let mut rows = vec![
-        key_value("Image", container.image.clone()),
+        key_value("Image", image_name(image).to_owned()),
         key_value("Host", host),
     ];
     rows.extend(usage(ui, container));
@@ -54,7 +57,6 @@ pub(in crate::views) fn details(ui: &Ui, cx: &Context<DesktopShell>) -> Option<D
         Some(Err(reason)) => rows.push(key_value("Details", reason.clone())),
         Some(Ok(detail)) => rows.extend(facts(ui, container, detail, cx)),
     }
-    let known = known.filter(|_| ui.state.can_look_inside("docker:read"));
     let environment = known.map(|detail| environment(ui, detail, cx));
     Some(
         panel
