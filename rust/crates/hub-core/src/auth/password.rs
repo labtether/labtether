@@ -8,7 +8,7 @@ use std::sync::atomic::{Ordering, compiler_fence};
 use aws_lc_rs::{constant_time, digest, pbkdf2, rand};
 use data_encoding::BASE64URL_NOPAD;
 
-use super::AuthError;
+use super::{AuthError, old_password};
 
 /// Minimum PBKDF2-HMAC-SHA256 iteration count (OWASP recommendation).
 pub const PBKDF2_ITERATIONS: u32 = 210_000;
@@ -81,7 +81,9 @@ impl PasswordHash {
 
     /// Validates and wraps an encoded password hash loaded from storage.
     pub fn parse(encoded: &str) -> Result<Self, AuthError> {
-        let _ = parse_components(encoded)?;
+        if !old_password::is_bcrypt(encoded) {
+            let _ = parse_components(encoded)?;
+        }
         Ok(Self {
             encoded: encoded.to_owned(),
         })
@@ -96,6 +98,9 @@ impl PasswordHash {
     pub fn verify_password(&self, password: &str) -> bool {
         if password.is_empty() || password.len() > MAX_PASSWORD_LEN {
             return false;
+        }
+        if old_password::is_bcrypt(&self.encoded) {
+            return old_password::verify(password, &self.encoded);
         }
         let Ok(parsed) = parse_components(&self.encoded) else {
             return false;

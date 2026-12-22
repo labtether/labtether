@@ -1,12 +1,12 @@
 //! The macOS system calls the LabTether Rust agent needs, each behind a safe
-//! function. This is the only crate in the workspace with `unsafe` code;
-//! everything that reads these values (`labtether-agent-platform`) keeps
-//! `#![forbid(unsafe_code)]`.
+//! function. Everything that uses them (`labtether-agent-platform`,
+//! `labtether-agent-screen`) keeps `#![forbid(unsafe_code)]`.
 //!
 //! Every call here is a public, documented macOS interface that works
 //! inside the App Sandbox without an entitlement: `sysctl`, the Mach
 //! `host_statistics` call, `getfsstat`, `getattrlist` and `gethostuuid`. No
-//! private framework is touched and no program is started.
+//! private framework is touched and no program is started. `screen` and
+//! `input` need permissions that the person gives in System Settings.
 //!
 //! Rules for this crate (enforced by its lints): each `unsafe` block holds
 //! one unsafe operation and says in a `SAFETY` comment why it is sound.
@@ -18,8 +18,11 @@
 #![cfg(target_os = "macos")]
 
 mod fs;
+pub mod input;
 pub mod layout;
 mod mach;
+pub mod screen;
+pub mod session;
 
 use std::ffi::{CString, c_int};
 use std::io;

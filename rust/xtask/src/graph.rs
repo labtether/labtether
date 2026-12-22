@@ -347,7 +347,7 @@ fn is_workspace_global(rel: &str) -> bool {
             | ".config/nextest.toml"
             | "crates/agent/clippy.toml"
             | "apps/labtether-agent/clippy.toml"
-    )
+    ) || rel.starts_with("crates/vendor/")
 }
 
 fn normalize_path(raw: &str) -> String {

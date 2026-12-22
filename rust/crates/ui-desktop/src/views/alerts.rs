@@ -12,7 +12,7 @@ use super::parts::{
     ActionMenu, device_link, device_tone, hub_button, no_rows, on_click, row_dot, row_end,
     silence_item, silenced,
 };
-use super::{PageView, Ui};
+use super::{PageView, Ui, alert_rules};
 use crate::DesktopShell;
 
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
@@ -41,7 +41,7 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
         0 => PageView::new(no_rows(ui, empty, cx)),
         count => equal_rows("alerts", count, None, listed_alert, cx),
     };
-    page.toolbar(
+    let page = page.toolbar(
         div().flex().child(
             segments()
                 .child(choice("open-alerts", "Open", AlertFilter::Open))
@@ -51,7 +51,8 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
                     AlertFilter::WithAcknowledged,
                 )),
         ),
-    )
+    );
+    alert_rules::beside(page, ui, cx)
 }
 
 /// A row of the Alerts page: with a link to the device, and Acknowledge while it is open.

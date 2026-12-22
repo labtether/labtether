@@ -1,0 +1,8 @@
+# The public keys whose signature on a release the agents and the Hub accept.
+#
+# OWNER: there is no key here yet. Until there is one, every agent refuses updates and says so.
+# Run scripts/release/new-agent-key.sh once; it adds the line. See docs/agent-release-signing.md.
+#
+# One key per line: labtether-agent-key-v1 <key id> <Ed25519 public key> <ML-DSA-65 public key>
+# A release counts when any one of these keys signed it. To replace a key, add the new line, ship
+# at least one release signed with both keys, and then take the old line out.

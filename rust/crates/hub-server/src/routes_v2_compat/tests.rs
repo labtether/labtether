@@ -173,7 +173,8 @@ async fn hub_client_decodes_all_compat_endpoints_and_audit_limits() {
     );
     assert_eq!(recent[0].kind, "action.run");
 
-    for (q, expected) in [("limit=0", 1), ("limit=5000", 12)] {
+    // Twelve entries sent here and the one the Hub wrote for the new service.
+    for (q, expected) in [("limit=0", 1), ("limit=5000", 13)] {
         let path = format!("/api/v2/audit/events?{q}");
         let (st, val) = server
             .send_json(Method::GET, &path, Some(API_TOKEN), None)

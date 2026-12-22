@@ -9,7 +9,8 @@ use std::ops::Deref;
 use serde::{Deserialize, Serialize};
 
 use crate::endpoints::{
-    ActionStepResult, ContainerSummary, HealthCheckSummary, TopologyEdgeSummary, WebhookSummary,
+    ActionStepResult, ContainerSummary, HealthCheckSummary, ServiceSummary, TopologyEdgeSummary,
+    WebhookSummary,
 };
 use crate::{AlertSummary, NodeSummary};
 
@@ -20,7 +21,28 @@ pub struct NodeMetrics {
     pub cpu_percent: Option<f64>,
     pub memory_percent: Option<f64>,
     pub disk_percent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub network_rx_bytes_per_sec: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub network_tx_bytes_per_sec: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperature_celsius: Option<f64>,
     pub updated_unix: i64,
+}
+
+/// A measurement that breaks an alert rule of the Hub now.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RuleBreach {
+    /// The rule's own name.
+    pub rule: String,
+    /// What it watches, such as `cpu_percent`.
+    pub metric: String,
+    /// `gt`, `gte`, `lt`, `lte` or `eq`.
+    pub comparator: String,
+    pub threshold: f64,
+    /// `critical`, `warning` or `info`.
+    pub severity: String,
+    pub since_unix: i64,
 }
 
 /// A device from `GET /api/v2/nodes`.
@@ -41,6 +63,9 @@ pub struct NodeRecord {
     pub agent_version: Option<String>,
     #[serde(default)]
     pub metrics: Option<NodeMetrics>,
+    /// The alert rules it breaks now.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub breaches: Vec<RuleBreach>,
 }
 
 impl From<NodeSummary> for NodeRecord {
@@ -52,6 +77,7 @@ impl From<NodeSummary> for NodeRecord {
             connected: false,
             agent_version: None,
             metrics: None,
+            breaches: Vec::new(),
         }
     }
 }
@@ -152,6 +178,9 @@ pub struct WebhookRecord {
     pub summary: WebhookSummary,
     #[serde(default)]
     pub last_delivery: Option<WebhookDelivery>,
+    /// Stands for what a person can change. A change must name it.
+    #[serde(default)]
+    pub version: String,
 }
 
 /// A health check from `GET /api/v2/synthetic-checks`.
@@ -166,6 +195,25 @@ pub struct HealthCheckRecord {
     pub last_latency_ms: Option<i64>,
     #[serde(default)]
     pub last_error: Option<String>,
+    /// Stands for what a person can change. A change must name it.
+    #[serde(default)]
+    pub version: String,
+}
+
+/// A service from `GET /api/v2/web-services`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebServiceRecord {
+    #[serde(flatten)]
+    pub summary: ServiceSummary,
+    /// `up` or `down` from the newest result of a health check of the same address, or
+    /// `not_checked`.
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub checked_unix: Option<i64>,
+    /// Stands for what a person can change. A change must name it.
+    #[serde(default)]
+    pub version: String,
 }
 
 /// A connection from `GET /api/v2/edges`, read as "source relation target".

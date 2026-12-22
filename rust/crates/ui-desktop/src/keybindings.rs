@@ -48,7 +48,7 @@ pub(crate) fn shortcut_list(cx: &App) -> Vec<(&'static str, String)> {
     list
 }
 
-const IN_BROWSER: bool = cfg!(target_family = "wasm");
+pub(crate) const IN_BROWSER: bool = cfg!(target_family = "wasm");
 
 actions!(
     labtether,
@@ -75,7 +75,7 @@ actions!(
     ]
 );
 
-fn default_keybindings(mac: bool) -> Vec<KeyBinding> {
+pub(crate) fn default_keybindings(mac: bool) -> Vec<KeyBinding> {
     // `KeyBinding::new` does not take GPUI's `secondary-` prefix.
     let main = |on_mac: &'static str, elsewhere: &'static str| {
         if mac { on_mac } else { elsewhere }
@@ -119,4 +119,6 @@ pub fn register_keybindings(cx: &mut App) {
     labtether_ui_kit::bind_menu_keys(cx);
     let mac = cx.platform_info().is_mac();
     cx.bind_keys(default_keybindings(mac));
+    let terminal = crate::terminal::key_bindings(cx);
+    cx.bind_keys(terminal);
 }

@@ -71,6 +71,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Require a public key for agent updates in a signed release
+        if: inputs.sign
+        working-directory: .
+        run: ./scripts/ci/agent-release.sh require-key
       - name: Install missing mold linker
         run: ../scripts/ci/apt-install-missing.sh mold
       - name: Setup Rust build cache for xtask
@@ -262,38 +266,10 @@ jobs:
   build-ios-xcframework:
     name: Build iOS LabTetherCore.xcframework
     needs: [preflight, verify-policy]
-    runs-on: macos-26
-    timeout-minutes: 25
-    env:
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
-    defaults:
-      run:
-        shell: bash
-        working-directory: rust
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Setup Rust build cache and sccache
-        uses: ./.github/actions/setup-rust-build
-        with:
-          cache_key: rc-ios-xcframework-stable
-          save_cache: ${{ github.ref == 'refs/heads/main' }}
-          targets: aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
-          sccache_prefix: ios-xcframework-v1
-          r2_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          r2_bucket: ${{ vars.LABTETHER_SCCACHE_R2_BUCKET }}
-          r2_access_key_id: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
-          r2_secret_access_key: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
-      - name: Build LabTetherCore.xcframework and Swift bindings
-        run: ../scripts/ci/rc-release.sh build-ios-xcframework
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: rust-ios-xcframework
-          path: dist/ios-xcframework
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 2
+    uses: ./.github/workflows/rc-ios.yml
+    with:
+      version: ${{ needs.preflight.outputs.version }}
+    secrets: inherit
 
   build-windows-desktop:
     name: Build Windows desktop (amd64)
@@ -476,10 +452,20 @@ jobs:
           VERSION: ${{ needs.preflight.outputs.version }}
         run: ./scripts/ci/rc-release.sh smoke-desktop
 
+  agent-release:
+    name: List and sign agent programs
+    needs: [preflight, smoke-desktop]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.smoke-desktop.result == 'success' }}
+    uses: ./.github/workflows/rc-agent.yml
+    with:
+      version: ${{ needs.preflight.outputs.version }}
+      sign: ${{ inputs.sign }}
+    secrets: inherit
+
   seal:
     name: Seal candidate manifest and optional draft release
-    needs: [preflight, verify-policy, docker, smoke-docker, smoke-desktop]
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.verify-policy.result == 'success' && needs.docker.result == 'success' && needs.smoke-docker.result == 'success' && needs.smoke-desktop.result == 'success' }}
+    needs: [preflight, verify-policy, docker, smoke-docker, agent-release]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.verify-policy.result == 'success' && needs.docker.result == 'success' && needs.smoke-docker.result == 'success' && needs.agent-release.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -495,6 +481,11 @@ jobs:
         with:
           pattern: rust-*
           path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: agent-*
+          path: dist/agent
+          merge-multiple: true
       - name: Package archives and seal candidate-manifest.json
         env:
           VERSION: ${{ needs.preflight.outputs.version }}

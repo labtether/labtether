@@ -24,6 +24,13 @@ mod fake_docker;
 #[path = "suite/pg_docker_hosts.rs"]
 mod pg_docker_hosts;
 
+#[path = "suite/fake_servers.rs"]
+#[expect(dead_code, reason = "the tests of the API need more of the servers")]
+mod fake_servers;
+
+#[path = "suite/pg_connections.rs"]
+mod pg_connections;
+
 #[path = "suite/pg_restore_route.rs"]
 mod pg_restore_route;
 
@@ -39,8 +46,35 @@ mod pg_last_seen;
 #[path = "suite/pg_group_edit.rs"]
 mod pg_group_edit;
 
+#[path = "suite/record_kinds.rs"]
+#[expect(dead_code, reason = "the tests of the API need more of each example")]
+mod record_kinds;
+
+#[path = "suite/pg_record_edit.rs"]
+mod pg_record_edit;
+
 #[path = "suite/pg_removal.rs"]
 mod pg_removal;
 
 #[path = "suite/pg_old_targets.rs"]
 mod pg_old_targets;
+
+#[path = "suite/pg_import_v2.rs"]
+mod pg_import_v2;
+
+#[path = "suite/people.rs"]
+#[allow(dead_code, reason = "the API suite uses more of it")]
+mod people;
+
+#[path = "suite/fake_provider.rs"]
+#[allow(dead_code, reason = "the API suite uses more of it")]
+mod fake_provider;
+
+#[path = "suite/pg_sign_in.rs"]
+mod pg_sign_in;
+
+#[path = "suite/pg_notifications.rs"]
+mod pg_notifications;
+
+#[path = "suite/pg_rollouts.rs"]
+mod pg_rollouts;

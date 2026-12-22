@@ -47,7 +47,7 @@ pub(crate) async fn run_due(checks: &V2CompatState, now: i64) {
                 return;
             };
             let result = run(&check).await;
-            if let Err(err) = checks.save_check_result(&check.summary.id, result).await {
+            if let Err(err) = checks.save_check_result(&check.summary, result).await {
                 eprintln!("labtether-hub: {err}");
             }
         });

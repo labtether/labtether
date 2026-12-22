@@ -3,12 +3,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use data_encoding::BASE64;
 use futures_util::{SinkExt, StreamExt};
 use labtether_hub_server::ws_broker::{
     AgentBroker, BrokerError, BrokerFrame, CommandOutcome, CommandReply, HubEvent,
-    RealtimeEventBus, RemoteViewProtocol, RemoteViewTicketStore, TerminalEvent,
-    TerminalSessionBroker, accept_agent_websocket,
+    RealtimeEventBus, TerminalSessionBroker, accept_agent_websocket,
 };
 use labtether_protocol::{CommandRequestData, HeartbeatData};
 use tokio::net::{TcpListener, TcpStream};
@@ -206,58 +204,6 @@ async fn websocket_agent_registration_command_reply_terminal_and_events() {
         }
     );
 
-    // Terminal chunk round-trip over the live socket and bounded session channels.
-    let mut term = terminals
-        .open_session("term-1", "lab-node-01", 80, 24)
-        .expect("open terminal session");
-    terminals
-        .send_input("term-1", b"ls\n".to_vec())
-        .expect("enqueue stdin");
-    assert_eq!(
-        term.input_rx.recv().await.as_deref(),
-        Some(b"ls\n".as_slice())
-    );
-    assert_eq!(
-        terminals
-            .resize("term-1", 120, 40)
-            .expect("resize terminal"),
-        labtether_hub_server::ws_broker::TerminalSize {
-            cols: 120,
-            rows: 40
-        }
-    );
-    assert_eq!(
-        term.output_rx.recv().await.expect("resize event"),
-        TerminalEvent::Resized {
-            cols: 120,
-            rows: 40,
-        }
-    );
-    send_frame(
-        &mut client,
-        &BrokerFrame::TerminalChunk {
-            session_id: "term-1".to_owned(),
-            data: BASE64.encode(b"README.md\n"),
-        },
-    )
-    .await;
-    assert_eq!(
-        tokio::time::timeout(Duration::from_secs(2), term.output_rx.recv())
-            .await
-            .expect("terminal chunk timeout")
-            .expect("terminal output event"),
-        TerminalEvent::Output {
-            data: b"README.md\n".to_vec(),
-        }
-    );
-    assert!(terminals.close_session("term-1", "done"));
-    assert_eq!(
-        term.output_rx.recv().await.expect("close event"),
-        TerminalEvent::Closed {
-            reason: "done".to_owned(),
-        }
-    );
-
     let _ = client.close(None).await;
     assert_eq!(
         next_event(&mut event_rx).await,
@@ -398,55 +344,4 @@ async fn stale_session_cannot_unregister_or_reply_for_replacement_socket() {
         .unwrap()
         .expect("replacement session replies");
     assert_eq!(reply.output, "uid=0");
-}
-
-/// Risk: remote-view tickets can be replayed, forged, or redeemed after expiry.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn remote_view_ticket_is_single_use_and_strictly_expiring() {
-    let store = RemoteViewTicketStore::default();
-    let issued = store
-        .issue(
-            "Host-01",
-            RemoteViewProtocol::Vnc,
-            5900,
-            "viewer-1",
-            Duration::from_secs(5),
-        )
-        .expect("issue ticket");
-    assert!(!issued.token.is_empty());
-    assert!(format!("{issued:?}").contains("[REDACTED]"));
-    assert_eq!(store.active_count(), 1);
-
-    let redeemed = store.redeem(&issued.token).expect("first redeem succeeds");
-    assert_eq!(redeemed.asset_id, "host-01");
-    assert_eq!(redeemed.protocol, RemoteViewProtocol::Vnc);
-    assert_eq!(redeemed.target_port, 5900);
-    assert_eq!(redeemed.issued_for, "viewer-1");
-    assert_eq!(store.active_count(), 0);
-
-    // Replay must be rejected immediately.
-    assert_eq!(
-        store.redeem(&issued.token).unwrap_err(),
-        BrokerError::InvalidOrExpiredTicket
-    );
-    assert_eq!(
-        store.redeem("forged-token").unwrap_err(),
-        BrokerError::InvalidOrExpiredTicket
-    );
-
-    let short = store
-        .issue(
-            "host-01",
-            RemoteViewProtocol::Rdp,
-            3389,
-            "viewer-2",
-            Duration::from_millis(40),
-        )
-        .expect("issue short-lived ticket");
-    tokio::time::sleep(Duration::from_millis(65)).await;
-    assert_eq!(
-        store.redeem(&short.token).unwrap_err(),
-        BrokerError::InvalidOrExpiredTicket
-    );
-    assert_eq!(store.active_count(), 0);
 }

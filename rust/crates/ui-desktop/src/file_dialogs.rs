@@ -1,0 +1,96 @@
+//! Asks a person for files of this computer.
+
+use gpui::Context;
+use labtether_client_core::files::LocalFile;
+use labtether_ui_state::files::file_name;
+
+use crate::DesktopShell;
+
+/// The system or the browser did not open its dialog.
+pub(crate) struct NoDialog;
+
+/// Files to send to a device. Empty when the person chose none.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn choose_files(
+    cx: &mut Context<DesktopShell>,
+) -> impl Future<Output = Result<Vec<LocalFile>, NoDialog>> + use<> {
+    let chosen = cx.prompt_for_paths(gpui::PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: true,
+        prompt: Some("Upload".into()),
+    });
+    async move {
+        match chosen.await {
+            Ok(Ok(paths)) => Ok(paths.unwrap_or_default()),
+            Ok(Err(_)) => Err(NoDialog),
+            Err(_) => Ok(Vec::new()),
+        }
+    }
+}
+
+/// Where a file of a device goes. `None` when the person does not want it any more. The system
+/// asked before it returned the name of a file that is there.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn choose_target(
+    path: &str,
+    cx: &mut Context<DesktopShell>,
+) -> impl Future<Output = Result<Option<LocalFile>, NoDialog>> + use<> {
+    let home = std::env::home_dir().unwrap_or_default();
+    let downloads = home.join("Downloads");
+    let folder = if downloads.is_dir() { downloads } else { home };
+    let chosen = cx.prompt_for_new_path(&folder, Some(file_name(path)));
+    async move {
+        match chosen.await {
+            Ok(Ok(target)) => Ok(target),
+            Ok(Err(_)) => Err(NoDialog),
+            Err(_) => Ok(None),
+        }
+    }
+}
+
+/// The browser has a folder for downloads and a name for a file that is there already.
+#[cfg(target_family = "wasm")]
+pub(crate) fn choose_target(
+    path: &str,
+    _: &mut Context<DesktopShell>,
+) -> impl Future<Output = Result<Option<LocalFile>, NoDialog>> + use<> {
+    std::future::ready(Ok(Some(LocalFile::to_download(file_name(path)))))
+}
+
+/// Opens the dialog of the browser at once, because it does so only right after a click.
+#[cfg(target_family = "wasm")]
+pub(crate) fn choose_files(
+    _: &mut Context<DesktopShell>,
+) -> impl Future<Output = Result<Vec<LocalFile>, NoDialog>> + use<> {
+    use crate::web::on_event;
+    use tokio::sync::mpsc;
+    use wasm_bindgen::JsCast;
+    use web_sys::HtmlInputElement;
+
+    let document = web_sys::window().and_then(|window| window.document());
+    let input = document.and_then(|document| document.create_element("input").ok());
+    let input = input.map(|input| input.unchecked_into::<HtmlInputElement>());
+    let (tell, mut answered) = mpsc::unbounded_channel();
+    let listeners = input.as_ref().map(|input| {
+        input.set_type("file");
+        input.set_multiple(true);
+        let listeners = ["change", "cancel"].map(|name| {
+            let tell = tell.clone();
+            on_event(input, name, move |_| {
+                let _ = tell.send(());
+            })
+        });
+        input.click();
+        listeners
+    });
+    async move {
+        let input = input.ok_or(NoDialog)?;
+        answered.recv().await;
+        drop(listeners);
+        let files = input.files();
+        let count = files.as_ref().map_or(0, |files| files.length());
+        let files = (0..count).filter_map(|at| files.as_ref()?.get(at));
+        Ok(files.map(LocalFile::picked).collect())
+    }
+}

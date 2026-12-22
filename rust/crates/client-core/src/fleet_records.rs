@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::record_edits::StepRecord;
 use crate::{ClientError, HubClient};
 
 /// A maintenance window of a group.
@@ -44,6 +45,10 @@ pub struct ActionRecord {
     pub id: String,
     pub name: String,
     #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub steps: Vec<StepRecord>,
+    #[serde(default)]
     pub step_count: u32,
     #[serde(default)]
     pub targets: Vec<String>,
@@ -53,6 +58,9 @@ pub struct ActionRecord {
     pub last_run_status: Option<String>,
     #[serde(default)]
     pub last_run_error: Option<String>,
+    /// Stands for what a person can change. A change must name it.
+    #[serde(default)]
+    pub version: String,
 }
 
 /// A schedule from `GET /api/v2/schedules`.
@@ -76,6 +84,9 @@ pub struct ScheduleRecord {
     pub last_run_status: Option<String>,
     #[serde(default)]
     pub last_error: Option<String>,
+    /// Stands for what a person can change. A change must name it.
+    #[serde(default)]
+    pub version: String,
 }
 
 impl HubClient {

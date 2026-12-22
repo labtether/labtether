@@ -30,8 +30,8 @@ pub fn commands() -> Vec<Command> {
         ]),
         Command::new("ps", "List and signal processes on a device").children(vec![
             leaf("list <device>", "List running processes on a device", ps_list).exact(1),
-            leaf("kill <device> <pid>", "Send a signal to a process on a device", actions::ps_kill)
-                .exact(2)
+            leaf("kill <device> <pid> <name>", "Send a signal to a process on a device", actions::ps_kill)
+                .exact(3)
                 .flag(Flag::string("signal", "SIGTERM", "Signal to send, such as SIGTERM or SIGKILL")),
         ]),
         Command::new("files", "List and read files on a device").children(vec![

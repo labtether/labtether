@@ -43,6 +43,8 @@ pub(crate) struct Candidate {
 pub(crate) enum NextDialog {
     CreateOwner,
     SignIn,
+    /// The next field of the dialog that is open.
+    NextField,
 }
 
 impl LiveHubConfig {
@@ -57,6 +59,7 @@ impl LiveHubConfig {
 impl DesktopShell {
     /// Uses `config` right away. The pages fill when the Hub answers.
     pub(crate) fn connect_to(&mut self, config: LiveHubConfig, cx: &mut Context<Self>) {
+        self.leave_screen(cx);
         self.show_config(&config);
         self.session = Some(self.start_session(config.clone(), cx));
         self.session_config = Some(config);
@@ -68,6 +71,7 @@ impl DesktopShell {
         self.state
             .configure_settings(config.hub_url.clone(), config.api_token.is_some());
         self.state.settings.username = config.username.clone();
+        self.state.settings.single_sign_on = config.single_sign_on;
     }
 
     pub(crate) fn start_session(
@@ -130,6 +134,9 @@ impl DesktopShell {
                 Some(Dialog::Form(open))
                     if matches!(&open.form, Form::AddDevice(form) if form.token.is_some())
             ),
+            device: (self.state.active_page == Page::Devices)
+                .then(|| self.state.device_query())
+                .flatten(),
         };
         if let Some(session) = &mut self.session
             && session.watched.as_ref() != Some(&watch)
@@ -151,6 +158,7 @@ impl DesktopShell {
             }
             NextDialog::CreateOwner => {}
             NextDialog::SignIn => shell.sign_in_again(window, cx),
+            NextDialog::NextField => shell.focus_next_field(window, cx),
         });
     }
 
@@ -161,14 +169,23 @@ impl DesktopShell {
             match update {
                 HubUpdate::SignedIn(who) => {
                     candidate.config.continue_as(who);
+                    if candidate.config.single_sign_on {
+                        // The browser is in front.
+                        cx.activate(true);
+                    }
                     return;
                 }
+                HubUpdate::CodeNeeded => return self.code_needed(cx),
+                HubUpdate::CodeRefused(failure) => return self.code_refused(&failure, cx),
+                HubUpdate::OpenBrowser(page) => return self.sign_in_on(page, cx),
                 HubUpdate::SyncFailed(failure) => {
                     self.candidate_refused(failure);
                     cx.notify();
                     return;
                 }
-                HubUpdate::ActionDone { .. } | HubUpdate::FormDone { .. } => return,
+                HubUpdate::ActionDone { .. }
+                | HubUpdate::FormDone { .. }
+                | HubUpdate::Device { .. } => return,
                 _ => self.candidate_accepted(cx),
             }
         }
@@ -184,7 +201,10 @@ impl DesktopShell {
         let connection = state.connection.clone();
         let mut changed = false;
         match update {
-            HubUpdate::SignedIn(_) => {}
+            HubUpdate::SignedIn(_)
+            | HubUpdate::CodeNeeded
+            | HubUpdate::CodeRefused(_)
+            | HubUpdate::OpenBrowser(_) => {}
             HubUpdate::Fleet { nodes, alerts } => {
                 state.mark_connected(now);
                 if let Some(mut nodes) = nodes {
@@ -214,10 +234,15 @@ impl DesktopShell {
                 self.action_done(action, result, now, cx);
                 changed = true;
             }
+            HubUpdate::Device { query, result } => {
+                let view = state.device_view.as_mut();
+                changed = view.is_some_and(|view| view.take(&query, result));
+            }
             HubUpdate::FormDone { id, result } => {
                 self.form_done(id, result, cx);
                 changed = true;
             }
+            HubUpdate::Files(update) => changed = self.files_answered(update, now, cx),
         }
         if changed || self.state.connection != connection {
             cx.notify();
@@ -230,6 +255,7 @@ impl DesktopShell {
             return;
         };
         session.services.request_refresh();
+        self.reload_files();
         if self.state.connection != ConnectionState::Connected {
             self.state.begin_connect();
         }
@@ -310,6 +336,27 @@ impl DesktopShell {
     }
 }
 
+/// The measurements as the pages write them, so that a change behind the comma draws nothing.
+fn measured_words(node: &NodeRecord) -> Option<[Option<i64>; 6]> {
+    let metrics = node.metrics.as_ref()?;
+    let whole = |value: Option<f64>| value.map(|value| value.round() as i64);
+    // Two digits of a rate: 1.2 MB/s and 1.3 MB/s differ, 1.23 and 1.24 do not.
+    let rate = |value: Option<f64>| {
+        value.map(|value| {
+            let digits = 10_f64.powf(value.max(1.0).log10().floor() - 1.0);
+            (value / digits).round() as i64 + digits as i64 * 100
+        })
+    };
+    Some([
+        whole(metrics.cpu_percent),
+        whole(metrics.memory_percent),
+        whole(metrics.disk_percent),
+        whole(metrics.temperature_celsius),
+        rate(metrics.network_rx_bytes_per_sec),
+        rate(metrics.network_tx_bytes_per_sec),
+    ])
+}
+
 /// Devices check in all the time. A newer check-in that reads the same, such as "just now", is
 /// no reason to draw. The redraw once a minute keeps "2 min ago" right.
 fn look_same(old: &[NodeRecord], new: &[NodeRecord], clock: &Clock) -> bool {
@@ -317,9 +364,9 @@ fn look_same(old: &[NodeRecord], new: &[NodeRecord], clock: &Clock) -> bool {
         let mut old_now = old.clone();
         let (old_seen, new_seen) = (old.last_seen_unix, new.last_seen_unix);
         old_now.summary.last_seen_unix = new_seen;
-        // No page shows these measurements yet.
         old_now.metrics = new.metrics.clone();
         old_now == *new
+            && measured_words(old) == measured_words(new)
             && DeviceStatus::parse(&new.status) != DeviceStatus::Offline
             && clock.ago(old_seen) == clock.ago(new_seen)
     };

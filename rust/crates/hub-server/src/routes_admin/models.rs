@@ -36,10 +36,13 @@ pub struct UserRecord {
     pub username: String,
     pub display_name: String,
     pub role: String,
+    /// `local`, or `oidc` for a person at a sign-in provider.
     pub auth_provider: String,
     pub disabled: bool,
     /// `false` for an account an older Hub stored without a password.
     pub can_sign_in: bool,
+    /// Needs a code from an authenticator app after the password.
+    pub two_factor: bool,
     pub created_unix: i64,
 }
 
@@ -112,6 +115,9 @@ pub struct AlertRule {
     #[serde(default)]
     pub comparator: String,
     pub threshold: f64,
+    /// How long the limit must be passed before an alert opens.
+    #[serde(default)]
+    pub for_secs: u64,
     #[serde(default)]
     pub severity: String,
     #[serde(default)]

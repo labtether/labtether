@@ -182,7 +182,7 @@ async fn all_fleet_endpoints_require_valid_bearer_token() {
 #[tokio::test]
 async fn fleet_crud_round_trips_and_validation() {
     let store = Arc::new(MemoryStore::new());
-    for id in ["nas01", "app01"] {
+    for id in ["nas01", "app01", "pve01"] {
         store
             .upsert_asset(StoredAsset {
                 asset_id: id.to_owned(),

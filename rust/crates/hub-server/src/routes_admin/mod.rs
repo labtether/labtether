@@ -4,6 +4,7 @@ mod accounts;
 mod handlers;
 mod models;
 mod pg_sync;
+mod rules;
 mod silences;
 #[cfg(test)]
 mod tests;
@@ -12,11 +13,12 @@ use std::sync::{Arc, RwLock};
 
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use labtether_hub_core::TokenRegistry;
 use labtether_hub_core::alerting::AlertingEngine;
 use labtether_hub_db::{HubStore, MemoryStore};
+use tokio::sync::Mutex as AsyncMutex;
 
 use crate::accounts::Accounts;
 use crate::http_util::{ct_eq, extract_bearer};
@@ -42,6 +44,8 @@ pub struct AdminApiState {
     pub(super) pg: Option<Arc<PgHubRepos>>,
     pub(super) alerting: Option<Arc<RwLock<AlertingEngine>>>,
     pub(super) accounts: Accounts,
+    /// Alert rules change one at a time.
+    pub(super) rule_changes: Arc<AsyncMutex<()>>,
     pub(super) inner: Arc<RwLock<AdminRecords>>,
 }
 
@@ -94,6 +98,7 @@ impl AdminApiState {
             pg: None,
             alerting: None,
             accounts: Accounts::default(),
+            rule_changes: Arc::default(),
             inner: Arc::new(RwLock::new(AdminRecords::default())),
         }
     }
@@ -180,9 +185,12 @@ pub fn admin_router(state: AdminApiState) -> Router {
         .route("/api/v2/api-keys/{id}", delete(accounts::delete_key))
         .route(
             "/api/v2/alerts/rules",
-            get(handlers::list_rules).post(handlers::create_rule),
+            get(rules::list_rules).post(rules::create_rule),
         )
-        .route("/api/v2/alerts/rules/{id}", delete(handlers::delete_rule))
+        .route(
+            "/api/v2/alerts/rules/{id}",
+            patch(rules::update_rule).delete(handlers::delete_rule),
+        )
         .route(
             "/api/v2/alerts/silences",
             get(silences::list_silences).post(silences::create_silence),

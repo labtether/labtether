@@ -1,4 +1,4 @@
-//! Full 35-table PostgreSQL JSON snapshot export and transactional restore.
+//! Full PostgreSQL JSON snapshot export and transactional restore.
 
 use std::collections::BTreeMap;
 
@@ -14,7 +14,7 @@ struct BackupTableSpec {
     order_by: &'static str,
 }
 
-/// All 35 tables from migrations `0001`–`0010` in FK dependency order (parents first).
+/// Every table of the migrations in FK dependency order (parents first).
 const BACKUP_TABLES: &[BackupTableSpec] = &[
     BackupTableSpec {
         name: "assets",
@@ -58,6 +58,22 @@ const BACKUP_TABLES: &[BackupTableSpec] = &[
     },
     BackupTableSpec {
         name: "docker_hosts",
+        order_by: "id ASC",
+    },
+    BackupTableSpec {
+        name: "connections",
+        order_by: "id ASC",
+    },
+    BackupTableSpec {
+        name: "user_two_factor",
+        order_by: "user_id ASC",
+    },
+    BackupTableSpec {
+        name: "sso_identities",
+        order_by: "issuer ASC, subject ASC",
+    },
+    BackupTableSpec {
+        name: "sso_settings",
         order_by: "id ASC",
     },
     BackupTableSpec {
@@ -155,6 +171,18 @@ const BACKUP_TABLES: &[BackupTableSpec] = &[
     BackupTableSpec {
         name: "runtime_settings",
         order_by: "setting_key ASC",
+    },
+    BackupTableSpec {
+        name: "notification_channels",
+        order_by: "id ASC",
+    },
+    BackupTableSpec {
+        name: "notification_deliveries",
+        order_by: "id ASC",
+    },
+    BackupTableSpec {
+        name: "push_phones",
+        order_by: "device_id ASC",
     },
 ];
 
@@ -317,7 +345,7 @@ mod tests {
     /// Risk: drift between `ALL_BACKUP_TABLES` and `BACKUP_TABLES` would silently skip tables
     /// during export or restore.
     #[test]
-    fn backup_table_specs_match_all_35_registry_tables_in_order() {
+    fn backup_table_specs_match_all_registry_tables_in_order() {
         let names: Vec<&str> = BACKUP_TABLES.iter().map(|spec| spec.name).collect();
         assert_eq!(names, ALL_BACKUP_TABLES);
     }

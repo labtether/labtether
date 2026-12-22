@@ -3,6 +3,7 @@
 //! and `/api/v2/assets/{id}` system-operations sub-routes.
 
 mod assets_v2;
+mod device_page;
 mod docker;
 pub mod push;
 mod push_relay;
@@ -25,13 +26,14 @@ use serde::{Deserialize, Serialize};
 use crate::audit_log::AuditLog;
 use crate::devices::Devices;
 use crate::http_util::{ApiError, read_json_body, require_bearer};
+use crate::notifications::Notifications;
 use crate::routes_connectors::ConnectorsApiState;
 use crate::routes_v2_compat::V2CompatState;
 use crate::ws_broker::AgentBroker;
 
 pub use push::{
     DeviceRegisterRequest, DeviceRegisterResponse, LiveActivityRegisterRequest,
-    LiveActivityRegisterResponse, PushRelayForwarder, PushRelayOutcome,
+    LiveActivityRegisterResponse, Push, PushRelayForwarder, PushRelayOutcome, PushType,
 };
 
 pub(super) const MAX_REQUEST_BYTES: usize = 64 * 1024;
@@ -94,7 +96,6 @@ struct ParityRecords {
     tls_enabled: bool,
     strict_pq: bool,
     pending_agents: BTreeMap<String, PendingAgentRecord>,
-    devices: BTreeMap<String, push::StoredDeviceRegistration>,
     live_activities: BTreeMap<(String, String), push::StoredLiveActivity>,
     web_overrides: BTreeMap<(String, String), web_services::WebServiceOverride>,
     web_alt_urls: BTreeMap<String, web_services::WebServiceAltUrl>,
@@ -116,7 +117,9 @@ pub struct ParityApiState {
     v2_compat: V2CompatState,
     devices: Devices,
     audit: AuditLog,
+    package_changes: device_page::PackageChanges,
     push_relay: Option<Arc<PushRelayForwarder>>,
+    notifications: Option<Notifications>,
     inner: Arc<RwLock<ParityRecords>>,
 }
 
@@ -140,10 +143,12 @@ impl ParityApiState {
             api_tokens,
             devices: Devices::new(agents, Arc::clone(&store)),
             audit: AuditLog::default(),
+            package_changes: device_page::PackageChanges::default(),
             store,
             connectors,
             v2_compat,
             push_relay,
+            notifications: None,
             inner: Arc::new(RwLock::new(records)),
         }
     }
@@ -154,14 +159,16 @@ impl ParityApiState {
         self
     }
 
+    /// Where phones sign up for push messages.
+    pub(crate) fn with_notifications(mut self, notifications: Notifications) -> Self {
+        self.notifications = Some(notifications);
+        self
+    }
+
     pub fn set_ca_pem(&self, pem: Option<String>) {
         self.write_records(|r| {
             r.ca_pem = pem.filter(|p| !p.trim().is_empty());
         });
-    }
-
-    pub fn set_push_relay(&mut self, relay: Option<Arc<PushRelayForwarder>>) {
-        self.push_relay = relay;
     }
 
     pub fn push_relay(&self) -> Option<&Arc<PushRelayForwarder>> {
@@ -178,10 +185,6 @@ impl ParityApiState {
             normalized.asset_id = key.clone();
             r.pending_agents.insert(key, normalized);
         });
-    }
-
-    pub fn registered_device_count(&self) -> usize {
-        self.read_records(|r| r.devices.len())
     }
 
     pub fn live_activity_count(&self) -> usize {
@@ -311,6 +314,7 @@ pub fn parity_router(state: ParityApiState) -> Router {
             "/api/v2/assets/{id}/users",
             get(assets_v2::list_asset_users),
         )
+        .merge(device_page::routes())
         .with_state(state)
 }
 

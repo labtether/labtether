@@ -4,12 +4,13 @@ use gpui::{Context, Entity, PathPromptOptions, Window};
 use labtether_client_core::people::SignIn;
 use labtether_ui_kit::TextInput;
 use labtether_ui_state::{
-    ConnectError, ConnectField, ConnectForm, Dialog, HubFailure, ToastLevel, complete_hub_address,
+    ConnectError, ConnectField, ConnectForm, ConnectStep, Dialog, HubFailure, SignInWay,
+    ToastLevel, complete_hub_address,
 };
 
 use crate::form_dialog::read_pem;
 use crate::session::Candidate;
-use crate::{DesktopShell, LiveHubConfig, SavedHub};
+use crate::{DesktopShell, LiveHubConfig, SavedHub, SignInWith};
 
 impl DesktopShell {
     /// Opens the form with the current Hub filled in.
@@ -21,7 +22,11 @@ impl DesktopShell {
             .as_ref()
             .is_none_or(|config| config.strict_pq);
         self.state.connect_form = ConnectForm {
-            with_password: username.is_some(),
+            way: match (&username, self.state.settings.single_sign_on) {
+                (Some(_), true) => SignInWay::SingleSignOn,
+                (Some(_), false) => SignInWay::Password,
+                (None, _) => SignInWay::ApiToken,
+            },
             require_pq,
             show_certificate: !require_pq,
             ..Default::default()
@@ -41,10 +46,11 @@ impl DesktopShell {
     pub(crate) fn sign_in_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.edit_connection(window, cx);
         let inputs = &self.inputs;
-        let next = if self.state.connect_form.with_password {
-            &inputs.password
-        } else {
-            &inputs.api_token
+        let next = match self.state.connect_form.way {
+            SignInWay::Password => &inputs.password,
+            SignInWay::ApiToken => &inputs.api_token,
+            // Nothing to type. Enter in the address sends the form.
+            SignInWay::SingleSignOn => return,
         };
         next.update(cx, |input, cx| input.focus(window, cx));
     }
@@ -52,14 +58,18 @@ impl DesktopShell {
     /// Nothing secret stays in a field that nobody sees.
     fn clear_connect_fields(&self, cx: &mut Context<Self>) {
         let inputs = &self.inputs;
-        for input in [&inputs.api_token, &inputs.password, &inputs.certificate] {
+        for input in [
+            &inputs.api_token,
+            &inputs.password,
+            &inputs.code,
+            &inputs.certificate,
+        ] {
             input.update(cx, |input, cx| input.set_text("", cx));
         }
     }
 
-    /// Chooses between a name with a password, and an API token.
-    pub(crate) fn set_with_password(&mut self, with_password: bool, cx: &mut Context<Self>) {
-        self.state.connect_form.with_password = with_password;
+    pub(crate) fn set_sign_in_way(&mut self, way: SignInWay, cx: &mut Context<Self>) {
+        self.state.connect_form.way = way;
         self.state.connect_form.error = None;
         cx.notify();
     }
@@ -113,6 +123,9 @@ impl DesktopShell {
         if self.state.connect_form.connecting {
             return;
         }
+        if self.state.connect_form.step == ConnectStep::Code {
+            return self.send_code(cx);
+        }
         self.state.connect_form.error = None;
         if let Err(error) = self.try_connection(cx) {
             self.state.connect_form.fail(error);
@@ -142,7 +155,11 @@ impl DesktopShell {
             strict_pq,
             ..LiveHubConfig::default()
         };
-        if self.state.connect_form.with_password {
+        let way = self.state.connect_form.way;
+        if way == SignInWay::SingleSignOn {
+            config.single_sign_on = true;
+            config.sign_in = Some(SignInWith::Browser);
+        } else if way == SignInWay::Password {
             let username = typed(&self.inputs.username);
             if username.is_empty() {
                 let message = "Enter your name.";
@@ -150,7 +167,9 @@ impl DesktopShell {
             }
             let password = self.inputs.password.read(cx).text().to_owned();
             // Without a password the session goes on, so that the rest can be changed.
-            let same = current.filter(|config| config.username.as_ref() == Some(&username));
+            let same = current.filter(|config| {
+                config.username.as_ref() == Some(&username) && !config.single_sign_on
+            });
             let session = same.and_then(|config| config.api_token.clone());
             match (password.is_empty(), session) {
                 (true, Some(token)) => {
@@ -161,7 +180,9 @@ impl DesktopShell {
                     let message = "Enter your password.";
                     return Err(ConnectError::new(ConnectField::Password, message));
                 }
-                (false, _) => config.sign_in = Some(SignIn { username, password }),
+                (false, _) => {
+                    config.sign_in = Some(SignInWith::Password(SignIn { username, password }));
+                }
             }
         } else {
             let saved = current.filter(|config| config.username.is_none());
@@ -195,9 +216,13 @@ impl DesktopShell {
     pub(crate) fn candidate_refused(&mut self, failure: HubFailure) {
         if let Some(candidate) = self.candidate.take() {
             let mut error = ConnectError::from_failure(&failure, &candidate.config.hub_url);
-            if self.state.connect_form.with_password && matches!(failure, HubFailure::Said(_)) {
-                // Such as "Too many attempts. Try again in 5 minutes."
-                error.field = ConnectField::Password;
+            if matches!(failure, HubFailure::Said(_)) {
+                error.field = match self.state.connect_form.way {
+                    // Such as "Too many attempts. Try again in 5 minutes."
+                    SignInWay::Password => ConnectField::Password,
+                    SignInWay::SingleSignOn => ConnectField::Way,
+                    SignInWay::ApiToken => error.field,
+                };
             }
             self.state.connect_form.fail(error);
         }
@@ -208,7 +233,9 @@ impl DesktopShell {
         let Some(Candidate { config, session }) = self.candidate.take() else {
             return;
         };
+        self.terminals.close_all();
         self.state.clear_hub_data();
+        self.leave_screen(cx);
         self.save_hub(&config, cx);
         self.state.settings.from_environment &= self.state.settings.hub_url == config.hub_url;
         self.show_config(&config);
@@ -232,6 +259,7 @@ impl DesktopShell {
         let hub = SavedHub {
             hub_url: config.hub_url.clone(),
             username: config.username.clone(),
+            single_sign_on: config.single_sign_on,
             require_pq: config.strict_pq,
             ca_pem: config
                 .ca_pem
@@ -274,6 +302,7 @@ impl DesktopShell {
             let config = LiveHubConfig {
                 hub_url: hub.hub_url,
                 api_token,
+                single_sign_on: hub.single_sign_on && username.is_some(),
                 username,
                 ca_pem: hub.ca_pem.map(String::into_bytes),
                 strict_pq: hub.require_pq,

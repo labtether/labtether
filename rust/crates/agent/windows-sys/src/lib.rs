@@ -9,9 +9,12 @@
 
 #![cfg(target_os = "windows")]
 
+pub mod input;
 mod network;
 mod processes;
+pub mod screen;
 mod services;
+pub mod session;
 mod system;
 
 use std::ffi::OsStr;

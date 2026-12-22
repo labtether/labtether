@@ -34,6 +34,9 @@ impl DesktopShell {
             form_inputs: self.form_inputs.as_ref(),
             logs_list: &self.logs_list,
             audit_list: &self.audit_list,
+            remote: &self.remote,
+            terminals: &self.terminals,
+            service_log_list: &self.service_log_list,
             clock,
             version: &self.version,
         }
@@ -51,17 +54,19 @@ impl Render for DesktopShell {
             }
         }
         self.open_next_dialog(window, cx);
+        self.focus_new_terminal(window, cx);
         let clock = Clock::system();
         let ui = self.ui(&clock);
         let gutter = gutter(window);
-        let content = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w(px(0.0))
-            .h_full()
-            .child(column(gutter).child(palette::search_field(cx)))
-            .child(page(&ui, gutter, cx));
+        let content = div().flex().flex_col().flex_1().min_w(px(0.0)).h_full();
+        let full_screen = self.has_full_screen(cx);
+        let content = if full_screen {
+            content.child(self.remote.clone())
+        } else {
+            content
+                .child(column(gutter).child(palette::search_field(cx)))
+                .child(page(&ui, gutter, cx))
+        };
 
         let root = div()
             .key_context(KEY_CONTEXT)
@@ -73,7 +78,7 @@ impl Render for DesktopShell {
             .bg(solid(theme().canvas))
             .font_family(self.font.clone())
             .text_body()
-            .child(sidebar::render(&ui, cx))
+            .when(!full_screen, |root| root.child(sidebar::render(&ui, cx)))
             .child(content)
             .child(toasts(&ui, cx))
             .children(dialogs::render(
@@ -106,7 +111,9 @@ fn page(ui: &Ui, gutter: f32, cx: &Context<DesktopShell>) -> Div {
         toolbar,
         body,
         fills,
+        is_wide,
         panel,
+        heading,
     } = render_page(ui, cx);
     let banner = problem(ui.state, ui.clock).map(|message| banner(message, ui, cx));
     // The id is per page, so a page does not open at the scroll position of another one.
@@ -130,10 +137,12 @@ fn page(ui: &Ui, gutter: f32, cx: &Context<DesktopShell>) -> Div {
     let panel =
         panel.map(|(key, panel)| scroll_area(format!("panel-{key}")).flex_none().child(panel));
     column(gutter)
+        .when(is_wide, |column| column.max_w_full())
         .flex_1()
         .min_h(px(0.0))
         .child(
-            page_title(page.title())
+            heading
+                .unwrap_or_else(|| page_title(page.title()))
                 .pt(px(24.0))
                 .pb(px(20.0))
                 .children(actions),
@@ -229,6 +238,6 @@ fn shortcuts(root: Div, cx: &Context<DesktopShell>) -> Div {
         PaletteDown => |shell, window, cx| shell.move_in_palette(1, window, cx),
         PaletteConfirm => DesktopShell::confirm_palette,
         SubmitConnection => |shell, _, cx| shell.submit_connection(cx),
-        SubmitForm => |shell, _, cx| shell.submit_form(cx),
+        SubmitForm => |shell, window, cx| shell.enter_in_form(window, cx),
     )
 }

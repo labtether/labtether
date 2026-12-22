@@ -2,9 +2,11 @@
 
 mod addon_init;
 mod auto_certs;
+mod device_token;
 mod encryption_key;
 mod env_bootstrap;
 mod first_start;
+mod import_v2;
 mod web;
 
 use std::net::SocketAddr;
@@ -13,6 +15,7 @@ use std::time::Duration;
 
 use labtether_hub_db::cli_migrate::{parse_db_cli_command, run_db_cli_command};
 use labtether_hub_db::{MemoryStore, PostgresStore};
+use labtether_hub_server::agent_updates::ReleaseSource;
 use labtether_hub_server::daemons::alert_evaluator::{AlertEvaluatorConfig, AlertEvaluatorDaemon};
 use labtether_hub_server::daemons::maintenance::{MaintenanceConfig, MaintenanceDaemon};
 use labtether_hub_server::{
@@ -91,6 +94,13 @@ async fn main() {
         }
     }
 
+    if let Some(code) = import_v2::run(&args, &env_get).await {
+        std::process::exit(code);
+    }
+    if let Some(code) = device_token::run(&args, &env_get).await {
+        std::process::exit(code);
+    }
+
     let tls_material = env_bootstrap::resolve_tls_material_with(&env_get).unwrap_or_else(|err| {
         eprintln!("labtether-hub: {err}");
         std::process::exit(2);
@@ -157,6 +167,15 @@ async fn main() {
 
     let ca_pem = first_start::load_ca_pem(&env_get, tls_material.as_ref());
     state.parity().set_ca_pem(ca_pem.clone());
+    if let Some(address) = non_empty_env("LABTETHER_EXTERNAL_URL") {
+        state.notifications().set_link(&address);
+    }
+    let release_address = non_empty_env("LABTETHER_AGENT_RELEASE_URL");
+    state.agent_updates().set_source(ReleaseSource::new(
+        &encryption_key::data_folder(&env_get),
+        release_address,
+        None,
+    ));
 
     let listener = TcpListener::bind(addr).await.unwrap_or_else(|err| {
         eprintln!("failed to bind {addr}: {err}");
@@ -173,7 +192,8 @@ async fn main() {
         Arc::clone(state.alerting()),
         Arc::clone(state.groups()),
         state.events().clone(),
-    );
+    )
+    .with_measurements(Arc::clone(state.engine()));
     daemon_handles.push(alert_daemon.spawn(daemon_shutdown_rx.clone()));
 
     // Schedules, webhooks and health checks.

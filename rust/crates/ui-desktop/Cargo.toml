@@ -8,10 +8,13 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+alacritty_terminal.workspace = true
 futures-util.workspace = true
 gpui.workspace = true
+image.workspace = true
 jiff.workspace = true
 labtether-client-core.workspace = true
+labtether-rfb.workspace = true
 labtether-ui-kit = { workspace = true, features = ["gpui"] }
 labtether-ui-state.workspace = true
 serde.workspace = true
@@ -25,7 +28,7 @@ http.workspace = true
 labtether-pq-crypto.workspace = true
 rustls.workspace = true
 rustls-pki-types.workspace = true
-tokio = { workspace = true, features = ["net", "rt", "time"] }
+tokio = { workspace = true, features = ["io-util", "net", "rt", "time"] }
 tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true
 
@@ -40,9 +43,14 @@ web-sys = { workspace = true, features = [
     "BinaryType",
     "CloseEvent",
     "Document",
+    "Element",
     "Event",
     "EventTarget",
+    "File",
+    "FileList",
     "History",
+    "HtmlElement",
+    "HtmlInputElement",
     "Location",
     "MessageEvent",
     "WebSocket",
@@ -51,7 +59,9 @@ web-sys = { workspace = true, features = [
 web-time.workspace = true
 
 [dev-dependencies]
+data-encoding.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
+labtether-hub-core.workspace = true
 labtether-hub-db.workspace = true
 labtether-hub-server.workspace = true
 labtether-protocol.workspace = true

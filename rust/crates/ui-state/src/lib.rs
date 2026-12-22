@@ -2,40 +2,51 @@
 
 mod access;
 mod admin_ui;
+pub mod agent_updates;
+mod alert_rules;
 mod automation_ui;
 mod connection;
+mod device_action;
+mod device_view;
+pub mod files;
 pub mod forms;
 mod hub_action;
 mod infra;
 mod logs;
 mod notifications;
+mod pages;
 mod palette;
+mod qr;
 mod rights;
 mod rows;
 mod settings;
+mod sign_in_action;
 mod status;
 mod topology;
 
 use std::collections::HashMap;
 
+use files::FileDialog;
 use forms::OpenForm;
 
-pub use access::{
-    AccessState, DEFAULT_TERMINAL_MAX_LINES, FileBreadcrumb, FileBrowserState, FileEntry,
-    RemoteProtocol, RemoteSessionSummary, RemoteViewState, TerminalBuffer, TerminalSessionSummary,
-    format_byte_size, normalize_posix_path, safe_parent_path,
-};
+pub use access::AccessState;
 pub use admin_ui::{
     AdminUiState, ApiKeyItem, AuditFilter, AuditLogItem, AuditOutcome, EnrollmentTokenItem,
     SecurityPosture, UserItem,
 };
+pub use alert_rules::{AlertRuleItem, Compare, Measurement, Severity, duration};
 pub use automation_ui::{
     ActionItem, AutomationUiState, DeliveryItem, HealthCheckItem, RunReport, RunStatus, RunStep,
     ScheduleItem, WebhookItem,
 };
 pub use connection::{
-    ConnectError, ConnectField, ConnectForm, ConnectionState, HubFailure, complete_hub_address,
-    hub_address, hub_name, pem_from_text,
+    ConnectError, ConnectField, ConnectForm, ConnectStep, ConnectionState, HubFailure, SignInWay,
+    complete_hub_address, hub_address, hub_name, pem_from_text,
+};
+pub use device_action::{DeviceAction, ServiceVerb};
+pub use device_view::{
+    DevicePart, DeviceQuery, DeviceView, HistoryWindow, PartContent, PartData, PartQuery,
+    ProcessSort, ServiceState, TextFilter, format_byte_size, service_state,
 };
 pub use hub_action::{
     Confirmation, ContainerAction, GroupWindowKind, HubAction, PowerAction, Target,
@@ -44,153 +55,28 @@ pub use infra::{
     ContainerHostItem, ContainerItem, GroupItem, GroupWindow, InfraState, ListFilter, ServiceItem,
     SilenceItem,
 };
-pub use labtether_client_core::hub_records::{AlertRecord, NodeRecord};
-pub use labtether_client_core::{AlertSummary, NodeSummary};
+pub use labtether_client_core::agent_updates::AgentUpdates;
+pub use labtether_client_core::connections::{
+    ConnectionKind, ConnectionRecord, ConnectionTest, GuestAction, StorageVolume,
+};
+pub use labtether_client_core::device_details;
+pub use labtether_client_core::hub_records::{AlertRecord, NodeMetrics, NodeRecord, RuleBreach};
+pub use labtether_client_core::notifications::{
+    AlertLevel, ChannelKind, ChannelRecord, DeliveryRecord, MailSecurity, Notifications,
+};
+pub use labtether_client_core::record_edits::{Percent, StepRecord};
+pub use labtether_client_core::{AlertSummary, NodeSummary, cron};
 pub use logs::{DEFAULT_LOG_MAX_ROWS, LogFilter, LogLevelFilter, LogRow, LogStreamState};
 pub use notifications::{MAX_VISIBLE_TOASTS, NotificationState, ToastItem, ToastLevel};
+pub use pages::{Page, PageGroup};
 pub use palette::{CommandPaletteState, PaletteEntry, PaletteTarget, PaletteUiEvent};
+pub use qr::{QrBar, QrPicture, qr_picture};
 pub use rights::{Rights, SignInKind};
 pub use rows::{RowFilter, Rows};
 pub use settings::{SettingsDraft, validate_hub_url};
+pub use sign_in_action::SignInAction;
 pub use status::{ContainerStatus, DeviceStatus, HealthStatus, platform_label, title_case};
 pub use topology::{Link, Relation, Topology, TopologyEdge, TreeRow};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Page {
-    Dashboard,
-    Devices,
-    Topology,
-    Services,
-    Containers,
-    Terminal,
-    Files,
-    RemoteView,
-    Logs,
-    Alerts,
-    Actions,
-    Webhooks,
-    Schedules,
-    Groups,
-    Health,
-    Users,
-    Security,
-    AuditLog,
-    Settings,
-}
-
-/// A block of pages in the sidebar.
-pub struct PageGroup {
-    /// `None` for the first block, which needs no heading.
-    pub title: Option<&'static str>,
-    pub pages: &'static [Page],
-}
-
-impl Page {
-    /// The sidebar, top to bottom.
-    pub const GROUPS: [PageGroup; 6] = [
-        PageGroup {
-            title: None,
-            pages: &[Page::Dashboard, Page::Alerts],
-        },
-        PageGroup {
-            title: Some("Infrastructure"),
-            pages: &[
-                Page::Devices,
-                Page::Services,
-                Page::Containers,
-                Page::Topology,
-                Page::Groups,
-            ],
-        },
-        PageGroup {
-            title: Some("Access"),
-            pages: &[Page::Terminal, Page::Files, Page::RemoteView],
-        },
-        PageGroup {
-            title: Some("Monitoring"),
-            pages: &[Page::Logs, Page::Health],
-        },
-        PageGroup {
-            title: Some("Automation"),
-            pages: &[Page::Actions, Page::Schedules, Page::Webhooks],
-        },
-        PageGroup {
-            title: Some("Admin"),
-            pages: &[Page::Users, Page::Security, Page::AuditLog, Page::Settings],
-        },
-    ];
-
-    pub const ALL: [Page; 19] = [
-        Page::Dashboard,
-        Page::Devices,
-        Page::Topology,
-        Page::Services,
-        Page::Containers,
-        Page::Terminal,
-        Page::Files,
-        Page::RemoteView,
-        Page::Logs,
-        Page::Alerts,
-        Page::Actions,
-        Page::Webhooks,
-        Page::Schedules,
-        Page::Groups,
-        Page::Health,
-        Page::Users,
-        Page::Security,
-        Page::AuditLog,
-        Page::Settings,
-    ];
-
-    pub const fn title(self) -> &'static str {
-        match self {
-            Page::Dashboard => "Dashboard",
-            Page::Devices => "Devices",
-            Page::Topology => "Topology",
-            Page::Services => "Services",
-            Page::Containers => "Containers",
-            Page::Terminal => "Terminal",
-            Page::Files => "Files",
-            Page::RemoteView => "Remote View",
-            Page::Logs => "Logs",
-            Page::Alerts => "Alerts",
-            Page::Actions => "Actions",
-            Page::Webhooks => "Webhooks",
-            Page::Schedules => "Schedules",
-            Page::Groups => "Groups",
-            Page::Health => "Health",
-            Page::Users => "Users",
-            Page::Security => "Security",
-            Page::AuditLog => "Audit Log",
-            Page::Settings => "Settings",
-        }
-    }
-
-    /// Name used in element ids, such as `nav-audit-log`.
-    pub const fn slug(self) -> &'static str {
-        match self {
-            Page::Dashboard => "dashboard",
-            Page::Devices => "devices",
-            Page::Topology => "topology",
-            Page::Services => "services",
-            Page::Containers => "containers",
-            Page::Terminal => "terminal",
-            Page::Files => "files",
-            Page::RemoteView => "remote-view",
-            Page::Logs => "logs",
-            Page::Alerts => "alerts",
-            Page::Actions => "actions",
-            Page::Webhooks => "webhooks",
-            Page::Schedules => "schedules",
-            Page::Groups => "groups",
-            Page::Health => "health",
-            Page::Users => "users",
-            Page::Security => "security",
-            Page::AuditLog => "audit-log",
-            Page::Settings => "settings",
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FleetCounts {
@@ -200,6 +86,8 @@ pub struct FleetCounts {
     pub offline: usize,
     /// Devices that have not checked in yet.
     pub unknown: usize,
+    /// Guests that are turned off.
+    pub stopped: usize,
     /// Alerts that nobody has acknowledged.
     pub active_alerts: usize,
 }
@@ -215,7 +103,9 @@ pub struct DeviceFilter {
 impl RowFilter<NodeRecord> for DeviceFilter {
     fn shows(&self, node: &NodeRecord) -> bool {
         let query = self.query.trim();
-        (self.list == ListFilter::All || DeviceStatus::parse(&node.status).is_problem())
+        (self.list == ListFilter::All
+            || DeviceStatus::parse(&node.status).is_problem()
+            || !node.breaches.is_empty())
             && (query.is_empty()
                 || [&node.name, &node.asset_id, &node.platform]
                     .into_iter()
@@ -246,6 +136,8 @@ pub enum Dialog {
     /// Sets up or changes the Hub, using [`DesktopState::connect_form`].
     Connection,
     Form(Box<OpenForm>),
+    /// Something about one file or folder.
+    File(Box<FileDialog>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -270,6 +162,8 @@ pub struct DesktopState {
     alert_places: HashMap<String, usize>,
     counts: FleetCounts,
     pub selected_asset_id: Option<String>,
+    /// The view of one device, open on the Devices page.
+    pub device_view: Option<DeviceView>,
     pub settings: SettingsDraft,
     pub connect_form: ConnectForm,
     /// Who the app is signed in as, in words such as "alice (Admin)".
@@ -280,6 +174,8 @@ pub struct DesktopState {
     pub access: AccessState,
     pub automation: AutomationUiState,
     pub admin: AdminUiState,
+    /// Where the Hub sends alerts, and what it sent. `None` until the Hub has said it.
+    pub channels: Option<Notifications>,
     pub palette: CommandPaletteState,
     pub dialog: Option<Dialog>,
     /// Actions the Hub has not answered yet.
@@ -305,6 +201,7 @@ impl Default for DesktopState {
             alert_places: HashMap::new(),
             counts: FleetCounts::default(),
             selected_asset_id: None,
+            device_view: None,
             settings: SettingsDraft::default(),
             connect_form: ConnectForm::default(),
             signed_in_as: None,
@@ -313,6 +210,7 @@ impl Default for DesktopState {
             access: AccessState::default(),
             automation: AutomationUiState::default(),
             admin: AdminUiState::default(),
+            channels: None,
             palette: CommandPaletteState::default(),
             dialog: None,
             pending: Vec::new(),
@@ -370,12 +268,14 @@ impl DesktopState {
         self.set_nodes(Vec::<NodeRecord>::new());
         self.set_alerts(Vec::<AlertRecord>::new());
         self.selected_asset_id = None;
+        self.device_view = None;
         self.signed_in_as = None;
         self.rights = None;
         self.infra = fresh.infra;
         self.access = fresh.access;
         self.automation = fresh.automation;
         self.admin = fresh.admin;
+        self.channels = None;
         self.pending.clear();
         self.setup_error = None;
     }
@@ -392,12 +292,31 @@ impl DesktopState {
         {
             return false;
         }
+        if let HubAction::SignIn(action) = action
+            && !action.is_own()
+            && is_me(&action.target().id)
+        {
+            // The Security page has these for a person's own account.
+            return false;
+        }
         self.rights.as_ref().is_none_or(|me| me.allows(action))
     }
 
     /// Whether the Hub accepts a change that needs `scope`.
     pub fn can(&self, scope: &str) -> bool {
         self.rights.as_ref().is_none_or(|me| me.can(scope))
+    }
+
+    /// [`Rights::can_look_inside`].
+    pub fn can_look_inside(&self, scope: &str) -> bool {
+        self.rights
+            .as_ref()
+            .is_none_or(|me| me.can_look_inside(scope))
+    }
+
+    /// Whether to offer the form for a new or saved record of this kind.
+    pub fn may_save(&self, kind: labtether_client_core::record_edits::RecordKind) -> bool {
+        self.rights.as_ref().is_none_or(|me| me.may_save(kind))
     }
 
     pub fn is_full_admin(&self) -> bool {
@@ -442,6 +361,7 @@ impl DesktopState {
                 DeviceStatus::Degraded => self.counts.degraded += 1,
                 DeviceStatus::Offline => self.counts.offline += 1,
                 DeviceStatus::Unknown => self.counts.unknown += 1,
+                DeviceStatus::Stopped => self.counts.stopped += 1,
             }
         }
         self.nodes.set_items(nodes);
@@ -473,6 +393,15 @@ impl DesktopState {
             .map(|node| node.name.trim())
             .filter(|name| !name.is_empty())
             .unwrap_or(asset_id)
+    }
+
+    /// The name of a device or a group, or the ID when the Hub does not list it.
+    pub fn target_name<'a>(&'a self, id: &'a str) -> &'a str {
+        let mut groups = self.infra.groups.iter();
+        match groups.find(|group| group.id == id) {
+            Some(group) => &group.name,
+            None => self.device_name(id),
+        }
     }
 
     pub fn selected_node(&self) -> Option<&NodeRecord> {

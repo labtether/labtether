@@ -1,0 +1,16 @@
+[package]
+name = "labtether-rfb"
+description = "RFB (VNC) client, and the check that the Hub puts between a viewer and a screen server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+des.workspace = true
+flate2.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

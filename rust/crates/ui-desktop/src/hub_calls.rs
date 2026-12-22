@@ -3,14 +3,20 @@
 //! `Rights` in `ui-state` decides which controls a page shows. A result comes from here, and
 //! only when the Hub has answered.
 
+use labtether_client_core::connections::ConnectionDraft;
+use labtether_client_core::device_details::DeviceAnswer;
 use labtether_client_core::hub_calls::Switchable;
+use labtether_client_core::notifications::ChannelTest;
 use labtether_client_core::people::SignIn;
+use labtether_client_core::record_edits::{RecordDraft, RecordKind};
 use labtether_client_core::v3_mutations::PowerActionRequestDto;
 use labtether_client_core::{ClientError, HubClient};
 use labtether_ui_state::forms::{FormAnswer, FormRequest};
-use labtether_ui_state::{ContainerAction, HubAction, PowerAction};
+use labtether_ui_state::{ContainerAction, DeviceAction, HubAction, PowerAction};
 
 use crate::live::ActionAnswer;
+use crate::live_sign_in::first_sign_in;
+use crate::sign_in_calls;
 
 /// Sends `action` and returns once the Hub has done it.
 pub(crate) async fn send(
@@ -69,10 +75,28 @@ pub(crate) async fn send(
             });
         }
         HubAction::DeleteWebhook(_) => client.delete_webhook(id).await?,
+        HubAction::SetChannelEnabled(_, on) => {
+            client
+                .set_enabled(Switchable::NotificationChannel, id, *on)
+                .await?;
+        }
+        HubAction::TestChannel(_) => {
+            let ChannelTest { ok, error } = client.test_channel(id).await?;
+            return Ok(ActionAnswer::Delivery { ok, error });
+        }
+        HubAction::DeleteChannel(_) => client.delete_channel(id).await?,
         HubAction::SetScheduleEnabled(_, on) => {
             client.set_enabled(Switchable::Schedule, id, *on).await?;
         }
         HubAction::DeleteSchedule(_) => client.delete_schedule(id).await?,
+        HubAction::DeleteService(_) => client.delete_record(RecordKind::Service, id).await?,
+        HubAction::SetHealthCheckEnabled(_, on) => {
+            client.set_enabled(Switchable::HealthCheck, id, *on).await?;
+        }
+        HubAction::DeleteHealthCheck(_) => {
+            client.delete_record(RecordKind::HealthCheck, id).await?;
+        }
+        HubAction::DeleteAlertRule(_) => client.delete_alert_rule(id).await?,
         HubAction::SetUserEnabled(_, on) => client.set_enabled(Switchable::User, id, *on).await?,
         HubAction::RevokeApiKey(_) => client.delete_api_key(id).await?,
         HubAction::RevokeEnrollmentToken(_) => {
@@ -86,7 +110,48 @@ pub(crate) async fn send(
                 .map(ActionAnswer::HostTest);
         }
         HubAction::RemoveDockerHost(_) => client.remove_docker_host(id).await?,
+        HubAction::TestConnection(_) => {
+            let nothing_new = ConnectionDraft::default();
+            return client
+                .test_connection(Some(id), &nothing_new)
+                .await
+                .map(ActionAnswer::ConnectionTest);
+        }
+        HubAction::RemoveConnection(_) => client.remove_connection(id).await?,
+        HubAction::Guest(_, action) => match client.guest_action(id, *action).await {
+            // A system can take minutes to shut down. The Hub goes on without this request.
+            Err(error) if matches!(error, ClientError::HttpStatus { status: 504, .. }) => {
+                let words = error.hub_sentence().ok_or(error)?;
+                return Ok(ActionAnswer::StillRunning(words));
+            }
+            done => done?,
+        },
+        HubAction::UpdateAgents { asset_ids, .. } => {
+            client.update_agents(asset_ids).await.map(drop)?;
+        }
+        HubAction::CheckAgentRelease(_) => client.check_agent_release().await.map(drop)?,
+        HubAction::SetAutomaticAgentUpdates(_, on) => {
+            client.set_automatic_agent_updates(*on).await?;
+        }
         HubAction::SignOut(_) => client.sign_out().await?,
+        HubAction::Device(action) => {
+            let answer = match action {
+                DeviceAction::StopProcess {
+                    pid, name, force, ..
+                } => client.stop_process(id, *pid, name, *force).await?,
+                DeviceAction::Service { service, verb, .. } => {
+                    client.change_service(id, service, verb.word()).await?
+                }
+                DeviceAction::UpdatePackages { packages, .. } => {
+                    client.update_packages(id, packages).await?
+                }
+            };
+            return Ok(match answer {
+                DeviceAnswer::Done => ActionAnswer::Done,
+                DeviceAnswer::Running => ActionAnswer::StillRunning(action.running_message()),
+            });
+        }
+        HubAction::SignIn(action) => sign_in_calls::send(client, action).await?,
     }
     Ok(ActionAnswer::Done)
 }
@@ -103,7 +168,7 @@ pub(crate) async fn submit(
                 username: owner.username,
                 password: owner.password,
             };
-            return client.sign_in(&who).await.map(FormAnswer::SignedIn);
+            return first_sign_in(client, &who).await.map(FormAnswer::SignedIn);
         }
         FormRequest::CreateEnrollmentToken(token) => {
             return client
@@ -119,6 +184,37 @@ pub(crate) async fn submit(
                 .test_docker_host(&host)
                 .await
                 .map(FormAnswer::HostTest);
+        }
+        FormRequest::TestConnection { id, draft } => {
+            let test = client.test_connection(id.as_deref(), &draft).await;
+            return test.map(FormAnswer::ConnectionTest);
+        }
+        FormRequest::SaveRecord { id, draft, .. } => {
+            // The answer to a test also has the certificate that the server showed.
+            if let RecordDraft::Connection(connection) = &draft
+                && connection.changes_access()
+            {
+                let test = client.test_connection(id.as_deref(), connection).await?;
+                if !test.ok {
+                    return Ok(FormAnswer::ConnectionTest(test));
+                }
+            }
+            let saved = client.save_record(id.as_deref(), &draft).await;
+            return saved.map(FormAnswer::Saved);
+        }
+        FormRequest::SignIn(request) => return sign_in_calls::submit(client, request).await,
+        FormRequest::TestChannel { id, draft } => {
+            let test = client.test_channel_draft(id.as_deref(), &draft).await;
+            return test.map(FormAnswer::ChannelTest);
+        }
+        FormRequest::SaveChannel {
+            id: Some(id),
+            draft,
+        } => {
+            client.change_channel(&id, &draft).await.map(drop)?;
+        }
+        FormRequest::SaveChannel { id: None, draft } => {
+            client.add_channel(&draft).await.map(drop)?;
         }
         FormRequest::AddUser(user) => client.create_user(&user).await.map(drop)?,
         FormRequest::AddDockerHost(host) => client.add_docker_host(&host).await.map(drop)?,

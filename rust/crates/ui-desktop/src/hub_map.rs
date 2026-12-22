@@ -5,23 +5,20 @@
 use std::collections::HashMap;
 
 use labtether_client_core::admin::{ApiKeySummary, EnrollmentTokenSummary, UserSummary};
+use labtether_client_core::connections::ConnectionKind;
 use labtether_client_core::endpoints::{
-    AlertSilenceSummary, AuditEventSummary, LogEntrySummary, ServiceSummary, WhoAmIResponse,
+    AlertSilenceSummary, AuditEventSummary, LogEntrySummary, WhoAmIResponse,
 };
-use labtether_client_core::fleet_records::{
-    ActionRecord, GroupRecord, MaintenanceWindow, ScheduleRecord,
-};
+use labtether_client_core::fleet_records::{GroupRecord, MaintenanceWindow};
 use labtether_client_core::hub_records::{
-    ContainerHostRecord, ContainerRecord, EdgeRecord, HealthCheckRecord, RunStep as RunStepRecord,
-    WebhookRecord,
+    ContainerHostRecord, ContainerRecord, EdgeRecord, RunStep as RunStepRecord,
 };
 use labtether_client_core::v3_mutations::SecurityPostureDto;
 use labtether_ui_state::{
-    ActionItem, ApiKeyItem, AuditLogItem, AuditOutcome, ContainerHostItem, ContainerItem,
-    ContainerStatus, DeliveryItem, DesktopState, EnrollmentTokenItem, GroupItem, GroupWindow,
-    GroupWindowKind, HealthCheckItem, HealthStatus, LogRow, Relation, Rights, RunReport, RunStatus,
-    RunStep, ScheduleItem, SecurityPosture, ServiceItem, SignInKind, SilenceItem, Topology,
-    TopologyEdge, UserItem, WebhookItem, title_case,
+    ApiKeyItem, AuditLogItem, AuditOutcome, ContainerHostItem, ContainerItem, ContainerStatus,
+    DesktopState, EnrollmentTokenItem, GroupItem, GroupWindow, GroupWindowKind, LogRow, Relation,
+    Rights, RunReport, RunStatus, RunStep, SecurityPosture, SignInKind, SilenceItem, Topology,
+    TopologyEdge, UserItem, title_case,
 };
 
 use crate::hub_lists::FullSyncSnapshot;
@@ -31,6 +28,7 @@ pub(crate) struct Names {
     devices: HashMap<String, String>,
     users: HashMap<String, String>,
     actions: HashMap<String, String>,
+    groups: HashMap<String, String>,
 }
 
 impl Names {
@@ -55,34 +53,63 @@ impl Names {
                 Some(actions) => table(actions.iter().map(|a| (&a.id, &a.name))),
                 None => table(state.automation.actions.iter().map(|a| (&a.id, &a.name))),
             },
+            groups: match news.groups.as_new() {
+                Some(groups) => table(groups.iter().map(|group| (&group.id, &group.name))),
+                None => table(
+                    state
+                        .infra
+                        .groups
+                        .iter()
+                        .map(|group| (&group.id, &group.name)),
+                ),
+            },
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_tests() -> Self {
+        let table = |id: &str, name: &str| HashMap::from([(id.to_owned(), name.to_owned())]);
+        Self {
+            devices: table("n1", "nas01"),
+            users: table("usr_1", "demo"),
+            actions: table("a1", "Restart Plex"),
+            groups: table("g1", "Storage"),
         }
     }
 
     /// The name of a device, or the ID when the Hub does not list it.
-    fn device(&self, id: &str) -> String {
+    pub(crate) fn device(&self, id: &str) -> String {
         let id = id.trim();
         self.devices.get(id).map_or(id, String::as_str).to_owned()
     }
 
-    fn devices(&self, ids: &[String]) -> Vec<String> {
+    pub(crate) fn action(&self, id: &str) -> Option<&String> {
+        self.actions.get(id)
+    }
+
+    /// Names of devices and groups.
+    pub(crate) fn targets(&self, ids: &[String]) -> Vec<String> {
         ids.iter()
-            .map(|id| self.device(id))
+            .map(|id| match self.groups.get(id.trim()) {
+                Some(group) => group.clone(),
+                None => self.device(id),
+            })
             .filter(|name| !name.is_empty())
             .collect()
     }
 }
 
 /// `None` for blank text.
-fn filled(raw: Option<&str>) -> Option<&str> {
+pub(crate) fn filled(raw: Option<&str>) -> Option<&str> {
     raw.map(str::trim).filter(|value| !value.is_empty())
 }
 
-fn words(raw: Option<String>) -> Option<String> {
+pub(crate) fn words(raw: Option<String>) -> Option<String> {
     filled(raw.as_deref()).map(str::to_owned)
 }
 
 /// `None` for zero, which some records use for "never".
-fn moment(unix: Option<i64>) -> Option<i64> {
+pub(crate) fn moment(unix: Option<i64>) -> Option<i64> {
     unix.filter(|&unix| unix > 0)
 }
 
@@ -96,21 +123,10 @@ pub(crate) fn topology(edges: Vec<EdgeRecord>) -> Topology {
                 source_id: dto.source_asset_id,
                 target_id: dto.target_asset_id,
                 relation: Relation::parse(&dto.relationship_type),
+                is_read_only: dto.origin == ConnectionKind::Proxmox.slug(),
             })
             .collect(),
     )
-}
-
-pub(crate) fn service(dto: ServiceSummary, names: &Names) -> ServiceItem {
-    ServiceItem {
-        url: filled(dto.url.as_deref()).map(str::to_owned),
-        status: HealthStatus::parse(&dto.status),
-        host_name: names.device(&dto.host_asset_id),
-        host_id: dto.host_asset_id,
-        id: dto.id,
-        name: dto.name,
-        category: dto.category,
-    }
 }
 
 pub(crate) fn container(record: ContainerRecord, names: &Names) -> ContainerItem {
@@ -179,36 +195,6 @@ pub(crate) fn silence(mut dto: AlertSilenceSummary) -> Option<SilenceItem> {
     })
 }
 
-pub(crate) fn action(dto: ActionRecord, names: &Names) -> ActionItem {
-    ActionItem {
-        targets: names.devices(&dto.targets),
-        id: dto.id,
-        name: dto.name,
-        step_count: dto.step_count,
-        last_run_unix: moment(dto.last_run_unix),
-        last_run_status: dto.last_run_status.as_deref().and_then(RunStatus::parse),
-        last_error: words(dto.last_run_error),
-    }
-}
-
-pub(crate) fn schedule(dto: ScheduleRecord, names: &Names) -> ScheduleItem {
-    let action = filled(dto.action_id.as_deref()).and_then(|id| names.actions.get(id));
-    ScheduleItem {
-        targets: names.devices(&dto.targets),
-        job: action
-            .cloned()
-            .or_else(|| filled(Some(&dto.command)).map(str::to_owned)),
-        id: dto.id,
-        name: dto.name,
-        cron: dto.cron_expr.trim().to_owned(),
-        enabled: dto.enabled,
-        next_run_unix: moment(dto.next_run_unix).filter(|_| dto.enabled),
-        last_run_unix: moment(dto.last_run_unix),
-        last_run_status: dto.last_run_status.as_deref().and_then(RunStatus::parse),
-        last_error: words(dto.last_error),
-    }
-}
-
 /// How a run went that a person started here. `None` for a status this app does not know.
 pub(crate) fn run_report(
     status: &str,
@@ -231,40 +217,6 @@ pub(crate) fn run_report(
         at_unix: now,
         steps: steps.into_iter().map(step).collect(),
     })
-}
-
-pub(crate) fn webhook(record: WebhookRecord) -> WebhookItem {
-    let dto = record.summary;
-    WebhookItem {
-        id: dto.id,
-        name: dto.name,
-        url: dto.url,
-        events: dto.events,
-        enabled: dto.enabled,
-        last_delivery: record.last_delivery.map(|delivery| DeliveryItem {
-            ok: delivery.ok,
-            error: words(delivery.error),
-            sent_unix: delivery.sent_unix,
-        }),
-    }
-}
-
-pub(crate) fn health_check(record: HealthCheckRecord) -> HealthCheckItem {
-    let dto = record.summary;
-    let status = filled(Some(&record.state)).or(filled(dto.last_status.as_deref()));
-    HealthCheckItem {
-        status: if dto.enabled {
-            HealthStatus::parse(status.unwrap_or_default())
-        } else {
-            HealthStatus::Off
-        },
-        id: dto.id,
-        name: dto.name,
-        target: dto.target,
-        last_checked_unix: moment(dto.last_run_unix),
-        latency_ms: record.last_latency_ms,
-        last_error: words(record.last_error),
-    }
 }
 
 pub(crate) fn log_row(dto: LogEntrySummary, names: &Names) -> LogRow {
@@ -307,6 +259,7 @@ pub(crate) fn user(dto: UserSummary) -> UserItem {
         created_unix: moment(Some(dto.created_unix)),
         disabled: dto.disabled,
         no_password: !dto.can_sign_in,
+        two_factor: dto.two_factor,
     }
 }
 
@@ -380,45 +333,11 @@ pub(crate) fn signed_in_as(rights: &Rights, names: &Names, username: Option<&str
 
 #[cfg(test)]
 mod tests {
-    use labtether_client_core::endpoints::HealthCheckSummary;
-
     use super::*;
 
-    fn names() -> Names {
-        Names {
-            devices: HashMap::from([("n1".into(), "nas01".into())]),
-            users: HashMap::from([("usr_1".into(), "demo".into())]),
-            actions: HashMap::from([("a1".into(), "Restart Plex".into())]),
-        }
-    }
-
-    /// Risk: a value the Hub did not send turns into a made-up result, such as a check that is
-    /// off shown as an outage, or an unread decision shown as an approval.
+    /// Risk: an entry of the audit log without a decision is shown as an approval.
     #[test]
-    fn missing_values_stay_missing() {
-        let check = |enabled, state: &str| {
-            health_check(HealthCheckRecord {
-                summary: HealthCheckSummary {
-                    id: "h".into(),
-                    name: "Router".into(),
-                    check_type: "http".into(),
-                    target: "192.0.2.1".into(),
-                    interval_seconds: 60,
-                    enabled,
-                    last_status: None,
-                    last_run_unix: Some(0),
-                },
-                state: state.into(),
-                last_latency_ms: None,
-                last_error: Some("  ".into()),
-            })
-        };
-        assert_eq!(check(true, "").status, HealthStatus::Unknown);
-        assert_eq!(check(false, "down").status, HealthStatus::Off);
-        assert_eq!(check(true, "down").status, HealthStatus::Down);
-        let up = check(true, "up");
-        assert_eq!((up.last_checked_unix, up.last_error), (None, None));
-
+    fn a_missing_decision_stays_missing() {
         let entry = audit_entry(AuditEventSummary {
             id: "e".into(),
             kind: "alert.ack".into(),
@@ -431,30 +350,9 @@ mod tests {
         assert_eq!(entry.outcome, None);
     }
 
-    /// Risk: a schedule shows an internal ID instead of what it runs, or a group whose alerts
-    /// are silenced claims that nothing runs on it.
+    /// Risk: a group whose alerts are silenced claims that nothing runs on it.
     #[test]
-    fn records_show_names_and_what_a_window_does() {
-        let item = schedule(
-            ScheduleRecord {
-                id: "s".into(),
-                name: "Nightly".into(),
-                cron_expr: "0 3 * * *".into(),
-                command: "ignored".into(),
-                action_id: Some("a1".into()),
-                targets: vec!["n1".into(), "gone".into()],
-                enabled: false,
-                next_run_unix: Some(50),
-                last_run_unix: None,
-                last_run_status: None,
-                last_error: None,
-            },
-            &names(),
-        );
-        assert_eq!(item.job.as_deref(), Some("Restart Plex"));
-        assert_eq!(item.targets, ["nas01", "gone"]);
-        assert_eq!(item.next_run_unix, None);
-
+    fn a_window_says_what_it_does() {
         let kind = |suppress_alerts, block_actions| {
             let window = group_window(MaintenanceWindow {
                 id: "w".into(),

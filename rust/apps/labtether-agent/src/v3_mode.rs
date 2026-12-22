@@ -9,12 +9,13 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use labtether_agent_config::files::{
     MAX_CA_FILE_BYTES, MAX_SECRET_FILE_BYTES, read_bounded, read_trimmed,
 };
 use labtether_agent_config::{Environment, LogLevel};
+use labtether_agent_core::remote_view::{OwnScreen, RemoteView, screen_server};
 use labtether_agent_core::v3_loop::{
     DeviceAccess, V3AgentLoopConfig, V3HeartbeatProvider, run_v3_agent_loop,
 };
@@ -25,7 +26,9 @@ use tokio::sync::{mpsc, watch};
 
 use crate::v3_actions::HubActions;
 use crate::v3_exec::HostCommandExecutor;
+use crate::v3_metrics::Measurements;
 use crate::v3_status::{self, StatusFile};
+use crate::v3_update::AgentUpdates;
 use crate::v3_url::{V3_AGENT_WS_PATH, resolve_ws_url};
 
 const NO_TOKEN: &str = "No token. Run: labtether-agent-rs settings wizard";
@@ -43,6 +46,10 @@ pub struct V3RuntimeConfig {
     pub heartbeat_interval: Duration,
     pub version: String,
     pub log_level: LogLevel,
+    /// `LABTETHER_REMOTE_VIEW`: `off`, `ask` or `on`. The agent shows the screen itself.
+    pub own_screen: Option<String>,
+    /// `LABTETHER_REMOTE_VIEW_VNC`: the VNC server on this device that shows its screen.
+    pub screen_server: Option<String>,
 }
 
 /// Inspects the settings in `env` and returns `Ok(Some(cfg))` when v3
@@ -89,6 +96,8 @@ pub fn v3_config_from(
         heartbeat_interval,
         version: version.trim().to_owned(),
         log_level,
+        own_screen: env.get("LABTETHER_REMOTE_VIEW").map(str::to_owned),
+        screen_server: env.get("LABTETHER_REMOTE_VIEW_VNC").map(str::to_owned),
     }))
 }
 
@@ -208,17 +217,34 @@ pub struct HostHeartbeatProvider {
     platform: String,
     version: String,
     capabilities: Vec<String>,
+    screen: Option<Arc<RemoteView>>,
+    measurements: Measurements,
 }
 
 impl HostHeartbeatProvider {
-    pub fn new(transport: &WsTransportConfig, version: String) -> Self {
+    pub fn new(
+        transport: &WsTransportConfig,
+        version: String,
+        screen: Option<Arc<RemoteView>>,
+    ) -> Self {
         Self {
             asset_id: transport.asset_id.clone(),
             hostname: transport.hostname.clone(),
             platform: transport.platform.clone(),
             version,
             capabilities: transport.capabilities.clone(),
+            screen,
+            measurements: Measurements::default(),
         }
+    }
+
+    /// The screen is offered only while it can be shown.
+    fn capabilities(&self) -> Vec<String> {
+        let mut capabilities = self.capabilities.clone();
+        if let Some(screen) = &self.screen {
+            capabilities.extend(screen.capabilities());
+        }
+        capabilities
     }
 }
 
@@ -236,6 +262,7 @@ impl V3HeartbeatProvider for HostHeartbeatProvider {
         metadata.insert("agent_version".to_owned(), self.version.clone());
         metadata.insert("arch".to_owned(), std::env::consts::ARCH.to_owned());
         metadata.insert("protocol".to_owned(), "v3".to_owned());
+        self.measurements.add_to(&mut metadata, Instant::now());
 
         HeartbeatData {
             asset_id: self.asset_id.clone(),
@@ -245,7 +272,7 @@ impl V3HeartbeatProvider for HostHeartbeatProvider {
             status: "online".to_owned(),
             platform: self.platform.clone(),
             metadata,
-            capabilities: self.capabilities.clone(),
+            capabilities: self.capabilities(),
             ..Default::default()
         }
     }
@@ -258,6 +285,7 @@ pub async fn run_v3(
     mut cfg: V3RuntimeConfig,
     actions: HubActions,
     status: StatusFile,
+    updates: AgentUpdates,
     shutdown: watch::Receiver<bool>,
 ) -> ExitCode {
     log::info!(
@@ -269,17 +297,22 @@ pub async fn run_v3(
         cfg.transport.strict_pq,
     );
     cfg.transport.capabilities = actions.capabilities();
-    let heartbeat = Arc::new(HostHeartbeatProvider::new(
+    (cfg.transport.capabilities).extend(updates.capabilities());
+    let screen = screen_of(&cfg);
+    let heartbeat = Arc::new(updates.heartbeat(HostHeartbeatProvider::new(
         &cfg.transport,
         cfg.version.clone(),
-    ));
-    let executor = Arc::new(HostCommandExecutor::new(
+        screen.clone(),
+    )));
+    let executor = Arc::new(updates.commands(HostCommandExecutor::new(
         cfg.transport.hostname.clone(),
         cfg.version.clone(),
         actions,
-    ));
+        screen.clone(),
+    )));
+    let looking = screen.map(|screen| tokio::spawn(screen.watch()));
     let (link, events) = mpsc::unbounded_channel();
-    let writer = tokio::spawn(status.follow(events));
+    let writer = tokio::spawn(status.follow(updates.follow(events)));
     let loop_cfg = V3AgentLoopConfig {
         transport: cfg.transport,
         access: cfg.access,
@@ -290,6 +323,9 @@ pub async fn run_v3(
 
     let stats = run_v3_agent_loop(loop_cfg, heartbeat, executor, shutdown).await;
     let _ = writer.await;
+    if let Some(looking) = looking {
+        looking.abort();
+    }
     log::info!(
         "labtether-agent-rs v3 loop exited connections={} heartbeats={} commands={} reconnect_errors={}",
         stats.connections,
@@ -298,6 +334,24 @@ pub async fn run_v3(
         stats.reconnect_errors,
     );
     ExitCode::SUCCESS
+}
+
+/// A mistake in these settings must not take the device offline.
+fn screen_of(cfg: &V3RuntimeConfig) -> Option<Arc<RemoteView>> {
+    let wrong = |name: &str, error: String| log::error!("Remote View is off: {name}: {error}");
+    let own = OwnScreen::read(cfg.own_screen.as_deref().unwrap_or_default());
+    let own = own.unwrap_or_else(|error| {
+        wrong("LABTETHER_REMOTE_VIEW", error);
+        None
+    });
+    let server = cfg.screen_server.as_deref().and_then(|setting| {
+        let server = screen_server(setting);
+        server
+            .map_err(|error| wrong("LABTETHER_REMOTE_VIEW_VNC", error))
+            .ok()
+    });
+    (own.is_some() || server.is_some())
+        .then(|| Arc::new(RemoteView::new(own, server, cfg.transport.clone())))
 }
 
 #[cfg(test)]

@@ -99,6 +99,13 @@ impl Standing {
             None => false,
         }
     }
+
+    /// Whether the caller has `scope` as well, for a WebSocket that does more than its route
+    /// says.
+    pub(crate) fn may(&self, scope: &str) -> bool {
+        let caller = self.gate.identify(&self.token);
+        caller.is_some_and(|(caller, _)| caller.may(scope))
+    }
 }
 
 tokio::task_local! {
@@ -125,6 +132,19 @@ pub(crate) fn require(scope: &str) -> Result<(), ApiError> {
 /// Returns the caller's name for lists and the audit log.
 pub fn actor() -> String {
     current().map_or_else(|| HUB_TOKEN_NAME.to_owned(), |caller| caller.name)
+}
+
+/// Tells one caller's open terminals from another's. Two people never share a key, and an
+/// API key has its own.
+pub(crate) fn owner_key() -> String {
+    let Some(caller) = current() else {
+        return HUB_TOKEN_NAME.to_owned();
+    };
+    match (caller.kind, caller.key_id) {
+        (AuthKind::ApiToken, _) => HUB_TOKEN_NAME.to_owned(),
+        (AuthKind::Session, _) => format!("person:{}", caller.id),
+        (AuthKind::ApiKey, key) => format!("key:{}", key.unwrap_or(caller.id)),
+    }
 }
 
 #[derive(Clone)]
@@ -247,6 +267,7 @@ fn allowed(need: &Need, principal: &Principal) -> bool {
             principal.auth_method == AuthMethod::Session || principal.has_scope(scope)
         }
         Need::Scope(scope) => principal.has_scope(scope),
+        Need::Inside(scope) => principal.role.can_operate() && principal.has_scope(scope),
         Need::Admin => principal.can_admin(),
     }
 }
@@ -266,6 +287,7 @@ fn refused(need: &Need, principal: &Principal) -> Response {
     let kind = Caller::from_principal(principal.clone()).kind;
     let scope: &str = match need {
         Need::Scope(scope) => scope,
+        Need::Inside(scope) if principal.role.can_operate() => scope,
         _ => "",
     };
     let message = missing(kind, principal.role, scope);

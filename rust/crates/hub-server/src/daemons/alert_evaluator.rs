@@ -1,8 +1,10 @@
 //! Periodic evaluator for stale agent heartbeats and metric alert rules.
 
-use std::sync::{Arc, RwLock};
+use std::collections::BTreeSet;
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
+use labtether_hub_core::HubEngine;
 use labtether_hub_core::alerting::{AlertingEngine, MetricSample, NotificationEventKind};
 use labtether_hub_core::device_alerts::{
     AlertSuppression, apply_device_status, is_alert_status, offline_summary, status_summary,
@@ -52,9 +54,11 @@ pub struct EvaluationCycleReport {
 pub struct AlertEvaluatorDaemon {
     config: AlertEvaluatorConfig,
     store: Arc<dyn HubStore>,
-    alerting: Arc<RwLock<AlertingEngine>>,
-    suppression: AlertSuppression,
-    events: RealtimeEventBus,
+    pub(super) alerting: Arc<RwLock<AlertingEngine>>,
+    pub(super) suppression: AlertSuppression,
+    pub(super) events: RealtimeEventBus,
+    /// Where the measurements of the devices are. Without it only given samples count.
+    pub(super) measured_by: Option<Arc<HubEngine>>,
 }
 
 impl AlertEvaluatorDaemon {
@@ -71,7 +75,14 @@ impl AlertEvaluatorDaemon {
             suppression: AlertSuppression::new(groups, Arc::clone(&alerting)),
             alerting,
             events,
+            measured_by: None,
         }
+    }
+
+    /// Checks the alert rules against what the devices measured last.
+    pub fn with_measurements(mut self, engine: Arc<HubEngine>) -> Self {
+        self.measured_by = Some(engine);
+        self
     }
 
     pub fn config(&self) -> &AlertEvaluatorConfig {
@@ -97,6 +108,7 @@ impl AlertEvaluatorDaemon {
             checked_assets: assets.len(),
             ..EvaluationCycleReport::default()
         };
+        let known: BTreeSet<String> = assets.iter().map(|asset| asset.asset_id.clone()).collect();
 
         for mut asset in assets {
             let age_secs = now_unix.saturating_sub(asset.last_seen_unix);
@@ -123,16 +135,9 @@ impl AlertEvaluatorDaemon {
                 status_summary(&asset.status)
             };
             let store = self.store.as_ref();
-            if let Some(alert) = apply_device_status(store, &asset, &summary, suppressed, now_unix)
-                .await
-                .map_err(|err| err.to_string())?
-            {
-                self.events.publish(HubEvent::AlertChanged {
-                    asset_id: alert.asset_id,
-                    active: alert.active,
-                    acknowledged: alert.acknowledged,
-                    summary: alert.summary,
-                });
+            let changed = apply_device_status(store, &asset, &summary, suppressed, now_unix).await;
+            if let Some(alert) = changed.map_err(|err| err.to_string())? {
+                self.tell(alert);
             }
         }
 
@@ -153,7 +158,17 @@ impl AlertEvaluatorDaemon {
             };
             intents.extend(emitted);
         }
+        self.alerting
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .close_orphans(now_unix, |asset_id| known.contains(asset_id));
 
+        report.metric_notifications = intents.len();
+        if let Some(engine) = &self.measured_by {
+            // The alert of the device says what the rules found.
+            self.apply_rules(engine, now_unix).await?;
+            return Ok(report);
+        }
         for intent in intents {
             let active = intent.event == NotificationEventKind::Fired;
             let summary = format!("{}: {}", intent.title, intent.summary);
@@ -163,7 +178,6 @@ impl AlertEvaluatorDaemon {
                 acknowledged: false,
                 summary,
             });
-            report.metric_notifications += 1;
         }
 
         Ok(report)
@@ -190,7 +204,10 @@ impl AlertEvaluatorDaemon {
                         if *shutdown.borrow() {
                             break;
                         }
-                        let _ = self.evaluate_once(&[], unix_now()).await;
+                        let now = unix_now();
+                        if let Err(err) = self.evaluate_once(&self.samples(now).await, now).await {
+                            eprintln!("labtether-hub: alerts not checked: {err}");
+                        }
                     }
                 }
             }
@@ -492,6 +509,7 @@ mod tests {
         let mut env = setup(90);
         let r = rule("cpu-high", "High CPU", "cpu_percent", 85.0, 60);
         env.alerting.write().unwrap().create_rule(r).unwrap();
+        seed(&env.store, "node-01", "nas01", "online", 1_060).await;
 
         for (val, ts) in [(91.0, 1_000), (92.0, 1_059)] {
             assert_eq!(

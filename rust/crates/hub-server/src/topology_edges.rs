@@ -2,6 +2,7 @@
 //!
 //! Each is read as "source relation target", for example "plex hosted_on pve01".
 
+use std::collections::HashSet;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use aws_lc_rs::digest::{SHA256, digest};
@@ -9,6 +10,7 @@ use data_encoding::HEXLOWER;
 use labtether_hub_db::pg_groups::PgTopologyEdgeRow;
 use labtether_hub_db::unix_now;
 
+use crate::connections::Inventory;
 use crate::pg_backing::PgHubRepos;
 
 const MAX_EDGES: usize = 10_000;
@@ -53,10 +55,20 @@ impl Edge {
         }
     }
 
-    fn same_connection(&self, other: &Self) -> bool {
+    pub fn same_connection(&self, other: &Self) -> bool {
         self.source_asset_id == other.source_asset_id
             && self.target_asset_id == other.target_asset_id
             && self.relation == other.relation
+    }
+}
+
+fn row(edge: &Edge) -> PgTopologyEdgeRow {
+    PgTopologyEdgeRow {
+        source_asset_id: edge.source_asset_id.clone(),
+        target_asset_id: edge.target_asset_id.clone(),
+        relation: edge.relation.to_owned(),
+        latency_ms: None,
+        updated_unix: edge.created_unix,
     }
 }
 
@@ -72,6 +84,8 @@ fn stable_id(source: &str, relation: &str, target: &str) -> String {
 pub struct TopologyEdges {
     edges: Arc<RwLock<Vec<Edge>>>,
     pg: Option<Arc<PgHubRepos>>,
+    /// Knows which guest runs on which node.
+    inventory: Inventory,
 }
 
 impl TopologyEdges {
@@ -79,10 +93,34 @@ impl TopologyEdges {
         Self {
             edges: Arc::default(),
             pg,
+            inventory: Inventory::default(),
         }
     }
 
+    pub(crate) fn with_inventory(mut self, inventory: Inventory) -> Self {
+        self.inventory = inventory;
+        self
+    }
+
+    /// The links that people made, and those that a hypervisor reports.
     pub fn list(&self) -> Vec<Edge> {
+        let mut edges = self.saved();
+        let known: HashSet<String> = edges.iter().map(|edge| edge.id.clone()).collect();
+        for (guest, node) in self.inventory.hosted_on() {
+            let reported = Edge {
+                origin: "proxmox".to_owned(),
+                created_unix: 0,
+                ..Edge::new(guest, node, "hosted_on")
+            };
+            if !known.contains(&reported.id) {
+                edges.push(reported);
+            }
+        }
+        edges
+    }
+
+    /// The links that people made.
+    pub fn saved(&self) -> Vec<Edge> {
         let edges = self.edges.read().unwrap_or_else(PoisonError::into_inner);
         edges.clone()
     }
@@ -119,15 +157,26 @@ impl TopologyEdges {
                 .map_err(|err| format!("replace topology edge: {err}"))?;
         }
         pg.groups
-            .upsert_topology_edge(PgTopologyEdgeRow {
-                source_asset_id: edge.source_asset_id,
-                target_asset_id: edge.target_asset_id,
-                relation: edge.relation.to_owned(),
-                latency_ms: None,
-                updated_unix: edge.created_unix,
-            })
+            .upsert_topology_edge(row(&edge))
             .await
             .map_err(|err| format!("persist topology edge: {err}"))
+    }
+
+    /// Puts `new` in the place of `old`. Returns `false` when another edge already is the
+    /// same connection as `new`.
+    pub async fn change(&self, old: &Edge, new: Edge) -> Result<bool, String> {
+        if self.contains(&new) {
+            return Ok(false);
+        }
+        if let Some(pg) = &self.pg {
+            let (old, new) = (row(old), row(&new));
+            let saved = pg.groups.replace_topology_edge(&old, &new);
+            saved.await.map_err(|err| err.to_string())?;
+        }
+        let mut edges = self.edges.write().unwrap_or_else(PoisonError::into_inner);
+        edges.retain(|known| known.id != old.id && !known.same_connection(&new));
+        edges.push(new);
+        Ok(true)
     }
 
     /// Removes the edge with this id and returns it. Keeps it when the database does.

@@ -1,10 +1,13 @@
 //! The commands a v3 Hub may run on this device: a read-only diagnostic
 //! allowlist answered in-process, and the fixed `sysop.*` device commands in
-//! [`crate::v3_actions`]. No shell is ever started.
+//! [`crate::v3_actions`]. A command never starts a shell; a terminal is a
+//! separate kind of request, answered by [`HubActions::terminals`].
 
+use std::sync::Arc;
 use std::time::Instant;
 
-use labtether_agent_core::v3_loop::V3CommandExecutor;
+use labtether_agent_core::remote_view::RemoteView;
+use labtether_agent_core::v3_loop::{V3CommandExecutor, V3FileService, V3Terminals};
 use labtether_agent_core::ws_transport::AgentCommandReply;
 use labtether_protocol::CommandRequestData;
 
@@ -12,6 +15,8 @@ use crate::v3_actions::HubActions;
 
 const MAX_COMMAND_BYTES: usize = 512;
 const MAX_ECHO_ARGS: usize = 32;
+/// Followed by a secret that the Hub takes once, and by who wants to see the screen.
+const OPEN_SCREEN: &str = "sysop.remote_view.open:";
 const REJECTED_MESSAGE: &str = "command not permitted by agent policy";
 
 /// Executes the allowlist and hands device commands to [`HubActions`].
@@ -20,15 +25,38 @@ pub struct HostCommandExecutor {
     version: String,
     started_at: Instant,
     actions: HubActions,
+    screen: Option<Arc<RemoteView>>,
 }
 
 impl HostCommandExecutor {
-    pub fn new(hostname: String, version: String, actions: HubActions) -> Self {
+    pub fn new(
+        hostname: String,
+        version: String,
+        actions: HubActions,
+        screen: Option<Arc<RemoteView>>,
+    ) -> Self {
         Self {
             hostname,
             version,
             started_at: Instant::now(),
             actions,
+            screen,
+        }
+    }
+
+    /// Commands run on a thread of their own, so this one may wait.
+    fn open_screen(&self, request: &str) -> AgentCommandReply {
+        let opened = match &self.screen {
+            Some(screen) => tokio::runtime::Handle::current().block_on(screen.open(request)),
+            None => Err("Remote View is not set up on this device.".to_owned()),
+        };
+        match opened {
+            Ok(()) => ok_reply(String::new()),
+            Err(reason) => AgentCommandReply {
+                status: "failed".to_owned(),
+                output: reason,
+                exit_code: Some(1),
+            },
         }
     }
 }
@@ -36,6 +64,9 @@ impl HostCommandExecutor {
 impl V3CommandExecutor for HostCommandExecutor {
     fn execute(&self, command: CommandRequestData) -> AgentCommandReply {
         let raw = command.command.as_str();
+        if let Some(request) = raw.strip_prefix(OPEN_SCREEN) {
+            return self.open_screen(request);
+        }
         if let Some(reply) = self.actions.run(raw) {
             return reply;
         }
@@ -72,6 +103,14 @@ impl V3CommandExecutor for HostCommandExecutor {
             }
             _ => rejected_reply(),
         }
+    }
+
+    fn terminals(&self) -> Option<Arc<dyn V3Terminals>> {
+        self.actions.terminals()
+    }
+
+    fn files(&self) -> Option<Arc<dyn V3FileService>> {
+        self.actions.files()
     }
 }
 

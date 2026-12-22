@@ -31,6 +31,11 @@ pub(crate) struct OverTls;
 #[derive(Debug, Clone)]
 struct ExternalOrigin(String);
 
+/// The page of this Hub that sent a change, such as `https://hub01:8443`. Only this check puts it
+/// there.
+#[derive(Debug, Clone)]
+pub(crate) struct PageOrigin(pub(crate) String);
+
 /// Tells the Hub the address that `LABTETHER_EXTERNAL_URL` gives it. Behind a proxy that handles
 /// HTTPS this is how the Hub knows its own pages: headers such as `X-Forwarded-Proto` are not
 /// read, because anybody can write them.
@@ -87,6 +92,11 @@ async fn answer(mut request: Request, next: Next) -> Response {
     };
     if let Some(refused) = refused {
         return refused.with_no_store().into_response();
+    }
+    let page = headers.get(header::ORIGIN).filter(|_| changes);
+    let page = page.and_then(|page| page.to_str().ok()).map(str::to_owned);
+    if let Some(page) = page {
+        request.extensions_mut().insert(PageOrigin(page));
     }
     let path = request.uri().path().to_owned();
     let signs_in = from_browser && changes && path.starts_with(SIGN_IN_ROUTES);

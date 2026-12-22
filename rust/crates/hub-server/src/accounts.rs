@@ -260,8 +260,20 @@ impl Accounts {
             .list_api_keys()
             .await
             .map_err(|err| format!("hydrate api keys: {err}"))?;
+        let two_factor = pg.auth.list_two_factor().await;
+        let two_factor = two_factor.map_err(|err| format!("hydrate two-factor sign-in: {err}"))?;
+        let identities = pg.auth.list_sso_identities().await;
+        let identities = identities.map_err(|err| format!("hydrate single sign-on: {err}"))?;
 
         let auth = self.service();
+        for row in two_factor {
+            auth.put_two_factor(row)
+                .map_err(|err| format!("hydrate two-factor sign-in: {err}"))?;
+        }
+        for who in identities {
+            auth.link_sso(&who.issuer, &who.subject, &who.user_id)
+                .map_err(|err| format!("hydrate single sign-on: {err}"))?;
+        }
         for user in users.into_iter().filter(|user| user.id != HUB_KEY_OWNER_ID) {
             let record = UserRecord {
                 id: user.id,

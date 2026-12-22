@@ -6,6 +6,7 @@ pub(crate) mod socket;
 
 use gpui::{Context, Entity, Task, Window};
 use labtether_client_core::HubClient;
+use labtether_client_core::sso::WEB_REDIRECT_PATH;
 use labtether_ui_kit::TextInput;
 use labtether_ui_state::{DesktopState, HubFailure};
 use wasm_bindgen::JsCast;
@@ -19,12 +20,17 @@ pub(crate) use sign_in::Gate;
 pub(crate) struct WebShell {
     pub(crate) gate: Gate,
     pub(crate) password_again: Entity<TextInput>,
+    /// Takes the code of a two-factor sign-in, after the password was right.
+    challenge: Option<String>,
+    /// The name of the single sign-on that the Hub offers.
+    pub(crate) provider: Option<String>,
+    asking_ways: Task<()>,
     /// The question to the Hub that the sign-in waits for.
     asking: Task<()>,
     /// The path in the address bar.
     path: Option<String>,
     title: String,
-    _back_and_forward: Option<Listener>,
+    _listeners: Vec<Listener>,
 }
 
 impl WebShell {
@@ -32,10 +38,13 @@ impl WebShell {
         Self {
             gate: Gate::Asking { no_answer: false },
             password_again: sign_in::password_again(cx),
+            challenge: None,
+            provider: None,
+            asking_ways: Task::ready(()),
             asking: Task::ready(()),
             path: None,
             title: String::new(),
-            _back_and_forward: None,
+            _listeners: Vec::new(),
         }
     }
 }
@@ -46,22 +55,54 @@ impl DesktopShell {
         let mut shell = Self::new(DesktopState::default(), window, cx);
         shell.version = version.to_owned();
         shell.state.starting = true;
-        if let Some(location) = web_sys::window().map(|window| window.location()) {
-            shell
-                .state
-                .configure_settings(location.origin().unwrap_or_default(), false);
-            address::open(&mut shell.state, &location.pathname().unwrap_or_default());
+        let Some(browser) = web_sys::window() else {
+            return shell;
+        };
+        let location = browser.location();
+        let path = location.pathname().unwrap_or_default();
+        shell
+            .state
+            .configure_settings(location.origin().unwrap_or_default(), false);
+        shell.web._listeners = vec![
+            Self::follow_back_and_forward(&browser, window, cx),
+            Self::keep_open_terminals(&browser, window, cx),
+        ];
+        if path == WEB_REDIRECT_PATH {
+            shell.come_back(location.href().unwrap_or_default(), window, cx);
+        } else {
+            address::open(&mut shell.state, &path);
+            shell.ask_who_is_here(window, cx);
         }
-        shell.web._back_and_forward = Self::follow_back_and_forward(window, cx);
-        shell.ask_who_is_here(window, cx);
         shell
     }
 
-    fn follow_back_and_forward(window: &mut Window, cx: &mut Context<Self>) -> Option<Listener> {
-        let browser = web_sys::window()?;
+    /// The browser asks before it closes a page with a shell or a screen that is open. Some keys
+    /// of a shell close a tab, and a page cannot take them.
+    fn keep_open_terminals(
+        browser: &web_sys::Window,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Listener {
         let shell = cx.entity().downgrade();
         let mut cx = window.to_async(cx);
-        Some(on_event(&browser, "popstate", move |_| {
+        on_event(browser, "beforeunload", move |event| {
+            let is_open = shell.update(&mut cx, |shell, cx| {
+                shell.terminals.has_open(cx) || shell.remote.read(cx).is_open()
+            });
+            if is_open.unwrap_or(false) {
+                event.prevent_default();
+            }
+        })
+    }
+
+    fn follow_back_and_forward(
+        browser: &web_sys::Window,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Listener {
+        let shell = cx.entity().downgrade();
+        let mut cx = window.to_async(cx);
+        on_event(browser, "popstate", move |_| {
             let path = web_sys::window().and_then(|window| window.location().pathname().ok());
             let Some(path) = path else { return };
             let _ = shell.update_in(&mut cx, |shell, window, cx| {
@@ -71,7 +112,7 @@ impl DesktopShell {
                 shell.web.path = Some(path);
                 cx.notify();
             });
-        }))
+        })
     }
 
     /// Keeps the address bar, the history and the title of the tab in step with the page. Called

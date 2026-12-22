@@ -1,26 +1,38 @@
 //! Shared typed Hub HTTP client for LabTether desktop, CLI, and mobile clients.
 
 pub mod admin;
+pub mod agent_updates;
 #[cfg(target_family = "wasm")]
 mod browser;
+pub mod connections;
+pub mod device_details;
 mod diagnose;
 pub mod docker_hosts;
 pub mod endpoints;
 pub mod enrollment;
+pub mod files;
 pub mod fleet_calls;
 pub mod fleet_records;
 pub mod hub_calls;
 pub mod hub_records;
 #[cfg(not(target_family = "wasm"))]
 mod native;
+pub mod notifications;
 mod optional_time;
 pub mod people;
 pub mod raw_http;
+pub mod record_edits;
+pub mod remote_view;
+pub mod sso;
+pub mod terminal;
+pub mod two_factor;
 pub mod v3_mutations;
 
 #[cfg(target_family = "wasm")]
-pub use browser::BeforeSignIn;
+pub use browser::{BeforeSignIn, CameBack, NoSignIn, clock as page_clock};
 pub use diagnose::TransportFailure;
+#[cfg(not(target_family = "wasm"))]
+pub use diagnose::tls_error;
 pub use raw_http::{RawHttpHeader, RawHttpResponse};
 
 #[cfg(target_family = "wasm")]
@@ -31,6 +43,7 @@ use http::{Method, Request, StatusCode};
 use native::Transport;
 
 use labtether_protocol::HeartbeatData;
+pub use labtether_protocol::cron;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use url::Url;
@@ -65,6 +78,11 @@ impl ClientError {
     /// The Hub's name for the reason, such as `group_changed`. Only some refusals have one.
     pub fn hub_code(&self) -> Option<String> {
         self.hub_text("code")
+    }
+
+    /// The field of the request that the Hub refused, such as `cron_expr`.
+    pub fn hub_field(&self) -> Option<String> {
+        self.hub_text("field")
     }
 
     fn hub_text(&self, key: &str) -> Option<String> {

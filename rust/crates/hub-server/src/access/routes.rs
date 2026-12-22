@@ -14,6 +14,8 @@ pub(super) enum Need {
     /// `<area>:<read|write|run>`. `groups:write` can change which devices a schedule or
     /// action reaches, because both can target a group.
     Scope(String),
+    /// The scope, and more than a viewer: text from inside a device can hold passwords.
+    Inside(String),
     /// An admin whose token is not limited by scopes.
     Admin,
 }
@@ -45,18 +47,32 @@ fn needed_v2(method: &Method, segments: &[&str]) -> Need {
     match segments {
         ["auth", "login"]
         | ["auth", "start"]
+        | ["auth", "login", "2fa"]
+        | ["auth", "providers"]
+        | ["auth", "oidc", "start" | "callback"]
         | ["agents", "ws"]
+        | ["agents", "remote-view", "ws"]
         | ["agents", "heartbeat"]
         | ["enrollment", "enroll"] => Need::Public,
+        // Devices show their own secret here, checked by the handler.
+        ["agents", "update", "manifest" | "signature"] | ["agents", "update", "files", _]
+            if *method == Method::GET =>
+        {
+            Need::Public
+        }
         ["auth", ..] | ["whoami"] => Need::SignedIn,
         ["backup", ..] => Need::Admin,
         // A limited key must not make a stronger key or account.
         ["users" | "api-keys", ..] if *method != Method::GET => Need::Admin,
+        // Decides who becomes an admin.
+        ["settings", "oidc", ..] => Need::Admin,
         ["mcp"] => scope("hub", "write"),
         ["health", ..] => scope("hub", "read"),
         ["nodes"] => scope("assets", "read"),
         ["agents", _, "command"] => scope("shell", "run"),
-        ["terminal", _, "ws"] | ["remote-view", ..] => scope("terminal", "write"),
+        ["terminal", _, "ws"] => scope("terminal", "write"),
+        // Enough to watch. The handlers ask for `remote-view:write` to type and click.
+        ["remote-view", ..] => scope("remote-view", "read"),
         ["enrollment", ..] | ["certs", ..] => read_or_write("credentials", method),
         ["edges"] | ["topology", ..] => read_or_write("topology", method),
         // The address decides where the Hub connects to, so only an admin changes hosts.
@@ -67,6 +83,9 @@ fn needed_v2(method: &Method, segments: &[&str]) -> Need {
         {
             Need::Admin
         }
+        ["connections", ..] => Need::Admin,
+        ["storage"] => scope("assets", "read"),
+        ["guests", _, _] => scope("assets", "run"),
         ["containers", ..] | ["connectors", "docker", ..] => read_or_write("docker", method),
         ["synthetic-checks", ..] => read_or_write("services", method),
         ["assets", _, rest @ ..] => needed_asset(method, rest),
@@ -74,10 +93,12 @@ fn needed_v2(method: &Method, segments: &[&str]) -> Need {
         ["updates", "plans", _, "execute"] | ["updates", "rollouts", _, "advance"] => {
             scope("updates", "run")
         }
+        ["updates", "agent", ..] if *method != Method::GET => scope("updates", "run"),
         [
             area @ ("agents" | "alerts" | "actions" | "api-keys" | "audit" | "connectors"
-            | "events" | "groups" | "logs" | "schedules" | "security" | "services"
-            | "settings" | "terminal" | "updates" | "users" | "web-services" | "webhooks"),
+            | "events" | "groups" | "logs" | "notifications" | "schedules" | "security"
+            | "services" | "settings" | "terminal" | "updates" | "users" | "web-services"
+            | "webhooks"),
             ..,
         ] => read_or_write(area, method),
         _ => Need::Admin,
@@ -86,11 +107,14 @@ fn needed_v2(method: &Method, segments: &[&str]) -> Need {
 
 fn needed_asset(method: &Method, segments: &[&str]) -> Need {
     match segments {
-        // Listing files is a POST because it sends a path.
-        ["files", "list"] => scope("files", "read"),
+        // Reading files is a POST because it sends a path.
+        ["files", "list" | "search" | "read" | "downloads", ..] => scope("files", "read"),
+        // What a program wrote, not whether it runs.
+        ["services", _, "logs"] => Need::Inside("logs:read".to_owned()),
         ["power"] if *method != Method::GET => scope("assets", "run"),
-        // `users` here are the accounts of the device, not of the Hub.
-        [] | ["power"] | ["users"] => read_or_write("assets", method),
+        // The accounts of the device, not of the Hub.
+        ["users"] if *method == Method::GET => Need::Inside("assets:read".to_owned()),
+        [] | ["metrics"] | ["power"] | ["users"] => read_or_write("assets", method),
         [
             area @ ("cron" | "disks" | "files" | "network" | "packages" | "processes" | "services"),
             ..,

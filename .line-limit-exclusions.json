@@ -1,1 +1,8 @@
-[]
+[
+  {
+    "path": "rust/crates/vendor/alacritty_terminal/src",
+    "kind": "vendor",
+    "reason": "alacritty_terminal 0.26.0 with the upstream commit that builds it for browsers, until a release has it",
+    "source": "https://github.com/alacritty/alacritty/commit/aa5d942f46c40184a3f214830ff5f7989f4733a1"
+  }
+]

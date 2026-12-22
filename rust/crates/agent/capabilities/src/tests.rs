@@ -32,6 +32,8 @@ mod power;
 #[cfg(target_os = "linux")]
 mod process_kill;
 #[cfg(target_os = "linux")]
+mod process_stop;
+#[cfg(target_os = "linux")]
 mod remote_command;
 #[cfg(target_os = "linux")]
 mod services;

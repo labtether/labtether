@@ -1,4 +1,4 @@
-//! Signing in with a name and a password, and adding users.
+//! People: who signs in, signing out, and adding users.
 
 use std::fmt;
 
@@ -28,6 +28,8 @@ impl fmt::Debug for SignIn {
 /// A person who is signed in. `token` works like an API token until `expires_unix`.
 #[derive(Clone, PartialEq, Eq, Deserialize)]
 pub struct SignedIn {
+    /// Empty in a browser, which keeps the session in a cookie that no page can read.
+    #[cfg_attr(target_family = "wasm", serde(default))]
     pub token: String,
     pub username: String,
     #[serde(default)]
@@ -72,12 +74,6 @@ impl HubClient {
             token: Some(token.into()),
             ..self.clone()
         }
-    }
-
-    /// Signs in. A wrong name or password is [`ClientError::Unauthorized`].
-    pub async fn sign_in(&self, who: &SignIn) -> Result<SignedIn, ClientError> {
-        self.send_json_with_token(Method::POST, "api/v2/auth/login", Some(who), None)
-            .await
     }
 
     /// Ends the session of this client's token.

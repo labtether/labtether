@@ -3,22 +3,31 @@
 pub mod access;
 pub mod accounts;
 pub mod agent_access;
+pub mod agent_updates;
 mod app_state;
 pub mod audit_log;
 mod browser;
+pub mod connections;
 pub mod daemons;
 pub mod data_key;
+pub mod device_token;
 pub mod devices;
+mod edits;
 pub mod healthcheck;
 pub mod http_util;
+pub mod import_v2;
 pub mod mcp;
+mod metric_history;
 mod not_modified;
+pub mod notifications;
 pub mod pg_backing;
+pub mod remote_view;
 mod restore_hold;
 pub mod routes_admin;
 pub mod routes_auth;
 pub mod routes_connectors;
 mod routes_core;
+pub mod routes_files;
 pub mod routes_fleet;
 pub mod routes_ops_control;
 pub mod routes_parity;
@@ -39,17 +48,21 @@ use axum::routing::{get, post};
 use labtether_hub_db::{MIGRATIONS, MigrationError, plan_migrations};
 
 use access::AccessGate;
+pub use agent_updates::{AgentUpdateState, agent_updates_router};
 pub use app_state::AppState;
 pub use browser::{WebApp, WebFile, known_as};
+pub use connections::{Connections, connections_router};
 pub use healthcheck::{
     HealthcheckConfig, HealthcheckReport, parse_healthcheck_args, run_healthcheck,
 };
 pub use mcp::{McpState, mcp_router};
 pub use pg_backing::{PgDomainSummary, PgHubRepos};
+pub use remote_view::{RemoteViewState, remote_view_router};
 pub use restore_hold::RestoreHold;
 pub use routes_admin::{AdminApiState, admin_router};
 pub use routes_auth::{AuthApiState, auth_router};
 pub use routes_connectors::{ConnectorsApiState, connectors_router};
+pub use routes_files::{FilesApiState, files_router};
 pub use routes_fleet::{FleetApiState, fleet_router};
 pub use routes_ops_control::{OpsControlState, ops_control_router};
 pub use routes_parity::{ParityApiState, parity_router};
@@ -88,12 +101,17 @@ pub fn router(state: AppState) -> Router {
     let admin = state.admin().clone();
     let auth = state.auth().clone();
     let connectors = state.connectors().clone();
+    let connections = state.connections().clone();
     let realtime = state.realtime().clone();
+    let remote_view = state.remote_view().clone();
     let ops_control = state.ops_control().clone();
+    let files = state.files().clone();
     let v2_compat = state.v2_compat().clone();
     let ws = state.ws().clone();
     let mcp = state.mcp().clone();
     let parity = state.parity().clone();
+    let notifications = state.notifications().clone();
+    let agent_updates = state.agent_updates().clone();
     let gate = AccessGate::new(
         state.api_tokens().clone(),
         state.auth().auth().clone(),
@@ -104,6 +122,10 @@ pub fn router(state: AppState) -> Router {
         .route("/", get(routes_core::identity))
         .route("/healthz", get(routes_core::healthz))
         .route("/api/v2/nodes", get(routes_core::list_nodes))
+        .route(
+            "/api/v2/assets/{id}/metrics",
+            get(metric_history::device_metrics),
+        )
         .route("/api/v2/alerts", get(routes_core::list_alerts))
         .route(
             "/api/v2/alerts/{asset_id}/ack",
@@ -118,12 +140,17 @@ pub fn router(state: AppState) -> Router {
         .merge(admin_router(admin))
         .merge(auth_router(auth))
         .merge(connectors_router(connectors))
+        .merge(connections_router(connections))
         .merge(realtime_router(realtime))
+        .merge(remote_view_router(remote_view))
         .merge(ops_control_router(ops_control))
+        .merge(files_router(files))
         .merge(v2_compat_router(v2_compat))
         .merge(ws_router(ws))
         .merge(mcp_router(mcp))
         .merge(parity_router(parity))
+        .merge(notifications::router(notifications))
+        .merge(agent_updates_router(agent_updates))
         .layer(axum::middleware::from_fn(not_modified::answer));
     browser::with_cookie_sessions(gate.protect(routes))
 }

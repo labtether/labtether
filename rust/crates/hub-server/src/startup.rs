@@ -10,6 +10,7 @@ use crate::AppState;
 use crate::accounts::NewAccount;
 use crate::daemons::scheduler::{SchedulerConfig, SchedulerDaemon};
 use crate::daemons::{health_checks, webhook_events};
+use crate::metric_history;
 
 /// Result of [`AppState::ensure_owner_account`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,7 +43,8 @@ impl AppState {
         Ok(OwnerSetup::Created)
     }
 
-    /// Starts the schedules, the webhooks and the health checks.
+    /// Starts the schedules, the webhooks, the health checks, the messages about alerts and the
+    /// agent updates.
     pub fn spawn_workers(&self, shutdown: watch::Receiver<bool>) -> Vec<JoinHandle<()>> {
         let mut workers = vec![
             webhook_events::spawn(
@@ -52,6 +54,10 @@ impl AppState {
                 shutdown.clone(),
             ),
             health_checks::spawn(self.v2_compat().clone(), shutdown.clone()),
+            metric_history::spawn(self.clone(), shutdown.clone()),
+            self.notifications()
+                .spawn(self.events().subscribe(), shutdown.clone()),
+            self.agent_updates().spawn(shutdown.clone()),
         ];
         let scheduler = SchedulerDaemon::from_config(
             SchedulerConfig::default(),

@@ -15,7 +15,8 @@ use labtether_ui_state::{
     HubFailure, NodeSummary, Target,
 };
 
-use super::{PageView, Ui};
+use super::Ui;
+use super::connected_devices::is_connected;
 use crate::{Clock, DesktopShell};
 
 pub(super) const DOT: &str = " \u{b7} ";
@@ -33,7 +34,8 @@ pub(super) const fn device_tone(status: DeviceStatus) -> Tone {
         DeviceStatus::Online => Tone::Ok,
         DeviceStatus::Degraded => Tone::Warn,
         DeviceStatus::Offline => Tone::Bad,
-        DeviceStatus::Unknown => Tone::Neutral,
+        // A guest that a person stopped is not a fault.
+        DeviceStatus::Unknown | DeviceStatus::Stopped => Tone::Neutral,
     }
 }
 
@@ -77,9 +79,15 @@ pub(super) fn row_dot(tone: Tone) -> Div {
 pub(super) fn device_state(clock: &Clock, node: &NodeSummary) -> String {
     let status = DeviceStatus::parse(&node.status);
     match status {
+        // Another server says so, and nobody measured since when.
+        DeviceStatus::Offline if node.last_seen_unix <= 0 && is_connected(node) => {
+            status.label().to_owned()
+        }
         // The Hub has no time for a device that was never online.
         DeviceStatus::Offline if node.last_seen_unix <= 0 => "Never online".to_owned(),
         DeviceStatus::Offline => clock.since(status.label(), Some(node.last_seen_unix)),
+        // A server that does not answer says nothing about the devices behind it.
+        DeviceStatus::Unknown if is_connected(node) => "Unknown".to_owned(),
         _ => status.label().to_owned(),
     }
 }
@@ -196,6 +204,15 @@ impl<'a> ActionMenu<'a> {
         run: impl Fn(&mut DesktopShell, &mut Window, &mut Context<DesktopShell>) + 'static,
     ) -> Self {
         self.push(label, false, run)
+    }
+
+    /// Like [`Self::item`], for something that cannot be undone.
+    pub fn danger_item(
+        self,
+        label: &'static str,
+        run: impl Fn(&mut DesktopShell, &mut Window, &mut Context<DesktopShell>) + 'static,
+    ) -> Self {
+        self.push(label, true, run)
     }
 
     pub fn when(self, condition: bool, add: impl FnOnce(Self) -> Self) -> Self {
@@ -320,10 +337,6 @@ pub(super) fn not_set_up(cx: &Context<DesktopShell>) -> Div {
             },
         )),
     )
-}
-
-pub(super) fn not_in_this_app(words: &'static str) -> PageView {
-    PageView::new(sheet().child(empty_state(words, "")))
 }
 
 /// What helps when the Hub cannot be used: another try, or signing in again.

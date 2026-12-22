@@ -5,23 +5,27 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
+use labtether_client_core::connections::ConnectionTest;
 use labtether_client_core::docker_hosts::DockerHostTest;
 use labtether_client_core::hub_records::{AlertRecord, NodeRecord, RunStep};
-use labtether_client_core::people::{SignIn, SignedIn};
+use labtether_client_core::people::SignedIn;
 use labtether_client_core::{ClientError, HubClient, TransportFailure};
 #[cfg(not(target_family = "wasm"))]
 use labtether_pq_crypto::{native_root_cert_store, root_cert_store_from_pem};
 use labtether_ui_state::forms::{FormAnswer, FormRequest};
-use labtether_ui_state::{HubAction, HubFailure, validate_hub_url};
+use labtether_ui_state::{DeviceQuery, HubAction, HubFailure, PartData, validate_hub_url};
 #[cfg(not(target_family = "wasm"))]
 use rustls::RootCertStore;
 use tokio::sync::{Notify, mpsc};
 
 use crate::hub_lists::FullSyncSnapshot;
 use crate::live_events::EventStream;
+use crate::live_files::{FileCommand, FileUpdate};
+use crate::live_sign_in::{SignInWith, Talk, sign_in};
 use crate::live_sync::HubSync;
 use crate::services::Watch;
 use crate::tasks::{self, time::timeout};
+use crate::terminal::TerminalRequest;
 #[cfg(target_family = "wasm")]
 use crate::web::reach;
 
@@ -36,9 +40,11 @@ pub struct LiveHubConfig {
     /// An API token, or the token of a person who signed in before.
     pub api_token: Option<String>,
     /// Signs in first. The token that comes back takes the place of `api_token`.
-    pub sign_in: Option<SignIn>,
+    pub sign_in: Option<SignInWith>,
     /// Name of the person that `api_token` belongs to.
     pub username: Option<String>,
+    /// That person signs in with single sign-on.
+    pub single_sign_on: bool,
     pub ca_pem: Option<Vec<u8>>,
     pub strict_pq: bool,
     pub poll_interval: Duration,
@@ -51,6 +57,7 @@ impl Default for LiveHubConfig {
             api_token: None,
             sign_in: None,
             username: None,
+            single_sign_on: false,
             ca_pem: None,
             strict_pq: true,
             poll_interval: DEFAULT_POLL_INTERVAL,
@@ -73,12 +80,22 @@ pub(crate) enum HubCommand {
     Run(HubAction),
     Submit(u64, FormRequest),
     Watch(Watch),
+    OpenTerminal(TerminalRequest),
+    Files(FileCommand),
+    /// The code for [`HubUpdate::CodeNeeded`].
+    Code(String),
 }
 
 /// What the Hub sent. Lists come only when something in them changed, so an app that nobody
 /// touches has nothing to draw.
 pub enum HubUpdate {
-    /// The name and password were right. Comes before everything else.
+    /// The password was right, and the account has two-factor sign-in.
+    CodeNeeded,
+    /// Another code can be sent.
+    CodeRefused(HubFailure),
+    /// The person signs in on this page of the provider.
+    OpenBrowser(String),
+    /// The sign-in worked. Comes before everything about devices.
     SignedIn(SignedIn),
     /// Devices and alerts, which come first. `None` for the one that did not change.
     Fleet {
@@ -101,6 +118,12 @@ pub enum HubUpdate {
         id: u64,
         result: Result<FormAnswer, HubFailure>,
     },
+    Files(FileUpdate),
+    /// What the open part of a device holds.
+    Device {
+        query: DeviceQuery,
+        result: Result<PartData, HubFailure>,
+    },
 }
 
 /// What came back with an action that the Hub carried out.
@@ -118,6 +141,9 @@ pub enum ActionAnswer {
         error: Option<String>,
     },
     HostTest(DockerHostTest),
+    ConnectionTest(ConnectionTest),
+    /// It takes longer than a request may. The Hub said what is still going on.
+    StillRunning(String),
 }
 
 pub(crate) struct LiveHubWorker {
@@ -157,6 +183,18 @@ impl LiveHubWorker {
 
     pub(crate) fn watch(&self, watch: Watch) {
         self.send(HubCommand::Watch(watch));
+    }
+
+    pub(crate) fn open_terminal(&self, request: TerminalRequest) {
+        self.send(HubCommand::OpenTerminal(request));
+    }
+
+    pub(crate) fn files(&self, command: FileCommand) {
+        self.send(HubCommand::Files(command));
+    }
+
+    pub(crate) fn send_code(&self, code: String) {
+        self.send(HubCommand::Code(code));
     }
 
     fn send(&self, command: HubCommand) {
@@ -202,7 +240,12 @@ async fn open_hub(
 ) -> Option<(Hub, Option<Watch>)> {
     let mut watch = None;
     loop {
-        let failure = match Hub::open(config).await {
+        let mut talk = Talk {
+            commands,
+            updates,
+            watch: &mut watch,
+        };
+        let failure = match Hub::open(config, &mut talk).await {
             Ok((hub, signed_in)) => {
                 if let Some(signed_in) = signed_in {
                     updates.send(HubUpdate::SignedIn(signed_in)).ok()?;
@@ -215,8 +258,13 @@ async fn open_hub(
         loop {
             let answer = match commands.recv().await? {
                 HubCommand::Refresh => break,
+                HubCommand::Code(_) => continue,
                 HubCommand::Watch(now) => {
                     watch = Some(now);
+                    continue;
+                }
+                HubCommand::OpenTerminal(request) => {
+                    request.end(&failure.message(&config.hub_url));
                     continue;
                 }
                 HubCommand::Run(action) => HubUpdate::ActionDone {
@@ -226,6 +274,10 @@ async fn open_hub(
                 HubCommand::Submit(id, _) => HubUpdate::FormDone {
                     id,
                     result: Err(failure.clone()),
+                },
+                HubCommand::Files(command) => match command.refused(failure.clone()) {
+                    Some(answer) => HubUpdate::Files(answer),
+                    None => continue,
                 },
             };
             updates.send(answer).ok()?;
@@ -242,29 +294,33 @@ pub(crate) struct Hub {
 }
 
 impl Hub {
-    async fn open(config: &LiveHubConfig) -> Result<(Self, Option<SignedIn>), HubFailure> {
+    /// The Hub with the access that the app has already. Nothing is sent, and nobody signs in.
+    pub(crate) fn known(config: &LiveHubConfig) -> Result<Self, HubFailure> {
         let url = validate_hub_url(&config.hub_url).map_err(|_| HubFailure::UnknownAnswer)?;
         let (client, trust) = reach(config, &url)?;
-        let mut token = config.api_token.clone();
-        let mut hub = Self {
+        let token = config.api_token.as_deref();
+        let events = EventStream::new(&url, token, trust, config.strict_pq);
+        Ok(Self {
             client,
-            events: None,
+            events,
             strict_pq: config.strict_pq,
+        })
+    }
+
+    async fn open(
+        config: &LiveHubConfig,
+        talk: &mut Talk<'_>,
+    ) -> Result<(Self, Option<SignedIn>), HubFailure> {
+        let mut hub = Self::known(config)?;
+        let Some(with) = &config.sign_in else {
+            return Ok((hub, None));
         };
-        let mut signed_in = None;
-        if let Some(who) = &config.sign_in {
-            let answer = match timeout(REQUEST_TIMEOUT, hub.client.sign_in(who)).await {
-                Ok(Ok(answer)) => answer,
-                Ok(Err(ClientError::Unauthorized)) => return Err(HubFailure::WrongPassword),
-                Ok(Err(error)) => return Err(hub.explain(&error).await),
-                Err(_) => return Err(HubFailure::NoAnswer),
-            };
-            hub.client = hub.client.with_token(answer.token.clone());
-            token = Some(answer.token.clone());
-            signed_in = Some(answer);
-        }
-        hub.events = EventStream::new(&url, token.as_deref(), trust, config.strict_pq);
-        Ok((hub, signed_in))
+        let who = sign_in(&hub, with, talk).await?;
+        let mut config = config.clone();
+        config.continue_as(who.clone());
+        hub.client = hub.client.with_token(who.token.clone());
+        hub.events = Self::known(&config)?.events;
+        Ok((hub, Some(who)))
     }
 
     /// Why a request failed, in words for a person.
@@ -273,9 +329,12 @@ impl Hub {
             ClientError::Unauthorized => HubFailure::TokenRefused,
             ClientError::HttpStatus { .. } => match error.hub_code().as_deref() {
                 Some("group_changed") => HubFailure::GroupChanged,
-                _ => error
-                    .hub_sentence()
-                    .map_or(HubFailure::UnknownAnswer, HubFailure::Said),
+                Some("changed") => HubFailure::RecordChanged,
+                _ => match (error.hub_sentence(), error.hub_field()) {
+                    (Some(why), Some(field)) => HubFailure::Refused { field, why },
+                    (Some(why), None) => HubFailure::Said(why),
+                    (None, _) => HubFailure::UnknownAnswer,
+                },
             },
             ClientError::InvalidUrl(_) | ClientError::Decode(_) | ClientError::ResponseTooLarge => {
                 HubFailure::UnknownAnswer

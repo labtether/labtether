@@ -4,7 +4,7 @@ use axum::Json;
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri};
-use labtether_client_core::endpoints::{AuditEventSummary, ServiceSummary, TopologyEdgeSummary};
+use labtether_client_core::endpoints::{AuditEventSummary, TopologyEdgeSummary};
 use labtether_client_core::hub_records::EdgeRecord;
 use labtether_hub_db::unix_now;
 
@@ -13,13 +13,10 @@ use crate::audit_log::AuditEntry;
 use crate::routes_auth::AuthKind;
 use crate::topology_edges::Edge;
 
-use super::validation::{
-    check_opt, check_text, parse_optional_id, query_param, validate_optional_http_url,
-};
+use super::validation::{check_opt, check_text, parse_optional_id, query_param};
 use super::{
     ApiError, DEFAULT_AUDIT_LIMIT, MAX_AUDIT_LIMIT, MAX_FIELD_LEN, MAX_ID_LEN, MAX_NAME_LEN,
     MAX_TARGET_LEN, SecurityPostureResponse, V2CompatState, read_json_body, require_bearer,
-    upsert_item,
 };
 
 pub(super) async fn list_edges(
@@ -78,46 +75,6 @@ pub(super) async fn upsert_edge(
         .await
         .map_err(ApiError::internal)?;
     Ok((StatusCode::CREATED, Json(edge_record(edge))))
-}
-
-pub(super) async fn list_web_services(
-    State(state): State<V2CompatState>,
-    headers: HeaderMap,
-) -> Result<Json<Vec<ServiceSummary>>, ApiError> {
-    require_bearer(&state, &headers)?;
-    Ok(Json(state.web_services()))
-}
-
-pub(super) async fn upsert_web_service(
-    State(state): State<V2CompatState>,
-    headers: HeaderMap,
-    body: Body,
-) -> Result<(StatusCode, Json<ServiceSummary>), ApiError> {
-    require_bearer(&state, &headers)?;
-    let req: ServiceSummary = read_json_body(body).await?;
-    let explicit_id = parse_optional_id(&req.id)?;
-    let name = check_text(&req.name, "name", MAX_NAME_LEN, true)?;
-    let category = check_text(&req.category, "category", MAX_FIELD_LEN, true)?;
-    let status = check_text(&req.status, "status", MAX_FIELD_LEN, true)?;
-    let host_asset_id = check_text(&req.host_asset_id, "host_asset_id", MAX_ID_LEN, true)?;
-    let url = validate_optional_http_url(&req.url)?;
-
-    let (status, Json(record)) = state.write_records(|r| {
-        let id = explicit_id.unwrap_or_else(|| r.next_id("svc"));
-        let record = ServiceSummary {
-            id: id.clone(),
-            name,
-            category,
-            status,
-            host_asset_id,
-            url,
-        };
-        upsert_item(&mut r.web_services, record, |item| item.id == id)
-    })?;
-    if let Some(pg) = &state.pg {
-        super::pg_sync::persist_web_service(pg, &record).await?;
-    }
-    Ok((status, Json(record)))
 }
 
 pub(super) async fn list_audit_events(

@@ -2,7 +2,9 @@
 
 use labtether_ui_state::{AuditLogItem, AuditOutcome, DesktopState};
 
+use super::file_words;
 use super::words::event_words;
+use super::{audit_connections, audit_records, audit_sign_in, audit_updates};
 
 /// The actor that the Hub writes for its own API token.
 const HUB_TOKEN: &str = "api-token";
@@ -12,8 +14,12 @@ const SHORT_ID: usize = 12;
 /// One line of the audit log.
 pub(super) fn sentence(state: &DesktopState, entry: &AuditLogItem) -> String {
     let who = actor(state, &entry.actor);
+    if let Some(words) = file_words::sentence(&who, state.device_name(&entry.target), entry) {
+        return words;
+    }
     let target = target(state, entry);
-    if let Some(words) = whole_sentence(entry, &target) {
+    let about_a_sign_in = audit_sign_in::sentence(entry, &who);
+    if let Some(words) = about_a_sign_in.or_else(|| whole_sentence(entry, &who, &target)) {
         return words;
     }
     let Some(Words { did, tried, thing }) = words(entry) else {
@@ -37,7 +43,8 @@ pub(super) fn sentence(state: &DesktopState, entry: &AuditLogItem) -> String {
     }
 }
 
-fn whole_sentence(entry: &AuditLogItem, target: &str) -> Option<String> {
+fn whole_sentence(entry: &AuditLogItem, who: &str, target: &str) -> Option<String> {
+    let summary = entry.summary.trim();
     let target = |other: &str| if target.is_empty() { other } else { target }.to_owned();
     Some(match entry.event.as_str() {
         "auth.login.blocked" => format!(
@@ -51,19 +58,24 @@ fn whole_sentence(entry: &AuditLogItem, target: &str) -> Option<String> {
         "agent.moved_to_credential" => format!("{} got access of its own", target("A device")),
         "alert.opened" => format!("Alert opened on {}", target("a device")),
         "alert.resolved" => format!("Alert resolved on {}", target("a device")),
+        // Otherwise the person closed the tab or left the shell.
+        "terminal.close" if !["Closed in the app.", "The shell ended."].contains(&summary) => {
+            let device = target("a device");
+            format!("The terminal of {who} on {device} ended. {summary}")
+        }
         _ => return None,
     })
 }
 
 /// `{}` is the target, or `thing` when its name is gone.
-struct Words {
+pub(super) struct Words {
     did: &'static str,
     /// Follows "could not".
     tried: &'static str,
     thing: &'static str,
 }
 
-const fn say(did: &'static str, tried: &'static str, thing: &'static str) -> Words {
+pub(super) const fn say(did: &'static str, tried: &'static str, thing: &'static str) -> Words {
     Words { did, tried, thing }
 }
 
@@ -96,6 +108,26 @@ fn words(entry: &AuditLogItem) -> Option<Words> {
         "process.kill" => say("stopped {}", "stop {}", "a process"),
         "packages.install" => say("installed {}", "install {}", "packages"),
         "packages.update" => say("updated {}", "update {}", "packages"),
+        "remote_view.open" => say(
+            "opened the screen of {}",
+            "open the screen of {}",
+            "a device",
+        ),
+        "remote_view.close" => say(
+            "closed the screen of {}",
+            "close the screen of {}",
+            "a device",
+        ),
+        "terminal.open" => say(
+            "opened a terminal on {}",
+            "open a terminal on {}",
+            "a device",
+        ),
+        "terminal.close" => say(
+            "closed the terminal on {}",
+            "close the terminal on {}",
+            "a device",
+        ),
         "device.command" => say("ran {}", "run {}", "a command"),
         "group.create" => say("created the group {}", "create the group {}", ""),
         "group.update" => say("changed the group {}", "change the group {}", ""),
@@ -118,11 +150,6 @@ fn words(entry: &AuditLogItem) -> Option<Words> {
             "end maintenance on {}",
             "a group",
         ),
-        "topology.edge.delete" => say(
-            "removed the connection between {}",
-            "remove the connection between {}",
-            "two devices",
-        ),
         "action.create" => say("created the action {}", "create the action {}", ""),
         "action.run" => say("ran {}", "run {}", "an action"),
         "action.delete" => say("deleted the action {}", "delete the action {}", ""),
@@ -136,6 +163,14 @@ fn words(entry: &AuditLogItem) -> Option<Words> {
         "webhook.disable" => say("turned off the webhook {}", "turn off the webhook {}", ""),
         "webhook.test" => say("sent a test to {}", "send a test to {}", "a webhook"),
         "webhook.delete" => say("deleted the webhook {}", "delete the webhook {}", ""),
+        "notification.create" => say("added the channel {}", "add the channel {}", ""),
+        "notification.update" => say("changed the channel {}", "change the channel {}", ""),
+        "notification.enable" => say("turned on the channel {}", "turn on the channel {}", ""),
+        "notification.disable" => say("turned off the channel {}", "turn off the channel {}", ""),
+        "notification.delete" => say("deleted the channel {}", "delete the channel {}", ""),
+        "notification.test" => say("sent a test to {}", "send a test to {}", "a channel"),
+        "notification.phone.add" => say("signed up an iPhone", "sign up an iPhone", ""),
+        "notification.phone.delete" => say("signed out an iPhone", "sign out an iPhone", ""),
         "docker.host.added" => say("added the Docker host {}", "add the Docker host {}", ""),
         "docker.host.removed" => say(
             "removed the Docker host {}",
@@ -161,32 +196,14 @@ fn words(entry: &AuditLogItem) -> Option<Words> {
             "revoke the access of {}",
             "a device",
         ),
-        "rollout.create" | "update_plan.create" => say(
-            "created the update plan {}",
-            "create the update plan {}",
-            "",
-        ),
-        "rollout.advance" | "update_plan.run" => {
-            say("ran the update plan {}", "run the update plan {}", "")
-        }
-        "update_plan.approve" => say(
-            "approved the update plan {}",
-            "approve the update plan {}",
-            "",
-        ),
-        "update_plan.cancel" => say(
-            "canceled the update plan {}",
-            "cancel the update plan {}",
-            "",
-        ),
-        "update_plan.delete" => say(
-            "deleted the update plan {}",
-            "delete the update plan {}",
-            "",
-        ),
         "backup.restore" => say("restored a backup", "restore a backup", ""),
         "setting.update" => say("changed the setting {}", "change the setting {}", ""),
-        _ => return None,
+        event => {
+            return audit_records::words(event)
+                .or_else(|| audit_connections::words(event))
+                .or_else(|| audit_sign_in::words(event))
+                .or_else(|| audit_updates::words(event));
+        }
     })
 }
 
@@ -218,11 +235,16 @@ fn actor(state: &DesktopState, id: &str) -> String {
 fn target(state: &DesktopState, entry: &AuditLogItem) -> String {
     let id = entry.target.as_str();
     let device = || state.device_name(id).to_owned();
-    // On a failure the summary is the reason instead of what was asked.
-    let worked = entry.outcome == Some(AuditOutcome::Allowed);
+    // On a failure the summary is the reason, such as "nas01 could not stop nginx: ...".
+    let asked = if entry.outcome == Some(AuditOutcome::Allowed) {
+        Some(entry.summary.as_str())
+    } else {
+        let reason = entry.summary.split_once(" could not ");
+        reason.and_then(|(_, rest)| Some(rest.split_once(": ")?.0))
+    };
     let summary = |prefix: &str| {
-        let rest = entry.summary.strip_prefix(prefix)?;
-        (worked && !rest.trim().is_empty()).then(|| rest.trim().to_owned())
+        let rest = asked?.strip_prefix(prefix)?.trim();
+        (!rest.is_empty()).then(|| rest.to_owned())
     };
     let on_device = |what: Option<String>, other: &str| {
         format!("{} on {}", what.as_deref().unwrap_or(other), device())
@@ -241,41 +263,42 @@ fn target(state: &DesktopState, entry: &AuditLogItem) -> String {
             on_device(command.map(str::to_owned), "a command")
         }
         event if event.starts_with("container.") => container(state, id),
-        "topology.edge.delete" => {
-            let mut ids = entry.summary.split_whitespace();
-            match (ids.next(), ids.next_back()) {
-                (Some(from), Some(to)) => {
-                    format!("{} and {}", state.device_name(from), state.device_name(to))
-                }
-                _ => String::new(),
-            }
+        event if audit_connections::words(event).is_some() => id.to_owned(),
+        event if audit_records::words(event).is_some() => {
+            audit_records::target(state, entry).unwrap_or_default()
         }
         "setting.update" => id.replace(['.', '_'], " "),
-        "docker.host.added"
+        "agent.update.start"
+        | "docker.host.added"
         | "docker.host.removed"
         | "auth.login"
         | "auth.login.blocked"
         | "auth.token.blocked" => id.to_owned(),
+        event if audit_sign_in::names_its_user(event) => entry.summary.clone(),
         // The Hub stores its own name here.
         "backup.restore" => String::new(),
+        "notification.phone.add" | "notification.phone.delete" => String::new(),
         "alert.silence.created" | "alert.silence.ended" => match state.node(id) {
             Some(_) => device(),
             None => named_elsewhere(state, id).unwrap_or_default(),
         },
         event if names_its_target(event) => entry.summary.trim().to_owned(),
         "group.update" | "maintenance.start" | "maintenance.end" | "action.run"
-        | "schedule.run" | "webhook.test" | "update_plan.run" => {
+        | "schedule.run" | "webhook.test" | "notification.test" | "update_plan.run" => {
             let (infra, jobs) = (&state.infra, &state.automation);
             let mut groups = infra.groups.iter().map(|it| (&it.id, &it.name));
             let mut actions = jobs.actions.iter().map(|it| (&it.id, &it.name));
             let mut schedules = jobs.schedules.iter().map(|it| (&it.id, &it.name));
             let mut webhooks = jobs.webhooks.iter().map(|it| (&it.id, &it.name));
+            let channels = state.channels.iter().flat_map(|it| &it.channels);
+            let mut channels = channels.map(|it| (&it.id, &it.name));
             let is_it = |(known, _): &(&String, &String)| *known == id;
             groups
                 .find(is_it)
                 .or_else(|| actions.find(is_it))
                 .or_else(|| schedules.find(is_it))
                 .or_else(|| webhooks.find(is_it))
+                .or_else(|| channels.find(is_it))
                 .map(|(_, name)| name.clone())
                 .or_else(|| named_elsewhere(state, id))
                 .unwrap_or_default()
@@ -302,6 +325,11 @@ fn names_its_target(event: &str) -> bool {
             | "webhook.enable"
             | "webhook.disable"
             | "webhook.delete"
+            | "notification.create"
+            | "notification.update"
+            | "notification.enable"
+            | "notification.disable"
+            | "notification.delete"
             | "auth.owner.created"
             | "auth.user.created"
             | "auth.user.enabled"
@@ -440,6 +468,27 @@ mod tests {
                 Allowed,
                 "restart nginx",
                 "alice restarted nginx on nas01",
+            ),
+            (
+                "terminal.close",
+                "node-7f",
+                Allowed,
+                "The shell ended.",
+                "alice closed the terminal on nas01",
+            ),
+            (
+                "terminal.close",
+                "node-7f",
+                Allowed,
+                "The device disconnected.",
+                "The terminal of alice on nas01 ended. The device disconnected.",
+            ),
+            (
+                "process.kill",
+                "node-7f",
+                Failed,
+                "nas01 could not stop nginx (process 56): nas01 is not connected.",
+                "alice could not stop nginx (process 56) on nas01",
             ),
             ("auth.login", "", Allowed, "", "alice signed in"),
             (

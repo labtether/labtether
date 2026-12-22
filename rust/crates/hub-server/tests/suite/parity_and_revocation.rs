@@ -15,7 +15,7 @@ use hyper_util::rt::TokioExecutor;
 use labtether_client_core::endpoints::{ContainerSummary, ServiceSummary};
 use labtether_hub_db::{StoredAsset, unix_now};
 use labtether_hub_server::routes_parity::PendingAgentRecord;
-use labtether_hub_server::routes_parity::push::PushRelayForwarder;
+use labtether_hub_server::routes_parity::push::{Push, PushRelayForwarder, PushType};
 use labtether_hub_server::{TestHub, serve_pq_tls};
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
@@ -420,6 +420,14 @@ async fn parity_routes_cover_ios_and_ha_contracts() {
     )
     .await;
     assert_eq!(st_bad_pid, StatusCode::BAD_REQUEST);
+    let (st_no_name, _) = req_json(
+        Method::POST,
+        &format!("{base}/api/v2/assets/node-docker01/processes/kill"),
+        Some(API_TOKEN),
+        Some(json!({ "pid": 4242 })),
+    )
+    .await;
+    assert_eq!(st_no_name, StatusCode::BAD_REQUEST);
 
     // 7. /api/v2/updates/plans/{id} approve/execute/cancel
     let (st, created_plan) = req_json(
@@ -482,7 +490,7 @@ async fn push_relay_forwarder_delivers_over_pq_https_and_detects_410() {
             if id.starts_with("GONE") {
                 (StatusCode::GONE, Json(json!({ "error": "unregistered" })))
             } else {
-                (StatusCode::OK, Json(json!({ "delivered": true })))
+                (StatusCode::OK, Json(json!({ "ok": true })))
             }
         }),
     );
@@ -499,16 +507,20 @@ async fn push_relay_forwarder_delivers_over_pq_https_and_detects_410() {
             .expect("build relay forwarder"),
     );
 
-    let ok_id = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde";
-    let ok = forwarder
-        .send_push(ok_id, &json!({ "aps": { "alert": "CPU high" } }))
-        .await;
+    let payload = json!({ "aps": { "alert": "CPU high" } });
+    let push = |registration_id| Push {
+        registration_id,
+        push_type: PushType::Alert,
+        collapse_id: None,
+        expires_unix: None,
+        payload: &payload,
+    };
+    let ok = push("AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde");
+    let ok = forwarder.send_push(&ok).await;
     assert!(ok.delivered && ok.status_code == Some(200) && !ok.unregistered);
 
-    let gone_id = "GONE_EfGhIjKlMnOpQrStUvWxYz0123456789_-abcd";
-    let gone = forwarder
-        .send_push(gone_id, &json!({ "aps": { "alert": "CPU high" } }))
-        .await;
+    let gone = push("GONE_EfGhIjKlMnOpQrStUvWxYz0123456789_-abcd");
+    let gone = forwarder.send_push(&gone).await;
     assert!(!gone.delivered && gone.status_code == Some(410) && gone.unregistered);
 
     let _ = tx.send(());

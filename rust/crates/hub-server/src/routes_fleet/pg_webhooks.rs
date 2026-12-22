@@ -2,15 +2,18 @@
 
 use labtether_client_core::hub_records::WebhookDelivery;
 use labtether_hub_db::pg_automation::{PgWebhookDeliveryRow, PgWebhookRow};
+use labtether_hub_db::pg_record_edits::PgWebhookEdit;
+use labtether_hub_db::unix_now;
 
 use crate::data_key::{DataKey, is_sealed_text};
+use crate::edits::not_saved;
 use crate::http_util::ApiError;
 use crate::pg_backing::PgHubRepos;
 
 use super::FleetData;
 use super::models::WebhookRecord;
 use super::pg_sync::known;
-use super::webhooks::SECRET_UNREADABLE;
+use super::webhooks::{NOT_FOUND, SECRET_UNREADABLE};
 
 /// Where the signing secrets of webhooks belong, as [`DataKey::seal`] understands it.
 const WEBHOOK_SCOPE: &str = "webhook";
@@ -113,12 +116,7 @@ pub(super) async fn persist_webhook(
     key: &DataKey,
     secret: &str,
 ) -> Result<(), ApiError> {
-    let sealed = if secret.is_empty() {
-        String::new()
-    } else {
-        let sealed = key.seal_text(WEBHOOK_SCOPE, &record.id, secret);
-        sealed.map_err(ApiError::conflict)?
-    };
+    let sealed = seal(key, &record.id, secret)?;
     pg.automation
         .upsert_webhook(&PgWebhookRow {
             id: record.id.clone(),
@@ -135,5 +133,38 @@ pub(super) async fn persist_webhook(
             last_triggered_unix: None,
         })
         .await
-        .map_err(|e| ApiError::internal(format!("persist webhook: {e}")))
+        .map_err(not_saved)
+}
+
+fn seal(key: &DataKey, id: &str, secret: &str) -> Result<String, ApiError> {
+    if secret.is_empty() {
+        return Ok(String::new());
+    }
+    let sealed = key.seal_text(WEBHOOK_SCOPE, id, secret);
+    sealed.map_err(ApiError::conflict)
+}
+
+/// Saves what a person changed. Without a new `secret` the stored one stays.
+pub(super) async fn save_edit(
+    pg: &PgHubRepos,
+    record: &WebhookRecord,
+    key: &DataKey,
+    secret: Option<&str>,
+) -> Result<(), ApiError> {
+    let sealed = secret.map(|secret| seal(key, &record.id, secret));
+    let sealed = sealed.transpose()?;
+    let edit = PgWebhookEdit {
+        id: &record.id,
+        name: &record.name,
+        url: &record.url,
+        events: &record.events,
+        secret_ciphertext: sealed.as_deref(),
+        now_unix: unix_now(),
+    };
+    let known = pg.automation.edit_webhook(&edit).await.map_err(not_saved)?;
+    if known {
+        Ok(())
+    } else {
+        Err(ApiError::not_found(NOT_FOUND))
+    }
 }

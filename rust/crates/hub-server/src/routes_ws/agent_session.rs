@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::ws::{Message, Utf8Bytes, WebSocket};
-use data_encoding::BASE64;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use labtether_hub_db::{StoredAsset, unix_now};
@@ -15,7 +14,7 @@ use tokio::task::JoinHandle;
 
 use crate::ws_broker::{
     AgentBroker, AgentSessionInfo, BrokerError, BrokerFrame, DEFAULT_OUTBOUND_CAPACITY, HubEvent,
-    MAX_TERMINAL_CHUNK_BYTES, MAX_WS_FRAME_BYTES, REGISTER_TIMEOUT, WRITE_TIMEOUT,
+    MAX_WS_FRAME_BYTES, REGISTER_TIMEOUT, TerminalSessionBroker, WRITE_TIMEOUT,
 };
 
 use super::WsApiState;
@@ -60,6 +59,7 @@ pub(super) async fn handle_agent_socket(socket: WebSocket, state: WsApiState, to
 
     let mut guard = SessionGuard::new(
         Arc::clone(&state.agents),
+        Arc::clone(&state.terminals),
         session.asset_id.clone(),
         session.session_id,
         tokio::spawn(writer_loop(sink, outbound_rx)),
@@ -228,41 +228,17 @@ async fn handle_client_frame(
                 reply,
             );
         }
-        BrokerFrame::TerminalChunk { session_id, data } => {
-            let bytes = match decode_terminal_chunk(&data) {
-                Ok(bytes) => bytes,
-                Err(err) => {
-                    send_nonblocking_error(outbound_weak, err.to_string());
-                    return;
-                }
-            };
-            if let Err(err) =
-                state
-                    .terminals
-                    .broadcast_output_for_asset(&session.asset_id, &session_id, bytes)
-            {
-                send_nonblocking_error(outbound_weak, err.to_string());
-            }
-        }
-        BrokerFrame::TerminalResize {
-            session_id,
-            cols,
-            rows,
-        } => {
-            if let Err(err) =
-                state
-                    .terminals
-                    .resize_for_asset(&session.asset_id, &session_id, cols, rows)
-            {
-                send_nonblocking_error(outbound_weak, err.to_string());
-            }
-        }
-        BrokerFrame::TerminalClose { session_id, reason } => {
-            if let Err(err) =
-                state
-                    .terminals
-                    .close_session_for_asset(&session.asset_id, &session_id, reason)
-            {
+        BrokerFrame::FileReply {
+            request_id,
+            answer,
+            more,
+        } => state
+            .agents
+            .file_answer(session.session_id, &request_id, answer, more),
+        frame @ (BrokerFrame::TerminalStarted { .. }
+        | BrokerFrame::TerminalChunk { .. }
+        | BrokerFrame::TerminalClose { .. }) => {
+            if let Err(err) = state.terminals.receive(session, frame) {
                 send_nonblocking_error(outbound_weak, err.to_string());
             }
         }
@@ -270,8 +246,12 @@ async fn handle_client_frame(
             send_nonblocking_error(outbound_weak, "session is already registered".to_owned());
         }
         BrokerFrame::Command { .. }
+        | BrokerFrame::FileRequest { .. }
         | BrokerFrame::Registered { .. }
-        | BrokerFrame::DeviceCredential { .. } => {
+        | BrokerFrame::DeviceCredential { .. }
+        | BrokerFrame::TerminalStart { .. }
+        | BrokerFrame::TerminalResize { .. }
+        | BrokerFrame::TerminalAck { .. } => {
             send_nonblocking_error(outbound_weak, "unexpected client frame".to_owned());
         }
         BrokerFrame::Error { .. } => {}
@@ -317,21 +297,6 @@ fn decode_frame(text: &str) -> Result<BrokerFrame, BrokerError> {
     serde_json::from_str(text).map_err(|err| BrokerError::Protocol(err.to_string()))
 }
 
-fn decode_terminal_chunk(encoded: &str) -> Result<Vec<u8>, BrokerError> {
-    // Reject oversized encoded chunks before allocating the decoded buffer.
-    let max_encoded = MAX_TERMINAL_CHUNK_BYTES.div_ceil(3) * 4;
-    if encoded.len() > max_encoded {
-        return Err(BrokerError::PayloadTooLarge);
-    }
-    let decoded = BASE64
-        .decode(encoded.as_bytes())
-        .map_err(|_| BrokerError::InvalidPayloadEncoding)?;
-    if decoded.len() > MAX_TERMINAL_CHUNK_BYTES {
-        return Err(BrokerError::PayloadTooLarge);
-    }
-    Ok(decoded)
-}
-
 fn send_nonblocking_error(outbound_weak: &mpsc::WeakSender<BrokerFrame>, message: String) {
     if let Some(outbound_tx) = outbound_weak.upgrade() {
         let _ = outbound_tx.try_send(BrokerFrame::error(message));
@@ -366,6 +331,7 @@ async fn writer_loop(
 
 struct SessionGuard {
     agents: Arc<AgentBroker>,
+    terminals: Arc<TerminalSessionBroker>,
     asset_id: String,
     session_id: u64,
     writer_task: Option<JoinHandle<()>>,
@@ -375,12 +341,14 @@ struct SessionGuard {
 impl SessionGuard {
     fn new(
         agents: Arc<AgentBroker>,
+        terminals: Arc<TerminalSessionBroker>,
         asset_id: String,
         session_id: u64,
         writer_task: JoinHandle<()>,
     ) -> Self {
         Self {
             agents,
+            terminals,
             asset_id,
             session_id,
             writer_task: Some(writer_task),
@@ -398,6 +366,7 @@ impl SessionGuard {
     async fn shutdown(&mut self) {
         if !self.unregistered {
             self.unregistered = true;
+            self.terminals.close_for_agent(self.session_id);
             self.agents
                 .unregister_session_if_match(&self.asset_id, self.session_id);
         }
@@ -419,6 +388,7 @@ impl Drop for SessionGuard {
         }
         if !self.unregistered {
             self.unregistered = true;
+            self.terminals.close_for_agent(self.session_id);
             self.agents
                 .unregister_session_if_match(&self.asset_id, self.session_id);
         }

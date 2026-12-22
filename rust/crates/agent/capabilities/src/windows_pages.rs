@@ -143,7 +143,8 @@ fn handle_process_list(req: ProcessListData) -> ProcessListedData {
                     user: String::new(),
                     cpu_pct: p.cpu_seconds,
                     mem_pct: 0.0,
-                    mem_rss: i64::try_from(p.working_set_bytes).unwrap_or(i64::MAX),
+                    // KiB, as on Linux.
+                    mem_rss: i64::try_from(p.working_set_bytes / 1024).unwrap_or(i64::MAX),
                     command: p.name,
                 })
                 .collect(),

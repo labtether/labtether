@@ -2,6 +2,8 @@
 //!
 //! This only decides which controls to show. The Hub checks every request itself.
 
+use labtether_client_core::record_edits::RecordKind;
+
 use crate::hub_action::HubAction;
 
 /// Areas that an operator and a viewer cannot open at all.
@@ -13,6 +15,9 @@ const ADMIN_AREAS: [&str; 6] = [
     "api-keys",
     "audit",
 ];
+
+/// What is inside a device, which a viewer cannot open.
+const OPERATOR_AREAS: [&str; 5] = ["cron", "files", "processes", "remote-view", "terminal"];
 
 /// How the app signed in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,12 +48,20 @@ impl Rights {
         let by_role = match self.role.as_str() {
             "admin" => true,
             "operator" => !ADMIN_AREAS.contains(&area),
-            _ => verb == "read" && !ADMIN_AREAS.contains(&area),
+            _ => verb == "read" && !ADMIN_AREAS.contains(&area) && !OPERATOR_AREAS.contains(&area),
         };
         by_role && (self.kind == SignInKind::Person || self.has_scope(scope, area))
     }
 
-    /// Whether the Hub lets this caller manage users, API keys and Docker hosts.
+    /// [`Self::can`] for text from inside a device, such as the log of a service, which a viewer
+    /// cannot read.
+    pub fn can_look_inside(&self, scope: &str) -> bool {
+        let is_viewer = !matches!(self.role.as_str(), "admin" | "operator");
+        self.can(scope) && (self.kind == SignInKind::HubToken || !is_viewer)
+    }
+
+    /// Whether the Hub lets this caller manage users, API keys, Docker hosts and
+    /// connections.
     pub fn is_full_admin(&self) -> bool {
         match self.kind {
             SignInKind::HubToken => true,
@@ -63,12 +76,32 @@ impl Rights {
             .any(|own| own == "*" || own == scope || own.strip_suffix(":*").unwrap_or(own) == area)
     }
 
+    /// Whether this caller may add and change records of this kind. Commands need the right to
+    /// run commands, and a schedule that is on needs the right to run it.
+    pub fn may_save(&self, kind: RecordKind) -> bool {
+        let all = |scopes: &[&str]| scopes.iter().all(|scope| self.can(scope));
+        match kind {
+            RecordKind::Action => all(&["actions:write", "shell:run"]),
+            RecordKind::Schedule => all(&["schedules:write", "schedules:run"]),
+            RecordKind::Webhook => self.can("webhooks:write"),
+            RecordKind::Service => self.can("web-services:write"),
+            RecordKind::HealthCheck => self.can("services:write"),
+            RecordKind::AlertRule => self.can("alerts:write"),
+            RecordKind::Link => self.can("topology:write"),
+            RecordKind::Connection => self.is_full_admin(),
+        }
+    }
+
     pub fn allows(&self, action: &HubAction) -> bool {
         match action {
-            HubAction::AcknowledgeAlert(_) | HubAction::EndSilence { .. } => {
-                self.can("alerts:write")
+            HubAction::AcknowledgeAlert(_)
+            | HubAction::EndSilence { .. }
+            | HubAction::DeleteAlertRule(_) => self.can("alerts:write"),
+            HubAction::DeleteService(_) => self.can("web-services:write"),
+            HubAction::SetHealthCheckEnabled(..) | HubAction::DeleteHealthCheck(_) => {
+                self.can("services:write")
             }
-            HubAction::Power(..) => self.can("assets:run"),
+            HubAction::Power(..) | HubAction::Guest(..) => self.can("assets:run"),
             HubAction::Container { .. } => self.can("docker:write"),
             HubAction::RunAction(_) => self.can("actions:run"),
             HubAction::DeleteLink(_) => self.can("topology:write"),
@@ -82,6 +115,9 @@ impl Rights {
             HubAction::SetWebhookEnabled(..)
             | HubAction::TestWebhook(_)
             | HubAction::DeleteWebhook(_) => self.can("webhooks:write"),
+            HubAction::SetChannelEnabled(..)
+            | HubAction::TestChannel(_)
+            | HubAction::DeleteChannel(_) => self.can("notifications:write"),
             HubAction::EndGroupWindow { .. } | HubAction::DeleteGroup(_) => {
                 self.can("groups:write")
             }
@@ -91,8 +127,17 @@ impl Rights {
             HubAction::SetUserEnabled(..)
             | HubAction::RevokeApiKey(_)
             | HubAction::TestDockerHost(_)
-            | HubAction::RemoveDockerHost(_) => self.is_full_admin(),
+            | HubAction::RemoveDockerHost(_)
+            | HubAction::TestConnection(_)
+            | HubAction::RemoveConnection(_) => self.is_full_admin(),
+            HubAction::UpdateAgents { .. } | HubAction::CheckAgentRelease(_) => {
+                self.can("updates:run")
+            }
+            HubAction::SetAutomaticAgentUpdates(..) => self.can("settings:write"),
             HubAction::SignOut(_) => self.kind == SignInKind::Person,
+            HubAction::Device(action) => self.can(action.scope()),
+            HubAction::SignIn(action) if action.is_own() => self.kind == SignInKind::Person,
+            HubAction::SignIn(_) => self.is_full_admin(),
         }
     }
 }
@@ -116,9 +161,11 @@ mod tests {
     fn controls_follow_the_role_and_the_scopes_of_a_key() {
         let viewer = rights(SignInKind::Person, "viewer", &["*"]);
         assert!(viewer.can("docker:read") && !viewer.can("docker:write"));
-        assert!(!viewer.can("users:read"));
+        assert!(!viewer.can("users:read") && !viewer.can("files:read"));
+        assert!(viewer.can("logs:read") && !viewer.can_look_inside("logs:read"));
         let operator = rights(SignInKind::Person, "operator", &["*"]);
         assert!(operator.can("docker:write") && operator.can("schedules:run"));
+        assert!(operator.can_look_inside("logs:read") && !operator.can_look_inside("users:read"));
         assert!(!operator.can("credentials:write") && !operator.is_full_admin());
         assert!(rights(SignInKind::Person, "admin", &["*"]).is_full_admin());
 

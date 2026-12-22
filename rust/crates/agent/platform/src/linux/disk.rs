@@ -18,14 +18,16 @@ pub struct Capacity {
 }
 
 impl Capacity {
-    /// Used share of the blocks in percent, or 0 for an empty filesystem.
+    /// The `Use%` of `df`: used blocks as a share of the blocks that are used or open to
+    /// everyone, or 0 for an empty filesystem. The root reserve counts for neither.
     pub fn used_percent(&self) -> f64 {
-        if self.blocks == 0 {
-            return 0.0;
+        let used = self.blocks.saturating_sub(self.free_blocks) as f64;
+        let whole = used + self.available_blocks as f64;
+        if whole > 0.0 {
+            used / whole * 100.0
+        } else {
+            0.0
         }
-        let total = self.blocks as f64;
-        let used = (total - self.available_blocks as f64).max(0.0);
-        used / total * 100.0
     }
 
     /// Total and available bytes, or `(0, 0)` without a block size.

@@ -8,26 +8,42 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use futures_util::{Sink, Stream};
-use js_sys::{ArrayBuffer, Uint8Array};
+use js_sys::{Array, ArrayBuffer, Uint8Array};
+use labtether_client_core::remote_view::{SCREEN_PROTOCOL, TICKET_PROTOCOL};
 use tokio::sync::mpsc;
 use url::Url;
-use wasm_bindgen::JsCast;
+use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{BinaryType, CloseEvent, MessageEvent, WebSocket};
 
 use super::{Listener, on_event};
 use crate::live_events::{Refusal, events_url};
 
-/// How to reach the event stream of the Hub. The cookie stands in for the token.
+/// How to open a WebSocket on the Hub, first of all its event stream. The cookie stands in for
+/// the token.
 #[derive(Clone)]
-pub(crate) struct EventStream(Url);
+pub(crate) struct EventStream {
+    pub(crate) url: Url,
+    /// What a page can send along, because it cannot send headers.
+    protocols: Vec<String>,
+}
 
 impl EventStream {
     pub(crate) fn new(hub_url: &str, _: Option<&str>, (): (), _strict_pq: bool) -> Option<Self> {
-        events_url(hub_url).map(Self)
+        let url = events_url(hub_url)?;
+        let protocols = Vec::new();
+        Some(Self { url, protocols })
     }
 
-    pub(crate) async fn open(&self) -> Result<Socket, Refusal> {
-        Socket::open(self.0.as_str()).await.ok_or(Refusal::ForNow)
+    /// The same with the ticket for a screen.
+    pub(crate) fn with_ticket(mut self, ticket: &str) -> Option<Self> {
+        let ticket = format!("{TICKET_PROTOCOL}{ticket}");
+        self.protocols = vec![SCREEN_PROTOCOL.to_owned(), ticket];
+        Some(self)
+    }
+
+    pub(crate) async fn open(&self, url: &Url) -> Result<Socket, Refusal> {
+        let socket = Socket::open(url.as_str(), &self.protocols).await;
+        socket.ok_or(Refusal::ForNow)
     }
 }
 
@@ -41,6 +57,16 @@ pub(crate) enum Message {
     Ping(Vec<u8>),
     Pong(Vec<u8>),
     Close(Option<CloseFrame>),
+}
+
+impl Message {
+    pub(crate) const fn text(text: String) -> Self {
+        Self::Text(text)
+    }
+
+    pub(crate) const fn binary(bytes: Vec<u8>) -> Self {
+        Self::Binary(bytes)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,8 +104,12 @@ impl Drop for Socket {
 
 impl Socket {
     /// Connects to `url`. `None` when that did not work.
-    pub(crate) async fn open(url: &str) -> Option<Self> {
-        let socket = WebSocket::new(url).ok()?;
+    async fn open(url: &str, protocols: &[String]) -> Option<Self> {
+        let offered = Array::new();
+        for protocol in protocols {
+            offered.push(&JsValue::from_str(protocol));
+        }
+        let socket = WebSocket::new_with_str_sequence(url, &offered).ok()?;
         socket.set_binary_type(BinaryType::Arraybuffer);
         let (tell, heard) = mpsc::unbounded_channel();
         let opened = {

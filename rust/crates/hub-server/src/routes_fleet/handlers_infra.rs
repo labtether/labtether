@@ -1,6 +1,5 @@
-//! Fleet API handlers for groups, maintenance windows, topology, and services.
+//! Fleet API handlers for groups, maintenance windows, and services.
 
-use std::collections::BTreeSet;
 use std::sync::PoisonError;
 
 use axum::Json;
@@ -9,14 +8,11 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use labtether_hub_db::unix_now;
 
-use crate::access;
-use crate::topology_edges::Edge;
-
-use super::group_edit::{GroupAnswer, not_saved};
+use super::group_edit::GroupAnswer;
 use super::models::{
-    CreateGroupRequest, CreateServiceRequest, CreateTopologyEdgeRequest, GroupMaintenanceRequest,
-    GroupRecord, MAX_DESC_LEN, MAX_GROUP_ASSETS, MAX_ID_LEN, MAX_NAME_LEN, MAX_REL_LEN,
-    MAX_SCOPE_LEN, MaintenanceWindowRecord, ServiceRecord, TopologyEdge, TopologySnapshot,
+    CreateGroupRequest, CreateServiceRequest, GroupMaintenanceRequest, GroupRecord, MAX_DESC_LEN,
+    MAX_GROUP_ASSETS, MAX_ID_LEN, MAX_NAME_LEN, MAX_SCOPE_LEN, MaintenanceWindowRecord,
+    ServiceRecord,
 };
 use super::validation::{
     normalize_unique_list, optional_trimmed, require_trimmed, validate_service_state,
@@ -211,108 +207,6 @@ pub(super) async fn end_group_maintenance(
         .record("maintenance.end", &group_id, "succeeded", &name)
         .await;
     Ok(StatusCode::NO_CONTENT)
-}
-
-fn topology_edge(edge: Edge) -> TopologyEdge {
-    TopologyEdge {
-        id: edge.id,
-        source_asset_id: edge.source_asset_id,
-        target_asset_id: edge.target_asset_id,
-        relationship_type: edge.relation.to_owned(),
-        label: edge.label,
-        created_unix: edge.created_unix,
-    }
-}
-
-pub(super) async fn get_topology(
-    State(state): State<FleetApiState>,
-    headers: HeaderMap,
-) -> Result<Json<TopologySnapshot>, ApiError> {
-    require_bearer(&state, &headers)?;
-    let edges = state.edges.list();
-    let mut nodes = BTreeSet::new();
-    for edge in &edges {
-        nodes.insert(edge.source_asset_id.clone());
-        nodes.insert(edge.target_asset_id.clone());
-    }
-    if let Some(store) = &state.store {
-        let assets = store
-            .list_assets()
-            .await
-            .map_err(|err| ApiError::internal(err.to_string()))?;
-        for asset in assets {
-            nodes.insert(asset.asset_id);
-        }
-    }
-    Ok(Json(TopologySnapshot {
-        nodes: nodes.into_iter().collect(),
-        edges: edges.into_iter().map(topology_edge).collect(),
-    }))
-}
-
-pub(super) async fn create_topology_edge(
-    State(state): State<FleetApiState>,
-    headers: HeaderMap,
-    body: Body,
-) -> Result<(StatusCode, Json<TopologyEdge>), ApiError> {
-    require_bearer(&state, &headers)?;
-    let req: CreateTopologyEdgeRequest = read_json_body(body, MAX_REQUEST_BYTES).await?;
-    let source = require_trimmed(&req.source_asset_id, "source_asset_id", MAX_ID_LEN)
-        .map_err(ApiError::bad_request)?;
-    let target = require_trimmed(&req.target_asset_id, "target_asset_id", MAX_ID_LEN)
-        .map_err(ApiError::bad_request)?;
-    if source == target {
-        return Err(ApiError::bad_request(
-            "source_asset_id and target_asset_id must differ",
-        ));
-    }
-    let relationship_type = validate_token(
-        &req.relationship_type,
-        "relationship_type",
-        MAX_REL_LEN,
-        false,
-    )
-    .map_err(ApiError::bad_request)?;
-    let label =
-        optional_trimmed(&req.label, "label", MAX_NAME_LEN).map_err(ApiError::bad_request)?;
-
-    let mut edge = Edge::new(source, target, &relationship_type);
-    if !label.is_empty() {
-        edge.label = label;
-    }
-    if state.edges.contains(&edge) {
-        return Err(ApiError::conflict("This connection already exists."));
-    }
-    state
-        .edges
-        .save(edge.clone())
-        .await
-        .map_err(ApiError::internal)?;
-    Ok((StatusCode::CREATED, Json(topology_edge(edge))))
-}
-
-pub(super) async fn delete_topology_edge(
-    State(state): State<FleetApiState>,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-) -> Result<StatusCode, ApiError> {
-    require_bearer(&state, &headers)?;
-    let actor = access::actor();
-    let work = tokio::spawn(async move {
-        let removed = state.edges.remove(&id).await.map_err(not_saved)?;
-        let edge =
-            removed.ok_or_else(|| ApiError::not_found("This connection no longer exists."))?;
-        let what = format!(
-            "{} {} {}",
-            edge.source_asset_id, edge.relation, edge.target_asset_id
-        );
-        let audit = &state.audit;
-        audit
-            .record_for(&actor, "topology.edge.delete", &id, "succeeded", &what)
-            .await;
-        Ok(StatusCode::NO_CONTENT)
-    });
-    work.await.map_err(|_| not_saved("task stopped"))?
 }
 
 pub(super) async fn list_services(

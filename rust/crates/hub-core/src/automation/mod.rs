@@ -1,19 +1,18 @@
 //! Automation domain logic: command policy, saved actions, schedules, webhooks, and job queue.
 
 mod command_policy;
-mod cron;
 mod job_queue;
 mod saved_actions;
 mod schedules;
 mod webhook_signing;
 mod webhooks;
 
+use labtether_protocol::cron::CronError;
 use thiserror::Error;
 
 pub use command_policy::{
     CommandPolicy, CommandPolicyRule, ValidatedCommand, parse_argv, quote_argv,
 };
-pub use cron::{CronExpr, MAX_CRON_EXPRESSION_LENGTH};
 pub use job_queue::{Job, JobKind, JobPriority, JobQueue, JobQueueConfig, JobStatus};
 pub use saved_actions::{
     ActionExecutionRequest, ActionRegistry, ActionStep, CreateActionRequest, MAX_ACTIONS_PER_ACTOR,
@@ -40,6 +39,8 @@ pub enum AutomationError {
     CapacityExceeded(String),
     #[error("invalid schedule: {0}")]
     InvalidSchedule(String),
+    #[error(transparent)]
+    InvalidCron(#[from] CronError),
     #[error("schedule not found: {0}")]
     ScheduleNotFound(String),
     #[error("invalid webhook: {0}")]

@@ -8,11 +8,15 @@ pub mod pg_auth;
 pub mod pg_automation;
 pub mod pg_automation_runs;
 mod pg_backup;
+pub mod pg_connections;
 pub mod pg_device_credentials;
 pub mod pg_docker_hosts;
 pub mod pg_groups;
 mod pg_hold;
+pub mod pg_notifications;
+pub mod pg_record_edits;
 pub mod pg_secrets;
+pub mod pg_sign_in;
 pub mod pg_telemetry_ops;
 #[doc(hidden)]
 pub mod pg_test_db;

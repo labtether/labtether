@@ -4,6 +4,7 @@ use labtether_ui_state::{DesktopState, Page};
 
 use crate::hub_lists::{FullSyncSnapshot, ListAnswer, Outcome};
 use crate::hub_map::{self, Names};
+use crate::hub_records;
 
 /// Puts a snapshot into `state`. Selections, filters and paused logs stay. A list that did not
 /// arrive keeps its last rows, and its page goes into `failed_pages`. Returns whether a page
@@ -26,7 +27,7 @@ pub fn apply_full_sync_snapshot(state: &mut DesktopState, snapshot: FullSyncSnap
         state.set_topology(hub_map::topology(edges));
     }
     let infra = &mut state.infra;
-    if let Some(services) = rows(snapshot.services, |dto| hub_map::service(dto, &names)) {
+    if let Some(services) = rows(snapshot.services, |dto| hub_records::service(dto, &names)) {
         infra.set_services(services);
     }
     if let Some(containers) = rows(snapshot.containers, |dto| hub_map::container(dto, &names)) {
@@ -38,6 +39,9 @@ pub fn apply_full_sync_snapshot(state: &mut DesktopState, snapshot: FullSyncSnap
     if let Some(hosts) = rows(snapshot.docker_hosts, |dto| (dto.id, dto.address)) {
         infra.docker_addresses = hosts.into_iter().collect();
     }
+    if let Some(volumes) = snapshot.storage.into_new() {
+        infra.volumes = volumes;
+    }
     if let Some(groups) = rows(snapshot.groups, hub_map::group) {
         infra.set_groups(groups);
     }
@@ -48,21 +52,30 @@ pub fn apply_full_sync_snapshot(state: &mut DesktopState, snapshot: FullSyncSnap
         state.access.logs.set_rows(logs);
     }
     let automation = &mut state.automation;
-    if let Some(actions) = rows(snapshot.actions, |dto| hub_map::action(dto, &names)) {
+    if let Some(actions) = rows(snapshot.actions, |dto| hub_records::action(dto, &names)) {
         automation.set_actions(actions);
     }
-    if let Some(schedules) = rows(snapshot.schedules, |dto| hub_map::schedule(dto, &names)) {
+    if let Some(schedules) = rows(snapshot.schedules, |dto| hub_records::schedule(dto, &names)) {
         automation.set_schedules(schedules);
     }
-    if let Some(webhooks) = rows(snapshot.webhooks, hub_map::webhook) {
+    if let Some(webhooks) = rows(snapshot.webhooks, hub_records::webhook) {
         automation.set_webhooks(webhooks);
     }
-    if let Some(checks) = rows(snapshot.health_checks, hub_map::health_check) {
+    if let Some(checks) = rows(snapshot.health_checks, hub_records::health_check) {
         automation.set_health_checks(checks);
+    }
+    if let Some(rules) = rows(snapshot.alert_rules, hub_records::alert_rule) {
+        automation.set_alert_rules(rules.into_iter().flatten().collect());
+    }
+    if let Some(channels) = snapshot.notifications.into_new() {
+        state.channels = Some(channels);
     }
     let admin = &mut state.admin;
     if let Some(audit) = rows(snapshot.audit, hub_map::audit_entry) {
         admin.set_audit_logs(audit);
+    }
+    if let Some(connections) = snapshot.connections.into_new() {
+        admin.connections = connections;
     }
     if let Some(keys) = rows(snapshot.api_keys, hub_map::api_key) {
         admin.set_api_keys(keys);
@@ -79,6 +92,9 @@ pub fn apply_full_sync_snapshot(state: &mut DesktopState, snapshot: FullSyncSnap
     if let Some(posture) = snapshot.posture.into_new() {
         admin.security_posture = Some(hub_map::posture(posture));
     }
+    if let Some(updates) = snapshot.agent_updates.into_new() {
+        admin.agent_updates = Some(updates);
+    }
     if let Some(status) = snapshot.account_status.into_new() {
         admin.account_exists = Some(status.account_exists);
     }
@@ -87,6 +103,15 @@ pub fn apply_full_sync_snapshot(state: &mut DesktopState, snapshot: FullSyncSnap
     }
     if let Some(users) = rows(snapshot.users, hub_map::user) {
         admin.set_users(users);
+    }
+    if let Some(status) = snapshot.two_factor.into_new() {
+        admin.two_factor = Some(status);
+    }
+    if let Some(sessions) = snapshot.sessions.into_new() {
+        admin.set_sessions(sessions);
+    }
+    if let Some(settings) = snapshot.single_sign_on.into_new() {
+        admin.single_sign_on = Some(settings);
     }
     if let Some(whoami) = snapshot.whoami.into_new() {
         let rights = hub_map::rights(&whoami);

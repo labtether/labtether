@@ -5,6 +5,7 @@ use std::fmt;
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Duration;
 
+mod connection;
 mod poll;
 #[cfg(test)]
 mod tests;
@@ -18,9 +19,13 @@ use labtether_hub_core::telemetry::{
 use labtether_hub_db::{HubStore, NEVER_SEEN, StoreError, StoredAsset, unix_now};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::{Mutex as AsyncMutex, Semaphore, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::MissedTickBehavior;
+
+pub(crate) use connection::ConnectionTarget;
+
+use crate::connections::Inventory;
 
 /// Maximum connector polls allowed to run concurrently in one cycle.
 pub const DEFAULT_MAX_CONCURRENCY: usize = 4;
@@ -220,6 +225,10 @@ pub struct CollectorSupervisor {
     synthetics: Arc<RwLock<SyntheticRegistry>>,
     targets: Arc<RwLock<BTreeMap<String, ConnectorTarget>>>,
     statuses: Arc<RwLock<BTreeMap<String, ConnectorPollStatus>>>,
+    connections: Arc<RwLock<BTreeMap<String, ConnectionTarget>>>,
+    inventory: Inventory,
+    /// Answers of connections are kept one at a time.
+    settling: Arc<AsyncMutex<()>>,
     timeout: Duration,
     max_concurrency: usize,
 }
@@ -233,6 +242,9 @@ impl CollectorSupervisor {
             synthetics: Arc::new(RwLock::new(SyntheticRegistry::default())),
             targets: Arc::new(RwLock::new(BTreeMap::new())),
             statuses: Arc::new(RwLock::new(BTreeMap::new())),
+            connections: Arc::default(),
+            inventory: Inventory::default(),
+            settling: Arc::default(),
             timeout: DEFAULT_POLL_TIMEOUT,
             max_concurrency: DEFAULT_MAX_CONCURRENCY,
         }
@@ -310,7 +322,12 @@ impl CollectorSupervisor {
     /// Polls every registered target once with bounded concurrency and fault isolation.
     pub async fn poll_once(&self, now_unix: i64) -> Vec<ConnectorPollStatus> {
         let targets = read_lock(&self.targets).values().cloned().collect();
-        self.poll(targets, now_unix).await
+        let (mut results, connections) = tokio::join!(
+            self.poll(targets, now_unix),
+            self.poll_connections(now_unix)
+        );
+        results.extend(connections);
+        results
     }
 
     /// Polls one target now instead of at the next interval.

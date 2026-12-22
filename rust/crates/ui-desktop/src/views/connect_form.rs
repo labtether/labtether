@@ -1,14 +1,14 @@
 //! The fields that set up a Hub. Used in the dialog and on the Dashboard of a new install.
 
 use gpui::{
-    Context, Div, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div,
-    prelude::FluentBuilder, px,
+    Context, Div, InteractiveElement, ParentElement, Stateful, StatefulInteractiveElement, Styled,
+    div, prelude::FluentBuilder, px,
 };
 use labtether_ui_kit::{
     TextStyles, dialog_footer, field_label, primary_button, quiet_button, secondary_button,
     segment, segments, small, solid, theme,
 };
-use labtether_ui_state::ConnectField;
+use labtether_ui_state::{ConnectField, ConnectStep, SignInWay};
 
 use super::Ui;
 use super::parts::on_click;
@@ -17,14 +17,22 @@ use crate::keybindings::CONNECT_CONTEXT;
 
 pub(super) fn render(ui: &Ui, in_dialog: bool, cx: &Context<DesktopShell>) -> Div {
     let form = &ui.state.connect_form;
+    match &form.step {
+        ConnectStep::Details => {}
+        ConnectStep::Code => return code_step(ui, cx),
+        ConnectStep::Browser { page } => return browser_step(page, cx),
+    }
     let settings = &ui.state.settings;
-    let is_person = settings.username.is_some();
-    let keeps = in_dialog && settings.has_token && is_person == form.with_password;
-    let choice = |id: &'static str, label: &'static str, with_password: bool| {
-        segment(id, label, form.with_password == with_password)
-            .on_click(on_click(cx, move |shell, _, cx| {
-                shell.set_with_password(with_password, cx)
-            }))
+    let now = match (&settings.username, settings.single_sign_on) {
+        (Some(_), true) => SignInWay::SingleSignOn,
+        (Some(_), false) => SignInWay::Password,
+        (None, _) => SignInWay::ApiToken,
+    };
+    let keeps = in_dialog && settings.has_token && now == form.way;
+    let choice = |id: &'static str, label: &'static str, way: SignInWay| {
+        segment(id, label, form.way == way).on_click(on_click(cx, move |shell, _, cx| {
+            shell.set_sign_in_way(way, cx)
+        }))
     };
     div()
         .key_context(CONNECT_CONTEXT)
@@ -36,43 +44,52 @@ pub(super) fn render(ui: &Ui, in_dialog: bool, cx: &Context<DesktopShell>) -> Di
             ConnectField::Address,
             field_label("Hub address", ui.inputs.hub_address.clone()),
         ))
-        .child(
+        .child(field(
+            ui,
+            ConnectField::Way,
             div().flex().child(
                 segments()
-                    .child(choice("sign-in-password", "Name and password", true))
-                    .child(choice("sign-in-token", "API token", false)),
-            ),
-        )
-        .map(|fields| {
-            if form.with_password {
-                fields
-                    .child(field(
-                        ui,
-                        ConnectField::Username,
-                        field_label("Name", ui.inputs.username.clone()),
+                    .child(choice(
+                        "sign-in-password",
+                        "Name and password",
+                        SignInWay::Password,
                     ))
-                    .child(
-                        field(
-                            ui,
-                            ConnectField::Password,
-                            field_label("Password", ui.inputs.password.clone()),
-                        )
-                        .when(keeps, |field| {
-                            field.child(hint("Leave empty to stay signed in."))
-                        }),
-                    )
-            } else {
-                fields.child(
+                    .child(choice(
+                        "sign-in-sso",
+                        "Single sign-on",
+                        SignInWay::SingleSignOn,
+                    ))
+                    .child(choice("sign-in-token", "API token", SignInWay::ApiToken)),
+            ),
+        ))
+        .map(|fields| match form.way {
+            SignInWay::SingleSignOn => fields,
+            SignInWay::Password => fields
+                .child(field(
+                    ui,
+                    ConnectField::Username,
+                    field_label("Name", ui.inputs.username.clone()),
+                ))
+                .child(
                     field(
                         ui,
-                        ConnectField::Token,
-                        field_label("API token", ui.inputs.api_token.clone()),
+                        ConnectField::Password,
+                        field_label("Password", ui.inputs.password.clone()),
                     )
                     .when(keeps, |field| {
-                        field.child(hint("Leave empty to keep the saved token."))
+                        field.child(hint("Leave empty to stay signed in."))
                     }),
+                ),
+            SignInWay::ApiToken => fields.child(
+                field(
+                    ui,
+                    ConnectField::Token,
+                    field_label("API token", ui.inputs.api_token.clone()),
                 )
-            }
+                .when(keeps, |field| {
+                    field.child(hint("Leave empty to keep the saved token."))
+                }),
+            ),
         })
         .map(|fields| {
             if form.show_certificate {
@@ -113,6 +130,49 @@ pub(super) fn render(ui: &Ui, in_dialog: bool, cx: &Context<DesktopShell>) -> Di
                     ))
                 }),
         )
+}
+
+/// The password was right. The account wants a code, too.
+fn code_step(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
+    let form = &ui.state.connect_form;
+    let label = "Code from your authenticator app, or a recovery code";
+    div()
+        .key_context(CONNECT_CONTEXT)
+        .flex()
+        .flex_col()
+        .gap(px(16.0))
+        .child(field(
+            ui,
+            ConnectField::Code,
+            field_label(label, ui.inputs.code.clone()),
+        ))
+        .child(dialog_footer().child(back(cx)).child(if form.connecting {
+            primary_button("connect-submit", "Signing in").opacity(0.6)
+        } else {
+            primary_button("connect-submit", "Sign in")
+                .on_click(on_click(cx, |shell, _, cx| shell.submit_connection(cx)))
+        }))
+}
+
+fn browser_step(page: &str, cx: &Context<DesktopShell>) -> Div {
+    let page = page.to_owned();
+    let again = secondary_button("open-browser", "Open the page again")
+        .on_click(on_click(cx, move |_, _, cx| cx.open_url(&page)));
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(16.0))
+        .child(
+            div()
+                .text_body()
+                .child("Sign in on the page that opened in your browser."),
+        )
+        .child(dialog_footer().child(back(cx)).child(again))
+}
+
+fn back(cx: &Context<DesktopShell>) -> Stateful<Div> {
+    quiet_button("connect-back", "Back")
+        .on_click(on_click(cx, |shell, _, cx| shell.back_to_details(cx)))
 }
 
 fn certificate_step(ui: &Ui, cx: &Context<DesktopShell>) -> Div {

@@ -2,6 +2,8 @@
 
 Six steps, from an empty folder to the first connected device.
 
+You have a LabTether 2.0 Hub? Follow [Move from LabTether 2.0](move-from-2.0.md).
+
 You need:
 
 - A Linux machine that stays on, with Docker and the Compose plugin.
@@ -34,6 +36,7 @@ LABTETHER_ADMIN_PASSWORD=$(openssl rand -hex 12)
 LABTETHER_API_TOKEN=$(openssl rand -hex 32)
 LABTETHER_AGENT_TOKEN=$(openssl rand -hex 32)
 POSTGRES_PASSWORD=$(openssl rand -hex 24)
+TZ=$(timedatectl show --property=Timezone --value || echo UTC)
 EOF
 ```
 
@@ -45,6 +48,7 @@ EOF
 | `LABTETHER_API_TOKEN` | Full access to the Hub, for the CLI and other programs. It also makes the first account. |
 | `LABTETHER_AGENT_TOKEN` | Devices connect with it. |
 | `POSTGRES_PASSWORD` | The database password. Letters and numbers only. |
+| `TZ` | The time zone of the times in notifications, such as `Europe/Berlin`. |
 
 Keep a copy of `.env` somewhere safe.
 
@@ -88,6 +92,8 @@ Then open the address again. If you go past the warning instead, the connection 
 
 The Hub accepts only connections with post-quantum key exchange (`X25519MLKEM768`). These browsers have it: Chrome and Edge from version 131, Firefox from 132, Safari on macOS 26 and iOS 26. An older one shows its own page about a failed secure connection. Update it to sign in.
 
+A browser keeps some keys for itself: Ctrl+W, Ctrl+T and Ctrl+N close and open tabs and do not reach a shell or a screen. While one is open, the browser asks before it closes the tab.
+
 ## Desktop app
 
 The desktop app does the same as the browser and keeps the Hub's certificate itself. Download it from the [release page](https://github.com/labtether/labtether/releases), open it and enter:
@@ -130,6 +136,41 @@ The device is listed on the Devices page with the status Online. On the device i
 sudo labtether-agent-rs status
 ```
 
+## See the screen of a device
+
+Remote View is off until you turn it on in the settings of the device:
+
+```text
+LABTETHER_REMOTE_VIEW=ask
+```
+
+With `ask`, the person at the device allows it each time. With `on`, the screen opens without a question. Either way a notice on the screen says who is watching, with a button that ends it.
+
+- Linux: `/etc/labtether/agent.env`, then `sudo systemctl restart labtether-agent-rs`
+- macOS: `/etc/labtether/agent.env`, then `sudo launchctl kickstart -k system/com.labtether.agent`
+- Windows: `C:\ProgramData\LabTether\agent.env`, then restart the device
+
+The device then has a Remote View button, for the roles operator and admin.
+
+A viewer sees how devices are doing, but not their screens, files, terminals, processes, cron jobs or service logs.
+
+The agent shows the screen of the person who is signed in at the device. The login screen and a locked screen are not shown.
+
+- Linux with X11: works after the next sign-in.
+- Linux with Wayland: the desktop asks the person each time, also with `on`. It needs the packages `gstreamer1.0-tools` and `gstreamer1.0-pipewire` (their names on Debian and Ubuntu).
+- macOS: allow `labtether-agent-rs` under System Settings > Privacy & Security, in Screen & System Audio Recording and, for typing and clicking, in Accessibility.
+- Windows: windows of programs that run as administrator are shown and do not take keys and clicks.
+
+### With a VNC server
+
+A device can show the screen of its own VNC server instead, for example at the login screen:
+
+```text
+LABTETHER_REMOTE_VIEW_VNC=127.0.0.1:5900
+```
+
+The address must be on the device itself. The app asks for the VNC password each time and does not save it. With both settings, the VNC server is used while nobody is signed in.
+
 ## When it does not connect
 
 The installer and `labtether-agent-rs status` print the last error. The agent keeps trying, so a fixed setting is enough.
@@ -151,6 +192,9 @@ The agent's log:
 
 ## Next
 
+- [Two-factor sign-in and single sign-on](sign-in.md)
+- [Get alerts by email, ntfy, Gotify, Slack or on an iPhone](v3-cutover-guide.md#notifications)
 - [Use your own certificates, a proxy or the CLI, back up, and update](v3-cutover-guide.md)
+- [Update agents](v3-cutover-guide.md#updates)
 - Remove an agent: run the installer with `--uninstall` (`-Uninstall` on Windows).
 - Stop the Hub: `docker compose down`. With `-v` this also deletes the database, the certificates and the encryption key.

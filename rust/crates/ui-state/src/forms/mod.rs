@@ -5,18 +5,25 @@
 
 mod add_device;
 mod api_key;
+mod channel;
+pub mod records;
 mod request;
+pub mod sign_in;
 
 use labtether_client_core::docker_hosts::DockerHostTest;
 
 pub use add_device::{AddDevice, DeviceSystem, IssuedToken, install_command};
 pub use api_key::{KeyAccess, KeyForm, KeyLife};
+pub use channel::{ChannelForm, SignInWith};
 pub use request::{FormAnswer, FormRequest, device_address};
+
+use records::{RecordForm, Slot};
+use sign_in::{SignInField, SignInForm};
 
 use crate::GroupItem;
 use crate::hub_action::{GroupWindowKind, Target};
 
-/// A text field of a form.
+/// A text field of a form, or another place in it that can have a problem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Field {
     Name,
@@ -28,6 +35,35 @@ pub enum Field {
     CaCertificate,
     ClientCertificate,
     ClientKey,
+    Category,
+    Command,
+    Cron,
+    HostPort,
+    /// A percentage.
+    Limit,
+    Minute,
+    Time,
+    /// The search in an open list.
+    Find,
+    StepCommand(u16),
+    /// A choice from a list.
+    Chosen(Slot),
+    Events,
+    Steps,
+    /// The part of an API token that is no secret.
+    TokenId,
+    /// A token secret or an API key.
+    Secret,
+    /// SHA-256 of a certificate.
+    Fingerprint,
+    SignIn(SignInField),
+    Port,
+    /// The address that mail comes from.
+    Sender,
+    Recipients,
+    Topic,
+    /// An access token, or an address that works like one.
+    Token,
 }
 
 impl Field {
@@ -39,9 +75,25 @@ impl Field {
         )
     }
 
+    /// Whether it holds a command or something else that a computer reads.
+    pub const fn is_code(self) -> bool {
+        matches!(
+            self,
+            Self::Command | Self::StepCommand(_) | Self::Cron | Self::Fingerprint
+        )
+    }
+
     /// Whether what is typed must not be shown.
     pub const fn is_secret(self) -> bool {
-        matches!(self, Self::Password | Self::PasswordAgain | Self::ClientKey)
+        matches!(
+            self,
+            Self::Password
+                | Self::PasswordAgain
+                | Self::ClientKey
+                | Self::Secret
+                | Self::Token
+                | Self::SignIn(SignInField::ClientSecret)
+        )
     }
 }
 
@@ -93,7 +145,7 @@ impl Role {
         match self {
             Self::Viewer => "Sees everything except users, keys and the audit log.",
             Self::Operator => "Also restarts devices and runs actions and schedules.",
-            Self::Admin => "Also manages users, keys, tokens and Docker hosts.",
+            Self::Admin => "Also manages users, keys, tokens, Docker hosts and connections.",
         }
     }
 }
@@ -158,6 +210,9 @@ pub enum Form {
     User(Role),
     DockerHost(DockerHostForm),
     Group(GroupForm),
+    Record(Box<RecordForm>),
+    SignIn(SignInForm),
+    Channel(Box<ChannelForm>),
     Silence {
         subject: SilenceSubject,
         hours: i64,
@@ -180,6 +235,9 @@ impl Form {
                 None => "New group".to_owned(),
                 Some(group) => format!("Edit {}", group.name),
             },
+            Self::Record(form) => form.title(),
+            Self::SignIn(form) => form.title().to_owned(),
+            Self::Channel(form) => form.title(),
             Self::Silence { subject, .. } => match subject {
                 SilenceSubject::Device(target)
                 | SilenceSubject::Group(target, GroupWindowKind::Silence) => {
@@ -237,16 +295,21 @@ impl Form {
                 }
                 fields
             }
+            Self::SignIn(form) => form.fields(),
             Self::Group(_) => vec![
                 spec(Field::Name, "Name", "Storage"),
                 spec(Field::Description, "Description", ""),
             ],
+            Self::Record(form) => form.fields(),
+            Self::Channel(form) => form.fields(),
         }
     }
 
     /// The main button. `None` when the form has nothing left to send.
     pub const fn submit_label(&self) -> Option<&'static str> {
         match self {
+            Self::Record(form) => form.submit_label(),
+            Self::SignIn(form) => form.submit_label(),
             Self::Owner => Some("Create owner"),
             Self::AddDevice(form) if form.token.is_none() => Some("Show command"),
             Self::ApiKey(form) if form.created.is_none() => Some("Create key"),
@@ -255,6 +318,7 @@ impl Form {
             Self::DockerHost(_) => Some("Add"),
             Self::Group(form) if form.saved.is_none() => Some("Create group"),
             Self::Group(_) => Some("Save"),
+            Self::Channel(form) => Some(form.submit_label()),
             Self::Silence { subject, .. } => Some(match subject {
                 SilenceSubject::Group(_, GroupWindowKind::Maintenance) => "Start maintenance",
                 _ => "Silence alerts",
@@ -313,6 +377,10 @@ impl OpenForm {
     }
 
     pub fn clear_error_at(&mut self, field: Field) {
+        if let Form::Channel(form) = &mut self.form {
+            // It was about what was typed before.
+            form.test = None;
+        }
         if self
             .error
             .as_ref()
@@ -335,7 +403,17 @@ impl OpenForm {
                 form.created = Some(key.clone());
                 true
             }
+            (Form::Record(form), FormAnswer::Saved(saved)) => form.take_answer(saved),
+            (Form::Record(form), FormAnswer::ConnectionTest(test)) => {
+                self.error = form.take_test(test);
+                true
+            }
             (Form::DockerHost(form), FormAnswer::HostTest(test)) => {
+                form.test = Some(test.clone());
+                true
+            }
+            (Form::SignIn(form), FormAnswer::SignIn(answer)) => form.take_answer(answer),
+            (Form::Channel(form), FormAnswer::ChannelTest(test)) => {
                 form.test = Some(test.clone());
                 true
             }

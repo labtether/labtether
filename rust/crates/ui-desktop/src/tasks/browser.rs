@@ -110,63 +110,14 @@ impl<T: 'static> JoinSet<T> {
 pub(crate) mod time {
     use std::time::Duration;
 
+    pub(crate) use labtether_client_core::page_clock::{sleep, timeout};
     use tokio::sync::oneshot;
-    use wasm_bindgen::JsCast;
-    use wasm_bindgen::closure::Closure;
     pub(crate) use web_time::Instant;
 
     use crate::web::on_event;
 
-    /// Takes its alarm back when nobody waits for it any more.
-    struct Alarm {
-        id: i32,
-        _ring: Closure<dyn FnMut()>,
-    }
-
-    impl Drop for Alarm {
-        fn drop(&mut self) {
-            if let Some(window) = web_sys::window() {
-                window.clear_timeout_with_handle(self.id);
-            }
-        }
-    }
-
-    pub(crate) async fn sleep(time: Duration) {
-        let millis = i32::try_from(time.as_millis()).unwrap_or(i32::MAX);
-        let (done, rung) = oneshot::channel();
-        let ring: Closure<dyn FnMut()> = Closure::once(move || {
-            let _ = done.send(());
-        });
-        let id = web_sys::window().and_then(|window| {
-            let ring = ring.as_ref().unchecked_ref();
-            window
-                .set_timeout_with_callback_and_timeout_and_arguments_0(ring, millis)
-                .ok()
-        });
-        // A page that is going away has no clock any more.
-        let Some(id) = id else {
-            return std::future::pending().await;
-        };
-        let _alarm = Alarm { id, _ring: ring };
-        let _ = rung.await;
-    }
-
     pub(crate) async fn sleep_until(at: Instant) {
         sleep(at.saturating_duration_since(Instant::now())).await;
-    }
-
-    #[derive(Debug)]
-    pub(crate) struct Elapsed;
-
-    pub(crate) async fn timeout<T>(
-        limit: Duration,
-        work: impl Future<Output = T>,
-    ) -> Result<T, Elapsed> {
-        tokio::select! {
-            biased;
-            done = work => Ok(done),
-            () = sleep(limit) => Err(Elapsed),
-        }
     }
 
     pub(crate) enum MissedTickBehavior {

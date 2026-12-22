@@ -13,14 +13,16 @@ pub enum SettingKey {
     HeartbeatTimeoutSeconds,
     RetentionDays,
     StrictPqTls,
+    AutomaticAgentUpdates,
 }
 
 impl SettingKey {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::PollIntervalSeconds,
         Self::HeartbeatTimeoutSeconds,
         Self::RetentionDays,
         Self::StrictPqTls,
+        Self::AutomaticAgentUpdates,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -29,6 +31,7 @@ impl SettingKey {
             Self::HeartbeatTimeoutSeconds => "agent.heartbeat_timeout_seconds",
             Self::RetentionDays => "storage.retention_days",
             Self::StrictPqTls => "security.strict_pq_tls",
+            Self::AutomaticAgentUpdates => "agent.automatic_updates",
         }
     }
 
@@ -45,7 +48,7 @@ impl SettingKey {
             Self::PollIntervalSeconds => SettingBounds::Integer { min: 2, max: 120 },
             Self::HeartbeatTimeoutSeconds => SettingBounds::Integer { min: 15, max: 600 },
             Self::RetentionDays => SettingBounds::Integer { min: 1, max: 3650 },
-            Self::StrictPqTls => SettingBounds::Boolean,
+            Self::StrictPqTls | Self::AutomaticAgentUpdates => SettingBounds::Boolean,
         }
     }
 
@@ -54,7 +57,7 @@ impl SettingKey {
             Self::PollIntervalSeconds => SettingValue::Integer(5),
             Self::HeartbeatTimeoutSeconds => SettingValue::Integer(90),
             Self::RetentionDays => SettingValue::Integer(30),
-            Self::StrictPqTls => SettingValue::Boolean(true),
+            Self::StrictPqTls | Self::AutomaticAgentUpdates => SettingValue::Boolean(true),
         }
     }
 }
@@ -230,6 +233,11 @@ impl RuntimeSettingsStore {
             SettingValue::Boolean(flag) => flag,
             SettingValue::Integer(_) => unreachable!("validated boolean setting"),
         }
+    }
+
+    /// Whether the Hub updates the agents by itself. Each device can still refuse.
+    pub fn automatic_agent_updates(&self) -> bool {
+        self.records[&SettingKey::AutomaticAgentUpdates].value == SettingValue::Boolean(true)
     }
 
     pub fn snapshot(&self) -> RuntimeSettingsSnapshot {

@@ -1,10 +1,13 @@
 //! Webhooks. A webhook address often holds a secret, so the list shows only its host.
 
 use gpui::{Context, IntoElement, ParentElement, SharedString};
+use labtether_client_core::record_edits::RecordKind as Kind;
 use labtether_ui_kit::{Tone, empty_state, tall_row, two_lines};
+use labtether_ui_state::forms::records::{RecordKind, WebhookForm};
 use labtether_ui_state::{HubAction, Target, WebhookItem, hub_address};
 
 use super::parts::{ActionMenu, DOT, list_sheet, row_end, state_word};
+use super::record_buttons::{edit_item, with_new_button};
 use super::words::event_words;
 use super::{PageView, Ui};
 use crate::DesktopShell;
@@ -17,12 +20,14 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
         .iter()
         .map(|webhook| row(ui, webhook, cx).into_any_element())
         .collect();
-    PageView::new(list_sheet(
+    let page = PageView::new(list_sheet(
         ui,
         rows,
         || empty_state("No webhooks yet", ""),
         cx,
-    ))
+    ));
+    let new = || RecordKind::Webhook(WebhookForm::default());
+    with_new_button(page, ui, Kind::Webhook, "New webhook", new, cx)
 }
 
 fn row(ui: &Ui, webhook: &WebhookItem, cx: &Context<DesktopShell>) -> impl IntoElement {
@@ -50,10 +55,13 @@ fn row(ui: &Ui, webhook: &WebhookItem, cx: &Context<DesktopShell>) -> impl IntoE
     let id = &webhook.id;
     let target = Target::new(&**id, &*webhook.name);
     let url = webhook.url.clone();
-    let menu = ActionMenu::new(ui, format!("webhook-menu-{id}"), &webhook.name, cx)
-        .item("Copy URL", move |shell, _, cx| {
+    let menu = ActionMenu::new(ui, format!("webhook-menu-{id}"), &webhook.name, cx).item(
+        "Copy URL",
+        move |shell, _, cx| {
             shell.copy(url.clone(), "the URL", cx);
-        })
+        },
+    );
+    let menu = edit_item(menu, ui, Kind::Webhook, id)
         .hub(HubAction::TestWebhook(target.clone()))
         .hub(HubAction::SetWebhookEnabled(
             target.clone(),

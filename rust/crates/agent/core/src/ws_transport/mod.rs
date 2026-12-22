@@ -13,7 +13,7 @@ use http::{HeaderValue, Uri};
 use labtether_pq_crypto::{
     PqError, is_post_quantum_kx, native_root_cert_store, pq_client_config, root_cert_store_from_pem,
 };
-use labtether_protocol::{CommandRequestData, HeartbeatData};
+use labtether_protocol::{CommandRequestData, FileAnswer, FileRequest, HeartbeatData};
 use rustls::NamedGroup;
 use rustls::pki_types::ServerName;
 use serde::{Deserialize, Serialize};
@@ -27,6 +27,11 @@ use tokio_tungstenite::tungstenite::{self, Message as WsMessage};
 
 use crate::net::{Endpoint, HubStream};
 use crate::v3_loop::Secret;
+
+pub mod download;
+mod remote_view;
+
+pub use remote_view::open_remote_view_socket;
 
 /// Maximum serialized byte size for one JSON WebSocket frame.
 pub const MAX_WS_FRAME_BYTES: usize = 256 * 1024;
@@ -178,9 +183,23 @@ pub enum AgentWsFrame {
         request_id: String,
         reply: AgentCommandReply,
     },
+    /// Opens a shell. Sent only to a device that offers a terminal.
+    TerminalStart {
+        session_id: String,
+        cols: i64,
+        rows: i64,
+    },
+    TerminalStarted {
+        session_id: String,
+    },
     TerminalChunk {
         session_id: String,
         data: String,
+    },
+    /// The person has received this many more bytes of output.
+    TerminalAck {
+        session_id: String,
+        bytes: u64,
     },
     TerminalResize {
         session_id: String,
@@ -191,6 +210,17 @@ pub enum AgentWsFrame {
         session_id: String,
         #[serde(default)]
         reason: String,
+    },
+    FileRequest {
+        request_id: String,
+        request: FileRequest,
+    },
+    FileReply {
+        request_id: String,
+        answer: FileAnswer,
+        /// More answers to the same request follow.
+        #[serde(default)]
+        more: bool,
     },
     Error {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -261,6 +291,9 @@ impl AgentWsSession {
             reply,
         };
         send_ws(&mut self.socket, &frame).await
+    }
+    pub async fn send_frame(&mut self, frame: &AgentWsFrame) -> Result<(), WsTransportError> {
+        send_ws(&mut self.socket, frame).await
     }
     pub async fn recv_frame(&mut self) -> Result<Option<AgentWsFrame>, WsTransportError> {
         recv_ws(&mut self.socket).await

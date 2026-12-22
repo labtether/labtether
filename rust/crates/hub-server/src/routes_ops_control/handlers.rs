@@ -1,6 +1,4 @@
-//! Handlers for agent file listing and runtime settings.
-
-use std::time::Duration;
+//! Handlers for runtime settings.
 
 use axum::Json;
 use axum::body::Body;
@@ -8,50 +6,14 @@ use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use labtether_hub_core::operations::{SettingKey, SettingSource};
 use labtether_hub_db::unix_now;
-use labtether_protocol::FileListData;
 
 use crate::access;
-use crate::ws_broker::CommandReply;
 
-use super::models::{
-    FileListRequest, MAX_REQUEST_BYTES, SettingEntry, UpdateSettingRequest,
-    validate_file_list_path, validate_timeout_secs,
-};
+use super::models::{MAX_REQUEST_BYTES, SettingEntry, UpdateSettingRequest};
 use super::{
-    ApiError, OpsControlState, map_operations_error, read_json_body, read_lock, require_asset_id,
-    require_bearer, write_lock,
+    ApiError, OpsControlState, map_operations_error, read_json_body, read_lock, require_bearer,
+    write_lock,
 };
-
-pub(super) async fn list_files(
-    State(state): State<OpsControlState>,
-    Path(asset_id): Path<String>,
-    headers: HeaderMap,
-    body: Body,
-) -> Result<Json<CommandReply>, ApiError> {
-    require_bearer(&state, &headers)?;
-    let req: FileListRequest = read_json_body(body, MAX_REQUEST_BYTES).await?;
-    let canonical_asset = require_asset_id(&asset_id)?;
-    validate_file_list_path(&req.path).map_err(ApiError::bad_request)?;
-    let timeout_secs = validate_timeout_secs(req.timeout_seconds).map_err(ApiError::bad_request)?;
-
-    let file_list = FileListData {
-        request_id: String::new(),
-        path: req.path,
-        show_hidden: req.show_hidden,
-    };
-    let payload = serde_json::to_string(&file_list)
-        .map_err(|_| ApiError::internal("failed to encode file list request"))?;
-    let reply = state
-        .devices
-        .run_within(
-            &canonical_asset,
-            "list this folder",
-            &format!("files.list:{payload}"),
-            Duration::from_secs(timeout_secs),
-        )
-        .await?;
-    Ok(Json(reply))
-}
 
 pub(super) async fn list_settings(
     State(state): State<OpsControlState>,

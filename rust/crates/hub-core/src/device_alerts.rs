@@ -4,20 +4,24 @@ use std::sync::{Arc, RwLock};
 
 use labtether_hub_db::{HubStore, NEVER_SEEN, StoreError, StoredAlert, StoredAsset};
 
-use crate::alerting::AlertingEngine;
+use crate::alerting::{AlertingEngine, Severity, Standing, is_rule_summary};
 use crate::groups::GroupManager;
 
-/// Whether an alert says that the device is gone or that it reported a problem.
+/// Whether an alert says that the device is gone, that it reported a problem, or that it
+/// broke an alert rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AlertKind {
     Offline,
     Status,
+    Rule,
 }
 
 impl AlertKind {
     /// Reads the kind from the stored summary, including summaries of older Hubs.
     pub fn of_summary(summary: &str) -> Self {
-        if summary.to_ascii_lowercase().contains("offline") {
+        if is_rule_summary(summary) {
+            Self::Rule
+        } else if summary.to_ascii_lowercase().contains("offline") {
             Self::Offline
         } else {
             Self::Status
@@ -28,20 +32,23 @@ impl AlertKind {
         match self {
             Self::Offline => "offline",
             Self::Status => "status",
+            Self::Rule => "rule",
         }
     }
 
-    pub fn severity(self) -> &'static str {
+    /// A rule has a severity of its own, so this is only what counts without it.
+    const fn severity(self) -> Severity {
         match self {
-            Self::Offline => "critical",
-            Self::Status => "warning",
+            Self::Offline => Severity::Critical,
+            Self::Status | Self::Rule => Severity::Warning,
         }
     }
 }
 
 type SuppressionSources = (Arc<RwLock<GroupManager>>, Arc<RwLock<AlertingEngine>>);
 
-/// Reads silences and maintenance windows that keep a device's alert from opening.
+/// Reads silences and maintenance windows that keep a device's alert from opening, and the
+/// rules that say how serious one is.
 #[derive(Debug, Clone, Default)]
 pub struct AlertSuppression {
     sources: Option<SuppressionSources>,
@@ -59,6 +66,17 @@ impl AlertSuppression {
             let engine = alerting.read().unwrap_or_else(|err| err.into_inner());
             engine.is_silenced("", asset_id, now)
         })
+    }
+
+    /// How serious the alert of a device with this text is.
+    pub fn severity(&self, asset_id: &str, summary: &str) -> Severity {
+        let kind = AlertKind::of_summary(summary);
+        let of_rule = self.sources.as_ref().filter(|_| kind == AlertKind::Rule);
+        let of_rule = of_rule.and_then(|(_, alerting)| {
+            let engine = alerting.read().unwrap_or_else(|err| err.into_inner());
+            engine.severity_of_summary(asset_id, summary)
+        });
+        of_rule.unwrap_or(kind.severity())
     }
 
     pub fn is_suppressed(&self, asset_id: &str, now: i64) -> bool {
@@ -141,7 +159,10 @@ pub async fn apply_device_status(
             },
         }
     } else if status == "online" {
-        let Some(mut alert) = open else {
+        // An online device can still break a rule. See `apply_rules`.
+        let by_status =
+            |alert: &StoredAlert| AlertKind::of_summary(&alert.summary) != AlertKind::Rule;
+        let Some(mut alert) = open.filter(by_status) else {
             return Ok(None);
         };
         alert.asset_name = display_name(asset);
@@ -151,6 +172,60 @@ pub async fn apply_device_status(
         alert
     } else {
         return Ok(None);
+    };
+    store.upsert_alert(changed.clone()).await?;
+    Ok(Some(changed))
+}
+
+/// Opens, changes or closes the alert of an online device to match the alert rules.
+///
+/// `measured` is whether the device sent measurements that count now. Without them nothing
+/// opens, and an open alert stays as long as a rule applies.
+pub async fn apply_rules(
+    store: &dyn HubStore,
+    asset: &StoredAsset,
+    standing: Standing,
+    measured: bool,
+    suppressed: bool,
+    now: i64,
+) -> Result<Option<StoredAlert>, StoreError> {
+    let open = store.get_alert(&asset.asset_id).await?;
+    let open = open.filter(|alert| alert.active);
+    if let Some(alert) = &open
+        && AlertKind::of_summary(&alert.summary) != AlertKind::Rule
+    {
+        return Ok(None);
+    }
+    let changed = match (standing, open) {
+        (Standing::Firing { summary, .. }, Some(alert)) if measured && alert.summary != summary => {
+            StoredAlert {
+                asset_name: display_name(asset),
+                summary,
+                updated_unix: now,
+                ..alert
+            }
+        }
+        (Standing::Firing { summary, .. }, None) if measured && !suppressed => StoredAlert {
+            asset_id: asset.asset_id.clone(),
+            asset_name: display_name(asset),
+            summary,
+            active: true,
+            updated_unix: now,
+            started_unix: Some(now),
+            ..StoredAlert::default()
+        },
+        (standing @ (Standing::Clear | Standing::NoRules), Some(alert))
+            if measured || standing == Standing::NoRules =>
+        {
+            StoredAlert {
+                asset_name: display_name(asset),
+                active: false,
+                updated_unix: now,
+                resolved_unix: Some(now),
+                ..alert
+            }
+        }
+        _ => return Ok(None),
     };
     store.upsert_alert(changed.clone()).await?;
     Ok(Some(changed))

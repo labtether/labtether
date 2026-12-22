@@ -96,6 +96,8 @@ pub enum Switchable {
     User,
     Schedule,
     Webhook,
+    HealthCheck,
+    NotificationChannel,
 }
 
 impl Switchable {
@@ -104,6 +106,8 @@ impl Switchable {
             Self::User => "users",
             Self::Schedule => "schedules",
             Self::Webhook => "webhooks",
+            Self::HealthCheck => "synthetic-checks",
+            Self::NotificationChannel => "notifications/channels",
         }
     }
 }
@@ -198,7 +202,7 @@ impl HubClient {
             .await
     }
 
-    /// Turns a user, schedule or webhook on or off.
+    /// Turns a user, schedule, webhook or health check on or off.
     pub async fn set_enabled(
         &self,
         what: Switchable,

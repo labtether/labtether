@@ -3,6 +3,9 @@
 //!
 //! The browser does the TLS and keeps the session cookie, which no code of the page can read.
 
+pub mod clock;
+mod single_sign_on;
+
 use http::{HeaderName, HeaderValue, Request, Response};
 use js_sys::{Array, ArrayBuffer, Uint8Array};
 use wasm_bindgen::{JsCast, JsValue};
@@ -12,8 +15,8 @@ use web_sys::{
     RequestRedirect,
 };
 
-use crate::people::SignIn;
 use crate::{ClientError, HubClient, checked_base_url};
+pub use single_sign_on::{CameBack, NoSignIn};
 
 /// Tells the Hub to answer a sign-in with a cookie and to leave the token out.
 const FROM_BROWSER: &str = "x-labtether-browser";
@@ -136,17 +139,5 @@ impl HubClient {
     pub async fn before_sign_in(&self) -> Result<BeforeSignIn, ClientError> {
         self.send_json(http::Method::GET, "api/v2/auth/start", None::<&()>)
             .await
-    }
-
-    /// Signs in. The browser keeps the session in its cookie. Returns the name of the person.
-    pub async fn sign_in_here(&self, who: &SignIn) -> Result<String, ClientError> {
-        #[derive(serde::Deserialize)]
-        struct Here {
-            username: String,
-        }
-        let here: Here = self
-            .send_json(http::Method::POST, "api/v2/auth/login", Some(who))
-            .await?;
-        Ok(here.username)
     }
 }

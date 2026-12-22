@@ -3,7 +3,12 @@
 <plist version="1.0">
 <dict>
   <key>Label</key><string>com.labtether.agent</string>
-  <key>ProgramArguments</key><array><string>/usr/local/bin/labtether-agent-rs</string></array>
+  <key>EnvironmentVariables</key><dict><key>LABTETHER_SERVICE</key><string>launchd</string></dict>
+  <!-- While an update is open, the earlier program decides which one starts. -->
+  <key>ProgramArguments</key><array>
+    <string>/bin/sh</string><string>-c</string>
+    <string>if [ -x /usr/local/bin/.labtether-update/previous ]; then /usr/local/bin/.labtether-update/previous start-guard; fi; exec /usr/local/bin/labtether-agent-rs</string>
+  </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>StandardOutPath</key><string>/var/log/labtether/agent.out.log</string>

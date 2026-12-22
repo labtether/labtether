@@ -11,74 +11,11 @@ use labtether_hub_db::unix_now;
 use crate::access;
 use crate::http_util::listed;
 
-use super::models::{AlertRule, AuditEvent, HealthCheck, LogEntry};
+use super::models::{AuditEvent, HealthCheck, LogEntry};
 use super::{AdminApiState, MAX_LOG_BYTES, bad, err, lock_err, pg_sync, push_cap};
 
 const DEFAULT_LIMIT: usize = 200;
 const MAX_LIMIT: usize = 1_000;
-
-pub(super) async fn list_rules(State(s): State<AdminApiState>, h: HeaderMap) -> Response {
-    s.rd(&h, |g| Json(g.rules.clone()).into_response())
-}
-
-pub(super) async fn create_rule(
-    State(s): State<AdminApiState>,
-    h: HeaderMap,
-    Json(mut r): Json<AlertRule>,
-) -> Response {
-    if !s.auth(&h) {
-        return err(StatusCode::UNAUTHORIZED, "unauthorized", "bad token");
-    }
-    r.name = r.name.trim().into();
-    r.metric = r.metric.trim().into();
-    r.comparator = fallback(&r.comparator, "gt").to_ascii_lowercase();
-    r.severity = fallback(&r.severity, "warning").to_ascii_lowercase();
-    let valid_cmp = matches!(
-        r.comparator.as_str(),
-        "gt" | "gte" | "lt" | "lte" | "eq" | "ne"
-    );
-    let valid_sev = matches!(r.severity.as_str(), "info" | "warning" | "critical");
-    if r.name.is_empty()
-        || r.metric.is_empty()
-        || !r.threshold.is_finite()
-        || !valid_cmp
-        || !valid_sev
-    {
-        return bad("invalid alert rule");
-    }
-    r.asset_id = r
-        .asset_id
-        .map(|a| a.trim().into())
-        .filter(|a: &String| !a.is_empty());
-    r.created_unix = unix_now();
-    r.status = if r.enabled { "enabled" } else { "disabled" }.into();
-    r.kind = r.metric.clone();
-    r.target_scope = r.asset_id.clone().unwrap_or_else(|| "fleet".into());
-    r.updated_unix = r.created_unix;
-    let created = {
-        let Ok(mut g) = s.inner.write() else {
-            return lock_err();
-        };
-        r.id = g.id("rule");
-        g.rules.push(r.clone());
-        r
-    };
-    if let Some(engine_lock) = &s.alerting
-        && let Ok(mut engine) = engine_lock.write()
-    {
-        let _ = engine.create_rule(pg_sync::to_core_rule(&created));
-    }
-    if let Some(pg) = &s.pg
-        && let Err(msg) = pg_sync::persist_rule(pg, &created).await
-    {
-        return err(StatusCode::INTERNAL_SERVER_ERROR, "storage_error", &msg);
-    }
-    let audit = s.accounts.audit();
-    audit
-        .record("alert.rule.created", &created.id, "applied", &created.name)
-        .await;
-    (StatusCode::CREATED, Json(created)).into_response()
-}
 
 pub(super) async fn delete_rule(
     State(s): State<AdminApiState>,
@@ -105,6 +42,7 @@ fn not_saved(failure: impl std::fmt::Display) -> Response {
 
 impl AdminApiState {
     async fn remove_rule(&self, id: &str, actor: &str) -> Response {
+        let _one_at_a_time = self.rule_changes.lock().await;
         // Gone from the list first, so that nobody silences it meanwhile.
         let rule = {
             let Ok(mut g) = self.inner.write() else {

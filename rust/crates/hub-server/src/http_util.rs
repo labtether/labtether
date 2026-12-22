@@ -45,6 +45,9 @@ pub struct ErrorBody {
     /// Tells a program which refusal this is, where `error` alone is not enough.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
+    /// The field of the request that the refusal is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
 }
 
 impl ErrorBody {
@@ -52,6 +55,7 @@ impl ErrorBody {
         Self {
             error: error.into(),
             code: None,
+            field: None,
         }
     }
 }
@@ -63,6 +67,7 @@ pub struct ApiError {
     message: String,
     no_store: bool,
     code: Option<&'static str>,
+    field: Option<&'static str>,
     retry_after_secs: Option<u64>,
 }
 
@@ -73,6 +78,7 @@ impl ApiError {
             message: message.into(),
             no_store: false,
             code: None,
+            field: None,
             retry_after_secs: None,
         }
     }
@@ -84,6 +90,12 @@ impl ApiError {
 
     pub fn with_code(mut self, code: &'static str) -> Self {
         self.code = Some(code);
+        self
+    }
+
+    /// Names the field of the request that this is about.
+    pub fn at(mut self, field: &'static str) -> Self {
+        self.field = Some(field);
         self
     }
 
@@ -161,6 +173,7 @@ impl IntoResponse for ApiError {
         let body = Json(ErrorBody {
             error: self.message,
             code: self.code.map(str::to_owned),
+            field: self.field.map(str::to_owned),
         });
         let mut response = (self.status, body).into_response();
         let headers = response.headers_mut();

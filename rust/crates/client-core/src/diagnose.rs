@@ -60,8 +60,9 @@ fn classify(error: &rustls::Error) -> TransportFailure {
     }
 }
 
+/// Finds the TLS error behind a failed request.
 #[cfg(not(target_family = "wasm"))]
-fn tls_error<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a rustls::Error> {
+pub fn tls_error<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a rustls::Error> {
     let mut current = Some(error);
     while let Some(error) = current {
         if let Some(tls) = error.downcast_ref::<rustls::Error>() {

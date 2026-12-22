@@ -4,6 +4,9 @@
 
 use std::collections::HashMap;
 
+use labtether_client_core::record_edits::StepRecord;
+
+use crate::alert_rules::AlertRuleItem;
 use crate::status::HealthStatus;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,12 +77,16 @@ impl RunReport {
 pub struct ActionItem {
     pub id: String,
     pub name: String,
+    pub description: String,
+    pub steps: Vec<StepRecord>,
     pub step_count: u32,
-    /// Names of the devices it runs on.
+    /// Names of the devices and groups it runs on.
     pub targets: Vec<String>,
     pub last_run_unix: Option<i64>,
     pub last_run_status: Option<RunStatus>,
     pub last_error: Option<String>,
+    /// Goes back to the Hub with a change.
+    pub version: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -89,12 +96,18 @@ pub struct ScheduleItem {
     pub cron: String,
     /// Name of the saved action it runs, or its command.
     pub job: Option<String>,
+    pub action_id: Option<String>,
+    pub command: String,
+    /// Names of the devices and groups it runs on.
     pub targets: Vec<String>,
+    pub target_ids: Vec<String>,
     pub enabled: bool,
     pub next_run_unix: Option<i64>,
     pub last_run_unix: Option<i64>,
     pub last_run_status: Option<RunStatus>,
     pub last_error: Option<String>,
+    /// Goes back to the Hub with a change.
+    pub version: String,
 }
 
 /// The last time a webhook was sent.
@@ -114,6 +127,8 @@ pub struct WebhookItem {
     pub events: Vec<String>,
     pub enabled: bool,
     pub last_delivery: Option<DeliveryItem>,
+    /// Goes back to the Hub with a change.
+    pub version: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -121,10 +136,16 @@ pub struct HealthCheckItem {
     pub id: String,
     pub name: String,
     pub target: String,
+    /// Opens a TCP port instead of a web page.
+    pub is_tcp: bool,
+    pub interval_seconds: u32,
+    pub enabled: bool,
     pub status: HealthStatus,
     pub last_checked_unix: Option<i64>,
     pub latency_ms: Option<i64>,
     pub last_error: Option<String>,
+    /// Goes back to the Hub with a change.
+    pub version: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -133,6 +154,9 @@ pub struct AutomationUiState {
     pub webhooks: Vec<WebhookItem>,
     pub schedules: Vec<ScheduleItem>,
     pub health_checks: Vec<HealthCheckItem>,
+    pub alert_rules: Vec<AlertRuleItem>,
+    /// Whether the Alerts page shows its rules beside the list.
+    pub show_alert_rules: bool,
     pub selected_action_id: Option<String>,
     pub selected_schedule_id: Option<String>,
     /// Runs started in this app, by the ID of the action or schedule.
@@ -163,5 +187,10 @@ impl AutomationUiState {
     pub fn set_health_checks(&mut self, mut checks: Vec<HealthCheckItem>) {
         checks.sort_by(|a, b| (a.status, &a.name, &a.id).cmp(&(b.status, &b.name, &b.id)));
         self.health_checks = checks;
+    }
+
+    pub fn set_alert_rules(&mut self, mut rules: Vec<AlertRuleItem>) {
+        rules.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+        self.alert_rules = rules;
     }
 }

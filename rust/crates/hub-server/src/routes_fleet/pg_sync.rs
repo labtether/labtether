@@ -183,9 +183,10 @@ pub(super) async fn hydrate_fleet_data(
         .map_err(|e| format!("hydrate update plan results: {e}"))?;
     data.update_plans = plans
         .into_iter()
-        .map(|plan| {
-            let saved = progress.iter().find(|item| item.plan_id == plan.plan_id);
-            update_plan(plan, saved)
+        // A row without these is a staged rollout, which has its own list.
+        .filter_map(|plan| {
+            let saved = progress.iter().find(|item| item.plan_id == plan.plan_id)?;
+            Some(update_plan(plan, saved))
         })
         .collect();
 
@@ -198,10 +199,10 @@ pub(super) fn known(text: String) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-fn update_plan(plan: PgUpdatePlanRow, saved: Option<&PgUpdatePlanProgress>) -> UpdatePlanRecord {
-    let targets = saved.and_then(|p| serde_json::from_value(p.plan_targets.clone()).ok());
-    let results = saved.and_then(|p| serde_json::from_value(p.plan_results.clone()).ok());
-    let status = saved.map_or(plan.status, |p| p.plan_state.clone());
+fn update_plan(plan: PgUpdatePlanRow, saved: &PgUpdatePlanProgress) -> UpdatePlanRecord {
+    let targets = serde_json::from_value(saved.plan_targets.clone()).ok();
+    let results = serde_json::from_value(saved.plan_results.clone()).ok();
+    let status = saved.plan_state.clone();
     let mut record = UpdatePlanRecord {
         id: plan.plan_id,
         name: plan.name,
@@ -270,25 +271,28 @@ pub(super) fn fill_live_groups(live: &RwLock<GroupManager>, data: &FleetData) {
     }
 }
 
+pub(super) fn live_schedule(record: &ScheduleRecord) -> ScheduledTask {
+    ScheduledTask {
+        id: record.id.clone(),
+        name: record.name.clone(),
+        spec: ScheduleSpec::Cron(record.cron_expr.clone()),
+        action_id: record.action_id.clone(),
+        command: record.command.clone(),
+        targets: record.targets.clone(),
+        group_id: None,
+        enabled: record.enabled,
+        created_by: record.created_by.clone(),
+        created_unix: record.created_unix,
+        updated_unix: record.created_unix,
+        last_run_unix: record.last_run_unix,
+        next_run_unix: None,
+        last_run_job_id: None,
+    }
+}
+
 pub(super) fn fill_live_schedules(live: &mut ScheduleManager, data: &FleetData) {
     for record in &data.schedules {
-        let task = ScheduledTask {
-            id: record.id.clone(),
-            name: record.name.clone(),
-            spec: ScheduleSpec::Cron(record.cron_expr.clone()),
-            action_id: record.action_id.clone(),
-            command: record.command.clone(),
-            targets: record.targets.clone(),
-            group_id: None,
-            enabled: record.enabled,
-            created_by: record.created_by.clone(),
-            created_unix: record.created_unix,
-            updated_unix: record.created_unix,
-            last_run_unix: record.last_run_unix,
-            next_run_unix: None,
-            last_run_job_id: None,
-        };
-        if let Err(err) = live.import(task, unix_now()) {
+        if let Err(err) = live.import(live_schedule(record), unix_now()) {
             eprintln!("labtether-hub: schedule {} not loaded: {err}", record.id);
         }
     }

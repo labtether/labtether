@@ -1,5 +1,6 @@
 //! The event stream of the Hub, over post-quantum TLS like everything else. It says that
-//! something changed; the lists themselves still come from the usual requests.
+//! something changed; the lists themselves still come from the usual requests. Terminals and
+//! screens open their sockets here, too.
 
 #[cfg(not(target_family = "wasm"))]
 use std::sync::Arc;
@@ -11,7 +12,8 @@ use tokio::sync::mpsc;
 use url::Url;
 #[cfg(not(target_family = "wasm"))]
 use {
-    http::{HeaderValue, StatusCode, header::AUTHORIZATION},
+    http::{HeaderMap, HeaderValue, StatusCode, header::AUTHORIZATION},
+    labtether_client_core::remote_view::TICKET_HEADER,
     labtether_pq_crypto::pq_client_config,
     rustls::{ClientConfig, RootCertStore},
     rustls_pki_types::ServerName,
@@ -20,15 +22,15 @@ use {
     tokio_rustls::TlsConnector,
     tokio_tungstenite::WebSocketStream,
     tokio_tungstenite::tungstenite::{
-        Error as WsError, Message, client::IntoClientRequest, protocol::WebSocketConfig,
+        Error as WsError, client::IntoClientRequest, protocol::WebSocketConfig,
     },
 };
 
 use crate::tasks::time::{sleep, timeout};
 #[cfg(target_family = "wasm")]
-pub(crate) use crate::web::socket::EventStream;
-#[cfg(target_family = "wasm")]
-use crate::web::socket::{Message, Socket};
+pub(crate) use crate::web::socket::{EventStream, Message, Socket};
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use tokio_tungstenite::tungstenite::Message;
 
 const PATH: &str = "/api/v2/events/ws";
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -50,22 +52,24 @@ struct EventName {
     event: String,
 }
 
-/// How to reach the event stream of one Hub.
+/// How to open a WebSocket on one Hub, first of all its event stream.
 #[cfg(not(target_family = "wasm"))]
 #[derive(Clone)]
 pub(crate) struct EventStream {
     url: Url,
     authorization: Option<HeaderValue>,
     tls: Arc<ClientConfig>,
+    /// Sent along with the token.
+    headers: HeaderMap,
 }
 
 #[cfg(not(target_family = "wasm"))]
-trait Duplex: AsyncRead + AsyncWrite + Send + Unpin {}
+pub(crate) trait Duplex: AsyncRead + AsyncWrite + Send + Unpin {}
 #[cfg(not(target_family = "wasm"))]
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Duplex for T {}
 
 #[cfg(not(target_family = "wasm"))]
-type Socket = WebSocketStream<Box<dyn Duplex>>;
+pub(crate) type Socket = WebSocketStream<Box<dyn Duplex>>;
 
 impl EventStream {
     /// `None` when the address or the token cannot be used. The app then only asks more often.
@@ -84,6 +88,7 @@ impl EventStream {
             url: events_url(hub_url)?,
             authorization,
             tls: Arc::new(pq_client_config(roots, strict_pq).ok()?),
+            headers: HeaderMap::new(),
         })
     }
 
@@ -92,7 +97,7 @@ impl EventStream {
     pub(crate) async fn listen(self, events: mpsc::UnboundedSender<HubEvent>) {
         let mut pause = Duration::from_secs(1);
         loop {
-            match timeout(HANDSHAKE_TIMEOUT, self.open()).await {
+            match timeout(HANDSHAKE_TIMEOUT, self.open(&self.url)).await {
                 Ok(Ok(socket)) => {
                     pause = Duration::from_secs(1);
                     if events.send(HubEvent::Connected).is_err()
@@ -110,25 +115,43 @@ impl EventStream {
         }
     }
 
+    /// The same with the ticket for a screen. `None` for one that no Hub gives out.
     #[cfg(not(target_family = "wasm"))]
-    async fn open(&self) -> Result<Socket, Refusal> {
-        let host = self.url.host_str().ok_or(Refusal::ForGood)?;
+    pub(crate) fn with_ticket(mut self, ticket: &str) -> Option<Self> {
+        let ticket = HeaderValue::from_str(ticket).ok()?;
+        self.headers.insert(TICKET_HEADER, ticket);
+        Some(self)
+    }
+
+    /// A socket at another path of the same Hub, or `None` when the Hub does not give one.
+    pub(crate) async fn open_at(&self, path: &str) -> Option<Socket> {
+        let mut url = self.url.clone();
+        let base = url.path().strip_suffix(PATH)?;
+        let path = format!("{base}{path}");
+        url.set_path(&path);
+        let opened = timeout(HANDSHAKE_TIMEOUT, self.open(&url)).await;
+        opened.ok()?.ok()
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    async fn open(&self, url: &Url) -> Result<Socket, Refusal> {
+        let host = url.host_str().ok_or(Refusal::ForGood)?;
         let host = host.trim_matches(['[', ']']);
-        let port = self.url.port_or_known_default().ok_or(Refusal::ForGood)?;
+        let port = url.port_or_known_default().ok_or(Refusal::ForGood)?;
         let tcp = TcpStream::connect((host, port)).await?;
         let _ = tcp.set_nodelay(true);
-        let stream: Box<dyn Duplex> = if self.url.scheme() == "wss" {
+        let stream: Box<dyn Duplex> = if url.scheme() == "wss" {
             let name = ServerName::try_from(host.to_owned()).map_err(|_| Refusal::ForGood)?;
             let connector = TlsConnector::from(Arc::clone(&self.tls));
             Box::new(connector.connect(name, tcp).await?)
         } else {
             Box::new(tcp)
         };
-        let mut request = self
-            .url
+        let mut request = url
             .as_str()
             .into_client_request()
             .map_err(|_| Refusal::ForGood)?;
+        request.headers_mut().extend(self.headers.clone());
         if let Some(token) = &self.authorization {
             request.headers_mut().insert(AUTHORIZATION, token.clone());
         }

@@ -13,6 +13,8 @@
 //!   ignores it. Neither side writes one.
 
 mod agent_runtime;
+pub mod cron;
+mod device_files;
 mod docker;
 mod docker_endpoint;
 mod enrollment;
@@ -26,6 +28,7 @@ mod webservices;
 mod wire;
 
 pub use agent_runtime::*;
+pub use device_files::*;
 pub use docker::*;
 pub use docker_endpoint::*;
 pub use enrollment::*;
