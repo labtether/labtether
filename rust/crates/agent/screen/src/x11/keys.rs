@@ -16,6 +16,31 @@ pub struct Place {
     pub is_letter: bool,
 }
 
+/// The modifiers that are down now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Held {
+    pub shift: bool,
+    pub caps_lock: bool,
+    /// Ctrl, Alt or the Windows key: the person means a shortcut.
+    pub shortcut: bool,
+    pub level3: bool,
+}
+
+impl Place {
+    /// Whether Shift and AltGr have to be down for `keysym`.
+    pub fn needs(self, keysym: u32, held: Held) -> (bool, bool) {
+        // Shift belongs to Tab, the arrows and so on: it goes back, or selects.
+        if character(keysym).is_none() {
+            return (self.shift || held.shift, self.level3 || held.level3);
+        }
+        if held.shortcut && !self.level3 {
+            return (held.shift, held.level3);
+        }
+        let shift = self.shift != (self.is_letter && held.caps_lock);
+        (shift, self.level3)
+    }
+}
+
 /// What each key gives, as the X server tells it.
 pub struct Layout {
     first: u8,
@@ -155,5 +180,21 @@ mod tests {
         let is_letter = |letter| layout(0).find(u32::from(letter)).map(|key| key.is_letter);
         assert_eq!(is_letter('a'), Some(true));
         assert_eq!(is_letter('/'), Some(false));
+    }
+
+    /// Risk: Shift with an arrow or Tab arrives without Shift, so no text is selected and Tab
+    /// goes forward.
+    #[test]
+    fn shift_stays_down_for_keys_without_a_character() {
+        let held = Held {
+            shift: true,
+            caps_lock: false,
+            shortcut: false,
+            level3: false,
+        };
+        let enter = layout(0).find(RETURN).expect("Enter");
+        assert_eq!(enter.needs(RETURN, held), (true, false));
+        let small = layout(0).find(0x61).expect("a");
+        assert_eq!(small.needs(0x61, held), (false, false));
     }
 }
