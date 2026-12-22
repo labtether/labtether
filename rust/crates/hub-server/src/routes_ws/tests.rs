@@ -16,8 +16,8 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::{ClientRequestBuilder, Error as WsError, Message as WsMsg};
 
 use crate::ws_broker::{
-    AgentBroker, BrokerFrame, CommandReply, HubEvent, MAX_TERMINAL_CHUNK_BYTES, RealtimeEventBus,
-    TerminalEvent, TerminalSessionBroker,
+    AgentBroker, BrokerFrame, CommandOutcome, CommandReply, HubEvent, MAX_TERMINAL_CHUNK_BYTES,
+    RealtimeEventBus, TerminalEvent, TerminalSessionBroker,
 };
 
 use super::{WsApiState, ws_router};
@@ -301,7 +301,10 @@ async fn agent_ws_register_events_heartbeat_command_and_disconnect() {
         HubEvent::CommandCompleted {
             asset_id: "lab-node-01".to_owned(),
             request_id: "cmd-01".to_owned(),
-            reply: expected_reply,
+            reply: CommandOutcome {
+                status: expected_reply.status,
+                exit_code: expected_reply.exit_code,
+            },
         }
     );
 
