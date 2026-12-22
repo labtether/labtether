@@ -183,8 +183,7 @@ fn choice_row(
                 .child(choice.name.clone()),
         )
         .children(
-            (!choice.detail.is_empty())
-                .then(|| div().flex_none().text_meta().child(choice.detail.clone())),
+            (!choice.detail.is_empty()).then(|| div().flex_none().text_meta().child(choice.detail)),
         )
         .on_click(on_click(cx, move |shell, window, cx| {
             shell.pick_in_form(&id, window, cx);
