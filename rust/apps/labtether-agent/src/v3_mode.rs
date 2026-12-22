@@ -6,7 +6,7 @@
 //! with [`HostHeartbeatProvider`] and [`HostCommandExecutor`].
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,7 +15,9 @@ use labtether_agent_config::files::{
     MAX_CA_FILE_BYTES, MAX_SECRET_FILE_BYTES, read_bounded, read_trimmed,
 };
 use labtether_agent_config::{Environment, LogLevel};
-use labtether_agent_core::v3_loop::{V3AgentLoopConfig, V3HeartbeatProvider, run_v3_agent_loop};
+use labtether_agent_core::v3_loop::{
+    DeviceAccess, V3AgentLoopConfig, V3HeartbeatProvider, run_v3_agent_loop,
+};
 use labtether_agent_core::ws_transport::WsTransportConfig;
 use labtether_agent_platform::PLATFORM;
 use labtether_protocol::{HeartbeatData, canonical_enrollment_asset_id};
@@ -23,7 +25,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::v3_actions::HubActions;
 use crate::v3_exec::HostCommandExecutor;
-use crate::v3_status::StatusFile;
+use crate::v3_status::{self, StatusFile};
 use crate::v3_url::{V3_AGENT_WS_PATH, resolve_ws_url};
 
 const NO_TOKEN: &str = "No token. Run: labtether-agent-rs settings wizard";
@@ -37,6 +39,7 @@ const MAX_HEARTBEAT_INTERVAL_SECS: u64 = 300;
 #[derive(Clone, Debug)]
 pub struct V3RuntimeConfig {
     pub transport: WsTransportConfig,
+    pub access: DeviceAccess,
     pub heartbeat_interval: Duration,
     pub version: String,
     pub log_level: LogLevel,
@@ -56,12 +59,15 @@ pub fn v3_config_from(
 
     let allow_insecure = parse_allow_insecure(env);
     let url = resolve_ws_url(env, allow_insecure)?;
-    let agent_token = resolve_agent_token(env)?;
     let strict_pq = resolve_strict_pq(env)?;
     let ca_pem = resolve_ca_pem(env)?;
     let heartbeat_interval = resolve_heartbeat_interval(env)?;
     let clean_hostname = hostname.trim().to_owned();
-    let asset_id = resolve_asset_id(env, &clean_hostname);
+    let named_id = named_asset_id(env);
+    let access = resolve_access(env, named_id.as_deref())?;
+    let asset_id = named_id
+        .or_else(|| access.asset_id().map(str::to_owned))
+        .unwrap_or_else(|| asset_id_for_host(&clean_hostname));
     let log_level = env
         .get("LABTETHER_LOG_LEVEL")
         .and_then(LogLevel::parse)
@@ -70,7 +76,7 @@ pub fn v3_config_from(
     Ok(Some(V3RuntimeConfig {
         transport: WsTransportConfig {
             url,
-            agent_token,
+            agent_token: String::new(),
             asset_id,
             hostname: clean_hostname,
             platform: PLATFORM.to_owned(),
@@ -79,6 +85,7 @@ pub fn v3_config_from(
             strict_pq,
             connect_timeout: DEFAULT_CONNECT_TIMEOUT,
         },
+        access,
         heartbeat_interval,
         version: version.trim().to_owned(),
         log_level,
@@ -101,34 +108,50 @@ fn parse_allow_insecure(env: &Environment) -> bool {
         .is_some_and(|raw| raw == "1" || raw.eq_ignore_ascii_case("true"))
 }
 
-fn resolve_agent_token(env: &Environment) -> Result<String, String> {
-    let token = if let Some(raw) = env.get("LABTETHER_AGENT_TOKEN") {
-        raw.to_owned()
-    } else if let Some(path) = env.get("LABTETHER_AGENT_TOKEN_FILE") {
-        read_trimmed(Path::new(path), MAX_SECRET_FILE_BYTES)
-            .map_err(|err| format!("failed to read LABTETHER_AGENT_TOKEN_FILE {path}: {err}"))?
+/// The token in the settings, and the credential the Hub gave this device
+/// when it joined. The token file is gone once the credential works.
+fn resolve_access(env: &Environment, asset_id: Option<&str>) -> Result<DeviceAccess, String> {
+    let (token, token_file) = if let Some(raw) = env.get("LABTETHER_AGENT_TOKEN") {
+        (raw.to_owned(), None)
+    } else if let Some(path) = env.get("LABTETHER_AGENT_TOKEN_FILE").map(PathBuf::from) {
+        if path.exists() {
+            let token = read_trimmed(&path, MAX_SECRET_FILE_BYTES).map_err(|err| {
+                format!(
+                    "failed to read LABTETHER_AGENT_TOKEN_FILE {}: {err}",
+                    path.display()
+                )
+            })?;
+            (token, Some(path))
+        } else {
+            (String::new(), None)
+        }
     } else {
-        return Err(NO_TOKEN.to_owned());
+        (String::new(), None)
     };
-    if token.is_empty() {
-        return Err(NO_TOKEN.to_owned());
-    }
     if token.bytes().any(|b| b < 0x20 || b == 0x7f) {
         return Err("agent token must not contain control characters".to_owned());
     }
-    Ok(token)
+    let access = DeviceAccess::load(token, token_file, v3_status::credential_path(env), asset_id)?;
+    if access.is_empty() {
+        return Err(NO_TOKEN.to_owned());
+    }
+    Ok(access)
 }
 
-fn resolve_asset_id(env: &Environment, hostname: &str) -> String {
+fn named_asset_id(env: &Environment) -> Option<String> {
     env.get("LABTETHER_ASSET_ID")
         .or_else(|| env.get("AGENT_ASSET_ID"))
         .map(canonical_enrollment_asset_id)
         .filter(|id| !id.is_empty())
-        .or_else(|| {
-            let clean = canonical_enrollment_asset_id(hostname);
-            (!clean.is_empty()).then_some(clean)
-        })
-        .unwrap_or_else(|| DEFAULT_ASSET_ID.to_owned())
+}
+
+fn asset_id_for_host(hostname: &str) -> String {
+    let clean = canonical_enrollment_asset_id(hostname);
+    if clean.is_empty() {
+        DEFAULT_ASSET_ID.to_owned()
+    } else {
+        clean
+    }
 }
 
 fn resolve_strict_pq(env: &Environment) -> Result<bool, String> {
@@ -259,6 +282,7 @@ pub async fn run_v3(
     let writer = tokio::spawn(status.follow(events));
     let loop_cfg = V3AgentLoopConfig {
         transport: cfg.transport,
+        access: cfg.access,
         heartbeat_interval: cfg.heartbeat_interval,
         max_reconnect_attempts: None,
         link: Some(link),

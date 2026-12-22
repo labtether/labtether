@@ -72,7 +72,7 @@ fn url_derivation_activation_and_token_redaction() {
     ]);
     let cfg = v3_config_from(&ws_env, "nas01", "3.0.0").unwrap().unwrap();
     let _ = std::fs::remove_file(&token_path);
-    assert_eq!(cfg.transport.agent_token, "tok-from-file");
+    assert_eq!(cfg.access.secret(), "tok-from-file");
     assert_eq!(cfg.transport.asset_id, "edge-node_02");
     assert_eq!(cfg.heartbeat_interval, Duration::from_secs(15));
 }

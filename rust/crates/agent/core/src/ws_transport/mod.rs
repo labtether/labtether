@@ -26,6 +26,7 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{self, Message as WsMessage};
 
 use crate::net::{Endpoint, HubStream};
+use crate::v3_loop::Secret;
 
 /// Maximum serialized byte size for one JSON WebSocket frame.
 pub const MAX_WS_FRAME_BYTES: usize = 256 * 1024;
@@ -53,8 +54,11 @@ pub enum WsTransportError {
     WebSocket(String),
     #[error("protocol error: {0}")]
     Protocol(String),
-    #[error("Hub returned error: {0}")]
-    ServerError(String),
+    #[error("Hub returned error: {message}")]
+    ServerError {
+        code: Option<String>,
+        message: String,
+    },
     #[error("WebSocket frame exceeds maximum size")]
     PayloadTooLarge,
     #[error("WebSocket closed before registration completed")]
@@ -77,9 +81,28 @@ impl WsTransportError {
             }
             Self::HttpStatus(401 | 403) => "The Hub rejected this device's token.".to_owned(),
             Self::HttpStatus(404) => format!("{hub} is not a LabTether Hub."),
-            Self::ServerError(message) => message.clone(),
+            Self::ServerError { message, .. } => message.clone(),
             other => format!("{hub}: {other}"),
         }
+    }
+}
+
+impl WsTransportError {
+    /// The Hub does not let this device in with this secret. Trying again
+    /// soon does not help.
+    pub fn is_refusal(&self) -> bool {
+        match self {
+            Self::HttpStatus(401 | 403) => true,
+            Self::ServerError { code, .. } => {
+                code.as_deref().is_some_and(|code| code != "not_saved")
+            }
+            _ => false,
+        }
+    }
+
+    /// The Hub has this device already, with other access.
+    pub fn is_known_device(&self) -> bool {
+        matches!(self, Self::ServerError { code: Some(code), .. } if code == "device_exists")
     }
 }
 
@@ -139,6 +162,11 @@ pub enum AgentWsFrame {
         asset_id: String,
         session_id: u64,
     },
+    /// The credential that replaces an enrollment token, sent once.
+    DeviceCredential {
+        asset_id: String,
+        credential: Secret,
+    },
     Heartbeat {
         data: HeartbeatData,
     },
@@ -165,6 +193,8 @@ pub enum AgentWsFrame {
         reason: String,
     },
     Error {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<String>,
         message: String,
     },
 }
@@ -344,7 +374,7 @@ pub async fn connect_and_register(
                 session_id,
                 negotiated_kx: kx,
             }),
-            Some(AgentWsFrame::Error { message }) => Err(E::ServerError(message)),
+            Some(AgentWsFrame::Error { code, message }) => Err(E::ServerError { code, message }),
             Some(_) => Err(E::Protocol("expected registered frame".into())),
             None => Err(E::Closed),
         }

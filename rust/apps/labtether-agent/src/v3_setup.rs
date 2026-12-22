@@ -8,7 +8,10 @@ use std::process::ExitCode;
 
 use labtether_agent_config::Environment;
 use labtether_agent_config::files::{MAX_SECRET_FILE_BYTES, read_bounded};
+use labtether_agent_core::v3_loop::set_aside;
 use labtether_agent_core::{fsutil, hub_ca};
+
+use crate::v3_status;
 
 const ENV_FILE_NAME: &str = "agent.env";
 const TOKEN_FILE_NAME: &str = "agent-token";
@@ -171,12 +174,13 @@ pub fn wizard<R: BufRead, W: Write>(
         _ => with_scheme(&answer),
     };
     let token_path = dir.join(TOKEN_FILE_NAME);
-    let has_token = env.get(TOKEN_FILE).is_some() && token_path.is_file();
+    let credential = v3_status::credential_path(env);
+    let has_token = env.get(TOKEN_FILE).is_some() && (token_path.is_file() || credential.is_file());
     let token = ask(
         input,
         out,
         if has_token {
-            "Token (Enter to keep the current one)"
+            "Token (Enter to keep the current access)"
         } else {
             "Token"
         },
@@ -197,6 +201,9 @@ pub fn wizard<R: BufRead, W: Write>(
     }
     if !token.is_empty() {
         write(&token_path, token.as_bytes(), fsutil::PRIVATE)?;
+        // The new token goes before the access this device has.
+        set_aside(&credential)
+            .map_err(|err| format!("Cannot rename {}: {err}", credential.display()))?;
     }
     let env_path = dir.join(ENV_FILE_NAME);
     let old = match read_bounded(&env_path, MAX_SECRET_FILE_BYTES) {
@@ -281,7 +288,7 @@ mod tests {
             cfg.transport.url,
             "wss://hub.example.test:8443/api/v2/agents/ws"
         );
-        assert_eq!(cfg.transport.agent_token, "tok-example");
+        assert_eq!(cfg.access.secret(), "tok-example");
         assert_eq!(env.get("LABTETHER_LOG_LEVEL"), Some("debug"));
 
         // A setting in the process environment wins over the file.

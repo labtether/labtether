@@ -15,6 +15,9 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 const FILE_NAME: &str = "agent-status.json";
+const CREDENTIAL_FILE_NAME: &str = "device-credential.json";
+/// `status --wait` when the Hub does not let this device in.
+const EXIT_REFUSED: u8 = 3;
 /// How often a running agent confirms the file, and when it counts as gone.
 const REFRESH: Duration = Duration::from_secs(30);
 const STALE_SECONDS: i64 = 90;
@@ -38,11 +41,21 @@ struct Status {
     /// When it connected, or when the connection was lost.
     since_unix: Option<i64>,
     error: Option<String>,
+    /// The Hub does not let this device in; waiting does not help.
+    #[serde(default)]
+    refused: bool,
+    /// The Hub has this device already, with other access.
+    #[serde(default)]
+    known_device: bool,
     updated_unix: i64,
 }
 
 impl Status {
     fn apply(&mut self, event: V3LinkEvent, now: i64) {
+        (self.refused, self.known_device) = match event {
+            V3LinkEvent::Refused { known_device, .. } => (true, known_device),
+            _ => (false, false),
+        };
         match event {
             V3LinkEvent::Connected => {
                 self.state = State::Connected;
@@ -54,7 +67,7 @@ impl Status {
                 self.since_unix = Some(now);
                 self.error = Some("The connection to the Hub closed.".to_owned());
             }
-            V3LinkEvent::Failed(message) => {
+            V3LinkEvent::Failed(message) | V3LinkEvent::Refused { message, .. } => {
                 if self.state == State::Connecting {
                     self.state = State::Disconnected;
                 }
@@ -69,6 +82,18 @@ impl Status {
 
     fn is_connected(&self, now: i64) -> bool {
         self.state == State::Connected && self.is_running(now)
+    }
+
+    fn refusal(&self) -> String {
+        let error = self.error.as_deref().unwrap_or_default();
+        if self.known_device {
+            let error = error.trim_end_matches('.');
+            return format!("{error}, then run this again.\n");
+        }
+        format!(
+            "{} is not connected to {}. {error}\n",
+            self.device, self.hub
+        )
     }
 
     fn describe(&self, now: &Zoned) -> String {
@@ -110,11 +135,25 @@ pub fn path(env: &Environment) -> PathBuf {
     if let Some(path) = env.get("LABTETHER_AGENT_STATUS_FILE") {
         return PathBuf::from(path);
     }
+    state_dir(env).join(FILE_NAME)
+}
+
+/// Where the credential the Hub gives this device is kept.
+pub fn credential_path(env: &Environment) -> PathBuf {
+    match env.get("LABTETHER_DEVICE_CREDENTIAL_FILE") {
+        Some(path) => PathBuf::from(path),
+        None => state_dir(env).join(CREDENTIAL_FILE_NAME),
+    }
+}
+
+fn state_dir(env: &Environment) -> PathBuf {
     #[cfg(target_os = "windows")]
-    let dir = labtether_agent_platform::windows::windows_default_config_dir(env.get("ProgramData"));
+    return labtether_agent_platform::windows::windows_default_config_dir(env.get("ProgramData"));
     #[cfg(not(target_os = "windows"))]
-    let dir = PathBuf::from("/var/lib/labtether");
-    dir.join(FILE_NAME)
+    {
+        let _ = env;
+        PathBuf::from("/var/lib/labtether")
+    }
 }
 
 fn now_unix() -> i64 {
@@ -138,6 +177,8 @@ impl StatusFile {
                 state: State::Connecting,
                 since_unix: None,
                 error: None,
+                refused: false,
+                known_device: false,
                 updated_unix: 0,
             },
             warned: false,
@@ -226,13 +267,9 @@ pub fn run(args: &[String], path: &Path) -> ExitCode {
         Some(limit) => wait_connected(path, limit),
     };
     match result {
-        Ok((text, connected)) => {
+        Ok((text, code)) => {
             print!("{text}");
-            if connected {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            }
+            ExitCode::from(code)
         }
         Err(message) => {
             eprintln!("{message}");
@@ -241,17 +278,17 @@ pub fn run(args: &[String], path: &Path) -> ExitCode {
     }
 }
 
-fn show(path: &Path) -> Result<(String, bool), String> {
+fn show(path: &Path) -> Result<(String, u8), String> {
     let status = read(path)?.ok_or(
         "This device has not connected to a v3 Hub. Run: labtether-agent-rs settings wizard",
     )?;
     let now = Timestamp::now().to_zoned(TimeZone::system());
     let connected = status.is_connected(now.timestamp().as_second());
-    Ok((status.describe(&now), connected))
+    Ok((status.describe(&now), u8::from(!connected)))
 }
 
 /// Used by the installers: waits for the connection and says how it ended.
-fn wait_connected(path: &Path, limit: Duration) -> Result<(String, bool), String> {
+fn wait_connected(path: &Path, limit: Duration) -> Result<(String, u8), String> {
     let deadline = Instant::now() + limit;
     loop {
         let status = read(path)?;
@@ -260,8 +297,14 @@ fn wait_connected(path: &Path, limit: Duration) -> Result<(String, bool), String
         {
             return Ok((
                 format!("{} connected to {}\n", status.device, status.hub),
-                true,
+                0,
             ));
+        }
+        if let Some(status) = &status
+            && status.refused
+            && status.is_running(now_unix())
+        {
+            return Ok((status.refusal(), EXIT_REFUSED));
         }
         if Instant::now() >= deadline {
             let status = status.ok_or("The agent did not start.")?;
@@ -273,7 +316,7 @@ fn wait_connected(path: &Path, limit: Duration) -> Result<(String, bool), String
                     "{} is not connected to {}. {error}\n",
                     status.device, status.hub
                 ),
-                false,
+                1,
             ));
         }
         std::thread::sleep(POLL);
@@ -330,6 +373,16 @@ mod tests {
             status
                 .describe(&at(start + 86_400))
                 .contains("The agent stopped at 2026-12-22 14:05")
+        );
+
+        let refused = V3LinkEvent::Refused {
+            message: "nas01 is already connected to this hub. Revoke it there first.".to_owned(),
+            known_device: true,
+        };
+        status.apply(refused, start + 30);
+        assert_eq!(
+            status.refusal(),
+            "nas01 is already connected to this hub. Revoke it there first, then run this again.\n"
         );
 
         status.apply(V3LinkEvent::Disconnected, start + 60);

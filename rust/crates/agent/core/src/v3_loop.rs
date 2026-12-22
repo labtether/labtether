@@ -18,6 +18,13 @@ use crate::ws_transport::{
     self, AgentCommandReply, AgentWsFrame, AgentWsSession, ReconnectBackoff, WsTransportConfig,
 };
 
+mod access;
+
+use access::AfterRefusal;
+pub use access::{DeviceAccess, Secret, set_aside, set_aside_path};
+
+/// The wait after the Hub refused everything this device has.
+const REFUSED_WAIT: Duration = Duration::from_secs(60);
 const MIN_HEARTBEAT_INTERVAL: Duration = Duration::from_millis(50);
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 /// Commands carried out at the same time; more are refused.
@@ -30,12 +37,20 @@ pub enum V3LinkEvent {
     Disconnected,
     /// A connection attempt failed, in plain words.
     Failed(String),
+    /// The Hub does not let this device in, in plain words. `known_device`:
+    /// it already has this device, with other access.
+    Refused {
+        message: String,
+        known_device: bool,
+    },
 }
 
 /// Configuration for [`run_v3_agent_loop`].
 #[derive(Clone, Debug)]
 pub struct V3AgentLoopConfig {
+    /// `agent_token` in here is replaced by what `access` holds.
     pub transport: WsTransportConfig,
+    pub access: DeviceAccess,
     pub heartbeat_interval: Duration,
     pub max_reconnect_attempts: Option<u32>,
     /// Told about each connection change, when set.
@@ -84,6 +99,8 @@ pub trait V3HeartbeatProvider: Send + Sync + 'static {
 enum SessionOutcome {
     Shutdown,
     Disconnected,
+    /// A credential was saved: connect again with it at once.
+    UseCredential,
 }
 
 async fn wait_for_shutdown(shutdown: &mut watch::Receiver<bool>) {
@@ -94,11 +111,7 @@ async fn wait_for_shutdown(shutdown: &mut watch::Receiver<bool>) {
     }
 }
 
-async fn wait_backoff(
-    backoff: &mut ReconnectBackoff,
-    shutdown: &mut watch::Receiver<bool>,
-) -> bool {
-    let delay = backoff.next_delay();
+async fn wait(delay: Duration, shutdown: &mut watch::Receiver<bool>) -> bool {
     tokio::select! {
         biased;
         () = wait_for_shutdown(shutdown) => false,
@@ -189,6 +202,7 @@ async fn finish_commands(
 
 async fn run_session(
     mut session: AgentWsSession,
+    access: &mut DeviceAccess,
     heartbeat_interval: Duration,
     heartbeat_provider: &Arc<dyn V3HeartbeatProvider>,
     executor: &Arc<dyn V3CommandExecutor>,
@@ -234,7 +248,20 @@ async fn run_session(
                 Ok(Some(AgentWsFrame::Command { request_id, command })) => {
                     start_command(&mut running, executor, request_id, command);
                 }
-                Ok(Some(AgentWsFrame::Error { message })) => {
+                Ok(Some(AgentWsFrame::DeviceCredential { asset_id, credential })) => {
+                    match access.save(&asset_id, credential) {
+                        Ok(true) => {
+                            finish_commands(&mut session, &mut running, stats).await;
+                            close_session(&mut session).await;
+                            return SessionOutcome::UseCredential;
+                        }
+                        Ok(false) => log::warn!("the Hub sent a device credential that is not usable here"),
+                        Err(err) => log::error!(
+                            "cannot save the device credential: {err}. The enrollment token stays in use."
+                        ),
+                    }
+                }
+                Ok(Some(AgentWsFrame::Error { message, .. })) => {
                     log::warn!("v3 Hub sent error frame: {message}");
                 }
                 Ok(Some(_)) => {}
@@ -253,7 +280,7 @@ async fn run_session(
 
 /// Runs the v3 agent WebSocket session and reconnect loop until shutdown or attempt cap.
 pub async fn run_v3_agent_loop(
-    cfg: V3AgentLoopConfig,
+    mut cfg: V3AgentLoopConfig,
     heartbeat_provider: Arc<dyn V3HeartbeatProvider>,
     executor: Arc<dyn V3CommandExecutor>,
     mut shutdown: watch::Receiver<bool>,
@@ -267,6 +294,7 @@ pub async fn run_v3_agent_loop(
     let mut failed_attempts: u32 = 0;
 
     loop {
+        cfg.transport.agent_token = cfg.access.secret().to_owned();
         let connect = tokio::select! {
             biased;
             () = wait_for_shutdown(&mut shutdown) => return stats,
@@ -279,14 +307,23 @@ pub async fn run_v3_agent_loop(
                 failed_attempts = failed_attempts.saturating_add(1);
                 let plain = err.plain(&cfg.hub());
                 log::warn!("not connected: {plain} ({err})");
-                cfg.report(V3LinkEvent::Failed(plain));
+                let mut delay = backoff.next_delay();
+                if err.is_refusal() && cfg.access.refused() == AfterRefusal::Wait {
+                    delay = delay.max(REFUSED_WAIT);
+                    cfg.report(V3LinkEvent::Refused {
+                        message: plain,
+                        known_device: err.is_known_device(),
+                    });
+                } else {
+                    cfg.report(V3LinkEvent::Failed(plain));
+                }
                 if cfg
                     .max_reconnect_attempts
                     .is_some_and(|max| failed_attempts >= max)
                 {
                     return stats;
                 }
-                if !wait_backoff(&mut backoff, &mut shutdown).await {
+                if !wait(delay, &mut shutdown).await {
                     return stats;
                 }
                 continue;
@@ -297,10 +334,12 @@ pub async fn run_v3_agent_loop(
         failed_attempts = 0;
         stats.connections += 1;
         log::info!("connected to {}", cfg.hub());
+        cfg.access.accepted();
         cfg.report(V3LinkEvent::Connected);
 
         match run_session(
             session,
+            &mut cfg.access,
             cfg.heartbeat_interval,
             &heartbeat_provider,
             &executor,
@@ -310,9 +349,12 @@ pub async fn run_v3_agent_loop(
         .await
         {
             SessionOutcome::Shutdown => return stats,
+            SessionOutcome::UseCredential => {
+                log::info!("saved this device's own credential; connecting with it");
+            }
             SessionOutcome::Disconnected => {
                 cfg.report(V3LinkEvent::Disconnected);
-                if !wait_backoff(&mut backoff, &mut shutdown).await {
+                if !wait(backoff.next_delay(), &mut shutdown).await {
                     return stats;
                 }
             }

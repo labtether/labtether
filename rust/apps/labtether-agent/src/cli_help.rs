@@ -12,7 +12,8 @@ Usage:
   labtether-agent-rs status                    Device, Hub, connection and last error
   labtether-agent-rs status --wait <seconds>   Wait for the connection first
 
-Exits 0 when connected, 1 when not.
+Exits 0 when connected, 1 when not. With --wait it exits 3 when the Hub refuses
+this device.
 ";
 
 const TRUST_HUB_HELP: &str = "\

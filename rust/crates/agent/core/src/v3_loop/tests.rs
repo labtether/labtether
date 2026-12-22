@@ -15,6 +15,8 @@ use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 
 use super::*;
 
+mod credential;
+
 const TEST_TOKEN: &str = "tok-example-v3-loop";
 
 struct StaticHeartbeat;
@@ -59,6 +61,7 @@ fn test_config(
             strict_pq,
             connect_timeout: Duration::from_secs(2),
         },
+        access: DeviceAccess::token_only(TEST_TOKEN),
         heartbeat_interval: Duration::from_secs(60),
         max_reconnect_attempts,
         link: None,
@@ -103,6 +106,14 @@ async fn accept_pq(
     listener: &TcpListener,
     acceptor: &TlsAcceptor,
 ) -> WebSocketStream<TlsStream<TcpStream>> {
+    accept_secret(listener, acceptor, TEST_TOKEN).await
+}
+
+async fn accept_secret(
+    listener: &TcpListener,
+    acceptor: &TlsAcceptor,
+    secret: &str,
+) -> WebSocketStream<TlsStream<TcpStream>> {
     let (tcp, _) = listener.accept().await.unwrap();
     let tls = acceptor.accept(tcp).await.unwrap();
     let (_, conn) = tls.get_ref();
@@ -116,7 +127,7 @@ async fn accept_pq(
             .headers()
             .get("authorization")
             .and_then(|v| v.to_str().ok());
-        assert_eq!(auth, Some("Bearer tok-example-v3-loop"));
+        assert_eq!(auth, Some(format!("Bearer {secret}").as_str()));
         Ok(resp)
     };
     tokio_tungstenite::accept_hdr_async(tls, check_auth)
