@@ -53,10 +53,19 @@ $EnvFile = "$ConfigDir\agent.env"
 $StatusFile = "$ConfigDir\agent-status.json"
 # The Hub gives each device its own credential when it joins with a token.
 $Credential = "$ConfigDir\device-credential.json"
+# The access of this device while a new token is tried. It is complete when it exists.
+$OldAccess = "$ConfigDir\previous-access"
+$AccessFiles = @("agent.env", "agent-token", "ca.crt", "device-credential.json")
 $LogFile = "$ConfigDir\agent.log"
 $BinaryName = "labtether-agent-rs.exe"
 $DestBinary = "$InstallDir\$BinaryName"
 $LogCommand = "Get-Content -Tail 50 '$LogFile'"
+$System = "S-1-5-18"
+$Administrators = "S-1-5-32-544"
+$TrustedInstaller = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
+$CreatorOwner = "S-1-3-0"
+# The rights to write, delete, change access and take ownership, also in their generic form.
+$ChangeRights = 0x500D0156
 
 function Assert-Url([string]$Url, [string]$Label) {
     $uri = $null
@@ -73,11 +82,45 @@ function Set-AdminOnlyAccess([string]$Path) {
     $acl = if ($isDirectory) { New-Object Security.AccessControl.DirectorySecurity } else { New-Object Security.AccessControl.FileSecurity }
     $acl.SetAccessRuleProtection($true, $false)
     $inherit = if ($isDirectory) { "ContainerInherit,ObjectInherit" } else { "None" }
-    foreach ($sidText in @("S-1-5-18", "S-1-5-32-544")) {
+    foreach ($sidText in @($System, $Administrators)) {
         $sid = New-Object Security.Principal.SecurityIdentifier($sidText)
         $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, "FullControl", $inherit, "None", "Allow")))
     }
+    $acl.SetOwner((New-Object Security.Principal.SecurityIdentifier($Administrators)))
     Set-Acl -LiteralPath $Path -AclObject $acl
+}
+
+# Every account may make folders in ProgramData. Settings from a folder that another
+# account made would tell the agent, which runs as SYSTEM, what to do.
+function Assert-AdminOwned([string]$Path, [string[]]$Owners) {
+    $item = Get-Item -LiteralPath $Path -Force
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "$Path is a link. Delete it and run this script again. Nothing was installed."
+    }
+    $owner = (Get-Acl -LiteralPath $Path).GetOwner([Security.Principal.SecurityIdentifier]).Value
+    if ($owner -notin $Owners) {
+        throw "$Path was made by an account that is not an administrator. Delete it and run this script again. Nothing was installed."
+    }
+}
+
+function Assert-AdminOwnedTree([string]$Path) {
+    Assert-AdminOwned $Path @($System, $Administrators)
+    if (Test-Path -LiteralPath $Path -PathType Container) {
+        foreach ($child in @(Get-ChildItem -LiteralPath $Path -Force)) { Assert-AdminOwnedTree $child.FullName }
+    }
+}
+
+# The program runs as SYSTEM, so no other account may be able to swap it.
+function Assert-OnlyAdminsCanChange([string]$Path) {
+    $trusted = @($System, $Administrators, $TrustedInstaller, $CreatorOwner)
+    Assert-AdminOwned $Path $trusted
+    $rules = (Get-Acl -LiteralPath $Path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+    foreach ($rule in $rules) {
+        if ("$($rule.AccessControlType)" -eq "Allow" -and $rule.IdentityReference.Value -notin $trusted -and
+            ([int]$rule.FileSystemRights -band $ChangeRights)) {
+            throw "Other accounts can change $Path. Choose another folder with -InstallDir. Nothing was installed."
+        }
+    }
 }
 
 function Assert-Administrator {
@@ -127,26 +170,46 @@ function Write-EnvFile([bool]$HasCa) {
     [IO.File]::WriteAllLines($EnvFile, [string[]]($kept + $new))
 }
 
-# While a new token is tried, the access this device has is only set aside.
-function Save-OldAccess([string]$BackupDir) {
-    New-Item -ItemType Directory -Path $BackupDir | Out-Null
-    foreach ($path in @($EnvFile, $TokenDest, $CaDest)) {
-        if (Test-Path -LiteralPath $path) { Copy-Item -LiteralPath $path -Destination $BackupDir }
-    }
-    Move-Item -LiteralPath $Credential -Destination "$Credential.old" -Force
+function Copy-IfThere([string]$Name, [string]$From, [string]$To) {
+    $source = Join-Path $From $Name
+    if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination (Join-Path $To $Name) -Force }
 }
 
-function Restore-OldAccess([string]$BackupDir) {
-    Remove-AgentTask
-    foreach ($path in @($EnvFile, $TokenDest, $CaDest)) {
-        $saved = Join-Path $BackupDir (Split-Path -Leaf $path)
-        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
-        if (Test-Path -LiteralPath $saved) { [IO.File]::WriteAllBytes($path, [IO.File]::ReadAllBytes($saved)) }
+# Puts the access of this device aside before a new token is tried.
+function Save-OldAccess {
+    $draft = "$OldAccess.new"
+    if (Test-Path -LiteralPath $draft) { Remove-Item -LiteralPath $draft -Recurse -Force }
+    New-Item -ItemType Directory -Path $draft | Out-Null
+    foreach ($name in $AccessFiles) { Copy-IfThere $name $ConfigDir $draft }
+    Rename-Item -LiteralPath $draft -NewName (Split-Path -Leaf $OldAccess)
+    Remove-Item -LiteralPath $Credential -Force
+}
+
+# Renamed first, so that a stop halfway leaves no incomplete copy to put back.
+function Remove-OldAccess {
+    $draft = "$OldAccess.new"
+    if (Test-Path -LiteralPath $draft) { Remove-Item -LiteralPath $draft -Recurse -Force }
+    Rename-Item -LiteralPath $OldAccess -NewName (Split-Path -Leaf $draft)
+    Remove-Item -LiteralPath $draft -Recurse -Force
+}
+
+# Returns $false when the Hub already gave this device a new credential for the new token.
+function Restore-OldAccess {
+    $saved = Join-Path $OldAccess (Split-Path -Leaf $Credential)
+    if ((Test-Path -LiteralPath $Credential) -and
+        (Get-Content -LiteralPath $Credential -Raw) -ne (Get-Content -LiteralPath $saved -Raw)) {
+        Remove-OldAccess
+        return $false
     }
-    if (Test-Path -LiteralPath $TokenDest) { Set-AdminOnlyAccess $TokenDest }
-    Move-Item -LiteralPath "$Credential.old" -Destination $Credential -Force
-    if (Test-Path -LiteralPath $StatusFile) { Remove-Item -LiteralPath $StatusFile -Force }
-    Register-AgentTask
+    foreach ($name in $AccessFiles) {
+        $path = Join-Path $ConfigDir $name
+        if (-not (Test-Path -LiteralPath (Join-Path $OldAccess $name)) -and (Test-Path -LiteralPath $path)) {
+            Remove-Item -LiteralPath $path -Force
+        }
+        Copy-IfThere $name $OldAccess $ConfigDir
+    }
+    Remove-OldAccess
+    return $true
 }
 
 function Register-AgentTask {
@@ -202,7 +265,8 @@ if ($DryRun) {
 
 Assert-Administrator
 if ($TokenFile) { $Token = (Get-Content -LiteralPath $TokenFile -Raw) }
-if (-not $Token -and -not (Test-Path -LiteralPath $TokenDest) -and -not (Test-Path -LiteralPath $Credential)) {
+if (-not $Token -and -not (Test-Path -LiteralPath $TokenDest) -and -not (Test-Path -LiteralPath $Credential) -and
+    -not (Test-Path -LiteralPath $OldAccess)) {
     $secure = Read-Host -Prompt "Token for this device" -AsSecureString
     $Token = (New-Object Net.NetworkCredential("", $secure)).Password
     if (-not $Token) { throw "A token is needed. Nothing was installed." }
@@ -213,6 +277,7 @@ if ($Token -match '\s') { throw "The token must not contain spaces." }
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $tmpDir = Join-Path ([IO.Path]::GetTempPath()) ("labtether-install-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $tmpDir | Out-Null
+$switching = $false
 try {
     Set-AdminOnlyAccess $tmpDir
     Invoke-WebRequest -Uri "$DownloadUrl/SHA256SUMS" -OutFile "$tmpDir\SHA256SUMS" -UseBasicParsing
@@ -235,12 +300,27 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Nothing was installed." }
     }
 
-    foreach ($dir in @($ConfigDir, $InstallDir)) {
-        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
+    if (-not (Test-Path -LiteralPath $InstallDir)) {
+        New-Item -ItemType Directory -Path $InstallDir | Out-Null
+        # Everybody may write to a new folder directly on a drive.
+        if ($InstallDir -ne "$env:ProgramFiles\LabTether") { Set-AdminOnlyAccess $InstallDir }
     }
+    Assert-OnlyAdminsCanChange $InstallDir
+    if (Test-Path -LiteralPath $ConfigDir) {
+        Assert-AdminOwned $ConfigDir @($System, $Administrators)
+    } else {
+        New-Item -ItemType Directory -Path $ConfigDir | Out-Null
+    }
+    # Closed to other accounts first, so that nothing can be added after the check.
     Set-AdminOnlyAccess $ConfigDir
+    Assert-AdminOwnedTree $ConfigDir
     Remove-AgentTask
-    if ($Token -and (Test-Path -LiteralPath $Credential)) { Save-OldAccess "$tmpDir\old" }
+    # An earlier run was cut off, for example by a power failure.
+    if (Test-Path -LiteralPath $OldAccess) { Restore-OldAccess | Out-Null }
+    if ($Token -and (Test-Path -LiteralPath $Credential)) {
+        $switching = $true
+        Save-OldAccess
+    }
     if ($Token) {
         [IO.File]::WriteAllText($TokenDest, $Token)
         Set-AdminOnlyAccess $TokenDest
@@ -256,15 +336,23 @@ try {
     Write-Output "Installed agent $Version. Connecting to $HubUrl"
     & $DestBinary status --wait $WaitSeconds
     if ($LASTEXITCODE -eq 0) {
-        if (Test-Path -LiteralPath "$Credential.old") { Remove-Item -LiteralPath "$Credential.old" -Force }
+        if ($switching) { Remove-OldAccess }
+        $switching = $false
         return
     }
-    # 3: the Hub does not accept the new token.
-    if ($LASTEXITCODE -eq 3 -and (Test-Path -LiteralPath "$tmpDir\old")) {
-        Restore-OldAccess "$tmpDir\old"
-        throw "This device keeps the access it had."
-    }
+    if ($switching) { throw "The agent did not connect with the new token." }
     throw "The agent is installed but not connected. It keeps trying. Log: $LogCommand"
 } finally {
+    # Whatever stopped this script before the new token worked, the device keeps its access.
+    if ($switching -and (Test-Path -LiteralPath $OldAccess)) {
+        Remove-AgentTask
+        if (Restore-OldAccess) {
+            Write-Output "This device keeps the access it had."
+        } else {
+            Write-Output "This device has its new access. The agent keeps trying. Log: $LogCommand"
+        }
+        if (Test-Path -LiteralPath $StatusFile) { Remove-Item -LiteralPath $StatusFile -Force }
+        if (Test-Path -LiteralPath $DestBinary) { Register-AgentTask }
+    }
     Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
 }

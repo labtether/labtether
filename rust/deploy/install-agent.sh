@@ -7,7 +7,9 @@ RELEASE_BASE="https://github.com/labtether/labtether/releases/download"
 CONFIG_DIR="/etc/labtether"
 STATE_DIR="/var/lib/labtether"
 LOG_DIR="/var/log/labtether"
-INSTALL_DIR="/usr/local/bin"
+DEFAULT_INSTALL_DIR="/usr/local/bin"
+# Used when other accounts can change the default folder.
+OTHER_INSTALL_DIR="/opt/labtether/bin"
 UNIT_NAME="labtether-agent-rs.service"
 SYSTEMD_UNIT="/etc/systemd/system/${UNIT_NAME}"
 LAUNCHD_LABEL="com.labtether.agent"
@@ -18,9 +20,12 @@ ENV_FILE="${CONFIG_DIR}/agent.env"
 STATUS_FILE="${STATE_DIR}/agent-status.json"
 # The Hub gives each device its own credential when it joins with a token.
 CREDENTIAL="${STATE_DIR}/device-credential.json"
+# The access of this device while a new token is tried. It is complete when it exists.
+OLD_ACCESS="${STATE_DIR}/previous-access"
 WAIT_SECONDS=30
 VERSION="${DEFAULT_VERSION}" HUB_URL="" TOKEN="${LABTETHER_AGENT_TOKEN:-}" TOKEN_FILE=""
 CA_CERT="" CA_FINGERPRINT="" DOWNLOAD_URL="" DRY_RUN=0 UNINSTALL=0 TMP_DIR=""
+INSTALL_DIR="" OLD_BIN="" SERVICE_FILE="" LOG_COMMAND="" STOPPED=0 SWITCHING=0
 
 usage() {
   cat <<EOF
@@ -35,7 +40,8 @@ Usage: install-agent.sh --hub-url <url> [options]
   --ca-cert <path>         Use this CA certificate file instead
   --version <version>      Release to install (default: ${DEFAULT_VERSION})
   --download-url <url>     Folder with the release files (default: GitHub)
-  --install-dir <dir>      Where the program goes (default: /usr/local/bin)
+  --install-dir <dir>      Where the program goes (default: /usr/local/bin).
+                           Only root may be able to change it
   --dry-run                Show what would be done, change nothing
   --uninstall              Remove the program and its service, keep the settings
   -h, --help               Show this help
@@ -46,11 +52,42 @@ EOF
 }
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
-cleanup() { if [ -n "${TMP_DIR}" ]; then rm -rf "${TMP_DIR}"; fi; }
-trap cleanup EXIT
-trap 'exit 130' INT TERM
+# Whatever stops this script before the new token works, the device keeps its access.
+finish() {
+  code=$?
+  trap '' INT TERM HUP
+  if [ "${SWITCHING}" -eq 1 ]; then
+    SWITCHING=0
+    end_switch || printf 'The earlier access is in %s. Run this script again to put it back.\n' "${OLD_ACCESS}" >&2
+  elif [ "${STOPPED}" -eq 1 ] && [ -f "${SERVICE_FILE}" ]; then
+    start_service || true
+  fi
+  if [ -n "${TMP_DIR}" ]; then rm -rf "${TMP_DIR}"; fi
+  exit "${code}"
+}
+trap finish EXIT
+trap 'exit 130' INT TERM HUP
 require_val() { [ $# -ge 2 ] && [ -n "$2" ] || die "Missing value for $1."; }
 has_space() { [[ "$1" =~ [[:space:][:cntrl:]] ]]; }
+
+# Whether only root can change this folder and every folder above it. The agent runs as
+# root, so another account must not be able to swap its program.
+root_only() {
+  dir="$1"
+  while [ ! -d "${dir}" ]; do dir="$(dirname "${dir}")"; done
+  # The path as given, then with its links followed.
+  for dir in "${dir}" "$(cd -P "${dir}" && pwd -P)"; do
+    while :; do
+      read -r mode _ owner group _ <<< "$(ls -ldnL "${dir}")"
+      [ "${owner}" = 0 ] || return 1
+      case "${mode}" in ????????w*) return 1 ;; esac
+      # Members of Debian's group staff (50) count as root there.
+      case "${OS}:${group}:${mode}" in *:0:*|linux:50:*) ;; *:?????w*) return 1 ;; esac
+      [ "${dir}" != / ] || break
+      dir="$(dirname "${dir}")"
+    done
+  done
+}
 
 check_url() {
   has_space "$2" && die "$1 must not contain spaces."
@@ -151,24 +188,52 @@ start_service() {
   fi
 }
 
-# While a new token is tried, the access this device has is only set aside.
+# Puts the access of this device aside before a new token is tried.
 keep_old_access() {
-  mkdir "${TMP_DIR}/old"
-  for file in "${ENV_FILE}" "${TOKEN_DEST}" "${CA_DEST}"; do
-    if [ -f "${file}" ]; then cp -p "${file}" "${TMP_DIR}/old/"; fi
+  rm -rf "${OLD_ACCESS}.new"
+  mkdir "${OLD_ACCESS}.new"
+  for file in "${ENV_FILE}" "${TOKEN_DEST}" "${CA_DEST}" "${CREDENTIAL}"; do
+    if [ -f "${file}" ]; then cp -p "${file}" "${OLD_ACCESS}.new/"; fi
   done
-  mv -f "${CREDENTIAL}" "${CREDENTIAL}.old"
+  mv "${OLD_ACCESS}.new" "${OLD_ACCESS}"
+  SWITCHING=1
+  rm -f "${CREDENTIAL}"
 }
 
-restore_old_access() {
-  stop_service
-  for file in "${ENV_FILE}" "${TOKEN_DEST}" "${CA_DEST}"; do
-    rm -f "${file}"
-    if [ -f "${TMP_DIR}/old/${file##*/}" ]; then cp -p "${TMP_DIR}/old/${file##*/}" "${file}"; fi
+# Renamed first, so that a stop halfway leaves no incomplete copy to put back.
+drop_old_access() {
+  rm -rf "${OLD_ACCESS}.new"
+  mv "${OLD_ACCESS}" "${OLD_ACCESS}.new" && rm -rf "${OLD_ACCESS}.new"
+}
+
+# Whether the Hub already gave this device a new credential for the new token.
+has_new_credential() {
+  [ -f "${CREDENTIAL}" ] && [ "$(cat "${CREDENTIAL}")" != "$(cat "${OLD_ACCESS}/${CREDENTIAL##*/}")" ]
+}
+
+put_back_old_access() {
+  for file in "${ENV_FILE}" "${TOKEN_DEST}" "${CA_DEST}" "${CREDENTIAL}"; do
+    if [ -f "${OLD_ACCESS}/${file##*/}" ]; then
+      cp -p "${OLD_ACCESS}/${file##*/}" "${file}.new" && mv -f "${file}.new" "${file}" || return 1
+    else
+      rm -f "${file}"
+    fi
   done
-  mv -f "${CREDENTIAL}.old" "${CREDENTIAL}"
+  drop_old_access
+}
+
+# Ends a switch to a new token that did not finish.
+end_switch() {
+  stop_service
+  if has_new_credential; then
+    drop_old_access
+    printf 'This device has its new access. The agent keeps trying. Log: %s\n' "${LOG_COMMAND}" >&2
+  else
+    put_back_old_access || return 1
+    printf 'This device keeps the access it had.\n' >&2
+  fi
   rm -f "${STATUS_FILE}"
-  start_service
+  start_service || printf 'The service did not start. Log: %s\n' "${LOG_COMMAND}" >&2
 }
 
 stop_service() {
@@ -199,8 +264,21 @@ done
 case "$(uname -s)" in Linux) OS="linux" ;; Darwin) OS="darwin" ;; *) die "This script supports Linux and macOS, not $(uname -s)." ;; esac
 case "$(uname -m)" in x86_64|amd64) ARCH="amd64" ;; aarch64|arm64) ARCH="arm64" ;; *) die "There is no agent for $(uname -m)." ;; esac
 if [ "${OS}" = "darwin" ]; then ARCH="universal"; fi
-case "${INSTALL_DIR}" in /*) ;; *) die "--install-dir must be a full path." ;; esac
+case "${INSTALL_DIR}" in ""|/*) ;; *) die "--install-dir must be a full path." ;; esac
 case "${INSTALL_DIR}" in *[!A-Za-z0-9/._-]*|*/../*|*/..) die "--install-dir may only use letters, digits and / . _ -" ;; esac
+if [ -n "${INSTALL_DIR}" ]; then
+  if [ "${UNINSTALL}" -eq 0 ] && ! root_only "${INSTALL_DIR}"; then
+    die "Other accounts can change ${INSTALL_DIR} or a folder above it, and the agent runs as root. Choose a folder that only root can change."
+  fi
+elif root_only "${DEFAULT_INSTALL_DIR}"; then
+  INSTALL_DIR="${DEFAULT_INSTALL_DIR}" OLD_BIN="${OTHER_INSTALL_DIR}/labtether-agent-rs"
+else
+  INSTALL_DIR="${OTHER_INSTALL_DIR}" OLD_BIN="${DEFAULT_INSTALL_DIR}/labtether-agent-rs"
+  if [ "${UNINSTALL}" -eq 0 ]; then
+    printf 'Other accounts can change %s, so the agent goes to %s.\n' "${DEFAULT_INSTALL_DIR}" "${INSTALL_DIR}"
+    root_only "${INSTALL_DIR}" || die "Other accounts can change ${INSTALL_DIR} too. Choose a folder with --install-dir that only root can change."
+  fi
+fi
 BIN_DEST="${INSTALL_DIR%/}/labtether-agent-rs"
 
 if [ "${UNINSTALL}" -eq 1 ]; then
@@ -211,6 +289,7 @@ if [ "${UNINSTALL}" -eq 1 ]; then
   [ "$(id -u)" -eq 0 ] || die "Run this script with sudo."
   stop_service
   rm -f "${SYSTEMD_UNIT}" "${LAUNCHD_PLIST}" "${BIN_DEST}" "${STATUS_FILE}"
+  if [ -n "${OLD_BIN}" ]; then rm -f "${OLD_BIN}"; fi
   if [ "${OS}" = "linux" ] && command -v systemctl >/dev/null 2>&1; then systemctl daemon-reload || true; fi
   printf 'The agent is removed. Its settings are still in %s and %s.\n' "${CONFIG_DIR}" "${STATE_DIR}"
   exit 0
@@ -244,7 +323,7 @@ if [ -n "${TOKEN_FILE}" ]; then
   TOKEN="$(tr -d '[:space:]' < "${TOKEN_FILE}")"
   [ -n "${TOKEN}" ] || die "${TOKEN_FILE} is empty."
 fi
-if [ -z "${TOKEN}" ] && [ ! -s "${TOKEN_DEST}" ] && [ ! -s "${CREDENTIAL}" ]; then
+if [ -z "${TOKEN}" ] && [ ! -s "${TOKEN_DEST}" ] && [ ! -s "${CREDENTIAL}" ] && [ ! -d "${OLD_ACCESS}" ]; then
   if ! { : < /dev/tty; } 2>/dev/null; then die "Give a token with --token or --token-file."; fi
   printf 'Token for this device: ' > /dev/tty
   IFS= read -r -s TOKEN < /dev/tty || true
@@ -276,8 +355,18 @@ elif [ -n "${CA_FINGERPRINT}" ]; then
   fi
 fi
 
+if [ "${OS}" = "linux" ]; then
+  SERVICE_FILE="${SYSTEMD_UNIT}" LOG_COMMAND="journalctl -u labtether-agent-rs -n 50"
+else
+  SERVICE_FILE="${LAUNCHD_PLIST}" LOG_COMMAND="sudo tail -n 50 ${LOG_DIR}/agent.err.log"
+fi
+STOPPED=1
 stop_service
 install -d -m 0700 "${CONFIG_DIR}" "${STATE_DIR}"
+# An earlier run was cut off, for example by a power failure.
+if [ -d "${OLD_ACCESS}" ]; then
+  if has_new_credential; then drop_old_access; else put_back_old_access; fi
+fi
 if [ -n "${TOKEN}" ] && [ -f "${CREDENTIAL}" ]; then keep_old_access; fi
 write_env_file "${TMP_DIR}/agent.env"
 if [ -n "${TOKEN}" ]; then
@@ -290,24 +379,26 @@ install -m 0600 "${TMP_DIR}/agent.env" "${ENV_FILE}"
 rm -f "${STATUS_FILE}"
 mv -f "${BIN_DEST}.new" "${BIN_DEST}"
 if [ "${OS}" = "linux" ]; then
-  LOG_COMMAND="journalctl -u labtether-agent-rs -n 50"
   write_systemd_unit "${TMP_DIR}/${UNIT_NAME}"
   install -m 0644 "${TMP_DIR}/${UNIT_NAME}" "${SYSTEMD_UNIT}"
 else
-  LOG_COMMAND="sudo tail -n 50 ${LOG_DIR}/agent.err.log"
   install -d -m 0750 "${LOG_DIR}"
   write_launchd_plist "${TMP_DIR}/agent.plist"
   install -m 0644 "${TMP_DIR}/agent.plist" "${LAUNCHD_PLIST}"
 fi
+if [ -n "${OLD_BIN}" ]; then rm -f "${OLD_BIN}"; fi
+STOPPED=0
 start_service || die "The agent is installed but its service did not start. Log: ${LOG_COMMAND}"
 
 printf 'Installed agent %s. Connecting to %s\n' "${VERSION}" "${HUB_URL}"
 result=0
 "${BIN_DEST}" status --wait "${WAIT_SECONDS}" || result=$?
-# 3: the Hub does not accept the new token.
-if [ "${result}" -eq 3 ] && [ -d "${TMP_DIR}/old" ]; then
-  restore_old_access || die "The earlier settings are back but the service did not start. Log: ${LOG_COMMAND}"
-  die "This device keeps the access it had."
+if [ "${result}" -ne 0 ]; then
+  # `finish` puts back the access that this device had.
+  if [ "${SWITCHING}" -eq 1 ]; then exit 1; fi
+  die "The agent keeps trying. Log: ${LOG_COMMAND}"
 fi
-[ "${result}" -eq 0 ] || die "The agent keeps trying. Log: ${LOG_COMMAND}"
-rm -f "${CREDENTIAL}.old"
+if [ "${SWITCHING}" -eq 1 ]; then
+  SWITCHING=0
+  drop_old_access
+fi
