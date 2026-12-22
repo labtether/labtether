@@ -1,12 +1,22 @@
-//! Starts GStreamer, which turns the pictures of a Wayland desktop into plain pixels. The program
-//! and what it does are fixed here. Only the helper in the session of a person uses this, with
-//! the rights of that person and after they agreed.
+//! What the helper in the session of a person may start: the program of the agent again, after an
+//! update, and GStreamer, which turns the pictures of a Wayland desktop into plain pixels. The program
+//! and what it does are fixed here. All of it has only the rights of that person, and nothing is
+//! shown before they agreed.
 
 use std::io;
 use std::os::fd::OwnedFd;
+use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
 pub const PROGRAM: &str = "/usr/bin/gst-launch-1.0";
+
+/// Turns this process into the helper of the program at `agent`. It returns only when that fails.
+pub fn become_helper(agent: &Path) -> io::Error {
+    #[allow(clippy::disallowed_methods)]
+    let mut command = Command::new(agent);
+    command.arg("screen").exec()
+}
 
 /// Writes each picture of `node` as 32-bit pixels, blue first, to the output of the program.
 /// `pipewire` is the connection that the desktop gave for this one session.

@@ -256,7 +256,7 @@ install_screen_helper() {
   [ "${person}" -eq 0 ] || launchctl bootstrap "gui/${person}" "${SCREEN_PLIST}" 2>/dev/null || true
 }
 
-# On Linux a helper that runs goes on until the person signs out.
+# On Linux a helper that runs turns into the new program by itself, or ends without one.
 stop_screen_helper() {
   if [ "${OS}" = "darwin" ]; then
     launchctl bootout "gui/$(person_at_mac)/${SCREEN_LABEL}" >/dev/null 2>&1 || true
