@@ -128,6 +128,14 @@ impl PostgresStore {
         Ok(Self { pool })
     }
 
+    /// Whether this version of the Hub has a table called `name`.
+    pub fn has_table(name: &str) -> bool {
+        let made = format!("CREATE TABLE IF NOT EXISTS {name} (");
+        MIGRATOR
+            .iter()
+            .any(|step| step.sql.as_str().contains(&made))
+    }
+
     /// Runs embedded SQLx migrations idempotently against an existing pool.
     pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         MIGRATOR.run(pool).await?;
@@ -177,7 +185,7 @@ impl HubStore for PostgresStore {
                      device_type, source) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
                  ON CONFLICT (asset_id) DO UPDATE SET \
-                     name = EXCLUDED.name, \
+                     name = COALESCE(assets.kept_name, EXCLUDED.name), \
                      status = EXCLUDED.status, \
                      platform = EXCLUDED.platform, \
                      capabilities = EXCLUDED.capabilities, \

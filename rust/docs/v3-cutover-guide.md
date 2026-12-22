@@ -1,6 +1,6 @@
 # LabTether v3 Cutover Guide
 
-New to LabTether? Start with [Set up LabTether](set-up-labtether.md).
+New to LabTether? Start with [Set up LabTether](set-up-labtether.md). To bring the data of a 2.0 Hub along, follow [Move from LabTether 2.0](move-from-2.0.md).
 
 Run the Rust + GPUI v3 stack alongside the Go/Next.js v2 Hub until verification passes on your test hosts.
 
@@ -56,7 +56,7 @@ cargo xtask cutover-audit
 
 ## Database Migrations, Backup, and Restore
 
-`labtether-hub-rs` reads `DATABASE_URL` and applies SQLx migrations `0001` through `0011` before running `migrate`, `backup`, or `restore`:
+`labtether-hub-rs` reads `DATABASE_URL` and applies all SQLx migrations before running `migrate`, `backup`, or `restore`:
 
 ```bash
 export DATABASE_URL="postgres://labtether:replace-with-password@192.0.2.10:5432/labtether"
@@ -73,7 +73,7 @@ cargo run --release -p labtether-hub-rs -- restore --input /var/lib/labtether/ba
 
 In containers, call `/usr/local/bin/labtether-hub-rs` with the same flags (`-o` and `-i` are aliases for `--output` and `--input`).
 
-The JSON snapshot (`HubSnapshot` format version 2) exports and restores all 36 tables from migrations `0001` through `0011` in foreign-key dependency order with atomic `0600` writes. Older format version 1 snapshots (`assets` and `alerts`) remain supported on restore.
+The JSON snapshot (`HubSnapshot` format version 2) exports and restores all tables in foreign-key dependency order with atomic `0600` writes. Older format version 1 snapshots (`assets` and `alerts`) remain supported on restore.
 
 An admin can also do this over the API, without stopping the Hub first: `GET /api/v2/backup/export` and `POST /api/v2/backup/restore`. After that restore the Hub disconnects all devices and answers every request with "A backup was restored. Restart the Hub to use it.", until you run `docker compose restart labtether-hub-rs`.
 

@@ -182,9 +182,7 @@ pub async fn run_healthcheck(cfg: &HealthcheckConfig) -> Result<HealthcheckRepor
     }
 
     let is_https = cfg.url.starts_with("https://");
-    let roots = load_root_store(cfg, is_https)?;
-    let client = HubClient::with_root_certs(&cfg.url, None, roots, cfg.strict_pq)
-        .map_err(|err| format!("failed to build healthcheck client for {}: {err}", cfg.url))?;
+    let client = hub_client(cfg, None)?;
 
     let started = Instant::now();
     let health = timeout(cfg.timeout, client.health())
@@ -212,6 +210,16 @@ pub async fn run_healthcheck(cfg: &HealthcheckConfig) -> Result<HealthcheckRepor
         latency_ms,
         strict_pq: cfg.strict_pq && is_https,
     })
+}
+
+/// A client for the Hub that the health check looks at.
+pub(crate) fn hub_client(
+    cfg: &HealthcheckConfig,
+    token: Option<String>,
+) -> Result<HubClient, String> {
+    let roots = load_root_store(cfg, cfg.url.starts_with("https://"))?;
+    HubClient::with_root_certs(&cfg.url, token, roots, cfg.strict_pq)
+        .map_err(|err| format!("failed to build healthcheck client for {}: {err}", cfg.url))
 }
 
 fn load_root_store(cfg: &HealthcheckConfig, is_https: bool) -> Result<RootCertStore, String> {
