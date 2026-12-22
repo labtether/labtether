@@ -23,7 +23,7 @@ pub(super) fn settings_section(ui: &Ui, cx: &Context<DesktopShell>) -> Option<Di
         .px(px(16.0))
         .py(px(10.0))
         .child(key_value("Release", release(ui, updates, cx)))
-        .child(key_value("Automatic", automatic(ui, updates, cx)))
+        .children(automatic(ui, updates, cx).map(|words| key_value("Automatic", words)))
         .children(run_words(updates).map(|words| {
             let running = updates.run.as_ref().is_some_and(|run| run.is_running());
             let label = if running { "Now" } else { "Last update" };
@@ -93,6 +93,9 @@ fn release(ui: &Ui, updates: &AgentUpdates, cx: &Context<DesktopShell>) -> Div {
     let words = match &release.problem {
         _ if release.checking => lines().child("Checking"),
         _ if release.ready => lines().child(release.version.clone()),
+        Some(text) if !release.can_check => lines()
+            .child("Updates are off")
+            .child(div().text_meta().child(text.clone())),
         Some(text) => {
             let checked = release.checked_unix.map(|unix| moment(ui, unix));
             let checked = checked.map(|when| div().text_meta().child(format!("Checked {when}")));
@@ -104,19 +107,23 @@ fn release(ui: &Ui, updates: &AgentUpdates, cx: &Context<DesktopShell>) -> Div {
         None => lines().child("Not checked yet"),
     };
     let check = HubAction::CheckAgentRelease(Target::new("agent-release", "the agent release"));
-    let check = (!release.ready && !release.checking)
+    let check = (release.can_check && !release.ready && !release.checking)
         .then(|| hub_button(ui, "check-agent-release", check, ButtonKind::Secondary, cx));
     with_button(words, check.flatten())
 }
 
-fn automatic(ui: &Ui, updates: &AgentUpdates, cx: &Context<DesktopShell>) -> Div {
+/// Nothing on a Hub that can never have a release.
+fn automatic(ui: &Ui, updates: &AgentUpdates, cx: &Context<DesktopShell>) -> Option<Div> {
+    if !updates.release.can_check {
+        return None;
+    }
     let words = lines()
         .child(if updates.automatic { "On" } else { "Off" })
         .children(updates.automatic_stopped.clone().map(problem));
     let target = Target::new("agent-automatic", "Automatic updates");
     let change = HubAction::SetAutomaticAgentUpdates(target, !updates.automatic);
     let button = hub_button(ui, "agent-automatic", change, ButtonKind::Secondary, cx);
-    with_button(words, button)
+    Some(with_button(words, button))
 }
 
 /// The version and what can be done about it, for the panel of a device.
