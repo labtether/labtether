@@ -172,7 +172,7 @@ async fn a_2_0_hub_moves_with_its_people_devices_and_history() {
 
     for (path, count, text) in [
         ("/api/v2/groups", 2, "Rack"),
-        ("/api/v2/topology/edges", 1, "depends_on"),
+        ("/api/v2/edges", 1, "depends_on"),
         ("/api/v2/services", 1, "https://192.0.2.20/wiki"),
         ("/api/v2/synthetic-checks", 1, "Wiki answers"),
         ("/api/v2/alerts/rules", 2, "Rack CPU (Big NAS)"),
