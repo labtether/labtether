@@ -32,3 +32,6 @@ mod pg_webhook_secrets;
 
 #[path = "suite/pg_group_edit.rs"]
 mod pg_group_edit;
+
+#[path = "suite/pg_removal.rs"]
+mod pg_removal;

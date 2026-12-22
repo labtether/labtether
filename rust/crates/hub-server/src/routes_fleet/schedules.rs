@@ -78,11 +78,6 @@ pub(super) async fn create_schedule(
     if req.enabled {
         access::require("schedules:run")?;
     }
-    if let Some(id) = &action_id
-        && !state.read(|data| data.actions.contains_key(id))
-    {
-        return Err(ApiError::bad_request("This action does not exist."));
-    }
     let targets = normalize_unique_list(
         &req.targets,
         "targets",
@@ -96,7 +91,12 @@ pub(super) async fn create_schedule(
             "at least one target is required when action_id is omitted",
         ));
     }
-    let _groups_stay = state.group_changes.lock().await;
+    let _groups_and_actions_stay = state.group_changes.lock().await;
+    if let Some(id) = &action_id
+        && !state.read(|data| data.actions.contains_key(id))
+    {
+        return Err(ApiError::bad_request("This action does not exist."));
+    }
     let targets = state.saved_targets(targets).await?;
 
     let record = ScheduleRecord {

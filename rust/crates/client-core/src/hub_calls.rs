@@ -139,6 +139,32 @@ impl HubClient {
         self.remove("schedules", id).await
     }
 
+    /// Deletes a saved action. The Hub answers `409` with the names of the schedules that use
+    /// it.
+    pub async fn delete_action(&self, id: &str) -> Result<(), ClientError> {
+        self.remove("actions", id).await
+    }
+
+    /// Deletes an update plan. The Hub answers `409` while it runs.
+    pub async fn delete_update_plan(&self, id: &str) -> Result<(), ClientError> {
+        let id = validate_path_segment(id, "update plan id")?;
+        let path = format!("api/v2/updates/plans/{id}");
+        let _: Value = self
+            .send_json(Method::DELETE, &path, Option::<&()>::None)
+            .await?;
+        Ok(())
+    }
+
+    /// Deletes an alert rule. The Hub answers `409` with the silences that are for it.
+    pub async fn delete_alert_rule(&self, id: &str) -> Result<(), ClientError> {
+        self.remove("alerts/rules", id).await
+    }
+
+    /// Deletes a connection between two devices, never the devices.
+    pub async fn delete_edge(&self, id: &str) -> Result<(), ClientError> {
+        self.remove("topology/edges", id).await
+    }
+
     /// Ends an alert silence now.
     pub async fn end_alert_silence(&self, id: &str) -> Result<(), ClientError> {
         self.remove("alerts/silences", id).await

@@ -9,9 +9,10 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use labtether_hub_db::unix_now;
 
+use crate::access;
 use crate::topology_edges::Edge;
 
-use super::group_edit::GroupAnswer;
+use super::group_edit::{GroupAnswer, not_saved};
 use super::models::{
     CreateGroupRequest, CreateServiceRequest, CreateTopologyEdgeRequest, GroupMaintenanceRequest,
     GroupRecord, MAX_DESC_LEN, MAX_GROUP_ASSETS, MAX_ID_LEN, MAX_NAME_LEN, MAX_REL_LEN,
@@ -289,6 +290,30 @@ pub(super) async fn create_topology_edge(
         .await
         .map_err(ApiError::internal)?;
     Ok((StatusCode::CREATED, Json(topology_edge(edge))))
+}
+
+pub(super) async fn delete_topology_edge(
+    State(state): State<FleetApiState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<StatusCode, ApiError> {
+    require_bearer(&state, &headers)?;
+    let actor = access::actor();
+    let work = tokio::spawn(async move {
+        let removed = state.edges.remove(&id).await.map_err(not_saved)?;
+        let edge =
+            removed.ok_or_else(|| ApiError::not_found("This connection no longer exists."))?;
+        let what = format!(
+            "{} {} {}",
+            edge.source_asset_id, edge.relation, edge.target_asset_id
+        );
+        let audit = &state.audit;
+        audit
+            .record_for(&actor, "topology.edge.delete", &id, "succeeded", &what)
+            .await;
+        Ok(StatusCode::NO_CONTENT)
+    });
+    work.await.map_err(|_| not_saved("task stopped"))?
 }
 
 pub(super) async fn list_services(
