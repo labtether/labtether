@@ -34,6 +34,7 @@ pub mod outbox;
 mod post;
 pub mod producers;
 mod reconnect;
+pub mod remote_view;
 mod session;
 pub mod state;
 pub mod status;
