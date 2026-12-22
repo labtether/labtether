@@ -11,10 +11,10 @@ use tokio_tungstenite::tungstenite::Message;
 use crate::device_enrollment::{Agent, come_back};
 use crate::http_calls::call;
 
-const HUB_TOKEN: &str = "hub-api-token";
-const SHARED: &str = "shared-agent-token";
+pub const HUB_TOKEN: &str = "hub-api-token";
+pub const SHARED: &str = "shared-agent-token";
 
-async fn post(hub: &TestHub, path: &str, body: Value) -> (StatusCode, Value) {
+pub async fn post(hub: &TestHub, path: &str, body: Value) -> (StatusCode, Value) {
     call(hub, HUB_TOKEN, Method::POST, path, Some(body)).await
 }
 
@@ -23,13 +23,13 @@ fn beat(asset_id: &str, name: &str) -> Value {
         "status": "online", "platform": "linux", "capabilities": []})
 }
 
-async fn heartbeat(hub: &TestHub, asset_id: &str, name: &str) -> (StatusCode, Value) {
+pub async fn heartbeat(hub: &TestHub, asset_id: &str, name: &str) -> (StatusCode, Value) {
     let path = "/api/v2/agents/heartbeat";
     call(hub, SHARED, Method::POST, path, Some(beat(asset_id, name))).await
 }
 
 /// Answers the next command. `None` when the Hub sent none.
-async fn answer_command(agent: &mut Agent) -> Option<String> {
+pub async fn answer_command(agent: &mut Agent) -> Option<String> {
     let frame = tokio::time::timeout(Duration::from_millis(500), agent.next()).await;
     let frame = frame.ok().flatten()?;
     let reply = json!({"kind": "reply", "request_id": frame["request_id"],

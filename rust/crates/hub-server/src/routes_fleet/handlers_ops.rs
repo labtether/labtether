@@ -65,6 +65,7 @@ pub(super) async fn create_action(
 
     access::require("shell:run")?;
     let targets = steps.iter().map(|step| step.target.clone()).collect();
+    let _groups_stay = state.group_changes.lock().await;
     let targets = state.saved_targets(targets).await?;
     for (step, target) in steps.iter_mut().zip(targets) {
         step.target = target;
@@ -144,6 +145,7 @@ pub(super) async fn create_update_plan(
     if targets.is_empty() {
         return Err(ApiError::bad_request("at least one target is required"));
     }
+    let _groups_stay = state.group_changes.lock().await;
     let targets = state.saved_targets(targets).await?;
     if req.scopes.is_empty() || req.scopes.len() > MAX_PLAN_SCOPES {
         return Err(ApiError::bad_request(format!(

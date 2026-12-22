@@ -179,6 +179,7 @@ impl AppState {
             FleetApiState::with_store_and_tokens(Some(Arc::clone(&store)), Arc::clone(&api_tokens))
                 .with_pg(pg.clone())
                 .with_live_managers(Arc::clone(&groups), Arc::clone(&schedules))
+                .with_alerting(Arc::clone(&alerting))
                 .with_devices(devices.clone(), audit.clone(), edges.clone())
                 .with_key_and_hold(key.clone(), restore_hold.clone());
         let admin = AdminApiState::new(Arc::clone(&store), api_token).with_tokens_and_pg(

@@ -294,16 +294,20 @@ pub(super) fn fill_live_schedules(live: &mut ScheduleManager, data: &FleetData) 
     }
 }
 
+pub(super) fn group_row(record: &GroupRecord) -> PgAssetGroupRow {
+    PgAssetGroupRow {
+        id: record.id.clone(),
+        name: record.name.clone(),
+        description: record.description.clone(),
+        profile: json!({ "slug": record.slug }),
+        created_unix: record.created_unix,
+        updated_unix: record.updated_unix,
+    }
+}
+
 pub(super) async fn persist_group(pg: &PgHubRepos, record: &GroupRecord) -> Result<(), ApiError> {
     pg.groups
-        .upsert_group(PgAssetGroupRow {
-            id: record.id.clone(),
-            name: record.name.clone(),
-            description: record.description.clone(),
-            profile: json!({ "slug": record.slug }),
-            created_unix: record.created_unix,
-            updated_unix: record.updated_unix,
-        })
+        .upsert_group(group_row(record))
         .await
         .map_err(|e| ApiError::internal(format!("persist group: {e}")))?;
     for asset_id in &record.asset_ids {

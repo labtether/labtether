@@ -140,10 +140,12 @@ async fn set_status(
     audit_action: &str,
 ) -> Result<Json<UpdatePlanRecord>, ApiError> {
     require_bearer(state, headers)?;
+    let groups_stay = state.group_changes.lock().await;
     let plan = state.change_plan(plan_id, finished_or_running, |plan| {
         plan.status = status.to_owned();
     })?;
     state.save_plan(&plan).await?;
+    drop(groups_stay);
     let audit = &state.audit;
     audit
         .record(audit_action, plan_id, SUCCEEDED, &plan.name)
@@ -158,6 +160,7 @@ pub(super) async fn execute_update_plan(
     headers: HeaderMap,
 ) -> Result<Json<UpdatePlanRecord>, ApiError> {
     require_bearer(&state, &headers)?;
+    let groups_stay = state.group_changes.lock().await;
     let plan = state.plan(&plan_id)?;
     let cannot = |scope: &&String| !PACKAGE_SCOPES.contains(&scope.as_str());
     if let Some(scope) = plan.scopes.iter().find(cannot) {
@@ -177,6 +180,7 @@ pub(super) async fn execute_update_plan(
         plan.results.clear();
     })?;
     state.save_plan(&running).await?;
+    drop(groups_stay);
     let actor = access::actor();
     let work = async move { update_devices(&state, &plan_id, devices, &before, &actor).await };
     match finish_or_continue(work).await? {
@@ -226,6 +230,7 @@ async fn update_devices(
         SUCCEEDED
     };
     let count = results.len();
+    let groups_stay = state.group_changes.lock().await;
     let plan = state.change_plan(
         plan_id,
         |_| None,
@@ -237,6 +242,7 @@ async fn update_devices(
         },
     )?;
     state.save_plan(&plan).await?;
+    drop(groups_stay);
     let outcome = if failed.is_some() { FAILED } else { SUCCEEDED };
     let audit = &state.audit;
     audit

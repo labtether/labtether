@@ -41,6 +41,31 @@ pub struct NewApiKey {
     pub expires_unix: Option<i64>,
 }
 
+/// A change of a group. A field that is `None` stays as it is.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct GroupEdit {
+    /// The `version` of the group that the person saw. The Hub answers `409` when somebody
+    /// changed the group since.
+    pub version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// All devices of the group, not only the new ones.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asset_ids: Option<Vec<String>>,
+}
+
+/// A group after a change.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct EditedGroup {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub asset_ids: Vec<String>,
+    pub version: String,
+}
+
 /// A new API key. The Hub sends `secret` this once.
 #[derive(Clone, Deserialize)]
 pub struct CreatedApiKey {
@@ -117,6 +142,22 @@ impl HubClient {
     /// Ends an alert silence now.
     pub async fn end_alert_silence(&self, id: &str) -> Result<(), ClientError> {
         self.remove("alerts/silences", id).await
+    }
+
+    pub async fn update_group(
+        &self,
+        id: &str,
+        edit: &GroupEdit,
+    ) -> Result<EditedGroup, ClientError> {
+        let id = validate_path_segment(id, "group id")?;
+        self.send_json(Method::PATCH, &format!("api/v2/groups/{id}"), Some(edit))
+            .await
+    }
+
+    /// Deletes a group, never its devices. The Hub answers `409` with the names of what
+    /// still uses the group.
+    pub async fn delete_group(&self, id: &str) -> Result<(), ClientError> {
+        self.remove("groups", id).await
     }
 
     /// Ends a group's maintenance window now.
