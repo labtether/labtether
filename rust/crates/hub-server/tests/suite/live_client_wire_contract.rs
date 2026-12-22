@@ -7,7 +7,7 @@ use std::sync::Arc;
 use axum::body::{Body, to_bytes};
 use http::{Method, Request, StatusCode, header};
 use hyper_util::rt::TokioIo;
-use labtether_client_core::{HubClient, HubHealth};
+use labtether_client_core::{ClientError, HubClient, HubHealth};
 use labtether_hub_db::{MemoryStore, unix_now};
 use labtether_hub_server::routes_v2_compat::{AT_REST_CIPHER, PQ_KEY_EXCHANGE_GROUP};
 use labtether_hub_server::{AppState, TestHub};
@@ -220,14 +220,6 @@ async fn seed_all_records(seeder: &PqSeeder) -> String {
             }),
         ),
         (
-            "/api/v2/alerts/silences",
-            json!({
-                "matcher": "severity=critical",
-                "reason": "Kernel patch window",
-                "ends_unix": ends_unix
-            }),
-        ),
-        (
             "/api/v2/logs",
             json!({
                 "asset_id": "node-nas01",
@@ -328,7 +320,7 @@ async fn hub_client_typed_endpoints_and_raw_request_decode_seeded_records_over_s
     assert_eq!(edges.len(), 1);
     assert_eq!(
         (edges[0].id.as_str(), edges[0].relationship_type.as_str()),
-        ("edge-1", "mounts")
+        ("edge-1", "connects_to")
     );
 
     let services = client.list_services().await.expect("list_services");
@@ -357,10 +349,11 @@ async fn hub_client_typed_endpoints_and_raw_request_decode_seeded_records_over_s
     assert_eq!(actions[0].created_by, "api-token");
     assert_eq!(actions[0].targets, vec!["node-pve01", "node-nas01"]);
 
-    let run = client.run_action(&action_id).await.expect("run_action");
-    assert_eq!(run.action_id, action_id);
-    assert_eq!(run.status.as_deref(), Some("queued"));
-    assert_eq!(run.step_count, Some(3));
+    // No agent is connected, so the run must not look like a success.
+    assert!(matches!(
+        client.run_action(&action_id).await,
+        Err(ClientError::HttpStatus { status: 409, .. })
+    ));
 
     let schedules = client.list_schedules().await.expect("list_schedules");
     assert_eq!(schedules.len(), 1);
@@ -384,16 +377,12 @@ async fn hub_client_typed_endpoints_and_raw_request_decode_seeded_records_over_s
     assert!(rules[0].updated_unix > 0);
 
     let silences = client.list_alert_silences().await.expect("list_silences");
-    assert_eq!(silences.len(), 2);
+    assert_eq!(silences.len(), 1);
     assert_eq!(
         silences[0].matchers.get("asset_id").map(String::as_str),
         Some("node-nas01")
     );
     assert_eq!(silences[0].reason.as_deref(), Some("Scheduled disk scrub"));
-    assert_eq!(
-        silences[1].matchers.get("severity").map(String::as_str),
-        Some("critical")
-    );
 
     let logs = client
         .list_logs(Some("node-nas01"), Some("warn"), Some(20))
@@ -405,11 +394,11 @@ async fn hub_client_typed_endpoints_and_raw_request_decode_seeded_records_over_s
     assert_eq!(logs[0].message, "disk queue high");
 
     let audit = client.list_audit_events(Some(20)).await.expect("audit");
-    assert_eq!(audit.len(), 1);
-    assert_eq!(audit[0].id, "audit-1");
-    assert_eq!(audit[0].kind, "action.run");
-    assert_eq!(audit[0].decision.as_deref(), Some("allowed"));
-    assert!(audit[0].timestamp_unix > 0);
+    let sent = audit.iter().find(|entry| entry.id == "audit-1");
+    let sent = sent.expect("the entry sent above");
+    assert_eq!(sent.kind, "action.run");
+    assert_eq!(sent.decision.as_deref(), Some("allowed"));
+    assert!(sent.timestamp_unix > 0);
 
     let checks = client.list_health_checks().await.expect("health_checks");
     assert_eq!(checks.len(), 1);

@@ -15,5 +15,14 @@ mod live_client_wire_contract;
 #[path = "suite/ws_broker_roundtrip.rs"]
 mod ws_broker_roundtrip;
 
+#[path = "suite/accounts_and_keys.rs"]
+mod accounts_and_keys;
+
+#[path = "suite/device_enrollment.rs"]
+mod device_enrollment;
+
+#[path = "suite/http.rs"]
+mod http_calls;
+
 #[path = "suite/parity_and_revocation.rs"]
 mod parity_and_revocation;

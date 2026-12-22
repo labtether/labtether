@@ -247,11 +247,11 @@ async fn verify_fleet_and_admin(client: &HubClient, http: &PqHttp) {
         )
         .await;
     let action_id = act["id"].as_str().expect("action id");
-    assert_eq!(
-        client.run_action(action_id).await.expect("run").action_id,
-        action_id
-    );
-    assert!(http.get_ok("/api/v2/actions").await[0]["last_run_id"].is_string());
+    // No agent is connected, so the run must not look like a success.
+    assert!(matches!(
+        client.run_action(action_id).await,
+        Err(ClientError::HttpStatus { status: 409, .. })
+    ));
 
     let sched = json!({ "name": "Nightly", "cron_expr": "0 3 * * *", "action_id": action_id, "enabled": true });
     http.post_created("/api/v2/schedules", sched).await;

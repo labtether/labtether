@@ -242,6 +242,7 @@ async fn parity_routes_cover_ios_and_ha_contracts() {
             platform: "linux".to_owned(),
             capabilities: vec!["docker".to_owned()],
             last_seen_unix: unix_now(),
+            ..StoredAsset::default()
         })
         .await
         .expect("seed docker host");
@@ -275,6 +276,7 @@ async fn parity_routes_cover_ios_and_ha_contracts() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(ctrs["containers"][0]["name"], "postgres");
 
+    // No Docker host is connected, so nothing can be stopped.
     let (st, act) = req_json(
         Method::POST,
         &format!("{base}/api/v1/docker/containers/ctr-pg/stop"),
@@ -282,8 +284,7 @@ async fn parity_routes_cover_ios_and_ha_contracts() {
         None,
     )
     .await;
-    assert_eq!(st, StatusCode::OK);
-    assert_eq!(act["result"]["status"], "succeeded");
+    assert_eq!(st, StatusCode::CONFLICT, "{act}");
 
     let (st, stacks) = req_json(
         Method::GET,
@@ -293,7 +294,7 @@ async fn parity_routes_cover_ios_and_ha_contracts() {
     )
     .await;
     assert_eq!(st, StatusCode::OK);
-    assert_eq!(stacks["stacks"].as_array().unwrap().len(), 1);
+    assert!(stacks["stacks"].as_array().unwrap().is_empty());
 
     // 5. Web Services v1 + overrides + categories + sync + alt-urls
     hub.state.v2_compat().set_web_services(vec![ServiceSummary {
@@ -406,8 +407,9 @@ async fn parity_routes_cover_ios_and_ha_contracts() {
             None,
         )
         .await;
-        assert_eq!(st, StatusCode::OK, "sub-route {sub}");
-        assert!(body.get("data").is_some(), "data envelope for {sub}");
+        // The device has no agent connection: an empty list would look like an answer.
+        assert_eq!(st, StatusCode::CONFLICT, "sub-route {sub}");
+        assert_eq!(body["error"], "docker01 is not connected.", "{sub}");
     }
 
     let (st_bad_pid, _) = req_json(
@@ -444,15 +446,14 @@ async fn parity_routes_cover_ios_and_ha_contracts() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(approved["status"], "approved");
 
-    let (st, running) = req_json(
+    let (st, refused) = req_json(
         Method::POST,
         &format!("{base}/api/v2/updates/plans/{plan_id}/execute"),
         Some(API_TOKEN),
         None,
     )
     .await;
-    assert_eq!(st, StatusCode::OK);
-    assert_eq!(running["status"], "running");
+    assert_eq!(st, StatusCode::CONFLICT, "{refused}");
 
     let (st, cancelled) = req_json(
         Method::POST,

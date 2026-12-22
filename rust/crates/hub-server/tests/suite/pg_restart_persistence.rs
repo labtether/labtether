@@ -66,6 +66,7 @@ async fn postgres_domain_state_and_nodes_survive_hub_restart() {
             platform: "linux".to_owned(),
             capabilities: vec!["docker".to_owned()],
             last_seen_unix: now,
+            ..StoredAsset::default()
         })
         .await
         .expect("upsert secondary asset");
@@ -144,6 +145,19 @@ async fn postgres_domain_state_and_nodes_survive_hub_restart() {
     assert_eq!(primary.status, "online");
     assert_eq!(primary.capabilities, vec!["terminal", "files"]);
     assert!(nodes.iter().any(|node| node.asset_id == "pve-01"));
+    // What a device is survives a restart, and is left out (never null) where it is unknown.
+    let records = restarted_client
+        .list_node_records()
+        .await
+        .expect("list devices");
+    let record = |id: &str| {
+        let found = records.iter().find(|node| node.summary.asset_id == id);
+        serde_json::to_value(found.expect("device listed")).expect("encode device")
+    };
+    assert_eq!(record("lab-node-01")["type"], "server");
+    assert_eq!(record("lab-node-01")["source"], "agent");
+    assert!(record("pve-01").get("type").is_none());
+    assert!(record("pve-01").get("source").is_none());
 
     // Confirm audit tampering is caught before cleaning up.
     sqlx::query::<Postgres>("UPDATE audit_chain SET detail = 'tampered' WHERE seq = $1")
