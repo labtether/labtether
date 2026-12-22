@@ -191,14 +191,14 @@ pub(super) async fn test_webhook(
 
 /// Whether a webhook with these filters wants `event`. No filter means every event.
 fn wants(filters: &[String], event: &str) -> bool {
-    let area = event.split('.').next().unwrap_or_default();
     filters.is_empty()
         || filters.iter().any(|filter| {
             filter == "*"
                 || filter == event
                 || filter
                     .strip_suffix(".*")
-                    .is_some_and(|prefix| prefix == area)
+                    .and_then(|prefix| event.strip_prefix(prefix))
+                    .is_some_and(|rest| rest.starts_with('.'))
                 // The name that older versions offered.
                 || (filter == "alert.firing" && event == "alert.opened")
         })

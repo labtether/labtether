@@ -19,6 +19,7 @@ use tokio::sync::broadcast;
 
 use crate::agent_access::AgentAccess;
 use crate::http_util::{ApiError, ErrorBody, extract_bearer};
+use crate::sign_in_limit::Client;
 
 use crate::ws_broker::{
     AgentBroker, BrokerError, HubEvent, MAX_TERMINAL_CHUNK_BYTES, MAX_WS_FRAME_BYTES,
@@ -126,10 +127,13 @@ pub fn ws_router(state: WsApiState) -> Router {
 }
 
 async fn agents_ws(State(state): State<WsApiState>, req: Request) -> Response {
-    let known = extract_bearer(req.headers()).filter(|token| state.access.knows(token));
-    let Some(token) = known.map(str::to_owned) else {
+    let Some(token) = extract_bearer(req.headers()).map(str::to_owned) else {
         return ApiError::unauthorized().into_response();
     };
+    let client = Client::of(req.extensions());
+    if let Err(refused) = state.access.check(&token, client).await {
+        return refused.into_response();
+    }
     let (mut parts, _body) = req.into_parts();
     let ws = match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
         Ok(ws) => ws,
@@ -327,11 +331,5 @@ fn require_bearer(registry: &TokenRegistry, headers: &HeaderMap) -> Result<(), R
 }
 
 fn error_response(status: StatusCode, message: impl Into<String>) -> Response {
-    (
-        status,
-        Json(ErrorBody {
-            error: message.into(),
-        }),
-    )
-        .into_response()
+    (status, Json(ErrorBody::new(message))).into_response()
 }

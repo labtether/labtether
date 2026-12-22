@@ -242,6 +242,24 @@ impl EnrollmentManager {
         current.ok_or(SecretsError::NotFound(asset_id))
     }
 
+    /// Whether an admin took this device's access away and it did not join again since.
+    /// A device that never had a credential or certificate of its own is not revoked.
+    pub fn is_revoked(&self, asset_id: &str) -> bool {
+        let asset_id = canonical_enrollment_asset_id(asset_id);
+        let guard = self.inner.read().unwrap_or_else(|err| err.into_inner());
+        let certificate = guard.certificates.get(&asset_id);
+        let mut revoked = certificate.is_some_and(|cert| cert.revoked);
+        for stored in guard.credentials.values() {
+            if stored.record.asset_id == asset_id {
+                if !stored.record.revoked {
+                    return false;
+                }
+                revoked = true;
+            }
+        }
+        revoked
+    }
+
     /// Returns the current credential of each device, by `asset_id`.
     pub fn list_devices(&self) -> Vec<DeviceCredentialRecord> {
         let guard = self.inner.read().unwrap_or_else(|err| err.into_inner());

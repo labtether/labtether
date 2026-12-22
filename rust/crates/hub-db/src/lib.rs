@@ -9,6 +9,7 @@ pub mod pg_automation;
 pub mod pg_automation_runs;
 mod pg_backup;
 pub mod pg_device_credentials;
+pub mod pg_docker_hosts;
 pub mod pg_groups;
 pub mod pg_secrets;
 pub mod pg_telemetry_ops;

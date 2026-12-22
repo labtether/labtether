@@ -65,7 +65,7 @@ impl PortainerClient {
     ) -> Result<Self, ConnectorError> {
         let base_url = validate_base_url(base_url)?;
         let api_key = build_api_key_header(api_key.as_ref())?;
-        let http = build_http_client(ca_pem, strict_pq)?;
+        let http = build_http_client(ca_pem, None, strict_pq)?;
         Ok(Self {
             base_url,
             api_key,
@@ -83,7 +83,7 @@ impl PortainerClient {
     ) -> Result<Self, ConnectorError> {
         let base_url = validate_base_url(base_url)?;
         let api_key = build_api_key_header(api_key.as_ref())?;
-        let http = build_http_client_with_roots(roots, strict_pq)?;
+        let http = build_http_client_with_roots(roots, None, strict_pq)?;
         Ok(Self {
             base_url,
             api_key,

@@ -57,6 +57,14 @@ fn needed_v2(method: &Method, segments: &[&str]) -> Need {
         ["terminal", _, "ws"] | ["remote-view", ..] => scope("terminal", "write"),
         ["enrollment", ..] | ["certs", ..] => read_or_write("credentials", method),
         ["edges"] | ["topology", ..] => read_or_write("topology", method),
+        // The address decides where the Hub connects to, so only an admin changes hosts.
+        ["connectors", "docker"]
+        | ["connectors", "docker", _]
+        | ["connectors", "docker", _, "test"]
+            if *method != Method::GET =>
+        {
+            Need::Admin
+        }
         ["containers", ..] | ["connectors", "docker", ..] => read_or_write("docker", method),
         ["synthetic-checks", ..] => read_or_write("services", method),
         ["assets", _, rest @ ..] => needed_asset(method, rest),

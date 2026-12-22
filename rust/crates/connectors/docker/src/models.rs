@@ -56,6 +56,15 @@ impl FromStr for ContainerAction {
     }
 }
 
+/// Answer of `GET /version`. Only Docker and compatible servers name an API version.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct DockerVersion {
+    #[serde(rename = "Version")]
+    pub version: String,
+    #[serde(rename = "ApiVersion")]
+    pub api_version: String,
+}
+
 /// Port mapping exposed by a Docker container.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContainerPort {

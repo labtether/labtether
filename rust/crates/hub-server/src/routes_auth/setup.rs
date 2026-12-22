@@ -9,13 +9,15 @@ use labtether_hub_core::auth::Role;
 use super::models::{AuthKind, OwnerCreated, OwnerSetupStatus, SetupRequest};
 use super::{AuthApiState, MAX_REQUEST_BYTES, auth_err, require_caller};
 use crate::accounts::{AccountError, NewAccount};
-use crate::http_util::{ApiError, no_store_json, read_json_body};
+use crate::http_util::{ApiError, extract_bearer, no_store_json, read_json_body};
+use crate::sign_in_limit::Client;
 
 pub(super) async fn setup_status(
     State(state): State<AuthApiState>,
+    client: Client,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    require_hub_token(&state, &headers)?;
+    require_hub_token(&state, client, &headers).await?;
     let account_exists = state
         .accounts
         .service()
@@ -29,10 +31,11 @@ pub(super) async fn setup_status(
 
 pub(super) async fn create_owner(
     State(state): State<AuthApiState>,
+    client: Client,
     headers: HeaderMap,
     body: Body,
 ) -> Result<Response, ApiError> {
-    require_hub_token(&state, &headers)?;
+    require_hub_token(&state, client, &headers).await?;
     let req: SetupRequest = read_json_body(body, MAX_REQUEST_BYTES)
         .await
         .map_err(ApiError::with_no_store)?;
@@ -56,8 +59,21 @@ pub(super) async fn create_owner(
     ))
 }
 
-fn require_hub_token(state: &AuthApiState, headers: &HeaderMap) -> Result<(), ApiError> {
-    let caller = require_caller(state, headers)?;
+async fn require_hub_token(
+    state: &AuthApiState,
+    client: Client,
+    headers: &HeaderMap,
+) -> Result<(), ApiError> {
+    state.limit.token(client)?;
+    let caller = match require_caller(state, headers) {
+        Ok(caller) => caller,
+        Err(refused) => {
+            if let Some(token) = extract_bearer(headers) {
+                state.limit.wrong_token(client, token).await;
+            }
+            return Err(refused);
+        }
+    };
     if caller.kind != AuthKind::ApiToken {
         return Err(auth_err(ApiError::forbidden(
             "Use the Hub API token to create the first account.",

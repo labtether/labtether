@@ -94,6 +94,14 @@ impl ConnectorsApiState {
                 error,
             });
         }
+        for (connector_id, name, problem) in self.unusable_docker_hosts() {
+            found.hosts.push(ContainerHostRecord {
+                connector_id,
+                name,
+                error: Some(problem),
+                ..ContainerHostRecord::default()
+            });
+        }
         found
             .hosts
             .sort_by(|a, b| a.connector_id.cmp(&b.connector_id));
@@ -207,7 +215,7 @@ fn port_text(port: &ContainerPort) -> String {
     }
 }
 
-fn list_error(host: &str, err: &ConnectorError) -> String {
+pub(crate) fn list_error(host: &str, err: &ConnectorError) -> String {
     match err {
         ConnectorError::Unauthorized => format!("{host} refused the sign-in."),
         ConnectorError::Timeout | ConnectorError::Transport(_) => format!("No answer from {host}."),

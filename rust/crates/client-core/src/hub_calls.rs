@@ -196,7 +196,7 @@ impl HubClient {
             .await
     }
 
-    async fn remove(&self, collection: &str, id: &str) -> Result<(), ClientError> {
+    pub(crate) async fn remove(&self, collection: &str, id: &str) -> Result<(), ClientError> {
         let id = validate_path_segment(id, "id")?;
         let path = format!("api/v2/{collection}/{id}");
         self.send_json(Method::DELETE, &path, Option::<&()>::None)

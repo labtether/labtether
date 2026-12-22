@@ -159,6 +159,17 @@ impl PostgresStore {
 }
 
 impl HubStore for PostgresStore {
+    fn remove_asset<'a>(&'a self, asset_id: &'a str) -> StoreFuture<'a, ()> {
+        Box::pin(async move {
+            // Its alert, groups and update targets go with it.
+            sqlx::query::<Postgres>("DELETE FROM assets WHERE asset_id = $1")
+                .bind(asset_id)
+                .execute(&self.pool)
+                .await?;
+            Ok(())
+        })
+    }
+
     fn upsert_asset(&self, asset: StoredAsset) -> StoreFuture<'_, ()> {
         Box::pin(async move {
             sqlx::query::<Postgres>(

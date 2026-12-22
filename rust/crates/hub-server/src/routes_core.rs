@@ -14,6 +14,7 @@ use labtether_protocol::HeartbeatData;
 use serde::Serialize;
 
 use crate::http_util::{ApiError, extract_bearer};
+use crate::sign_in_limit::Client;
 use crate::ws_broker::HubEvent;
 use crate::{AppState, VERSION};
 
@@ -135,14 +136,14 @@ pub(crate) async fn ack_alert(
 
 pub(crate) async fn post_heartbeat(
     State(state): State<AppState>,
+    client: Client,
     headers: HeaderMap,
     Json(heartbeat): Json<HeartbeatData>,
 ) -> Result<Json<HeartbeatAck>, ApiError> {
     let token = extract_bearer(&headers).ok_or_else(ApiError::unauthorized)?;
     let access = state.access();
-    if !access.admit_known(token, &heartbeat.asset_id).await {
-        return Err(ApiError::unauthorized());
-    }
+    access.check(token, client).await?;
+    access.admit_known(token, &heartbeat.asset_id).await?;
     let outcome = state.engine().accept_heartbeat(&heartbeat).await;
     let outcome = outcome.map_err(map_hub_error)?;
     if let Some(alert) = outcome.alert {
