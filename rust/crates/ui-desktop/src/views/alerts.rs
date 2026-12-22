@@ -5,7 +5,9 @@ use gpui::{
     StatefulInteractiveElement, Styled, div,
 };
 use labtether_ui_kit::{ButtonKind, Tone, empty_state, segment, segments, tall_row, two_lines};
-use labtether_ui_state::{AlertFilter, AlertSummary, DeviceStatus, HubAction, Target, title_case};
+use labtether_ui_state::{
+    AlertFilter, AlertRecord, AlertSummary, DeviceStatus, HubAction, Target, title_case,
+};
 
 use super::long_list::equal_rows;
 use super::parts::{
@@ -85,17 +87,19 @@ fn listed_alert(ui: &Ui, index: usize, cx: &Context<DesktopShell>) -> Option<Any
 pub(super) fn alert_row(
     ui: &Ui,
     id: &str,
-    alert: &AlertSummary,
+    alert: &AlertRecord,
     name: Option<AnyElement>,
 ) -> Stateful<Div> {
-    let tone = if alert.acknowledged {
-        Tone::Neutral
-    } else {
-        ui.state
+    let tone = match alert.severity.as_str() {
+        _ if alert.acknowledged => Tone::Neutral,
+        "info" | "warning" => Tone::Warn,
+        "critical" => Tone::Bad,
+        _ => ui
+            .state
             .node(&alert.asset_id)
             .map(|node| device_tone(DeviceStatus::parse(&node.status)))
             .filter(|tone| *tone == Tone::Warn)
-            .unwrap_or(Tone::Bad)
+            .unwrap_or(Tone::Bad),
     };
     let time = ui.clock.short(alert.updated_unix);
     let when = match (alert.updated_unix > 0, alert.acknowledged) {
