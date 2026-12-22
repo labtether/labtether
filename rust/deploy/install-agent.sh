@@ -14,6 +14,10 @@ UNIT_NAME="labtether-agent-rs.service"
 SYSTEMD_UNIT="/etc/systemd/system/${UNIT_NAME}"
 LAUNCHD_LABEL="com.labtether.agent"
 LAUNCHD_PLIST="/Library/LaunchDaemons/${LAUNCHD_LABEL}.plist"
+# The helper for Remote View starts with the session of each person who signs in.
+SCREEN_LABEL="${LAUNCHD_LABEL}.screen"
+SCREEN_PLIST="/Library/LaunchAgents/${SCREEN_LABEL}.plist"
+SCREEN_AUTOSTART="/etc/xdg/autostart/labtether-screen.desktop"
 TOKEN_DEST="${CONFIG_DIR}/agent-token"
 CA_DEST="${CONFIG_DIR}/ca.crt"
 ENV_FILE="${CONFIG_DIR}/agent.env"
@@ -200,6 +204,57 @@ keep_old_access() {
   rm -f "${CREDENTIAL}"
 }
 
+write_screen_autostart() {
+  cat > "$1" <<EOF
+[Desktop Entry]
+Type=Application
+Name=LabTether Remote View
+Comment=Shows the screen of this device when its settings allow it
+Exec=${BIN_DEST} screen
+Terminal=false
+NoDisplay=true
+EOF
+}
+
+write_screen_plist() {
+  cat > "$1" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>${SCREEN_LABEL}</string>
+  <key>ProgramArguments</key><array><string>${BIN_DEST}</string><string>screen</string></array>
+  <key>LimitLoadToSessionType</key><string>Aqua</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+</dict>
+</plist>
+EOF
+}
+
+# The person who is signed in on this Mac now. Others get the helper when they sign in.
+person_at_mac() { stat -f %u /dev/console 2>/dev/null || echo 0; }
+
+install_screen_helper() {
+  if [ "${OS}" = "linux" ]; then
+    write_screen_autostart "${TMP_DIR}/screen.desktop"
+    install -d -m 0755 "${SCREEN_AUTOSTART%/*}"
+    install -m 0644 "${TMP_DIR}/screen.desktop" "${SCREEN_AUTOSTART}"
+    return
+  fi
+  write_screen_plist "${TMP_DIR}/screen.plist"
+  install -m 0644 "${TMP_DIR}/screen.plist" "${SCREEN_PLIST}"
+  person="$(person_at_mac)"
+  [ "${person}" -eq 0 ] || launchctl bootstrap "gui/${person}" "${SCREEN_PLIST}" 2>/dev/null || true
+}
+
+# On Linux a helper that runs goes on until the person signs out.
+stop_screen_helper() {
+  if [ "${OS}" = "darwin" ]; then
+    launchctl bootout "gui/$(person_at_mac)/${SCREEN_LABEL}" >/dev/null 2>&1 || true
+  fi
+}
+
 # Renamed first, so that a stop halfway leaves no incomplete copy to put back.
 drop_old_access() {
   rm -rf "${OLD_ACCESS}.new"
@@ -288,7 +343,8 @@ if [ "${UNINSTALL}" -eq 1 ]; then
   fi
   [ "$(id -u)" -eq 0 ] || die "Run this script with sudo."
   stop_service
-  rm -f "${SYSTEMD_UNIT}" "${LAUNCHD_PLIST}" "${BIN_DEST}" "${STATUS_FILE}"
+  stop_screen_helper
+  rm -f "${SYSTEMD_UNIT}" "${LAUNCHD_PLIST}" "${SCREEN_AUTOSTART}" "${SCREEN_PLIST}" "${BIN_DEST}" "${STATUS_FILE}"
   if [ -n "${OLD_BIN}" ]; then rm -f "${OLD_BIN}"; fi
   if [ "${OS}" = "linux" ] && command -v systemctl >/dev/null 2>&1; then systemctl daemon-reload || true; fi
   printf 'The agent is removed. Its settings are still in %s and %s.\n' "${CONFIG_DIR}" "${STATE_DIR}"
@@ -387,6 +443,8 @@ else
   install -m 0644 "${TMP_DIR}/agent.plist" "${LAUNCHD_PLIST}"
 fi
 if [ -n "${OLD_BIN}" ]; then rm -f "${OLD_BIN}"; fi
+stop_screen_helper
+install_screen_helper
 STOPPED=0
 start_service || die "The agent is installed but its service did not start. Log: ${LOG_COMMAND}"
 

@@ -45,6 +45,8 @@ $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
 $TaskName = "LabTetherAgent"
+# The helper for Remote View starts with the session of each person who signs in.
+$ScreenTaskName = "LabTetherScreen"
 $WaitSeconds = 30
 $ConfigDir = "$env:ProgramData\LabTether"
 $TokenDest = "$ConfigDir\agent-token"
@@ -62,6 +64,7 @@ $DestBinary = "$InstallDir\$BinaryName"
 $LogCommand = "Get-Content -Tail 50 '$LogFile'"
 $System = "S-1-5-18"
 $Administrators = "S-1-5-32-544"
+$Users = "S-1-5-32-545"
 $TrustedInstaller = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
 $CreatorOwner = "S-1-3-0"
 # The rights to write, delete, change access and take ownership, also in their generic form.
@@ -81,7 +84,7 @@ function Assert-Url([string]$Url, [string]$Label) {
     if ($uri.Scheme -ne "https" -and -not $local) { throw "$Label must start with https://." }
 }
 
-function Set-AdminOnlyAccess([string]$Path) {
+function Set-AdminOnlyAccess([string]$Path, [switch]$UsersMayRead) {
     $isDirectory = Test-Path -LiteralPath $Path -PathType Container
     $acl = if ($isDirectory) { New-Object Security.AccessControl.DirectorySecurity } else { New-Object Security.AccessControl.FileSecurity }
     $acl.SetAccessRuleProtection($true, $false)
@@ -89,6 +92,10 @@ function Set-AdminOnlyAccess([string]$Path) {
     foreach ($sidText in @($System, $Administrators)) {
         $sid = New-Object Security.Principal.SecurityIdentifier($sidText)
         $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, "FullControl", $inherit, "None", "Allow")))
+    }
+    if ($UsersMayRead) {
+        $sid = New-Object Security.Principal.SecurityIdentifier($Users)
+        $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, "ReadAndExecute", $inherit, "None", "Allow")))
     }
     $acl.SetOwner((New-Object Security.Principal.SecurityIdentifier($Administrators)))
     Set-Acl -LiteralPath $Path -AclObject $acl
@@ -162,7 +169,7 @@ function New-InstallDir([string]$Path) {
     $parent = Split-Path -Parent $Path
     if ($parent) { New-InstallDir $parent }
     New-Item -ItemType Directory -Path $Path | Out-Null
-    if ($Path -ne "$env:ProgramFiles\LabTether") { Set-AdminOnlyAccess $Path }
+    if ($Path -ne "$env:ProgramFiles\LabTether") { Set-AdminOnlyAccess $Path -UsersMayRead }
 }
 
 function Assert-Administrator {
@@ -173,9 +180,11 @@ function Assert-Administrator {
 }
 
 function Remove-AgentTask {
-    if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
-        Stop-ScheduledTask -TaskName $TaskName
-        Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
+    foreach ($name in @($TaskName, $ScreenTaskName)) {
+        if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) {
+            Stop-ScheduledTask -TaskName $name
+            Unregister-ScheduledTask -TaskName $name -Confirm:$false
+        }
     }
     # Earlier versions of this script made a service with the same name.
     if (Get-Service -Name $TaskName -ErrorAction SilentlyContinue) {
@@ -267,13 +276,25 @@ function Register-AgentTask {
     }
     Register-ScheduledTask @task -Force | Out-Null
     Start-ScheduledTask -TaskName $TaskName
+
+    # Runs as the person, without a window of its own and without more rights than they have.
+    $screen = @{
+        TaskName  = $ScreenTaskName
+        Action    = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\conhost.exe" -Argument "--headless `"$DestBinary`" screen"
+        Trigger   = New-ScheduledTaskTrigger -AtLogOn
+        Principal = New-ScheduledTaskPrincipal -GroupId $Users -RunLevel Limited
+        Settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+            -MultipleInstances Parallel -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero)
+    }
+    Register-ScheduledTask @screen -Force | Out-Null
+    Start-ScheduledTask -TaskName $ScreenTaskName
 }
 
 if (-not [IO.Path]::IsPathRooted($InstallDir) -or $InstallDir -match '["%&|<>^\r\n]') { throw "-InstallDir must be a full path." }
 
 if ($Uninstall) {
     if ($DryRun) {
-        Write-Output "Would remove $DestBinary and the task $TaskName, and keep $ConfigDir."
+        Write-Output "Would remove $DestBinary and the tasks $TaskName and $ScreenTaskName, and keep $ConfigDir."
         return
     }
     Assert-Administrator
