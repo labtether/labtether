@@ -88,7 +88,7 @@ docker compose cp labtether-hub-rs:/var/lib/labtether/certs/ca.crt ca.crt
 | Chrome on Linux | Settings, Privacy and security, Security, Manage certificates |
 | Firefox | Settings, Privacy & Security, View Certificates, Authorities, Import |
 
-The Hub's certificate is valid for 820 days, because Apple systems refuse a new one that is valid for more than 825. The Hub renews it when less than a year is left, without a restart. The CA stays the same, so you trust it once.
+With the CA trusted, macOS 27.3 accepts the Hub's certificate. Safari itself and iOS were not tested.
 
 Then open the address again. If you go past the warning instead, the connection is encrypted, but the browser does not check that it is your Hub that answers.
 

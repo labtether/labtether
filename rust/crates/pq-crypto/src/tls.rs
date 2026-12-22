@@ -1,10 +1,8 @@
 //! Post-quantum TLS 1.3 providers and builders backed by `aws-lc-rs`.
 
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::Arc;
 
 use rustls::crypto::{CryptoProvider, aws_lc_rs};
-use rustls::server::{ClientHello, ResolvesServerCert};
-use rustls::sign::CertifiedKey;
 use rustls::{ClientConfig, NamedGroup, RootCertStore, ServerConfig};
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
@@ -135,63 +133,6 @@ pub fn pq_server_config(
     key: PrivateKeyDer<'static>,
     strict_pq: bool,
 ) -> Result<ServerConfig, PqError> {
-    pq_server_config_with_identity(Arc::new(ServerIdentity::new(certs, key)?), strict_pq)
-}
-
-/// The certificate chain and key a running server shows. [`ServerIdentity::replace`] changes
-/// them for the connections that follow and leaves the open ones alone.
-#[derive(Debug)]
-pub struct ServerIdentity(RwLock<Arc<CertifiedKey>>);
-
-impl ServerIdentity {
-    /// Fails when the key does not belong to the first certificate.
-    pub fn new(
-        certs: Vec<CertificateDer<'static>>,
-        key: PrivateKeyDer<'static>,
-    ) -> Result<Self, PqError> {
-        Ok(Self(RwLock::new(certified_key(certs, key)?)))
-    }
-
-    /// Fails like [`ServerIdentity::new`], and then keeps what it has.
-    pub fn replace(
-        &self,
-        certs: Vec<CertificateDer<'static>>,
-        key: PrivateKeyDer<'static>,
-    ) -> Result<(), PqError> {
-        let new = certified_key(certs, key)?;
-        *self.0.write().unwrap_or_else(PoisonError::into_inner) = new;
-        Ok(())
-    }
-
-    /// The certificate chain in use, the server's own certificate first.
-    pub fn certs(&self) -> Vec<CertificateDer<'static>> {
-        self.current().cert.clone()
-    }
-
-    fn current(&self) -> Arc<CertifiedKey> {
-        Arc::clone(&self.0.read().unwrap_or_else(PoisonError::into_inner))
-    }
-}
-
-impl ResolvesServerCert for ServerIdentity {
-    fn resolve(&self, _hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
-        Some(self.current())
-    }
-}
-
-fn certified_key(
-    certs: Vec<CertificateDer<'static>>,
-    key: PrivateKeyDer<'static>,
-) -> Result<Arc<CertifiedKey>, PqError> {
-    let provider = aws_lc_rs::default_provider();
-    Ok(Arc::new(CertifiedKey::from_der(certs, key, &provider)?))
-}
-
-/// Like [`pq_server_config`], for a server whose certificate can change while it runs.
-pub fn pq_server_config_with_identity(
-    identity: Arc<ServerIdentity>,
-    strict_pq: bool,
-) -> Result<ServerConfig, PqError> {
     let provider = if strict_pq {
         pq_strict_crypto_provider()
     } else {
@@ -200,6 +141,6 @@ pub fn pq_server_config_with_identity(
     let config = ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])?
         .with_no_client_auth()
-        .with_cert_resolver(identity);
+        .with_single_cert(certs, key)?;
     Ok(config)
 }

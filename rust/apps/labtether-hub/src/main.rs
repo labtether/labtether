@@ -19,9 +19,8 @@ use labtether_hub_server::agent_updates::ReleaseSource;
 use labtether_hub_server::daemons::alert_evaluator::{AlertEvaluatorConfig, AlertEvaluatorDaemon};
 use labtether_hub_server::daemons::maintenance::{MaintenanceConfig, MaintenanceDaemon};
 use labtether_hub_server::{
-    AppState, known_as, parse_healthcheck_args, router, run_healthcheck, serve_pq_tls_with_identity,
+    AppState, known_as, parse_healthcheck_args, router, run_healthcheck, serve_pq_tls,
 };
-use labtether_pq_crypto::ServerIdentity;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
@@ -237,17 +236,16 @@ async fn main() {
         for line in first_start::next_steps(&env_get, addr, true, ca_pem.as_deref()) {
             eprintln!("labtether-hub: {line}");
         }
-        let identity = ServerIdentity::new(tls.certs, tls.key).unwrap_or_else(|err| {
-            eprintln!("labtether-hub: could not use the server certificate: {err}");
-            std::process::exit(1);
-        });
-        let identity = Arc::new(identity);
-        if let Some(own) = tls.auto_certs {
-            tokio::spawn(own.keep_fresh(Arc::clone(&identity)));
-        }
-        serve_pq_tls_with_identity(listener, app, identity, tls.strict_pq, shutdown_signal())
-            .await
-            .map_err(|err| format!("hub TLS server exited with error: {err}"))
+        serve_pq_tls(
+            listener,
+            app,
+            tls.certs,
+            tls.key,
+            tls.strict_pq,
+            shutdown_signal(),
+        )
+        .await
+        .map_err(|err| format!("hub TLS server exited with error: {err}"))
     } else {
         eprintln!("labtether-hub: listening on http://{addr}");
         for line in first_start::next_steps(&env_get, addr, false, None) {

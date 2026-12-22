@@ -12,14 +12,14 @@ use std::path::{Path, PathBuf};
 use labtether_pq_crypto::{load_pem_certs, load_pem_private_key};
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 
-use crate::auto_certs::{AutoCerts, system_clock};
+use crate::auto_certs::ensure_auto_certs;
 
 pub struct TlsMaterial {
     pub certs: Vec<CertificateDer<'static>>,
     pub key: PrivateKeyDer<'static>,
     pub strict_pq: bool,
-    /// The certificates the Hub makes for itself, in automatic mode only.
-    pub auto_certs: Option<AutoCerts>,
+    /// The CA the Hub made for itself, in automatic mode only.
+    pub auto_ca_path: Option<PathBuf>,
 }
 
 pub fn non_empty_env_with(get: &impl Fn(&str) -> Option<String>, name: &str) -> Option<String> {
@@ -98,7 +98,7 @@ pub fn resolve_tls_material_with(
                 certs,
                 key,
                 strict_pq,
-                auto_certs: None,
+                auto_ca_path: None,
             }));
         }
         (Some(_), None) | (None, Some(_)) => {
@@ -122,17 +122,16 @@ pub fn resolve_tls_material_with(
         ));
     }
 
-    let auto_certs = AutoCerts {
-        dir: auto_certs_dir(get),
-        external_url: non_empty_env_with(get, "LABTETHER_EXTERNAL_URL"),
-        ca_share_dir: non_empty_env_with(get, "LABTETHER_CA_SHARE_DIR").map(PathBuf::from),
-    };
-    let (certs, key) = auto_certs.load(system_clock())?;
+    let certs_dir = auto_certs_dir(get);
+    let external_url = non_empty_env_with(get, "LABTETHER_EXTERNAL_URL");
+    let ca_share_dir = non_empty_env_with(get, "LABTETHER_CA_SHARE_DIR").map(PathBuf::from);
+    let (certs, key) =
+        ensure_auto_certs(&certs_dir, external_url.as_deref(), ca_share_dir.as_deref())?;
     Ok(Some(TlsMaterial {
         certs,
         key,
         strict_pq,
-        auto_certs: Some(auto_certs),
+        auto_ca_path: Some(certs_dir.join("ca.crt")),
     }))
 }
 
@@ -243,10 +242,7 @@ mod tests {
         // Risk: without this path the Hub has no CA to hand out and its own
         // container health check fails, so the container never turns healthy.
         let ca_path = data_dir.join("certs/ca.crt");
-        assert_eq!(
-            mat1.auto_certs.map(|own| own.ca_path()).as_ref(),
-            Some(&ca_path)
-        );
+        assert_eq!(mat1.auto_ca_path.as_ref(), Some(&ca_path));
         assert_eq!(
             healthcheck_args_with_auto_ca(
                 &|k| env_first.get(k).cloned(),
