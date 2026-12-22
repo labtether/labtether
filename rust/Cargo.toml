@@ -100,6 +100,8 @@ labtether-ui-desktop = { path = "crates/ui-desktop" }
 # Shared runtime, post-quantum crypto, HTTP, and serialization dependencies.
 aws-lc-rs = { version = "1.20.0", features = ["prebuilt-nasm"] }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
+# Checks the passwords of accounts that were moved from LabTether 2.x.
+bcrypt = { version = "0.19.3", default-features = false, features = ["std"] }
 data-encoding = "2.11"
 ed25519-dalek = "3.0"
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }

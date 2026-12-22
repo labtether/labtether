@@ -1,6 +1,7 @@
 //! Hub authentication, RBAC roles, password hashing, sessions, and scoped API keys.
 
 mod accounts;
+mod old_password;
 mod password;
 mod service;
 #[cfg(test)]
