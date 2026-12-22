@@ -2,6 +2,7 @@
 //! correlated command dispatch, single-use remote-view tickets, and terminal
 //! session status.
 
+mod terminals;
 #[cfg(test)]
 mod tests;
 
@@ -21,6 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::access;
 use crate::audit_log::AuditLog;
+use crate::devices::Devices;
 pub use crate::http_util::ErrorBody;
 use crate::http_util::{ApiError, no_store_json, read_json_body};
 
@@ -50,6 +52,7 @@ pub struct RealtimeApiState {
     terminals: Arc<TerminalSessionBroker>,
     tickets: Arc<RemoteViewTicketStore>,
     audit: AuditLog,
+    devices: Devices,
 }
 
 impl Default for RealtimeApiState {
@@ -60,6 +63,7 @@ impl Default for RealtimeApiState {
             terminals: Arc::new(TerminalSessionBroker::default()),
             tickets: Arc::new(RemoteViewTicketStore::default()),
             audit: AuditLog::default(),
+            devices: Devices::default(),
         }
     }
 }
@@ -78,12 +82,19 @@ impl RealtimeApiState {
             terminals,
             tickets,
             audit: AuditLog::default(),
+            devices: Devices::default(),
         }
     }
 
     /// Writes commands to the Hub's shared audit log.
     pub fn with_audit(mut self, audit: AuditLog) -> Self {
         self.audit = audit;
+        self
+    }
+
+    /// Knows the Hub's devices, which a terminal is opened on.
+    pub fn with_devices(mut self, devices: Devices) -> Self {
+        self.devices = devices;
         self
     }
 
@@ -191,9 +202,7 @@ pub struct TerminalSessionStatus {
 }
 
 /// Response returned by `GET /api/v2/terminal/sessions`.
-///
-/// `active_count` is `None` until `TerminalSessionBroker` exposes read access
-/// to active sessions, so callers never mistake an unreadable broker for zero.
+/// It holds only the caller's own terminals.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TerminalSessionsResponse {
     pub status: String,
@@ -208,7 +217,10 @@ pub fn realtime_router(state: RealtimeApiState) -> Router {
         .route("/api/v2/agents/{asset_id}/command", post(dispatch_command))
         .route("/api/v2/remote-view/tickets", post(issue_ticket))
         .route("/api/v2/remote-view/tickets/redeem", post(redeem_ticket))
-        .route("/api/v2/terminal/sessions", get(list_terminal_sessions))
+        .route(
+            "/api/v2/terminal/sessions",
+            get(terminals::list).post(terminals::open),
+        )
         .with_state(state)
 }
 
@@ -332,30 +344,6 @@ async fn redeem_ticket(
         expires_unix: instant_to_unix_secs(ticket.expires_at),
     };
     Ok(no_store_json(StatusCode::OK, response))
-}
-
-async fn list_terminal_sessions(
-    State(state): State<RealtimeApiState>,
-    headers: HeaderMap,
-) -> Result<Json<TerminalSessionsResponse>, ApiError> {
-    require_bearer(&state, &headers)?;
-    let sessions: Vec<TerminalSessionStatus> = state
-        .terminals
-        .list_sessions()
-        .into_iter()
-        .map(|info| TerminalSessionStatus {
-            session_id: info.session_id,
-            asset_id: info.asset_id,
-            cols: info.size.cols,
-            rows: info.size.rows,
-        })
-        .collect();
-    let active_count = Some(sessions.len());
-    Ok(Json(TerminalSessionsResponse {
-        status: TERMINAL_STATUS_OK.to_owned(),
-        active_count,
-        sessions,
-    }))
 }
 
 fn validate_command_request(req: &mut CommandRequestData) -> Result<(), ApiError> {

@@ -202,7 +202,8 @@ impl AppState {
             Arc::clone(&terminals),
             tickets,
         )
-        .with_audit(audit.clone());
+        .with_audit(audit.clone())
+        .with_devices(devices.clone());
         let ops_control = OpsControlState::new(
             Arc::clone(&api_tokens),
             Arc::new(RwLock::new(PowerController::default())),

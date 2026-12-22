@@ -14,7 +14,7 @@ use crate::ws_broker::{AgentSessionInfo, BrokerFrame, CommandReply, RemoteViewPr
 
 use super::{
     DEFAULT_COMMAND_TIMEOUT_SECS, IssueRemoteViewTicketResponse, RealtimeApiState,
-    RedeemRemoteViewTicketResponse, TERMINAL_STATUS_OK, TerminalSessionsResponse, realtime_router,
+    RedeemRemoteViewTicketResponse, realtime_router,
 };
 
 struct RealtimeTestServer {
@@ -226,33 +226,6 @@ async fn connected_agents_and_terminal_sessions_endpoints() {
     assert_eq!(status, StatusCode::OK.as_u16());
     let after: Vec<AgentSessionInfo> = serde_json::from_slice(&body).expect("decode after");
     assert_eq!(after, vec![s2]);
-
-    let _handle = server
-        .state
-        .terminals()
-        .open_session("term-01", "node-02", 120, 40)
-        .expect("open terminal session");
-    let (status, _, body) = server
-        .send("GET", "/api/v2/terminal/sessions", auth, None)
-        .await;
-    assert_eq!(status, StatusCode::OK.as_u16());
-    let term: TerminalSessionsResponse = serde_json::from_slice(&body).expect("decode terminal");
-    assert_eq!(term.status, TERMINAL_STATUS_OK);
-    assert_eq!(term.active_count, Some(1));
-    assert_eq!(term.sessions.len(), 1);
-    assert_eq!(term.sessions[0].session_id, "term-01");
-    assert_eq!(term.sessions[0].asset_id, "node-02");
-    assert_eq!((term.sessions[0].cols, term.sessions[0].rows), (120, 40));
-
-    assert!(server.state.terminals().close_session("term-01", "done"));
-    let (status, _, body) = server
-        .send("GET", "/api/v2/terminal/sessions", auth, None)
-        .await;
-    assert_eq!(status, StatusCode::OK.as_u16());
-    let after_term: TerminalSessionsResponse =
-        serde_json::from_slice(&body).expect("decode closed terminal");
-    assert_eq!(after_term.active_count, Some(0));
-    assert!(after_term.sessions.is_empty());
 }
 
 /// Risk: command dispatch misclassifying disconnected hosts or stalled replies

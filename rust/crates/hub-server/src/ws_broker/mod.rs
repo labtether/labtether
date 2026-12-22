@@ -16,9 +16,9 @@ pub use remote_view::{
     RemoteViewProtocol, RemoteViewTicket, RemoteViewTicketStore,
 };
 pub use terminal::{
-    DEFAULT_TERMINAL_INPUT_CAPACITY, DEFAULT_TERMINAL_OUTPUT_CAPACITY, MAX_TERMINAL_CHUNK_BYTES,
-    MAX_TERMINAL_DIMENSION, MIN_TERMINAL_DIMENSION, TerminalEvent, TerminalSessionBroker,
-    TerminalSessionHandle, TerminalSessionInfo, TerminalSize,
+    AttachedTerminal, MAX_TERMINAL_CHUNK_BYTES, MAX_TERMINAL_DIMENSION, MAX_TERMINALS,
+    MAX_TERMINALS_PER_PERSON, MIN_TERMINAL_DIMENSION, OpeningTerminal, TERMINAL_CAPABILITY,
+    TerminalEvent, TerminalRefusal, TerminalSessionBroker, TerminalSessionInfo, TerminalSize,
 };
 pub use websocket::{
     BrokerFrame, DEFAULT_OUTBOUND_CAPACITY, DeviceSecret, MAX_WS_FRAME_BYTES, REGISTER_TIMEOUT,
