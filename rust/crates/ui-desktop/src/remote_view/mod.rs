@@ -335,13 +335,7 @@ impl RemoteScreen {
 
     /// The part of the screen in view: one monitor, or all of them.
     fn part(&self) -> Rect {
-        let (width, height) = self.picture.size();
-        let whole = Rect {
-            x: 0,
-            y: 0,
-            width,
-            height,
-        };
+        let whole = self.picture.whole();
         let monitor = self.live.as_ref().and_then(|live| live.monitor);
         let part = monitor.map_or(whole, |monitor| monitor.overlap(whole));
         if part.is_empty() { whole } else { part }

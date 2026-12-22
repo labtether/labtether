@@ -70,8 +70,14 @@ impl Picture {
         Leftover(pieces.map(|piece| piece.image).collect())
     }
 
-    pub fn size(&self) -> (u32, u32) {
-        (self.width, self.height)
+    /// All of the screen.
+    pub fn whole(&self) -> Rect {
+        Rect {
+            x: 0,
+            y: 0,
+            width: self.width,
+            height: self.height,
+        }
     }
 
     /// What there is to draw. It stays as it is when the picture changes.

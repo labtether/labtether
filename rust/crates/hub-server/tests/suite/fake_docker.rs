@@ -35,7 +35,7 @@ pub struct FakeDocker {
 
 impl FakeDocker {
     pub async fn start(client_certificates: bool) -> Self {
-        Self::serving(routes(), client_certificates).await
+        Self::serving(docker_routes(), client_certificates).await
     }
 
     pub async fn serving(routes: Router, client_certificates: bool) -> Self {

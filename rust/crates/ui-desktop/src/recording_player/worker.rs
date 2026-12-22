@@ -118,9 +118,7 @@ async fn read(
     parts: Sender<RecordingPart>,
 ) -> Result<(), String> {
     let address = &config.hub_url;
-    let (hub, _) = Hub::open(config)
-        .await
-        .map_err(|failure| failure.message(address))?;
+    let hub = Hub::known(config).map_err(|failure| failure.message(address))?;
     let mut next = Some(0);
     while let Some(from) = next {
         let part = match timeout(READ_TIME, hub.client.read_recording(id, from)).await {

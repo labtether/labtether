@@ -109,9 +109,9 @@ impl RecordingPlayer {
                     ),
             );
         }
-        let (pieces, size) = (self.picture.pieces(), self.picture.size());
+        let (pieces, whole) = (self.picture.pieces(), self.picture.whole());
         let paint = move |view: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
-            let place = Place::scaled(view, size);
+            let place = Place::scaled(view, whole);
             for piece in pieces {
                 piece.paint(place, window);
             }

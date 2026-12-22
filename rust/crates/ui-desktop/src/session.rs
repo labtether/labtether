@@ -265,6 +265,7 @@ impl DesktopShell {
         {
             // A Hub that was not there has not heard what to follow.
             session.looked = None;
+            self.docker.watched = None;
         }
         if changed || self.state.connection != connection {
             cx.notify();
@@ -277,8 +278,8 @@ impl DesktopShell {
             return;
         };
         session.services.request_refresh();
-        self.reload_files();
         session.looked = None;
+        self.reload_files();
         if self.state.connection != ConnectionState::Connected {
             self.state.begin_connect();
         }
