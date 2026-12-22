@@ -282,10 +282,12 @@ function Register-AgentTask {
     Register-ScheduledTask @task -Force | Out-Null
     Start-ScheduledTask -TaskName $TaskName
 
-    # Runs as the person, without a window of its own and without more rights than they have.
+    # Runs as the person, without a window of its own and without more rights than they have. The
+    # helper ends when an update replaced its program, and starts again as the new one.
+    $loop = "for /l %i in (1,0,2) do (`"$DestBinary`" screen & ping -n 11 127.0.0.1 >nul)"
     $screen = @{
         TaskName  = $ScreenTaskName
-        Action    = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\conhost.exe" -Argument "--headless `"$DestBinary`" screen"
+        Action    = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\conhost.exe" -Argument "--headless `"$env:SystemRoot\System32\cmd.exe`" /d /q /s /c `"$loop`""
         Trigger   = New-ScheduledTaskTrigger -AtLogOn
         Principal = New-ScheduledTaskPrincipal -GroupId $Users -RunLevel Limited
         Settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `

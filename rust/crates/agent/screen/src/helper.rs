@@ -2,22 +2,27 @@
 
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
 use labtether_agent_platform::screen::{Ask, MAX_LINE_BYTES, Obstacle, State};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::time::timeout;
+use tokio::task::JoinSet;
+use tokio::time::{interval, sleep, timeout};
 
 use crate::clipboard::Board;
 use crate::door::{Door, Stream};
 use crate::lock::Lock;
 use crate::notice::{self, Notices};
+use crate::program::Program;
 use crate::{session, source};
 
 const ASK_TIME: Duration = Duration::from_secs(5);
 /// After an error, so that it does not come again at once.
 const PAUSE: Duration = Duration::from_secs(1);
+/// How soon the helper notices an update of the agent.
+const PROGRAM_CHECK: Duration = Duration::from_secs(5);
 
 /// What each open screen needs.
 #[derive(Clone)]
@@ -29,6 +34,10 @@ pub struct Shared {
 /// Has to run on the main thread, where macOS wants its windows. It ends with the session of
 /// the person.
 pub fn run() -> ExitCode {
+    let program = Program::running().inspect_err(|error| {
+        log::warn!("the screen helper will not notice an update: {error}");
+    });
+    let program = program.ok().map(Arc::new);
     // The question and the line that says who is watching need windows. Without them there is no
     // helper, and so the device does not offer its screen.
     let windows = match notice::prepare() {
@@ -42,39 +51,59 @@ pub fn run() -> ExitCode {
         notices: windows.notices(),
         board: Arc::default(),
     };
+    let is_replaced = Arc::new(AtomicBool::new(false));
+    let (own, replaced) = (program.clone(), Arc::clone(&is_replaced));
     let work = thread::Builder::new()
         .name("labtether-screen".to_owned())
         .spawn(move || {
             let notices = shared.notices.clone();
-            if let Err(error) = listen(shared) {
-                log::error!("the screen helper stops: {error}");
+            match listen(shared, own.as_deref()) {
+                Ok(()) => replaced.store(true, Ordering::Release),
+                Err(error) => log::error!("the screen helper stops: {error}"),
             }
             notices.quit();
         });
-    match work {
-        Ok(_) => windows.run(),
-        Err(_) => ExitCode::FAILURE,
+    if work.is_err() {
+        return ExitCode::FAILURE;
+    }
+    let ended = windows.run();
+    match program {
+        Some(program) if is_replaced.load(Ordering::Acquire) => program.start_again(),
+        _ => ended,
     }
 }
 
-fn listen(shared: Shared) -> std::io::Result<()> {
+/// Until the program was replaced, or something fails.
+fn listen(shared: Shared, program: Option<&Program>) -> std::io::Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    runtime.block_on(serve(shared))
+    runtime.block_on(serve(shared, program))
 }
 
-async fn serve(shared: Shared) -> std::io::Result<()> {
+async fn serve(shared: Shared, program: Option<&Program>) -> std::io::Result<()> {
     let mut door = Door::open()?;
     log::info!("the screen helper is ready");
+    let mut open = JoinSet::new();
+    let mut check = interval(PROGRAM_CHECK);
     loop {
-        match door.next().await {
-            Ok(stream) => {
-                tokio::spawn(answer(stream, shared.clone()));
-            }
-            Err(error) => {
-                log::warn!("the agent could not connect: {error}");
-                tokio::time::sleep(PAUSE).await;
+        tokio::select! {
+            next = door.next() => match next {
+                Ok(stream) => {
+                    open.spawn(answer(stream, shared.clone()));
+                }
+                Err(error) => {
+                    log::warn!("the agent could not connect: {error}");
+                    sleep(PAUSE).await;
+                }
+            },
+            _ = check.tick() => {
+                while open.try_join_next().is_some() {}
+                // An open screen goes on, and the next one comes from the new program.
+                if open.is_empty() && program.is_some_and(Program::is_replaced) {
+                    log::info!("the agent was updated, so the screen helper starts again");
+                    return Ok(());
+                }
             }
         }
     }

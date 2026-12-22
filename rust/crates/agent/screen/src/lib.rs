@@ -7,6 +7,7 @@
 //!   speaks VNC with the viewer. It captures only what the viewer asks for.
 //! - `source` is what a system has to offer for that, with one module for each system.
 //! - `notice` draws the question and the line that says who is watching.
+//! - `program` notices an update of the agent.
 //! - `clipboard` passes on copied text while somebody may control the device.
 
 #![forbid(unsafe_code)]
@@ -16,6 +17,7 @@ mod door;
 mod helper;
 mod lock;
 mod notice;
+mod program;
 mod session;
 mod source;
 
