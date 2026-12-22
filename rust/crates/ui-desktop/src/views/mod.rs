@@ -35,7 +35,7 @@ mod users;
 mod webhooks;
 mod words;
 
-use gpui::{AnyElement, Context, IntoElement, SharedString};
+use gpui::{AnyElement, Context, Entity, IntoElement, SharedString};
 use labtether_ui_state::{DesktopState, Page};
 use long_list::LongList;
 
@@ -43,6 +43,7 @@ use crate::DesktopShell;
 use crate::clock::Clock;
 use crate::form_dialog::FormInputs;
 use crate::inputs::Inputs;
+use crate::remote_view::RemoteScreen;
 
 /// What a page may read while it draws.
 pub(crate) struct Ui<'a> {
@@ -51,6 +52,7 @@ pub(crate) struct Ui<'a> {
     pub form_inputs: Option<&'a FormInputs>,
     pub logs_list: &'a LongList,
     pub audit_list: &'a LongList,
+    pub remote: &'a Entity<RemoteScreen>,
     pub clock: &'a Clock,
     pub version: &'a str,
 }
@@ -64,6 +66,8 @@ pub(crate) struct PageView {
     pub body: AnyElement,
     /// The body is as high as the page and scrolls by itself.
     pub fills: bool,
+    /// The page is as wide as the window lets it be.
+    pub is_wide: bool,
     /// Details of the chosen item. The key starts the panel at the top again when it changes.
     pub panel: Option<(SharedString, AnyElement)>,
 }
@@ -75,6 +79,7 @@ impl PageView {
             toolbar: None,
             body: body.into_any_element(),
             fills: false,
+            is_wide: false,
             panel: None,
         }
     }
@@ -111,7 +116,7 @@ fn render_page(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
         Page::Containers => containers::render(ui, cx),
         Page::Terminal => terminal::render(),
         Page::Files => files::render(),
-        Page::RemoteView => remote_view::render(),
+        Page::RemoteView => remote_view::render(ui, cx),
         Page::Logs => logs::render(ui, cx),
         Page::Alerts => alerts::render(ui, cx),
         Page::Actions => actions::render(ui, cx),

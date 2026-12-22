@@ -68,6 +68,7 @@ const KNOWN_SCOPE_CATEGORIES: &[&str] = &[
     "failover",
     "bulk",
     "terminal",
+    "remote-view",
     "dead-letters",
     "logs",
     "credentials",

@@ -34,6 +34,7 @@ impl DesktopShell {
             form_inputs: self.form_inputs.as_ref(),
             logs_list: &self.logs_list,
             audit_list: &self.audit_list,
+            remote: &self.remote,
             clock,
             version: &self.version,
         }
@@ -47,14 +48,15 @@ impl Render for DesktopShell {
         let clock = Clock::system();
         let ui = self.ui(&clock);
         let gutter = gutter(window);
-        let content = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w(px(0.0))
-            .h_full()
-            .child(column(gutter).child(palette::search_field(cx)))
-            .child(page(&ui, gutter, cx));
+        let content = div().flex().flex_col().flex_1().min_w(px(0.0)).h_full();
+        let full_screen = self.has_full_screen(cx);
+        let content = if full_screen {
+            content.child(self.remote.clone())
+        } else {
+            content
+                .child(column(gutter).child(palette::search_field(cx)))
+                .child(page(&ui, gutter, cx))
+        };
 
         let root = div()
             .key_context(KEY_CONTEXT)
@@ -66,7 +68,7 @@ impl Render for DesktopShell {
             .bg(solid(theme().canvas))
             .font_family(self.font.clone())
             .text_body()
-            .child(sidebar::render(&ui, cx))
+            .when(!full_screen, |root| root.child(sidebar::render(&ui, cx)))
             .child(content)
             .child(toasts(&ui, cx))
             .children(dialogs::render(
@@ -99,6 +101,7 @@ fn page(ui: &Ui, gutter: f32, cx: &Context<DesktopShell>) -> Div {
         toolbar,
         body,
         fills,
+        is_wide,
         panel,
     } = render_page(ui, cx);
     let banner = problem(ui.state, ui.clock).map(|message| banner(message, ui, cx));
@@ -123,6 +126,7 @@ fn page(ui: &Ui, gutter: f32, cx: &Context<DesktopShell>) -> Div {
     let panel =
         panel.map(|(key, panel)| scroll_area(format!("panel-{key}")).flex_none().child(panel));
     column(gutter)
+        .when(is_wide, |column| column.max_w_full())
         .flex_1()
         .min_h(px(0.0))
         .child(

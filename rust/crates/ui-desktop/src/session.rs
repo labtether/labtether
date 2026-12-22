@@ -57,6 +57,7 @@ impl LiveHubConfig {
 impl DesktopShell {
     /// Uses `config` right away. The pages fill when the Hub answers.
     pub(crate) fn connect_to(&mut self, config: LiveHubConfig, cx: &mut Context<Self>) {
+        self.leave_screen(cx);
         self.show_config(&config);
         self.session = Some(self.start_session(config.clone(), cx));
         self.session_config = Some(config);

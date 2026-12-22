@@ -13,6 +13,7 @@ pub mod http_util;
 pub mod mcp;
 mod not_modified;
 pub mod pg_backing;
+pub mod remote_view;
 mod restore_hold;
 pub mod routes_admin;
 pub mod routes_auth;
@@ -44,6 +45,7 @@ pub use healthcheck::{
 };
 pub use mcp::{McpState, mcp_router};
 pub use pg_backing::{PgDomainSummary, PgHubRepos};
+pub use remote_view::{RemoteViewState, remote_view_router};
 pub use restore_hold::RestoreHold;
 pub use routes_admin::{AdminApiState, admin_router};
 pub use routes_auth::{AuthApiState, auth_router};
@@ -87,6 +89,7 @@ pub fn router(state: AppState) -> Router {
     let auth = state.auth().clone();
     let connectors = state.connectors().clone();
     let realtime = state.realtime().clone();
+    let remote_view = state.remote_view().clone();
     let ops_control = state.ops_control().clone();
     let v2_compat = state.v2_compat().clone();
     let ws = state.ws().clone();
@@ -117,6 +120,7 @@ pub fn router(state: AppState) -> Router {
         .merge(auth_router(auth))
         .merge(connectors_router(connectors))
         .merge(realtime_router(realtime))
+        .merge(remote_view_router(remote_view))
         .merge(ops_control_router(ops_control))
         .merge(v2_compat_router(v2_compat))
         .merge(ws_router(ws))

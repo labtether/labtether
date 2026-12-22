@@ -36,6 +36,9 @@ mod access_removal;
 #[path = "suite/run_scopes.rs"]
 mod run_scopes;
 
+#[path = "suite/remote_view.rs"]
+mod remote_view;
+
 #[path = "suite/fake_docker.rs"]
 mod fake_docker;
 

@@ -161,7 +161,7 @@ fn heartbeat_provider_populates_host_metadata() {
         .unwrap()
         .unwrap();
     cfg.transport.capabilities = vec!["heartbeat".to_owned(), "exec".to_owned()];
-    let provider = HostHeartbeatProvider::new(&cfg.transport, "3.0.0".to_owned());
+    let provider = HostHeartbeatProvider::new(&cfg.transport, "3.0.0".to_owned(), None);
     let hb = provider.sample();
     assert_eq!(hb.asset_id, "nas01");
     assert_eq!(hb.name, "nas01.local");
@@ -186,6 +186,7 @@ fn command_executor_allows_safe_diagnostics_and_rejects_injection() {
         "nas01".to_owned(),
         "3.0.0-test".to_owned(),
         HubActions::with_features(Features::new(), "nas01".to_owned()),
+        None,
     );
     assert_eq!(
         exec.execute(cmd("version")),

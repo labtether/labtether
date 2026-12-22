@@ -7,6 +7,7 @@
 //! - `hub_lists` names the lists of the Hub, and `hub_map` turns them into rows.
 //! - `launch` opens the window first and then finds the Hub.
 //! - `connect` sets up the Hub, and `store` remembers it.
+//! - `remote_view` shows the screen of a device.
 //! - `form_dialog` runs the forms, and `hub_calls` sends every change.
 
 mod answers;
@@ -23,6 +24,7 @@ mod launch;
 mod live;
 mod live_events;
 mod live_sync;
+mod remote_view;
 pub mod services;
 mod session;
 mod store;
@@ -31,8 +33,8 @@ mod views;
 use std::sync::Arc;
 
 use gpui::{
-    ClipboardItem, Context, FocusHandle, ScrollHandle, SharedString, Subscription, Task, Window,
-    WindowAppearance,
+    ClipboardItem, Context, Entity, FocusHandle, ScrollHandle, SharedString, Subscription, Task,
+    Window, WindowAppearance,
 };
 use labtether_ui_kit::{ui_font, use_light_theme};
 use labtether_ui_state::{
@@ -46,6 +48,7 @@ pub use hub_lists::{FullSyncSnapshot, ListAnswer};
 use inputs::Inputs;
 pub use launch::{Environment, Startup};
 pub use live::{ActionAnswer, DEFAULT_POLL_INTERVAL, HubUpdate, LiveHubConfig};
+use remote_view::RemoteScreen;
 pub use services::{LivePlatformServices, LogQuery, PlatformServices, Watch};
 use session::{Candidate, HubSession, NextDialog};
 pub use store::{HubStore, SavedHub};
@@ -68,6 +71,7 @@ pub struct DesktopShell {
     palette_scroll: ScrollHandle,
     logs_list: LongList,
     audit_list: LongList,
+    remote: Entity<RemoteScreen>,
     /// The Hub on screen.
     session: Option<HubSession>,
     /// How `session` was set up, so that editing the connection can keep the token.
@@ -97,6 +101,7 @@ impl DesktopShell {
         ];
         follow_system_theme(window);
         let inputs = Inputs::new(&state, &mut subscriptions, cx);
+        let remote = Self::new_remote_screen(&mut subscriptions, window, cx);
         Self {
             state,
             inputs,
@@ -111,6 +116,7 @@ impl DesktopShell {
             palette_scroll: ScrollHandle::new(),
             logs_list: LongList::new(),
             audit_list: LongList::new(),
+            remote,
             session: None,
             session_config: None,
             candidate: None,
@@ -297,6 +303,8 @@ impl DesktopShell {
             Page::Containers => infra.show_container_hosts = false,
             Page::Actions => self.state.automation.selected_action_id = None,
             Page::Schedules => self.state.automation.selected_schedule_id = None,
+            // Escape does not close a screen that is open.
+            Page::RemoteView if !self.remote.read(cx).is_open() => self.leave_screen(cx),
             _ => {}
         }
         cx.notify();

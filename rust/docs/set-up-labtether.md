@@ -115,6 +115,22 @@ The device is listed on the Devices page with the status Online. On the device i
 sudo labtether-agent-rs status
 ```
 
+## See the screen of a device
+
+Remote View shows the screen that a VNC server on the device offers. Add its address to the agent's settings:
+
+```text
+LABTETHER_REMOTE_VIEW_VNC=127.0.0.1:5900
+```
+
+- Linux: `/etc/labtether/agent.env`, then `sudo systemctl restart labtether-agent-rs`
+- macOS: `/etc/labtether/agent.env`, then `sudo launchctl kickstart -k system/com.labtether.agent`
+- Windows: `C:\ProgramData\LabTether\agent.env`, then restart the device
+
+The address must be on the device itself. When the VNC server answers, the device has a Remote View button in the desktop app. The app asks for the VNC password each time and does not save it.
+
+A viewer account can watch the screen. Typing and clicking needs the role operator or admin.
+
 ## When it does not connect
 
 The installer and `labtether-agent-rs status` print the last error. The agent keeps trying, so a fixed setting is enough.
