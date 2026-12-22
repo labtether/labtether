@@ -1,4 +1,5 @@
-//! Where the monitors are, what the pointer looks like, and whether the clipboard changed.
+//! Where the monitors are and that they stay on, what the pointer looks like, and whether the
+//! clipboard changed.
 
 use std::ffi::c_void;
 use std::io;
@@ -9,6 +10,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
 };
 use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
+use windows_sys::Win32::System::Power::{ES_DISPLAY_REQUIRED, SetThreadExecutionState};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CURSOR_SHOWING, CURSORINFO, GetCursorInfo, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_NO, IDC_SIZEALL,
     IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, LoadCursorW,
@@ -119,6 +121,12 @@ pub fn pointer() -> Option<Pointer> {
         y: info.ptScreenPos.y,
         shape: known.map_or(PointerShape::Other, |(_, shape)| shape),
     })
+}
+
+/// Starts the time again after which Windows turns the monitors off. It does not turn them on.
+pub fn stay_on() {
+    // SAFETY: the call takes a number and returns one.
+    unsafe { SetThreadExecutionState(ES_DISPLAY_REQUIRED) };
 }
 
 /// Another number after each change of the clipboard.

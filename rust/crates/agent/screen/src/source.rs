@@ -58,13 +58,21 @@ impl Stop {
     /// The reason goes to the log of the helper, and the person gets the outcome.
     pub fn lost(why: impl fmt::Display) -> Self {
         log::warn!("the screen cannot be read: {why}");
-        Self("The screen of this device cannot be shown any more.".to_owned())
+        Self("The screen of this device cannot be shown.".to_owned())
     }
 }
 
 /// What stops this session from being shown, apart from a lock.
 pub fn obstacle() -> Option<Obstacle> {
     system::obstacle()
+}
+
+/// Whether the helper cannot open a window here, not even for the question.
+pub fn misses_library() -> bool {
+    #[cfg(target_os = "linux")]
+    return system::misses_library();
+    #[cfg(not(target_os = "linux"))]
+    false
 }
 
 /// Whether the system itself asks the person at the device each time.
@@ -81,6 +89,8 @@ pub async fn open(control: bool) -> Result<Source, Stop> {
 #[cfg(target_os = "linux")]
 mod linux {
     use labtether_agent_platform::screen::Obstacle;
+    use xkbcommon_dl::x11::xkbcommon_x11_option;
+    use xkbcommon_dl::xkbcommon_option;
 
     use super::{Source, Stop};
     use crate::{wayland, x11};
@@ -94,8 +104,15 @@ mod linux {
         std::env::var_os("WAYLAND_DISPLAY").is_some_and(|name| !name.is_empty())
     }
 
+    /// winit loads both when it opens its first window, and gives up the program without them.
+    pub fn misses_library() -> bool {
+        xkbcommon_option().is_none() || (!is_wayland() && xkbcommon_x11_option().is_none())
+    }
+
     pub fn obstacle() -> Option<Obstacle> {
-        if is_wayland() {
+        if misses_library() {
+            Some(Obstacle::NoLibrary)
+        } else if is_wayland() {
             wayland::obstacle()
         } else {
             None

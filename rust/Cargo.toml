@@ -185,6 +185,7 @@ softbuffer = { version = "0.4.8", default-features = false, features = ["wayland
 windows-capture = "2.0.1"
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "wayland", "wayland-dlopen", "x11"] }
 x11rb = { version = "0.14.0", features = ["damage", "randr", "xfixes", "xkb", "xtest"] }
+xkbcommon-dl = { version = "0.4.2", features = ["x11"] }
 xkeysym = "0.2.1"
 
 # The same for macOS, only for `labtether-agent-macos-sys`.

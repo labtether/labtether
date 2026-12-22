@@ -11,16 +11,22 @@ use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{CursorIcon, Window, WindowAttributes, WindowId, WindowLevel};
 
-use super::Answer;
 use super::draw::{Button, Drawing, Pen, Spot};
+use super::room::Room;
+use super::{Answer, Words};
 
 /// From the upper edge of the screen, and between two notices.
 const GAP: f64 = 8.0;
+
+type Corner = PhysicalPosition<f64>;
 
 pub struct Card {
     pub id: u64,
     pub is_question: bool,
     window: Rc<Window>,
+    /// How many notices were above this one.
+    row: usize,
+    corner: Option<Corner>,
     surface: Surface<Rc<Window>, Rc<Window>>,
     text: String,
     scale: f32,
@@ -35,17 +41,18 @@ pub struct Card {
 impl Card {
     pub fn open(
         windows: &ActiveEventLoop,
+        room: Option<Room>,
         pen: &mut Pen,
-        id: u64,
-        text: String,
-        is_question: bool,
+        words: Words,
         row: usize,
-        answers: UnboundedSender<Answer>,
     ) -> Result<Self, String> {
-        let monitor = windows
-            .primary_monitor()
-            .or_else(|| windows.available_monitors().next());
-        let scale = monitor.as_ref().map_or(1.0, |it| it.scale_factor());
+        let Words {
+            id,
+            text,
+            is_question,
+            answers,
+        } = words;
+        let scale = room.map_or(1.0, |room| room.scale);
         let drawing = pen.draw(&text, buttons(is_question), 0, scale as f32);
         let size = PhysicalSize::new(drawing.width, drawing.height);
         let mut look = attributes(is_question)
@@ -56,17 +63,9 @@ impl Card {
             .with_window_level(WindowLevel::AlwaysOnTop)
             // Somebody may be typing.
             .with_active(false);
-        if let Some(monitor) = monitor {
-            let (corner, room) = (monitor.position(), monitor.size());
-            let x = f64::from(room.width.saturating_sub(size.width)) / 2.0;
-            let y = if is_question {
-                f64::from(room.height.saturating_sub(size.height)) / 3.0
-            } else {
-                let step = f64::from(size.height) + GAP * scale;
-                GAP * scale + step * row as f64
-            };
-            let corner = (f64::from(corner.x) + x, f64::from(corner.y) + y);
-            look = look.with_position(PhysicalPosition::new(corner.0, corner.1));
+        let corner = room.map(|room| place(room, size, is_question, row));
+        if let Some(corner) = corner {
+            look = look.with_position(corner);
         }
         let window = windows.create_window(look);
         let window = Rc::new(window.map_err(|error| error.to_string())?);
@@ -78,6 +77,8 @@ impl Card {
             is_question,
             surface: surface.map_err(|error| error.to_string())?,
             window,
+            row,
+            corner,
             text,
             scale: scale as f32,
             drawing,
@@ -90,6 +91,18 @@ impl Card {
 
     pub fn is(&self, window: WindowId) -> bool {
         self.window.id() == window
+    }
+
+    /// The screen may have got another size, and the notice would be beside it.
+    pub fn stay_on_screen(&mut self, room: Room) {
+        let size = PhysicalSize::new(self.drawing.width, self.drawing.height);
+        let corner = place(room, size, self.is_question, self.row);
+        if self.corner != Some(corner) {
+            self.window.set_outer_position(corner);
+            self.corner = Some(corner);
+            // X11 keeps the move back until something else is asked for.
+            self.window.request_redraw();
+        }
     }
 
     pub fn take(&mut self, event: &WindowEvent, pen: &mut Pen) -> Result<(), String> {
@@ -177,6 +190,18 @@ impl Card {
     fn say(&self, answer: Answer) {
         let _ = self.answers.send(answer);
     }
+}
+
+/// In the middle: a question in the upper half, a line at the upper edge below the others.
+fn place(room: Room, size: PhysicalSize<u32>, is_question: bool, row: usize) -> Corner {
+    let x = f64::from(room.size.width.saturating_sub(size.width)) / 2.0;
+    let y = if is_question {
+        f64::from(room.size.height.saturating_sub(size.height)) / 3.0
+    } else {
+        let gap = GAP * room.scale;
+        gap + (f64::from(size.height) + gap) * row as f64
+    };
+    Corner::new(f64::from(room.corner.x) + x, f64::from(room.corner.y) + y)
 }
 
 /// The first one is chosen for the keyboard, so Enter never lets somebody in by accident.

@@ -158,7 +158,7 @@ A viewer sees how devices are doing, but not their screens, files, terminals, pr
 
 The agent shows the screen of the person who is signed in at the device. The login screen and a locked screen are not shown.
 
-- Linux with X11: works after the next sign-in.
+- Linux with X11: works after the next sign-in. It needs the package `libxkbcommon-x11-0` (its name on Debian and Ubuntu), which most desktops already have.
 - Linux with Wayland: the desktop asks the person each time, also with `on`. It needs the packages `gstreamer1.0-tools` and `gstreamer1.0-pipewire` (their names on Debian and Ubuntu).
 - macOS: allow `labtether-agent-rs` under System Settings > Privacy & Security, in Screen & System Audio Recording and, for typing and clicking, in Accessibility.
 - Windows: windows of programs that run as administrator are shown and do not take keys and clicks.

@@ -14,7 +14,7 @@ use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
 
 use super::Failure;
-use super::keys::{Layout, Place};
+use super::keys::{Held, Layout, Place};
 use crate::source::Hands;
 
 const SHIFT: u32 = 0xffe1;
@@ -33,15 +33,6 @@ pub struct Input {
     buttons: u8,
     /// Keys that stand in for a character. They get nothing on them again at the end.
     lent: VecDeque<(u32, u8)>,
-}
-
-/// The keys that are down now.
-struct Held {
-    shift: bool,
-    caps_lock: bool,
-    /// Ctrl, Alt or the Windows key: the person means a shortcut.
-    shortcut: bool,
-    level3: bool,
 }
 
 impl Input {
@@ -124,10 +115,9 @@ impl Input {
     /// Presses the key, and for that moment holds or lets go Shift and AltGr as it needs them.
     fn press_at(&mut self, layout: &Layout, place: Place, keysym: u32) -> Result<(), Failure> {
         let held = self.held()?;
-        let is_plain = MODIFIERS.contains(&keysym) || (held.shortcut && !place.level3);
-        let shift = place.shift != (place.is_letter && held.caps_lock);
+        let (shift, level3) = place.needs(keysym, held);
         let mut around = Vec::new();
-        if !is_plain {
+        if !MODIFIERS.contains(&keysym) {
             let mut need = |wanted: bool, is_held: bool, keysym: u32| {
                 let keys = self.down.iter().filter(|(pressed, _)| *pressed == keysym);
                 let held = keys.map(|(_, keycode)| *keycode).next();
@@ -137,7 +127,7 @@ impl Input {
                 }
             };
             need(shift, held.shift, SHIFT);
-            need(place.level3, held.level3, LEVEL3);
+            need(level3, held.level3, LEVEL3);
         }
         for (key, down) in &around {
             self.key(*key, *down)?;

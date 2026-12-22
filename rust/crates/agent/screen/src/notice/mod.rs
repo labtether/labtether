@@ -3,10 +3,12 @@
 
 mod card;
 mod draw;
+mod room;
 
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use winit::application::ApplicationHandler;
@@ -17,6 +19,10 @@ use winit::window::WindowId;
 
 use card::Card;
 use draw::Pen;
+use room::Rooms;
+
+/// How long a notice may be beside the screen after the screen got another size.
+const LOOK_AGAIN: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answer {
@@ -45,14 +51,18 @@ pub struct Notice {
     questions: Option<Arc<AtomicUsize>>,
 }
 
+/// What a notice says, and who hears of the answer.
+#[derive(Debug)]
+struct Words {
+    id: u64,
+    text: String,
+    is_question: bool,
+    answers: UnboundedSender<Answer>,
+}
+
 #[derive(Debug)]
 enum Request {
-    Open {
-        id: u64,
-        text: String,
-        is_question: bool,
-        answers: UnboundedSender<Answer>,
-    },
+    Open(Words),
     Close(u64),
     Quit,
 }
@@ -96,12 +106,12 @@ impl Notices {
         let (tell, answers) = mpsc::unbounded_channel();
         let windows = self.windows();
         // When the windows are gone, the notice has no answers, and so the screen stays closed.
-        let _ = windows.send_event(Request::Open {
+        let _ = windows.send_event(Request::Open(Words {
             id,
             text,
             is_question: questions.is_some(),
             answers: tell,
-        });
+        }));
         Notice {
             id,
             windows,
@@ -160,6 +170,8 @@ impl Windows {
         let mut app = App {
             cards: Vec::new(),
             pen: None,
+            rooms: Rooms::default(),
+            looked: Instant::now(),
         };
         match self.0.run_app(&mut app) {
             Ok(()) => ExitCode::SUCCESS,
@@ -175,24 +187,21 @@ struct App {
     cards: Vec<Card>,
     /// Made with the first notice, because it reads the fonts of the device.
     pen: Option<Pen>,
+    rooms: Rooms,
+    /// When the notices were last compared with the screen.
+    looked: Instant,
 }
 
 impl App {
-    fn open(
-        &mut self,
-        windows: &ActiveEventLoop,
-        id: u64,
-        text: String,
-        is_question: bool,
-        answers: UnboundedSender<Answer>,
-    ) -> Result<(), String> {
+    fn open(&mut self, windows: &ActiveEventLoop, words: Words) -> Result<(), String> {
         let pen = match &mut self.pen {
             Some(pen) => pen,
             None => self.pen.insert(Pen::new()?),
         };
         // Below the ones that are there.
         let row = self.cards.iter().filter(|card| !card.is_question).count();
-        let card = Card::open(windows, pen, id, text, is_question, row, answers)?;
+        let room = self.rooms.main(windows);
+        let card = Card::open(windows, room, pen, words, row)?;
         self.cards.push(card);
         Ok(())
     }
@@ -203,20 +212,31 @@ impl ApplicationHandler<Request> for App {
 
     fn user_event(&mut self, windows: &ActiveEventLoop, request: Request) {
         match request {
-            Request::Open {
-                id,
-                text,
-                is_question,
-                answers,
-            } => {
+            Request::Open(words) => {
                 // Without a card its sender is gone, which the session notices.
-                if let Err(error) = self.open(windows, id, text, is_question, answers) {
+                if let Err(error) = self.open(windows, words) {
                     log::error!("cannot show a notice: {error}");
                 }
             }
             Request::Close(id) => self.cards.retain(|card| card.id != id),
             Request::Quit => windows.exit(),
         }
+    }
+
+    fn about_to_wait(&mut self, windows: &ActiveEventLoop) {
+        if self.cards.is_empty() {
+            windows.set_control_flow(ControlFlow::Wait);
+            return;
+        }
+        if self.looked.elapsed() >= LOOK_AGAIN {
+            self.looked = Instant::now();
+            if let Some(room) = self.rooms.main(windows) {
+                for card in &mut self.cards {
+                    card.stay_on_screen(room);
+                }
+            }
+        }
+        windows.set_control_flow(ControlFlow::WaitUntil(self.looked + LOOK_AGAIN));
     }
 
     fn window_event(&mut self, _: &ActiveEventLoop, window: WindowId, event: WindowEvent) {

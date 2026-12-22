@@ -49,6 +49,11 @@ pub fn move_to(x: i32, y: i32) {
     mouse(x, y, 0, where_to);
 }
 
+/// Turns the monitors on when Windows turned them off. The pointer stays where it is.
+pub fn wake() {
+    mouse(0, 0, 0, MOUSEEVENTF_MOVE);
+}
+
 pub fn button(button: Button, down: bool) {
     let flag = match (button, down) {
         (Button::Left, true) => MOUSEEVENTF_LEFTDOWN,
