@@ -513,6 +513,7 @@ mod tests {
         let mut env = setup(90);
         let r = rule("cpu-high", "High CPU", "cpu_percent", 85.0, 60);
         env.alerting.write().unwrap().create_rule(r).unwrap();
+        seed(&env.store, "node-01", "nas01", "online", 1_060).await;
 
         for (val, ts) in [(91.0, 1_000), (92.0, 1_059)] {
             assert_eq!(
