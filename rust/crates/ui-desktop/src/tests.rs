@@ -9,7 +9,7 @@ use labtether_ui_state::{ConnectionState, DesktopState, Dialog, HubAction, HubFa
 use tokio::sync::mpsc;
 
 use crate::keybindings::register_keybindings;
-use crate::{DesktopShell, HubUpdate, PlatformServices, Startup};
+use crate::{Clock, DesktopShell, HubUpdate, PlatformServices, Startup};
 
 #[derive(Default)]
 struct FakeHub {
@@ -135,6 +135,33 @@ fn an_acknowledge_counts_only_when_the_hub_says_so(cx: &mut TestAppContext) {
     click(cx, "toast-dismiss-1");
     view.read_with(cx, |shell, _| {
         assert!(shell.state().notifications.visible().is_empty());
+    });
+}
+
+/// Risk: devices check in all the time, so the app draws all day and drains a laptop, or a
+/// device that goes offline stays "Online" on screen.
+#[gpui::test]
+fn only_a_visible_change_draws(cx: &mut TestAppContext) {
+    let (view, _hub, answers, cx) = mount(connected_state(), cx);
+    let draws = Arc::new(Mutex::new(0));
+    let seen = Arc::clone(&draws);
+    let _watch = cx.update(|_, cx| cx.observe(&view, move |_, _| *seen.lock().unwrap() += 1));
+    let now = Clock::system().now_unix();
+    let answer = |status: &str, last_seen_unix| {
+        let mut nas = node("node-nas01", "nas01", status);
+        nas.last_seen_unix = last_seen_unix;
+        let nodes = vec![nas];
+        let alerts = Vec::new();
+        assert!(answers.send(HubUpdate::Fleet { nodes, alerts }).is_ok());
+        cx.run_until_parked();
+        *draws.lock().unwrap()
+    };
+    assert_eq!(answer("online", now - 600), 1);
+    assert_eq!(answer("online", now - 9), 2);
+    assert_eq!(answer("online", now - 4), 2);
+    assert_eq!(answer("offline", now - 4), 3);
+    view.read_with(cx, |shell, _| {
+        assert_eq!(shell.state().nodes[0].last_seen_unix, now - 4);
     });
 }
 

@@ -4,7 +4,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{Context, Task, Window};
-use labtether_ui_state::{ConnectionState, Dialog, HubAction, HubFailure, Page, ToastLevel};
+use labtether_client_core::NodeSummary;
+use labtether_ui_state::{
+    ConnectionState, DeviceStatus, Dialog, HubAction, HubFailure, Page, ToastLevel,
+};
 use tokio::sync::mpsc;
 
 use crate::clock::Clock;
@@ -91,14 +94,20 @@ impl DesktopShell {
 
     fn apply_hub_update(&mut self, update: HubUpdate, cx: &mut Context<Self>) {
         let state = &mut self.state;
-        let now = Clock::system().now_unix();
+        let clock = Clock::system();
+        let now = clock.now_unix();
         let connection = state.connection;
         match update {
             HubUpdate::Fleet { nodes, alerts } => {
+                let same_devices = look_same(&state.nodes, &nodes, &clock);
+                let old_alerts = state.alerts.to_vec();
                 state.mark_connected(now);
                 state.set_nodes(nodes);
                 state.set_alerts(alerts);
                 state.palette.refresh(&Page::ALL, &state.nodes);
+                if same_devices && *state.alerts == *old_alerts && state.connection == connection {
+                    return;
+                }
             }
             HubUpdate::Lists(lists) => {
                 state.mark_connected(now);
@@ -202,4 +211,21 @@ impl DesktopShell {
             cx.notify();
         }
     }
+}
+
+/// Devices check in all the time. A newer check-in that reads the same, such as "just now", is
+/// no reason to draw. The lists that come once a minute keep "2 min ago" right.
+fn look_same(old: &[NodeSummary], new: &[NodeSummary], clock: &Clock) -> bool {
+    let same_but_seen_later = |old: &NodeSummary, new: &NodeSummary| {
+        let mut old_now = old.clone();
+        old_now.last_seen_unix = new.last_seen_unix;
+        old_now == *new
+            && DeviceStatus::parse(&new.status) != DeviceStatus::Offline
+            && clock.ago(old.last_seen_unix) == clock.ago(new.last_seen_unix)
+    };
+    old.len() == new.len()
+        && old
+            .iter()
+            .zip(new)
+            .all(|(old, new)| old == new || same_but_seen_later(old, new))
 }
