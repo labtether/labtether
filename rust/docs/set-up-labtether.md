@@ -34,6 +34,7 @@ LABTETHER_ADMIN_PASSWORD=$(openssl rand -hex 12)
 LABTETHER_API_TOKEN=$(openssl rand -hex 32)
 LABTETHER_AGENT_TOKEN=$(openssl rand -hex 32)
 POSTGRES_PASSWORD=$(openssl rand -hex 24)
+TZ=$(timedatectl show --property=Timezone --value || echo UTC)
 EOF
 ```
 
@@ -45,6 +46,7 @@ EOF
 | `LABTETHER_API_TOKEN` | Full access to the Hub, for the desktop app and the CLI. |
 | `LABTETHER_AGENT_TOKEN` | Devices connect with it. |
 | `POSTGRES_PASSWORD` | The database password. Letters and numbers only. |
+| `TZ` | The time zone of the times in notifications, such as `Europe/Berlin`. |
 
 Keep a copy of `.env` somewhere safe.
 
@@ -136,6 +138,7 @@ The agent's log:
 
 ## Next
 
+- [Get alerts by email, ntfy, Gotify, Slack or on an iPhone](v3-cutover-guide.md#notifications)
 - [Use your own certificates, a proxy or the CLI, back up, and update](v3-cutover-guide.md)
 - Remove an agent: run the installer with `--uninstall` (`-Uninstall` on Windows).
 - Stop the Hub: `docker compose down`. With `-v` this also deletes the database, the certificates and the encryption key.

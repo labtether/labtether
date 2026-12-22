@@ -56,7 +56,7 @@ cargo xtask cutover-audit
 
 ## Database Migrations, Backup, and Restore
 
-`labtether-hub-rs` reads `DATABASE_URL` and applies SQLx migrations `0001` through `0010` before running `migrate`, `backup`, or `restore`:
+`labtether-hub-rs` reads `DATABASE_URL` and applies every SQLx migration in `crates/hub-db/migrations` before running `migrate`, `backup`, or `restore`:
 
 ```bash
 export DATABASE_URL="postgres://labtether:replace-with-password@192.0.2.10:5432/labtether"
@@ -73,13 +73,13 @@ cargo run --release -p labtether-hub-rs -- restore --input /var/lib/labtether/ba
 
 In containers, call `/usr/local/bin/labtether-hub-rs` with the same flags (`-o` and `-i` are aliases for `--output` and `--input`).
 
-The JSON snapshot (`HubSnapshot` format version 2) exports and restores all 35 tables from migrations `0001` through `0010` in foreign-key dependency order with atomic `0600` writes. Older format version 1 snapshots (`assets` and `alerts`) remain supported on restore.
+The JSON snapshot (`HubSnapshot` format version 2) exports and restores all tables from these migrations in foreign-key dependency order with atomic `0600` writes. Older format version 1 snapshots (`assets` and `alerts`) remain supported on restore.
 
 An admin can also do this over the API, without stopping the Hub first: `GET /api/v2/backup/export` and `POST /api/v2/backup/restore`. After that restore the Hub disconnects all devices and answers every request with "A backup was restored. Restart the Hub to use it.", until you run `docker compose restart labtether-hub-rs`.
 
 ### The encryption key
 
-The database holds the client keys of Docker hosts and the secrets of webhooks only in encrypted form. The key for them is not in the database, so a backup needs both. The Hub makes the key on its first start and keeps it in `encryption.key` in its data folder. It never replaces that file. `LABTETHER_ENCRYPTION_KEY` (32 random bytes in base64) is used instead when the Hub gets it.
+The database holds the client keys of Docker hosts, the secrets of webhooks and the passwords and tokens of notification channels only in encrypted form. The key for them is not in the database, so a backup needs both. The Hub makes the key on its first start and keeps it in `encryption.key` in its data folder. It never replaces that file. `LABTETHER_ENCRYPTION_KEY` (32 random bytes in base64) is used instead when the Hub gets it.
 
 With Docker Compose, save both:
 
@@ -98,7 +98,7 @@ docker compose run --rm --no-deps -T --entrypoint sh labtether-hub-rs \
 docker compose up -d
 ```
 
-Without the right key the Hub still starts. Its log, the Docker host and the webhook say that the saved secret cannot be read, and the webhook sends nothing. Put the key back, or remove the host or webhook and add it again.
+Without the right key the Hub still starts. Its log, the Docker host, the webhook and the channel say that the saved secret cannot be read, and the webhook and the channel send nothing. Put the key back, remove the host or webhook and add it again, or enter the password of the channel again.
 
 ### Upgrading from PostgreSQL 18 to PostgreSQL 19
 
@@ -165,6 +165,26 @@ export LABTETHER_AGENT_TOKEN="replace-with-agent-token"
 ```
 
 `docker-compose.v3.yml` probes `/healthz` with `/usr/local/bin/labtether-hub-rs healthcheck`, which negotiates strict post-quantum TLS 1.3 (`X25519MLKEM768`) directly without shipping `curl` in the container image.
+
+## Notifications
+
+An admin or operator adds channels in the desktop app under Settings: email (SMTP), ntfy, Gotify, Slack and iPhone. Test sends a message with the settings in the form before they are saved. Each channel gets all alerts of all devices until it is limited to warnings, critical alerts, or some devices and groups.
+
+- The Hub waits 20 seconds for more alerts, at most a minute, and joins them into one message.
+- An alert that is acknowledged, silenced or in maintenance sends nothing. The end is sent only when the start was.
+- A channel sends at most 10 messages in 10 minutes. The rest waits and is joined.
+- After 3 alerts from one device in an hour, the channel says so once. It sends nothing more about the device until that stays the same for 15 minutes.
+- When a server does not answer, the Hub tries again after 30 seconds and then less and less often, for 24 hours. After a refused password it tries again after 15 minutes, or when the channel is changed or tested. This continues after a restart of the Hub.
+- After a start, the Hub waits a minute for its devices before it sends.
+- If the Hub is killed between sending a message and saving that it did, the message can arrive twice.
+
+| Setting | What it is for |
+| --- | --- |
+| `TZ` | The time zone of the times in messages, such as `Europe/Berlin`. |
+| `LABTETHER_EXTERNAL_URL` | The link in the messages. |
+| `LABTETHER_PUSH_RELAY_URL` | The relay for iPhones, `https://push.labtether.com` by default. `off` sends nothing to iPhones. |
+
+Mail needs STARTTLS or TLS when the server asks for a password. For a server with a private CA, choose Own CA and enter its certificate.
 
 ## Agent
 
