@@ -182,6 +182,7 @@ pub fn admin_router(state: AdminApiState) -> Router {
             "/api/v2/alerts/rules",
             get(handlers::list_rules).post(handlers::create_rule),
         )
+        .route("/api/v2/alerts/rules/{id}", delete(handlers::delete_rule))
         .route(
             "/api/v2/alerts/silences",
             get(silences::list_silences).post(silences::create_silence),

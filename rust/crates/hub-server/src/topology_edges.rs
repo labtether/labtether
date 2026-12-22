@@ -130,6 +130,28 @@ impl TopologyEdges {
             .map_err(|err| format!("persist topology edge: {err}"))
     }
 
+    /// Removes the edge with this id and returns it. Keeps it when the database does.
+    pub async fn remove(&self, id: &str) -> Result<Option<Edge>, String> {
+        let removed = {
+            let mut edges = self.edges.write().unwrap_or_else(PoisonError::into_inner);
+            let at = edges.iter().position(|known| known.id == id);
+            at.map(|at| edges.remove(at))
+        };
+        let (Some(edge), Some(pg)) = (&removed, &self.pg) else {
+            return Ok(removed);
+        };
+        let deleted = pg
+            .groups
+            .delete_topology_edge(&edge.source_asset_id, &edge.target_asset_id, edge.relation)
+            .await;
+        if let Err(err) = deleted {
+            let mut edges = self.edges.write().unwrap_or_else(PoisonError::into_inner);
+            edges.push(edge.clone());
+            return Err(format!("delete topology edge: {err}"));
+        }
+        Ok(removed)
+    }
+
     pub async fn hydrate_from_pg(&self) -> Result<(), String> {
         let Some(pg) = &self.pg else {
             return Ok(());

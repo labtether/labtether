@@ -98,11 +98,10 @@ async fn group_changes_survive_a_restart_and_a_restored_backup() {
         "Web tier is still used by schedule Check, action Patch. Delete those first."
     );
 
-    // The API has no way to delete an action yet.
-    let repos = hub.state.pg_repos().expect("postgres").clone();
-    let actions = repos.automation.list_saved_actions().await.expect("list");
-    let removed = repos.automation.delete_saved_action(&actions[0].id).await;
-    assert!(removed.expect("delete action"));
+    let actions = list(&hub, "/api/v2/actions").await;
+    let used = format!("/api/v2/actions/{}", actions[0]["id"].as_str().expect("id"));
+    let (status, _) = call(&hub, HUB_TOKEN, Method::DELETE, &used, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
     let id = schedule["id"].as_str().expect("id");
     let used = format!("{SCHEDULES}/{id}");
     let (status, _) = call(&hub, HUB_TOKEN, Method::DELETE, &used, None).await;

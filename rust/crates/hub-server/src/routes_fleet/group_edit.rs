@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::access;
+use crate::http_util::listed;
 
 use super::handlers_infra::slugify_ascii;
 use super::models::{
@@ -29,8 +30,6 @@ use super::{
 };
 
 const NOT_FOUND: &str = "This group no longer exists.";
-/// Most names in one sentence.
-const MAX_LISTED: usize = 10;
 
 /// A group with the version that a change of it must name.
 #[derive(Debug, Clone, Serialize)]
@@ -95,17 +94,9 @@ pub(super) async fn delete_group(
     Ok(StatusCode::NO_CONTENT)
 }
 
-fn not_saved(err: impl std::fmt::Display) -> ApiError {
-    eprintln!("labtether-hub: group not saved: {err}");
+pub(super) fn not_saved(err: impl std::fmt::Display) -> ApiError {
+    eprintln!("labtether-hub: change not saved: {err}");
     ApiError::internal("The Hub could not save this. Try again.")
-}
-
-fn listed(names: &[String]) -> String {
-    let shown = names[..names.len().min(MAX_LISTED)].join(", ");
-    match names.len().saturating_sub(MAX_LISTED) {
-        0 => shown,
-        more => format!("{shown} and {more} more"),
-    }
 }
 
 /// Whether a saved target means `group`.

@@ -44,11 +44,11 @@ use crate::topology_edges::TopologyEdges;
 use group_edit::{delete_group, update_group};
 use handlers_infra::{
     add_group_maintenance, create_group, create_service, create_topology_edge,
-    end_group_maintenance, get_topology, list_groups, list_services,
+    delete_topology_edge, end_group_maintenance, get_topology, list_groups, list_services,
 };
 use handlers_ops::{
-    create_action, create_update_plan, export_backup, list_actions, list_update_plans,
-    restore_backup,
+    create_action, create_update_plan, delete_action, export_backup, list_actions,
+    list_update_plans, restore_backup,
 };
 pub use models::{
     ActionRunRecord, ActionStep, BackupRestoreResponse, CreateGroupRequest,
@@ -122,8 +122,9 @@ pub struct FleetApiState {
     pub(super) edges: TopologyEdges,
     /// Alert rules and silences, which can name a group.
     pub(super) alerting: Option<Arc<RwLock<AlertingEngine>>>,
-    /// Held while groups change, and while something that names a group is saved. So two
-    /// groups cannot get the same name, and nothing is saved for a group that is going away.
+    /// Held while groups change, and while something that names a group or an action is saved.
+    /// So two groups cannot get the same name, and nothing is saved for a group or an action
+    /// that is going away.
     pub(super) group_changes: Arc<AsyncMutex<()>>,
     restore_hold: RestoreHold,
     /// Encrypts the signing secrets of webhooks in the database.
@@ -268,8 +269,10 @@ pub fn fleet_router(state: FleetApiState) -> Router {
         )
         .route("/api/v2/topology", get(get_topology))
         .route("/api/v2/topology/edges", post(create_topology_edge))
+        .route("/api/v2/topology/edges/{id}", delete(delete_topology_edge))
         .route("/api/v2/services", get(list_services).post(create_service))
         .route("/api/v2/actions", get(list_actions).post(create_action))
+        .route("/api/v2/actions/{id}", delete(delete_action))
         .route("/api/v2/actions/{id}/run", post(run_action))
         .route(
             "/api/v2/schedules",
