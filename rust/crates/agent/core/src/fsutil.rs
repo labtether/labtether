@@ -91,6 +91,7 @@ pub fn create_temp_dir(parent: &Path, prefix: &str) -> io::Result<PathBuf> {
         getrandom::fill(&mut suffix).map_err(|_| io::Error::other("no system randomness"))?;
         let name = format!("{prefix}{}", data_encoding::HEXLOWER.encode(&suffix));
         let path = parent.join(name);
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         builder.mode(0o700);
