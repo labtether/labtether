@@ -23,7 +23,7 @@ fn description(width: u16, height: u16) -> Vec<u8> {
 /// A client that is signed in without a password.
 fn open(mode: Mode, width: u16, height: u16) -> Client {
     let mut client = Client::new(mode, None);
-    client.receive(HELLO).expect("version");
+    assert_eq!(client.receive(HELLO), Ok(vec![Event::Greeted]));
     client.receive(&[1, 1]).expect("sign-ins");
     client.receive(&[0; 4]).expect("signed in");
     let events = client.receive(&description(width, height)).expect("size");
@@ -261,7 +261,7 @@ fn everything_sent() -> Vec<u8> {
         down: true,
     });
     client.point(1, 10, 9_999);
-    client.send_clipboard(b"text");
+    client.send_clipboard("text").expect("Latin-1");
     client.ask_for_changes();
     client.take_output()
 }
@@ -376,7 +376,6 @@ fn no_key_stays_down() {
     let mut keyboard = Keyboard::default();
     assert_eq!(keyboard.hold(shift), [key(SHIFT, true)]);
     assert_eq!(keyboard.press("!", Some("!")), [key(0x21, true)]);
-    assert_eq!(keyboard.press("!", Some("!")), [key(0x21, true)]);
     assert_eq!(keyboard.hold(Modifiers::default()), [key(SHIFT, false)]);
     assert_eq!(keyboard.release("1"), [key(0x21, false)]);
     assert_eq!(keyboard.release("1"), []);
@@ -392,5 +391,54 @@ fn no_key_stays_down() {
     let ends_up = |keysym| presses.iter().rfind(|press| press.keysym == keysym);
     for keysym in [CONTROL, ALT, 0xffff] {
         assert_eq!(ends_up(keysym), Some(&key(keysym, false)));
+    }
+}
+
+/// Risk: GPUI leaves out the release when a letter is typed twice within 20 ms, as a password
+/// manager does, and the device misses the second letter.
+#[test]
+fn a_letter_typed_twice_arrives_twice() {
+    let mut keyboard = Keyboard::default();
+    assert_eq!(keyboard.press("e", Some("e")), [key(0x65, true)]);
+    assert_eq!(
+        keyboard.press("e", Some("E")),
+        [key(0x65, false), key(0x45, true)]
+    );
+    assert_eq!(keyboard.release("e"), [key(0x45, false)]);
+}
+
+/// Risk: a recording holds a password that somebody copied on the device, or shows another
+/// picture than the person saw.
+#[test]
+fn a_recording_has_the_picture_and_not_the_clipboard() {
+    let mut zlib = Compress::new(Compression::fast(), true);
+    let (red, blue) = ([0, 0, 255_u8], [255, 0, 0_u8]);
+    let mut raw = part(0, 0, 2, 1, 0);
+    raw.extend([0, 255, 0, 0, 0, 255, 0, 0]);
+    let first = zrle(&mut zlib, part(0, 0, 8, 8, 16), &[&[1][..], &red].concat());
+    let second = zrle(&mut zlib, part(4, 0, 4, 8, 16), &[&[1][..], &blue].concat());
+    let clipboard = [&[3, 0, 0, 0, 0, 0, 0, 7][..], b"hunter2"].concat();
+    let sent = [
+        description(8, 8),
+        update(&[first, raw]),
+        clipboard,
+        vec![2],
+        update(&[second]),
+    ]
+    .concat();
+    // The network cuts messages anywhere.
+    let mut picture = PictureOnly::default();
+    let kept: Vec<u8> = sent
+        .chunks(5)
+        .flat_map(|bytes| picture.pass(bytes).expect("picture"))
+        .collect();
+    assert_eq!(kept.len(), sent.len() - 16);
+    assert!(!kept.windows(7).any(|bytes| bytes == b"hunter2"));
+
+    let mut shown = Client::replay();
+    shown.receive(&kept).expect("replay");
+    for (x, colour) in [(0, [0, 255, 0]), (3, red), (4, blue)] {
+        let [b, g, r] = colour;
+        assert_eq!(pixel(&mut shown, x, 0), [b, g, r, 255]);
     }
 }

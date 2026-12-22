@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>LabTether</title>
+<link rel="icon" href="{{icon.svg}}" type="image/svg+xml">
+<link rel="stylesheet" href="{{page.css}}">
+<link rel="modulepreload" id="app-js" href="{{app.js}}">
+<link rel="preload" id="app-wasm" href="{{app.wasm}}" as="fetch" type="application/wasm" crossorigin>
+<link rel="preload" class="font" href="{{inter-regular.ttf}}" as="fetch" type="font/ttf" crossorigin>
+<link rel="preload" class="font" href="{{inter-medium.ttf}}" as="fetch" type="font/ttf" crossorigin>
+<link rel="preload" class="font" href="{{inter-semibold.ttf}}" as="fetch" type="font/ttf" crossorigin>
+<link rel="preload" class="font" href="{{jetbrains-mono-regular.ttf}}" as="fetch" type="font/ttf" crossorigin>
+<link rel="preload" class="font" href="{{jetbrains-mono-bold.ttf}}" as="fetch" type="font/ttf" crossorigin>
+<script type="module" src="{{start.js}}"></script>
+</head>
+<body>
+<p id="start" role="status">Loading LabTether</p>
+<noscript><p>LabTether needs JavaScript. Turn it on for this address.</p></noscript>
+</body>
+</html>

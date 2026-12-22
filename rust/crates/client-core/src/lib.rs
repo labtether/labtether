@@ -1,7 +1,12 @@
 //! Shared typed Hub HTTP client for LabTether desktop, CLI, and mobile clients.
 
 pub mod admin;
+pub mod agent_updates;
+#[cfg(target_family = "wasm")]
+mod browser;
 pub mod connections;
+pub mod container_spec;
+pub mod containers;
 pub mod device_details;
 mod diagnose;
 pub mod docker_hosts;
@@ -12,31 +17,38 @@ pub mod fleet_calls;
 pub mod fleet_records;
 pub mod hub_calls;
 pub mod hub_records;
+pub mod incidents;
+#[cfg(not(target_family = "wasm"))]
+mod native;
+pub mod notifications;
 mod optional_time;
 pub mod people;
 pub mod raw_http;
 pub mod record_edits;
+pub mod recordings;
 pub mod remote_view;
+pub mod sso;
+pub mod stacks;
 pub mod terminal;
+pub mod two_factor;
 pub mod v3_mutations;
 
+#[cfg(target_family = "wasm")]
+pub use browser::{BeforeSignIn, CameBack, NoSignIn, clock as page_clock};
 pub use diagnose::TransportFailure;
+#[cfg(not(target_family = "wasm"))]
+pub use diagnose::tls_error;
 pub use raw_http::{RawHttpHeader, RawHttpResponse};
 
+#[cfg(target_family = "wasm")]
+use browser::Transport;
 use http::header::{AUTHORIZATION, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
 use http::{Method, Request, StatusCode};
-use http_body_util::{BodyExt, Full};
-use hyper::body::Bytes;
-use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
-use hyper_util::client::legacy::Client;
-use hyper_util::client::legacy::connect::HttpConnector;
-use hyper_util::rt::TokioExecutor;
-use labtether_pq_crypto::{
-    native_root_cert_store, pq_client_config, pq_client_config_with_spki_pin,
-};
+#[cfg(not(target_family = "wasm"))]
+use native::Transport;
+
 use labtether_protocol::HeartbeatData;
 pub use labtether_protocol::cron;
-use rustls::RootCertStore;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use url::Url;
@@ -133,83 +145,27 @@ pub struct AlertAckResponse {
 pub struct HubClient {
     base_url: Url,
     token: Option<String>,
-    http: Client<HttpsConnector<HttpConnector>, Full<Bytes>>,
+    http: Transport,
+}
+
+/// Takes only an `http` or `https` address with a host.
+fn checked_base_url(raw: &str) -> Result<Url, ClientError> {
+    let trimmed = raw.trim();
+    if trimmed.starts_with("http:///") || trimmed.starts_with("https:///") {
+        return Err(ClientError::InvalidUrl(
+            "hub url is missing a host".to_owned(),
+        ));
+    }
+    let parsed = Url::parse(trimmed).map_err(|e| ClientError::InvalidUrl(e.to_string()))?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+        return Err(ClientError::InvalidUrl(
+            "hub url must use http or https with a host".to_owned(),
+        ));
+    }
+    Ok(parsed)
 }
 
 impl HubClient {
-    /// Creates a Hub client backed by post-quantum TLS 1.3 (`X25519MLKEM768` preferred)
-    /// using the host operating system's root certificates.
-    pub fn new(base_url: &str, token: Option<String>) -> Result<Self, ClientError> {
-        Self::new_with_strict_pq(base_url, token, false)
-    }
-
-    /// Creates a Hub client using the host operating system's root certificates and optional
-    /// strict post-quantum mode (rejects servers that cannot negotiate `X25519MLKEM768`).
-    pub fn new_with_strict_pq(
-        base_url: &str,
-        token: Option<String>,
-        strict_pq: bool,
-    ) -> Result<Self, ClientError> {
-        let roots = native_root_cert_store().unwrap_or_else(|_| RootCertStore::empty());
-        Self::with_root_certs(base_url, token, roots, strict_pq)
-    }
-
-    /// Creates a Hub client with explicit trust anchors and optional strict post-quantum mode
-    /// (rejects servers that cannot negotiate `X25519MLKEM768`).
-    pub fn with_root_certs(
-        base_url: &str,
-        token: Option<String>,
-        roots: RootCertStore,
-        strict_pq: bool,
-    ) -> Result<Self, ClientError> {
-        let tls_config = pq_client_config(roots, strict_pq)
-            .map_err(|e| ClientError::Transport(e.to_string()))?;
-        Self::from_tls_config(base_url, token, tls_config)
-    }
-
-    /// Creates a Hub client pinned to a single SPKI SHA-256 digest and optional strict
-    /// post-quantum mode (rejects servers that cannot negotiate `X25519MLKEM768`).
-    pub fn with_spki_pin(
-        base_url: &str,
-        token: Option<String>,
-        spki_sha256: [u8; 32],
-        strict_pq: bool,
-    ) -> Result<Self, ClientError> {
-        let tls_config = pq_client_config_with_spki_pin(spki_sha256, strict_pq)
-            .map_err(|e| ClientError::Transport(e.to_string()))?;
-        Self::from_tls_config(base_url, token, tls_config)
-    }
-
-    fn from_tls_config(
-        base_url: &str,
-        token: Option<String>,
-        tls_config: rustls::ClientConfig,
-    ) -> Result<Self, ClientError> {
-        let trimmed = base_url.trim();
-        if trimmed.starts_with("http:///") || trimmed.starts_with("https:///") {
-            return Err(ClientError::InvalidUrl(
-                "hub url is missing a host".to_owned(),
-            ));
-        }
-        let parsed = Url::parse(trimmed).map_err(|e| ClientError::InvalidUrl(e.to_string()))?;
-        if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
-            return Err(ClientError::InvalidUrl(
-                "hub url must use http or https with a host".to_owned(),
-            ));
-        }
-        let connector = HttpsConnectorBuilder::new()
-            .with_tls_config(tls_config)
-            .https_or_http()
-            .enable_http1()
-            .build();
-        let http = Client::builder(TokioExecutor::new()).build(connector);
-        Ok(Self {
-            base_url: parsed,
-            token,
-            http,
-        })
-    }
-
     pub fn base_url(&self) -> &Url {
         &self.base_url
     }
@@ -303,6 +259,15 @@ impl HubClient {
         Ok(Some((serde_json::from_slice(&answer.body)?, answer.tag)))
     }
 
+    /// Reads an answer that is not JSON.
+    pub(crate) async fn read_bytes(&self, path: &str) -> Result<Vec<u8>, ClientError> {
+        let token = self.token.as_deref();
+        let answer = self
+            .exchange(Method::GET, path, None::<&()>, token, None)
+            .await?;
+        Ok(answer.body)
+    }
+
     async fn exchange<Req: Serialize>(
         &self,
         method: Method,
@@ -316,8 +281,8 @@ impl HubClient {
             .join(path)
             .map_err(|e| ClientError::InvalidUrl(e.to_string()))?;
         let payload = match body {
-            Some(value) => Bytes::from(serde_json::to_vec(value)?),
-            None => Bytes::new(),
+            Some(value) => serde_json::to_vec(value)?,
+            None => Vec::new(),
         };
         let mut builder = Request::builder().method(method).uri(target.as_str());
         if !payload.is_empty() {
@@ -330,26 +295,14 @@ impl HubClient {
             builder = builder.header(IF_NONE_MATCH, tag);
         }
         let req = builder
-            .body(Full::new(payload))
+            .body(payload)
             .map_err(|e| ClientError::Transport(e.to_string()))?;
 
-        let resp = self
-            .http
-            .request(req)
-            .await
-            .map_err(|e| ClientError::Transport(e.to_string()))?;
+        let resp = self.http.send(req, MAX_RESPONSE_BYTES).await?;
         let status = resp.status();
         let tag = resp.headers().get(ETAG);
         let tag = tag.and_then(|tag| tag.to_str().ok()).map(str::to_owned);
-        let collected = resp
-            .into_body()
-            .collect()
-            .await
-            .map_err(|e| ClientError::Transport(e.to_string()))?
-            .to_bytes();
-        if collected.len() > MAX_RESPONSE_BYTES {
-            return Err(ClientError::ResponseTooLarge);
-        }
+        let collected = resp.into_body();
         if status == StatusCode::UNAUTHORIZED {
             return Err(ClientError::Unauthorized);
         }
@@ -371,7 +324,7 @@ impl HubClient {
 
 /// What came back for one request.
 struct Answer {
-    body: Bytes,
+    body: Vec<u8>,
     tag: Option<String>,
     unchanged: bool,
 }

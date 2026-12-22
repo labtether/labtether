@@ -3,9 +3,10 @@
 
 use gpui::{AppContext, Context, Entity, Subscription};
 use labtether_ui_kit::{Icon, TextInput, TextInputEvent};
-use labtether_ui_state::{ConnectField, DesktopState, Page, PaletteUiEvent};
+use labtether_ui_state::{ConnectField, DesktopState, PaletteUiEvent};
 
 use crate::DesktopShell;
+use crate::incidents::IncidentInputs;
 
 pub(crate) struct Inputs {
     pub palette: Entity<TextInput>,
@@ -15,10 +16,14 @@ pub(crate) struct Inputs {
     pub files_filter: Entity<TextInput>,
     /// While a dialog asks for the name of a file.
     pub file_name: Option<Entity<TextInput>>,
+    pub incident_note: Entity<TextInput>,
+    /// While a dialog is about an incident.
+    pub incident: Option<IncidentInputs>,
     pub hub_address: Entity<TextInput>,
     pub api_token: Entity<TextInput>,
     pub username: Entity<TextInput>,
     pub password: Entity<TextInput>,
+    pub code: Entity<TextInput>,
     pub certificate: Entity<TextInput>,
 }
 
@@ -59,12 +64,16 @@ impl Inputs {
                     .leading(Icon::Search)
             }),
             file_name: None,
+            incident_note: cx
+                .new(|cx| TextInput::new("incident-note", "Note", cx).placeholder("Add a note")),
+            incident: None,
             hub_address: cx.new(|cx| {
                 TextInput::new("hub-address", "Hub address", cx).placeholder("https://hub01:8443")
             }),
             api_token: cx.new(|cx| TextInput::new("api-token", "API token", cx).masked()),
             username: cx.new(|cx| TextInput::new("username", "Name", cx)),
             password: cx.new(|cx| TextInput::new("password", "Password", cx).masked()),
+            code: cx.new(|cx| TextInput::new("sign-in-code", "Code", cx).placeholder("123456")),
             certificate: cx.new(|cx| {
                 TextInput::new("hub-certificate", "CA certificate", cx)
                     .placeholder("File path, or the certificate itself")
@@ -81,11 +90,7 @@ impl Inputs {
                 }));
             };
         on_change(&inputs.palette, |shell, text, _| {
-            let nodes = &shell.state.nodes;
-            shell
-                .state
-                .palette
-                .apply_event(PaletteUiEvent::SetQuery(text), &Page::ALL, nodes);
+            shell.state.palette_event(PaletteUiEvent::SetQuery(text));
             shell.palette_scroll.scroll_to_item(0);
         });
         on_change(&inputs.devices_filter, |shell, text, _| {
@@ -113,6 +118,9 @@ impl Inputs {
         });
         on_change(&inputs.password, |shell, _, _| {
             shell.clear_connect_error(ConnectField::Password);
+        });
+        on_change(&inputs.code, |shell, _, _| {
+            shell.clear_connect_error(ConnectField::Code);
         });
         on_change(&inputs.certificate, |shell, _, _| {
             shell.clear_connect_error(ConnectField::Certificate);

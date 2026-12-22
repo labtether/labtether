@@ -15,6 +15,18 @@ pub struct KeyPress {
     pub down: bool,
 }
 
+impl KeyPress {
+    /// The character of this key. `None` for Enter, Ctrl, the arrows and so on.
+    pub fn letter(self) -> Option<char> {
+        const UNICODE: std::ops::RangeInclusive<u32> = 0x0100_0100..=0x0110_ffff;
+        match self.keysym {
+            number @ (0x20..=0x7e | 0xa0..=0xff) => char::from_u32(number),
+            number if UNICODE.contains(&number) => char::from_u32(number - 0x0100_0000),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Modifiers {
     pub shift: bool,
@@ -74,10 +86,18 @@ impl Keyboard {
         let Some(keysym) = keysym else {
             return Vec::new();
         };
-        if !self.down.iter().any(|(name, _)| name == key) {
-            self.down.push((key.to_owned(), keysym));
-        }
-        vec![KeyPress { keysym, down: true }]
+        // It repeats, or was typed twice so fast that nobody told of the release in between.
+        let before = self.down.iter().position(|(name, _)| name == key);
+        let before = before.map(|index| self.down.swap_remove(index).1);
+        self.down.push((key.to_owned(), keysym));
+        let release = before.map(|keysym| KeyPress {
+            keysym,
+            down: false,
+        });
+        release
+            .into_iter()
+            .chain([KeyPress { keysym, down: true }])
+            .collect()
     }
 
     pub fn release(&mut self, key: &str) -> Vec<KeyPress> {

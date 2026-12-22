@@ -1,8 +1,7 @@
 //! What a person does on the Files page, and what the Hub answers.
 
-use std::path::{Path, PathBuf};
-
-use gpui::{AppContext, Context, PathPromptOptions, Window};
+use gpui::{AppContext, Context, Window};
+use labtether_client_core::files::{LocalFile, local_name};
 use labtether_ui_kit::TextInput;
 use labtether_ui_state::files::{
     FileDialog, FileQuestion, FileTransfer, FolderQuestion, Opened, Preview, TransferState,
@@ -11,6 +10,7 @@ use labtether_ui_state::files::{
 use labtether_ui_state::{Dialog, HubFailure, Page, Target, ToastLevel};
 
 use crate::DesktopShell;
+use crate::file_dialogs::{NoDialog, choose_files, choose_target};
 use crate::live_files::{FileCommand, FileUpdate, NotTransferred};
 
 const NO_HUB: &str = "Not connected to a Hub.";
@@ -192,25 +192,19 @@ impl DesktopShell {
             return;
         };
         let folder = files.path().to_owned();
-        let chosen = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some("Upload".into()),
-        });
+        let chosen = choose_files(cx);
         cx.spawn(async move |shell, cx| {
             let chosen = chosen.await;
             let _ = shell.update(cx, |shell, cx| match chosen {
-                Ok(Ok(Some(paths))) => {
-                    for local in paths {
-                        let name = local.file_name().unwrap_or_default().to_string_lossy();
-                        let path = format!("{}/{name}", folder.trim_end_matches('/'));
+                Ok(files) => {
+                    for local in files {
+                        let path =
+                            format!("{}/{}", folder.trim_end_matches('/'), local_name(&local));
                         shell.transfer(TransferWay::Upload, device.clone(), path, local, false);
                     }
                     cx.notify();
                 }
-                Ok(Err(_)) => shell.no_file_dialog(cx),
-                Ok(Ok(None)) | Err(_) => {}
+                Err(NoDialog) => shell.no_file_dialog(cx),
             });
         })
         .detach();
@@ -221,32 +215,23 @@ impl DesktopShell {
         let Some(device) = self.state.access.files.device().cloned() else {
             return;
         };
-        let home = std::env::home_dir().unwrap_or_default();
-        let downloads = home.join("Downloads");
-        let folder = if downloads.is_dir() { downloads } else { home };
-        let chosen = cx.prompt_for_new_path(&folder, Some(file_name(&path)));
+        let chosen = choose_target(&path, cx);
         cx.spawn(async move |shell, cx| {
             let chosen = chosen.await;
             let _ = shell.update(cx, |shell, cx| match chosen {
-                // The system asked before it returned the name of a file that is there.
-                Ok(Ok(Some(local))) => {
+                Ok(Some(local)) => {
                     shell.transfer(TransferWay::Download, device, path, local, true);
                     cx.notify();
                 }
-                Ok(Err(_)) => shell.no_file_dialog(cx),
-                Ok(Ok(None)) | Err(_) => {}
+                Ok(None) => {}
+                Err(NoDialog) => shell.no_file_dialog(cx),
             });
         })
         .detach();
     }
 
     fn no_file_dialog(&mut self, cx: &mut Context<Self>) {
-        let message = if cfg!(target_os = "linux") {
-            "The file dialog did not open. It needs xdg-desktop-portal."
-        } else {
-            "The file dialog did not open."
-        };
-        self.notify_person(ToastLevel::Error, message, cx);
+        self.notify_person(ToastLevel::Error, NoDialog::message(), cx);
     }
 
     fn transfer(
@@ -254,16 +239,15 @@ impl DesktopShell {
         way: TransferWay,
         device: Target,
         path: String,
-        local: PathBuf,
+        local: LocalFile,
         overwrite: bool,
     ) {
         let files = &mut self.state.access.files;
         let id = files.next_number();
         let name = match way {
-            TransferWay::Upload => Path::new(&path).file_name(),
-            TransferWay::Download => local.file_name(),
+            TransferWay::Upload => file_name(&path).to_owned(),
+            TransferWay::Download => local_name(&local),
         };
-        let name = name.unwrap_or_default().to_string_lossy().into_owned();
         files.transfers.push(FileTransfer {
             id,
             way,

@@ -183,9 +183,10 @@ pub(super) async fn hydrate_fleet_data(
         .map_err(|e| format!("hydrate update plan results: {e}"))?;
     data.update_plans = plans
         .into_iter()
-        .map(|plan| {
-            let saved = progress.iter().find(|item| item.plan_id == plan.plan_id);
-            update_plan(plan, saved)
+        // A row without these is a staged rollout, which has its own list.
+        .filter_map(|plan| {
+            let saved = progress.iter().find(|item| item.plan_id == plan.plan_id)?;
+            Some(update_plan(plan, saved))
         })
         .collect();
 
@@ -198,10 +199,10 @@ pub(super) fn known(text: String) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-fn update_plan(plan: PgUpdatePlanRow, saved: Option<&PgUpdatePlanProgress>) -> UpdatePlanRecord {
-    let targets = saved.and_then(|p| serde_json::from_value(p.plan_targets.clone()).ok());
-    let results = saved.and_then(|p| serde_json::from_value(p.plan_results.clone()).ok());
-    let status = saved.map_or(plan.status, |p| p.plan_state.clone());
+fn update_plan(plan: PgUpdatePlanRow, saved: &PgUpdatePlanProgress) -> UpdatePlanRecord {
+    let targets = serde_json::from_value(saved.plan_targets.clone()).ok();
+    let results = serde_json::from_value(saved.plan_results.clone()).ok();
+    let status = saved.plan_state.clone();
     let mut record = UpdatePlanRecord {
         id: plan.plan_id,
         name: plan.name,

@@ -10,6 +10,10 @@ use crate::{ClientError, HubClient};
 pub const REMOTE_VIEW_PATH: &str = "/api/v2/remote-view/ws";
 /// The header that carries the ticket. In the address it would end up in the logs of proxies.
 pub const TICKET_HEADER: &str = "x-labtether-ticket";
+/// A page in a browser cannot send headers with a WebSocket. It offers this protocol, which the
+/// Hub takes, and next to it the ticket with [`TICKET_PROTOCOL`] in front.
+pub const SCREEN_PROTOCOL: &str = "labtether-screen";
+pub const TICKET_PROTOCOL: &str = "labtether-ticket.";
 
 #[derive(Serialize)]
 struct Request<'a> {

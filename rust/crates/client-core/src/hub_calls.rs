@@ -97,6 +97,7 @@ pub enum Switchable {
     Schedule,
     Webhook,
     HealthCheck,
+    NotificationChannel,
 }
 
 impl Switchable {
@@ -106,6 +107,7 @@ impl Switchable {
             Self::Schedule => "schedules",
             Self::Webhook => "webhooks",
             Self::HealthCheck => "synthetic-checks",
+            Self::NotificationChannel => "notifications/channels",
         }
     }
 }

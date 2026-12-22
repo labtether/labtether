@@ -1,27 +1,30 @@
-//! The connection behind an open screen. It has a thread of its own, so that neither the
-//! picture nor the lists of the Hub wait for each other.
+//! The connection behind an open screen. On a desktop it has a thread of its own, so that
+//! neither the picture nor the lists of the Hub wait for each other.
 
-use std::thread;
 use std::time::Duration;
 
 use futures_util::stream::SplitStream;
 use futures_util::{SinkExt, StreamExt};
-use http::HeaderValue;
-use labtether_client_core::remote_view::{REMOTE_VIEW_PATH, TICKET_HEADER};
-use labtether_rfb::{Client, Event, KeyPress, Mode, RfbError, Tile};
-use tokio::runtime::Builder;
+use labtether_client_core::remote_view::REMOTE_VIEW_PATH;
+use labtether_rfb::{
+    Client, Event, KeyPress, Mode, PointerKind, Rect, RfbError, TextProblem, Tile,
+};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
-use tokio::time::{Instant, sleep_until, timeout};
-use tokio_tungstenite::tungstenite::Message;
 
 use crate::LiveHubConfig;
 use crate::live::{Hub, REQUEST_TIMEOUT};
-use crate::live_events::Socket;
+use crate::live_events::{Message, Socket, quiet_limit};
+use crate::tasks::{
+    self,
+    time::{Instant, sleep_until, timeout},
+};
 
 /// From the ticket to the first word of the picture. The Hub gives the device 15 seconds.
 const SIGN_IN_TIME: Duration = Duration::from_secs(30);
+/// Somebody at the device has 45 seconds to allow it.
+const ANSWER_TIME: Duration = Duration::from_secs(60);
 /// The Hub sends a ping every 20 seconds.
-const SILENCE: Duration = Duration::from_secs(65);
+const SILENCE: Duration = quiet_limit(65);
 const CLOSE_TIME: Duration = Duration::from_secs(2);
 /// The Hub takes messages of up to 256 KiB.
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
@@ -36,22 +39,31 @@ pub(super) enum Command {
         x: u32,
         y: u32,
     },
-    Clipboard(Vec<u8>),
+    Clipboard(String),
+    /// One part of the screen, or all of it. The rest is not sent any more.
+    LookAt(Option<Rect>),
     /// The last picture is on the screen of the person, so there may be a next one.
     Drawn,
 }
 
 pub(super) enum Update {
-    /// Signed in.
-    Ready,
+    /// Signed in. From here on a recording has everything that is on the screen.
+    Ready {
+        is_recorded: bool,
+    },
     /// The parts of the screen that changed, and its size.
     Picture {
         tiles: Vec<Tile>,
         width: u32,
         height: u32,
     },
+    /// Where each monitor lies on the screen.
+    Monitors(Vec<Rect>),
+    Pointer(PointerKind),
     /// Text that was copied on the device.
     Clipboard(String),
+    /// What became of a [`Command::Clipboard`].
+    Copied(Result<(), TextProblem>),
     /// Nothing comes after this.
     Ended(End),
 }
@@ -96,9 +108,11 @@ impl Connection {
         let (commands, command_rx) = mpsc::unbounded_channel();
         let (updates, update_rx) = mpsc::unbounded_channel();
         // Without a thread the channel closes, which reads as a lost connection.
-        let _ = thread::Builder::new()
-            .name("labtether-screen".to_owned())
-            .spawn(move || run(wanted, command_rx, &updates));
+        tasks::start(
+            "labtether-screen",
+            move || async move { run(wanted, command_rx, &updates).await },
+            || {},
+        );
         (Self { commands }, update_rx)
     }
 
@@ -107,47 +121,50 @@ impl Connection {
     }
 }
 
-fn run(wanted: Wanted, commands: UnboundedReceiver<Command>, updates: &UnboundedSender<Update>) {
-    let Ok(runtime) = Builder::new_current_thread().enable_all().build() else {
-        let _ = updates.send(Update::Ended(lost()));
-        return;
+async fn run(
+    wanted: Wanted,
+    commands: UnboundedReceiver<Command>,
+    updates: &UnboundedSender<Update>,
+) {
+    let socket = tokio::select! {
+        socket = reach_hub(&wanted) => socket,
+        () = updates.closed() => return,
     };
-    runtime.block_on(async {
-        let socket = tokio::select! {
-            socket = reach_hub(&wanted) => socket,
-            () = updates.closed() => return,
-        };
-        let end = match socket {
-            Ok(socket) => show(socket, wanted, commands, updates).await,
-            Err(end) => Some(end),
-        };
-        if let Some(end) = end {
-            let _ = updates.send(Update::Ended(end));
-        }
-    });
+    let end = match socket {
+        Ok((socket, is_recorded)) => show(socket, is_recorded, wanted, commands, updates).await,
+        Err(end) => Some(end),
+    };
+    if let Some(end) = end {
+        let _ = updates.send(Update::Ended(end));
+    }
 }
 
-/// Gets a ticket for the device and opens the WebSocket with it.
-async fn reach_hub(wanted: &Wanted) -> Result<Socket, End> {
+/// Gets a ticket for the device and opens the WebSocket with it. Also says whether the Hub
+/// records the screen.
+async fn reach_hub(wanted: &Wanted) -> Result<(Socket, bool), End> {
     let address = &wanted.hub.hub_url;
     let failed = |failure: labtether_ui_state::HubFailure| End::Failed(failure.message(address));
-    let (hub, _) = Hub::open(&wanted.hub).await.map_err(failed)?;
+    let hub = Hub::known(&wanted.hub).map_err(failed)?;
     let control = wanted.mode == Mode::Control;
     let ask = hub.client.ask_for_screen(&wanted.asset_id, control);
     let ticket = match timeout(REQUEST_TIMEOUT, ask).await {
-        Ok(Ok(ticket)) => ticket.token,
+        Ok(Ok(ticket)) => ticket,
         Ok(Err(error)) => return Err(failed(hub.explain(&error).await)),
         Err(_) => return Err(lost()),
     };
-    let ticket = HeaderValue::from_str(&ticket).map_err(|_| lost())?;
-    let socket = hub.events.ok_or_else(lost)?;
-    let socket = socket.with_header(TICKET_HEADER, ticket);
-    socket.open_at(REMOTE_VIEW_PATH).await.ok_or_else(lost)
+    let is_recorded = ticket.recorded;
+    let socket = hub
+        .events
+        .and_then(|socket| socket.with_ticket(&ticket.token));
+    let socket = socket.ok_or_else(lost)?;
+    let socket = socket.open_at(REMOTE_VIEW_PATH).await.ok_or_else(lost)?;
+    Ok((socket, is_recorded))
 }
 
 /// Shows the screen until one side ends it. `None` when the person did.
 async fn show(
     socket: Socket,
+    is_recorded: bool,
     wanted: Wanted,
     commands: UnboundedReceiver<Command>,
     updates: &UnboundedSender<Update>,
@@ -158,7 +175,9 @@ async fn show(
         client: Client::new(wanted.mode, wanted.password),
         updates,
         outgoing,
+        is_recorded,
         is_ready: false,
+        ready_by: Instant::now() + SIGN_IN_TIME,
         is_drawn: true,
         is_whole: false,
         has_asked: true,
@@ -186,7 +205,9 @@ struct Viewer<'a> {
     client: Client,
     updates: &'a UnboundedSender<Update>,
     outgoing: UnboundedSender<Vec<u8>>,
+    is_recorded: bool,
     is_ready: bool,
+    ready_by: Instant,
     /// The person sees the last picture that went to them.
     is_drawn: bool,
     /// The copy of the screen holds all of an update, and not only its upper half.
@@ -201,13 +222,12 @@ impl Viewer<'_> {
         mut from_hub: SplitStream<Socket>,
         mut commands: UnboundedReceiver<Command>,
     ) -> Option<End> {
-        let ready_by = Instant::now() + SIGN_IN_TIME;
         let mut heard = Instant::now();
         loop {
             let limit = if self.is_ready {
                 heard + SILENCE
             } else {
-                ready_by
+                self.ready_by
             };
             tokio::select! {
                 message = from_hub.next() => {
@@ -246,15 +266,19 @@ impl Viewer<'_> {
     fn receive(&mut self, bytes: &[u8]) -> Result<(), End> {
         for event in self.client.receive(bytes)? {
             match event {
+                Event::Greeted => self.ready_by = Instant::now() + ANSWER_TIME,
                 Event::Ready { .. } => {
                     self.is_ready = true;
-                    self.tell(Update::Ready);
+                    let is_recorded = self.is_recorded;
+                    self.tell(Update::Ready { is_recorded });
                 }
                 Event::Updated => {
                     self.is_whole = true;
                     self.has_asked = false;
                 }
                 Event::Resized => {}
+                Event::Screens(monitors) => self.tell(Update::Monitors(monitors)),
+                Event::Pointer(kind) => self.tell(Update::Pointer(kind)),
                 Event::Clipboard(text) => self.tell(Update::Clipboard(text)),
             }
         }
@@ -275,7 +299,14 @@ impl Viewer<'_> {
             match command {
                 Command::Press(key) => self.client.press(key),
                 Command::Point { buttons, x, y } => self.client.point(buttons, x, y),
-                Command::Clipboard(text) => self.client.send_clipboard(&text),
+                Command::Clipboard(text) => {
+                    let sent = self.client.send_clipboard(&text);
+                    self.tell(Update::Copied(sent));
+                }
+                Command::LookAt(part) => {
+                    self.client.look_at(part);
+                    self.has_asked = true;
+                }
                 Command::Drawn => {
                     self.is_drawn = true;
                     self.show_changes();
@@ -346,7 +377,9 @@ mod tests {
             client: Client::new(Mode::ViewOnly, None),
             updates: &updates,
             outgoing: mpsc::unbounded_channel().0,
+            is_recorded: false,
             is_ready: false,
+            ready_by: Instant::now(),
             is_drawn: true,
             is_whole: false,
             has_asked: true,

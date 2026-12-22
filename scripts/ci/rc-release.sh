@@ -49,6 +49,8 @@ cmd_build_linux() {
   local out pkg_stage deb_stage appdir rpm_topdir appimage_arch clean_ver
   clean_ver="${VERSION#v}"
   export "${RUSTFLAGS_VAR}=-C link-arg=-fuse-ld=mold"
+  export LABTETHER_AGENT_VERSION="${VERSION}" LABTETHER_DESKTOP_VERSION="${VERSION}" \
+    LABTETHER_HUB_VERSION="${VERSION}"
   (
     unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STATE GITHUB_STEP_SUMMARY \
       GITHUB_ARTIFACTS GITHUB_ARTIFACTS_LIST
@@ -326,16 +328,25 @@ cmd_smoke_desktop() {
 cmd_seal_archives() {
   local repo dir name
   mkdir -p sealed-candidate
+  # A signed release has the same file names as an unsigned one, with the signed programs inside.
+  if [[ "${SIGN:-false}" == "true" ]]; then
+    rm -rf dist/rust-darwin-universal dist/rust-windows-xwin-amd64 dist/rust-windows-desktop
+    mv dist/rust-darwin-universal-signed dist/rust-darwin-universal
+    mv dist/rust-windows-signed dist/rust-windows-amd64
+  else
+    mv dist/rust-windows-desktop dist/rust-windows-amd64
+    mv dist/rust-windows-xwin-amd64/* dist/rust-windows-amd64/
+    rmdir dist/rust-windows-xwin-amd64
+  fi
   for dir in dist/rust-*; do
     name="$(basename "${dir}")"
-    if [[ "${name}" == "rust-darwin-universal" && -d dist/rust-darwin-universal-signed ]]; then
-      continue
-    fi
-    if [[ ( "${name}" == "rust-windows-desktop" || "${name}" == "rust-windows-xwin-amd64" ) && -d dist/rust-windows-signed ]]; then
-      continue
-    fi
     tar -C "${dir}" -czf "sealed-candidate/${name}-${VERSION}.tar.gz" .
   done
+  # What agents download when they update themselves, with its signature.
+  cp dist/agent/labtether-agent-rs-* dist/agent/agent-manifest.json sealed-candidate/
+  if [[ "${SIGN:-false}" == "true" ]]; then
+    cp dist/agent/agent-manifest.json.sig sealed-candidate/
+  fi
   repo="$(echo "${REPO_LOWER}" | tr '[:upper:]' '[:lower:]')"
   LABTETHER_RUST_ROOT="${PWD}/rust" xtask seal-candidate \
     --artifacts-dir sealed-candidate \

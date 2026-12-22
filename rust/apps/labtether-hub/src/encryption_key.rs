@@ -35,7 +35,7 @@ pub async fn prepare(
 }
 
 /// Returns the key and a line for the log, which never holds the key.
-fn find_or_make(
+pub fn find_or_make(
     get: &impl Fn(&str) -> Option<String>,
     has_saved_credentials: bool,
 ) -> (DataKey, Option<String>) {
@@ -81,7 +81,7 @@ fn find_or_make(
             Err(err) => (
                 DataKey::Missing,
                 Some(format!(
-                    "No encryption key: {} cannot be written: {err}. Docker hosts with a client key and webhooks with a secret cannot be added.",
+                    "No encryption key: {} cannot be written: {err}. Docker hosts with a client key, webhooks with a secret, two-factor sign-in and a single sign-on secret cannot be added.",
                     path.display()
                 )),
             ),
@@ -89,9 +89,14 @@ fn find_or_make(
     }
 }
 
+/// Where the Hub keeps files of its own.
+pub(crate) fn data_folder(get: &impl Fn(&str) -> Option<String>) -> PathBuf {
+    let folder = non_empty_env_with(get, "LABTETHER_DATA_DIR");
+    folder.unwrap_or_else(|| "/data".into()).into()
+}
+
 fn key_path(get: &impl Fn(&str) -> Option<String>) -> PathBuf {
-    let folder = non_empty_env_with(get, "LABTETHER_DATA_DIR").unwrap_or_else(|| "/data".into());
-    Path::new(&folder).join(FILE_NAME)
+    data_folder(get).join(FILE_NAME)
 }
 
 fn read(path: &Path) -> io::Result<DataKey> {

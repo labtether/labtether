@@ -2,7 +2,7 @@
 
 use gpui::{
     AnyElement, Context, Div, IntoElement, ParentElement, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, div,
+    StatefulInteractiveElement,
 };
 use labtether_ui_kit::{ButtonKind, Tone, empty_state, segment, segments, tall_row, two_lines};
 use labtether_ui_state::{
@@ -14,10 +14,13 @@ use super::parts::{
     ActionMenu, device_link, device_tone, hub_button, no_rows, on_click, row_dot, row_end,
     silence_item, silenced,
 };
-use super::{PageView, Ui, alert_rules};
+use super::{PageView, Ui, alert_rules, incidents};
 use crate::DesktopShell;
 
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
+    if incidents::are_on_screen(ui) {
+        return incidents::render(ui, cx);
+    }
     let state = ui.state;
     let handled = state
         .alerts
@@ -44,7 +47,7 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
         count => equal_rows("alerts", count, None, listed_alert, cx),
     };
     let page = page.toolbar(
-        div().flex().child(
+        incidents::tabs(ui, cx).child(
             segments()
                 .child(choice("open-alerts", "Open", AlertFilter::Open))
                 .child(choice(
@@ -64,7 +67,14 @@ fn listed_alert(ui: &Ui, index: usize, cx: &Context<DesktopShell>) -> Option<Any
     let name = device_link(ui, format!("alert-device-{id}"), id, &alert.asset_name, cx);
     let target = Target::new(id, device_of(ui, alert));
     let menu = ActionMenu::new(ui, format!("alert-menu-{id}"), &target.name, cx);
-    let menu = silence_item(menu, target.clone()).build();
+    let about = (target.clone(), alert_text(alert));
+    let menu = silence_item(menu, target.clone())
+        .when(incidents::may_change(ui), |menu| {
+            menu.item("New incident", move |shell, window, cx| {
+                shell.new_incident(Some(about.clone()), window, cx);
+            })
+        })
+        .build();
     let acknowledge = (!alert.acknowledged)
         .then(|| {
             hub_button(

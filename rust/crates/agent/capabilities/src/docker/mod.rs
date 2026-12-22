@@ -23,6 +23,7 @@ mod log_decode;
 mod logs;
 pub(crate) mod raw;
 pub(crate) mod schedule;
+pub(crate) mod stacks;
 mod stats;
 pub(crate) mod transport;
 mod transport_stream;

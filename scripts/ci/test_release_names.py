@@ -1,0 +1,120 @@
+"""The installers download the file names that a release has.
+
+Runs the release scripts and install-agent.sh with stand-in build results and tools, and reads the
+name from install-agent.ps1. Risk: a release without the files the installers ask for, or with
+programs that are not the signed ones.
+"""
+
+import os
+from pathlib import Path
+import subprocess
+import tarfile
+import tempfile
+import unittest
+
+REPO = Path(__file__).resolve().parents[2]
+VERSION = "v3.0.1"
+AGENT = "labtether-agent-rs"
+# The same names are in crates/release-trust/src/tests.rs, for the agents that update themselves.
+PROGRAMS = {
+    f"{AGENT}-3.0.1-{end}"
+    for end in ("linux-amd64", "linux-arm64", "macos-universal", "windows-amd64.exe")
+}
+
+KEY_TOOL = r'''#!/usr/bin/env python3
+import json, os, sys
+folder = sys.argv[sys.argv.index("--folder") + 1]
+files = [{"name": name} for name in sorted(os.listdir(folder))]
+json.dump({"files": files}, open(os.path.join(folder, "agent-manifest.json"), "w"))
+'''
+XTASK = '#!/bin/sh\n: > sealed-candidate/SHA256SUMS\n'
+UNAME = '#!/bin/sh\n[ "$1" = "-m" ] && echo "$FAKE_ARCH" || echo "$FAKE_SYSTEM"\n'
+
+
+class ReleaseNames(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        for name, text in {"key-tool": KEY_TOOL, "xtask": XTASK, "uname": UNAME}.items():
+            path = self.root / "bin" / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(text)
+            path.chmod(0o755)
+
+    def run_script(self, script, *args, **extra):
+        env = os.environ | extra
+        env["PATH"] = f"{self.root / 'bin'}:{env['PATH']}"
+        done = subprocess.run(
+            ["bash", REPO / script, *args], cwd=self.root, env=env, capture_output=True, text=True
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout
+
+    def release(self, sign):
+        """Makes a release from build results that say where they come from."""
+        built = {
+            "rust-linux-amd64": [AGENT],
+            "rust-linux-arm64": [AGENT],
+            "rust-darwin-universal": [AGENT],
+            "rust-windows-xwin-amd64": [f"{AGENT}.exe"],
+            "rust-windows-desktop": ["labtether-desktop.exe"],
+        }
+        if sign:
+            built["rust-darwin-universal-signed"] = [AGENT]
+            built["rust-windows-signed"] = [f"{AGENT}.exe", "labtether-desktop.exe"]
+        for folder, files in built.items():
+            (self.root / "dist" / folder).mkdir(parents=True)
+            for name in files:
+                (self.root / "dist" / folder / name).write_text(folder)
+        env = {
+            "VERSION": VERSION,
+            "SIGN": str(sign).lower(),
+            "KEY_TOOL": str(self.root / "bin/key-tool"),
+            "GITHUB_OUTPUT": str(self.root / "output"),
+            "REPO_LOWER": "labtether/labtether",
+            "GIT_SHA": "0" * 40,
+            "IMAGE_DIGEST": "sha256:" + "0" * 64,
+        }
+        self.run_script("scripts/ci/agent-release.sh", "collect", **env)
+        if sign:
+            (self.root / "dist/agent/agent-manifest.json.sig").write_text("signature")
+        self.run_script("scripts/ci/rc-release.sh", "seal-archives", **env)
+        return self.root / "sealed-candidate"
+
+    def test_the_installers_ask_for_files_of_the_release(self):
+        asked = set()
+        for system, arch in (("Linux", "x86_64"), ("Linux", "aarch64"), ("Darwin", "arm64")):
+            text = self.run_script(
+                "rust/deploy/install-agent.sh", "--dry-run", "--version", VERSION,
+                "--hub-url", "https://192.0.2.10:8443", "--install-dir", "/usr/bin",
+                "--download-url", "https://example.com/files",
+                FAKE_SYSTEM=system, FAKE_ARCH=arch,
+            )
+            asked.add(text.split("https://example.com/files/")[1].split(",")[0])
+        script = (REPO / "rust/deploy/install-agent.ps1").read_text()
+        name = script.split('$program = "')[1].split('"')[0]
+        asked.add(name.replace("$($Version.Substring(1))", VERSION[1:]))
+        self.assertEqual(asked, PROGRAMS)
+
+        published = {path.name for path in self.release(sign=False).iterdir()}
+        self.assertLessEqual(asked, published)
+
+    def test_a_signed_release_has_the_same_names_and_the_signed_programs(self):
+        sealed = self.release(sign=True)
+        archives = {path.name for path in sealed.glob("*.tar.gz")}
+        self.assertEqual(archives, {
+            f"rust-{name}-{VERSION}.tar.gz"
+            for name in ("linux-amd64", "linux-arm64", "darwin-universal", "windows-amd64")
+        })
+        self.assertLessEqual(PROGRAMS, {path.name for path in sealed.iterdir()})
+        for system, program in (("darwin-universal", AGENT), ("windows-amd64", f"{AGENT}.exe")):
+            with tarfile.open(sealed / f"rust-{system}-{VERSION}.tar.gz") as archive:
+                inside = archive.extractfile(f"./{program}").read().decode()
+            self.assertTrue(inside.endswith("-signed"), inside)
+        for end in ("macos-universal", "windows-amd64.exe"):
+            self.assertTrue((sealed / f"{AGENT}-3.0.1-{end}").read_text().endswith("-signed"))
+
+
+if __name__ == "__main__":
+    unittest.main()

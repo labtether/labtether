@@ -8,14 +8,24 @@ use super::screen::Spot;
 const ESC: char = '\x1b';
 
 /// The bytes for a key, or `None` when it is text that the system's text input delivers, or a
-/// key that means nothing to a shell.
-pub(super) fn encode(key: &Keystroke, mode: TermMode) -> Option<Vec<u8>> {
+/// key that means nothing to a shell. `on_mac` is about the computer of the person.
+pub(super) fn encode(key: &Keystroke, mode: TermMode, on_mac: bool) -> Option<Vec<u8>> {
     let held = key.modifiers;
     if held.platform || held.function && key.key.chars().count() == 1 {
         return None;
     }
-    let text = named_key(&key.key, held, mode).or_else(|| character(key))?;
+    let text = named_key(&key.key, held, mode).or_else(|| character(key, on_mac))?;
     Some(text.into_bytes())
+}
+
+/// Whether this key pastes outside of a Mac.
+pub(super) fn is_paste(key: &Keystroke) -> bool {
+    let Modifiers { control, shift, .. } = key.modifiers;
+    match key.key.as_str() {
+        "v" => control && shift,
+        "insert" => shift && !control,
+        _ => false,
+    }
 }
 
 /// How xterm counts the modifiers of a key: 1 is none.
@@ -91,7 +101,7 @@ fn named_key(name: &str, held: Modifiers, mode: TermMode) -> Option<String> {
 }
 
 /// Ctrl and Alt with a character.
-fn character(key: &Keystroke) -> Option<String> {
+fn character(key: &Keystroke, on_mac: bool) -> Option<String> {
     let held = key.modifiers;
     let mut name = key.key.chars();
     let character = match (name.next(), name.next()) {
@@ -112,7 +122,7 @@ fn character(key: &Keystroke) -> Option<String> {
         });
     }
     // On macOS, Option writes characters such as "#" and "@" on many keyboards.
-    if held.alt && !cfg!(target_os = "macos") {
+    if held.alt && !on_mac {
         let character = if held.shift {
             character.to_uppercase().next().unwrap_or(character)
         } else {

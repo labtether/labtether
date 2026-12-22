@@ -2,7 +2,7 @@
 
 use labtether_protocol::canonical_enrollment_asset_id;
 
-use super::{AlertRule, AlertingEngine, Comparator, Severity};
+use super::{AlertRule, AlertingEngine, Comparator, Incident, IncidentState, Severity};
 
 /// The measurements that a rule can watch: its name in a rule, an older name, and the word
 /// for it.
@@ -74,6 +74,52 @@ impl AlertingEngine {
             severity: rule.severity,
             summary: summary(rule),
         })
+    }
+
+    /// The severity of the rule that an alert text comes from. `None` when no rule says this
+    /// any more. It does not depend on what was measured since the Hub started.
+    pub fn severity_of_summary(&self, asset_id: &str, text: &str) -> Option<Severity> {
+        let asset = canonical_enrollment_asset_id(asset_id);
+        let applies = |rule: &&AlertRule| {
+            let scope = rule.scope_asset_id.as_deref();
+            scope.is_none_or(|scope| scope == asset) && summary(rule) == text
+        };
+        let rules = self.rules.values().filter(applies);
+        rules.map(|rule| rule.severity).max()
+    }
+
+    /// Goes on with the alert of a device that was open when the Hub stopped. It keeps its
+    /// first time, and its rule does not wait for the limit again. A measurement can end it.
+    pub fn resume(&mut self, asset_id: &str, text: &str, started_unix: i64) {
+        let asset = canonical_enrollment_asset_id(asset_id);
+        let applies = |rule: &&AlertRule| {
+            let scope = rule.scope_asset_id.as_deref();
+            rule.enabled && scope.is_none_or(|scope| scope == asset) && summary(rule) == text
+        };
+        let rules: Vec<AlertRule> = self.rules.values().filter(applies).cloned().collect();
+        for rule in rules {
+            let key = (rule.id.clone(), asset.clone());
+            if self.active_incidents.contains_key(&key) {
+                continue;
+            }
+            let id = self.next_incident_id();
+            let incident = Incident {
+                id: id.clone(),
+                title: format!("{} on {asset}", rule.name),
+                rule_id: rule.id,
+                asset_id: asset.clone(),
+                severity: rule.severity,
+                state: IncidentState::Open,
+                summary: text.to_owned(),
+                opened_unix: started_unix,
+                acknowledged_unix: None,
+                resolved_unix: None,
+                silenced: false,
+            };
+            self.incidents.insert(id.clone(), incident);
+            self.notified_incidents.insert(id.clone());
+            self.active_incidents.insert(key, id);
+        }
     }
 
     /// How many devices break a rule now.
@@ -168,6 +214,11 @@ mod tests {
         assert_eq!(severity, Severity::Critical);
         assert_eq!(summary, "CPU above 90% for 2 minutes (Limit 90)");
         assert!(is_rule_summary(&summary));
+        // An open alert keeps its severity while a restarted Hub waits for the limit again.
+        assert_eq!(
+            engine.severity_of_summary("nas01", &summary),
+            Some(Severity::Critical)
+        );
 
         measure(&mut engine, 60.0, 1_130);
         let raised = AlertRule {
@@ -176,5 +227,25 @@ mod tests {
         };
         engine.update_rule(raised).expect("rule");
         assert_eq!(engine.standing("nas01", 1_130), Standing::Clear);
+    }
+
+    /// Risk: after a restart of the Hub a device breaks its rule "since the restart", or a
+    /// rule that waits for its limit loses an alert that is still open.
+    #[test]
+    fn an_open_alert_keeps_its_first_time_after_a_restart() {
+        let mut engine = AlertingEngine::new();
+        let slow = rule("rule-1", 90.0, 600, Severity::Critical);
+        engine.create_rule(slow).expect("rule");
+        let text = "CPU above 90% for 10 minutes (Limit 90)";
+        engine.resume("nas01", text, 1_000);
+        engine.resume("nas02", "CPU above 80% (Limit 80)", 1_000);
+        measure(&mut engine, 95.0, 5_000);
+        let breaches = engine.breaches("nas01", 5_000);
+        assert_eq!(breaches.len(), 1);
+        assert_eq!(breaches[0].since_unix, 1_000);
+        assert!(engine.breaches("nas02", 5_000).is_empty());
+
+        measure(&mut engine, 20.0, 5_010);
+        assert_eq!(engine.standing("nas01", 5_010), Standing::Clear);
     }
 }

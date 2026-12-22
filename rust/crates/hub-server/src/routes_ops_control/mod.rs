@@ -6,8 +6,11 @@ mod handlers;
 mod models;
 mod pg_sync;
 mod power;
+pub(crate) mod rollout_store;
 mod rollouts;
 
+#[cfg(test)]
+mod rollout_tests;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]
@@ -27,6 +30,7 @@ use labtether_hub_db::MemoryStore;
 use labtether_protocol::canonical_enrollment_asset_id;
 
 use crate::audit_log::AuditLog;
+use crate::data_key::KeySlot;
 use crate::devices::Devices;
 use crate::http_util;
 pub(super) use crate::http_util::{ApiError, read_json_body, read_optional_json_body};
@@ -40,6 +44,7 @@ pub use models::{
     RolloutTargetOutcome, SettingEntry, UpdateSettingRequest,
 };
 use power::{list_power_requests, submit_power_action};
+pub(crate) use rollouts::{AGENT_SCOPE, is_for_agents};
 use rollouts::{advance_rollout, create_rollout, list_rollouts};
 
 pub(super) const MAINTENANCE_BLOCK_MESSAGE: &str =
@@ -61,6 +66,8 @@ pub struct OpsControlState {
     audit: AuditLog,
     /// Knows the maintenance windows that block updates.
     fleet: FleetApiState,
+    /// Encrypts recordings, so without it nothing can be recorded.
+    key: KeySlot,
     pg: Option<Arc<PgHubRepos>>,
 }
 
@@ -97,6 +104,7 @@ impl OpsControlState {
             agents,
             audit: AuditLog::default(),
             fleet: FleetApiState::default(),
+            key: KeySlot::default(),
             pg: None,
         }
     }
@@ -105,6 +113,11 @@ impl OpsControlState {
     pub fn with_devices_and_audit(mut self, devices: Devices, audit: AuditLog) -> Self {
         self.devices = devices;
         self.audit = audit;
+        self
+    }
+
+    pub fn with_key(mut self, key: KeySlot) -> Self {
+        self.key = key;
         self
     }
 

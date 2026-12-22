@@ -160,6 +160,15 @@ pub struct OwnerSetupStatus {
     pub account_exists: bool,
 }
 
+/// Response body for `GET /api/v2/auth/start`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BeforeSignIn {
+    pub account_exists: bool,
+    /// Who the session of this browser belongs to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+}
+
 /// Request body for `POST /api/v2/auth/setup`. Its `Debug` output redacts `password`.
 #[derive(Clone, Deserialize)]
 pub struct SetupRequest {

@@ -3,11 +3,10 @@
 use std::sync::RwLock;
 
 use labtether_hub_core::operations::{
-    PowerAction, PowerController, PowerRequest, PowerRequestStatus, RolloutStrategy,
-    RuntimeSettingsStore, SettingKey, SettingSource, SettingValue, UpdatePlan, UpdatePlanStatus,
-    UpdatePlanner,
+    PowerAction, PowerController, PowerRequest, PowerRequestStatus, RuntimeSettingsStore,
+    SettingKey, SettingSource, SettingValue, UpdatePlanner,
 };
-use labtether_hub_db::pg_telemetry_ops::{PgPowerRequestRow, PgRuntimeSettingRow, PgUpdatePlanRow};
+use labtether_hub_db::pg_telemetry_ops::{PgPowerRequestRow, PgRuntimeSettingRow};
 use serde_json::json;
 
 use crate::http_util::ApiError;
@@ -86,45 +85,7 @@ pub(super) async fn hydrate_ops_control(
         }
     }
 
-    let plan_rows = pg
-        .telemetry_ops
-        .list_update_plans()
-        .await
-        .map_err(|e| format!("hydrate update plans: {e}"))?;
-    {
-        let mut planner = write_lock(updates);
-        for row in plan_rows {
-            let strategy = match row.strategy.as_str() {
-                "canary" => RolloutStrategy::Canary,
-                "all_at_once" => RolloutStrategy::AllAtOnce,
-                _ => RolloutStrategy::Rolling,
-            };
-            let status = match row.status.as_str() {
-                "running" => UpdatePlanStatus::Running,
-                "succeeded" => UpdatePlanStatus::Succeeded,
-                "halted" => UpdatePlanStatus::Halted,
-                "failed" => UpdatePlanStatus::Failed,
-                _ => UpdatePlanStatus::Pending,
-            };
-            planner.import_plan(UpdatePlan {
-                plan_id: row.plan_id,
-                name: row.name,
-                strategy,
-                batch_size: usize::try_from(row.batch_size).unwrap_or(1).max(1),
-                failure_threshold: usize::try_from(row.failure_threshold).unwrap_or(1).max(1),
-                status,
-                halt_reason: row.halt_reason,
-                scopes: row.scopes,
-                dry_run: row.dry_run,
-                created_by: row.created_by,
-                targets: Vec::new(),
-                created_unix: row.created_unix,
-                updated_unix: row.updated_unix,
-                completed_unix: row.completed_unix,
-            });
-        }
-    }
-    Ok(())
+    super::rollout_store::load(pg, updates).await
 }
 
 pub(super) async fn persist_power_request(
@@ -168,28 +129,4 @@ pub(super) async fn persist_setting(pg: &PgHubRepos, entry: &SettingEntry) -> Re
         })
         .await
         .map_err(|e| ApiError::internal(format!("persist runtime setting: {e}")))
-}
-
-pub(super) async fn persist_rollout_plan(
-    pg: &PgHubRepos,
-    plan: &UpdatePlan,
-) -> Result<(), ApiError> {
-    pg.telemetry_ops
-        .upsert_update_plan(&PgUpdatePlanRow {
-            plan_id: plan.plan_id.clone(),
-            name: plan.name.clone(),
-            strategy: plan.strategy.as_str().to_owned(),
-            batch_size: i32::try_from(plan.batch_size).unwrap_or(1).max(1),
-            failure_threshold: i32::try_from(plan.failure_threshold).unwrap_or(1).max(1),
-            status: plan.status.as_str().to_owned(),
-            halt_reason: plan.halt_reason.clone(),
-            scopes: plan.scopes.clone(),
-            dry_run: plan.dry_run,
-            created_by: plan.created_by.clone(),
-            created_unix: plan.created_unix,
-            updated_unix: plan.updated_unix,
-            completed_unix: plan.completed_unix,
-        })
-        .await
-        .map_err(|e| ApiError::internal(format!("persist update plan: {e}")))
 }

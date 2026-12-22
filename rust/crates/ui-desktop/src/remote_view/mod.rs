@@ -1,11 +1,13 @@
 //! The screen of a device on the Remote View page: one at a time.
 //!
 //! - `connection` talks to the Hub on a thread of its own.
+//! - `offer` is what the agent of a device says about its screen.
 //! - `picture` keeps the screen in tiles, and `pointer` the mouse.
 //! - `view` draws it all and takes the clicks and keys.
 
 mod connection;
-mod picture;
+pub(crate) mod offer;
+pub(crate) mod picture;
 mod pointer;
 mod view;
 
@@ -16,10 +18,11 @@ use gpui::{
     AnyWindowHandle, App, AppContext, Bounds, ClipboardItem, Context, Entity, EventEmitter,
     FocusHandle, Modifiers, Pixels, Point, Subscription, Task, Window,
 };
-use labtether_rfb::{KeyPress, Keyboard, MAX_CLIPBOARD_BYTES, Mode, latin1};
+use labtether_rfb::{KeyPress, Keyboard, Mode, PointerKind, Rect, TextProblem};
 use labtether_ui_kit::{TextInput, TextInputEvent};
 use labtether_ui_state::{Page, Target, ToastLevel};
 
+use crate::keybindings::IN_BROWSER;
 use crate::{DesktopShell, LiveHubConfig};
 use connection::{Command, Connection, End, Update, Wanted};
 use picture::{Picture, Place};
@@ -43,6 +46,10 @@ pub(crate) struct RemoteScreen {
     pub(crate) view_only: bool,
     is_scaled: bool,
     is_full_screen: bool,
+    /// The window filled the screen when its size changed last.
+    in_full_screen: bool,
+    /// The person sits in front of a Mac.
+    on_mac: bool,
     problem: Option<End>,
     live: Option<Live>,
     picture: Picture,
@@ -59,15 +66,23 @@ pub(crate) struct RemoteScreen {
 
 struct Live {
     connection: Connection,
+    on_mac: bool,
     mode: Mode,
     /// Signed in, so there is something to show.
     is_ready: bool,
+    /// The Hub records what is on the screen.
+    is_recorded: bool,
     keyboard: Keyboard,
     pointer: Pointer,
     /// The last pixel that the pointer was on.
     pixel: (u32, u32),
     /// The last text that was copied on the device.
     device_text: Option<String>,
+    monitors: Vec<Rect>,
+    /// The one monitor that the person looks at.
+    monitor: Option<Rect>,
+    /// What the pointer looks like on the device.
+    pointer_kind: PointerKind,
     _updates: Task<()>,
 }
 
@@ -90,6 +105,7 @@ impl RemoteScreen {
                     screen.release_all(cx);
                 }
             }),
+            cx.observe_window_bounds(window, Self::follow_full_screen),
             // Before the shortcuts of the app, which would keep Tab, Escape and Ctrl+K.
             cx.intercept_keystrokes(move |event, window, cx| {
                 if !has_keyboard.is_focused(window) {
@@ -107,6 +123,8 @@ impl RemoteScreen {
             view_only: false,
             is_scaled: true,
             is_full_screen: false,
+            in_full_screen: false,
+            on_mac: cx.platform_info().is_mac(),
             problem: None,
             live: None,
             picture: Picture::default(),
@@ -152,14 +170,20 @@ impl RemoteScreen {
     }
 
     /// Gets ready to open `device`. The screen of another device closes.
-    fn choose(&mut self, device: Target, window: &mut Window, cx: &mut Context<Self>) {
+    fn choose(
+        &mut self,
+        device: Target,
+        asks_password: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.device.as_ref().map(|now| &now.id) != Some(&device.id) {
             self.disconnect(window, cx);
             self.password.update(cx, |input, cx| input.set_text("", cx));
             self.problem = None;
             self.device = Some(device);
         }
-        if self.live.is_none() {
+        if self.live.is_none() && asks_password {
             self.password
                 .update(cx, |input, cx| input.focus(window, cx));
         }
@@ -211,12 +235,17 @@ impl RemoteScreen {
         self.problem = None;
         self.live = Some(Live {
             connection,
+            on_mac: self.on_mac,
             mode,
             is_ready: false,
+            is_recorded: false,
             keyboard: Keyboard::default(),
             pointer: Pointer::default(),
             pixel: (0, 0),
             device_text: None,
+            monitors: Vec::new(),
+            monitor: None,
+            pointer_kind: PointerKind::default(),
             _updates: task,
         });
         cx.notify();
@@ -239,8 +268,9 @@ impl RemoteScreen {
             return;
         };
         match update {
-            Update::Ready => {
+            Update::Ready { is_recorded } => {
                 live.is_ready = true;
+                live.is_recorded = is_recorded;
                 self.password.update(cx, |input, cx| input.set_text("", cx));
                 cx.emit(ScreenEvent::Opened);
             }
@@ -252,7 +282,16 @@ impl RemoteScreen {
                 self.picture.update(tiles, width, height).forget(window, cx);
                 self.is_fresh = true;
             }
+            Update::Monitors(monitors) => {
+                live.monitors = monitors;
+                // Somebody moved it, or took it away.
+                if live.monitor.is_some_and(|it| !live.monitors.contains(&it)) {
+                    live.look_at(None);
+                }
+            }
+            Update::Pointer(kind) => live.pointer_kind = kind,
             Update::Clipboard(text) => live.device_text = Some(text),
+            Update::Copied(sent) => self.say_copied(sent, cx),
             Update::Ended(end) => {
                 let was_ready = live.is_ready;
                 self.disconnect(window, cx);
@@ -280,6 +319,16 @@ impl RemoteScreen {
         cx.notify();
     }
 
+    /// A browser leaves the full screen when a person presses Escape, and only says so. Then the
+    /// rest of the app comes back.
+    fn follow_full_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let was_there = std::mem::replace(&mut self.in_full_screen, window.is_fullscreen());
+        if IN_BROWSER && self.is_full_screen && was_there && !self.in_full_screen {
+            self.is_full_screen = false;
+            cx.notify();
+        }
+    }
+
     /// The open screen, if this person may use its mouse and keyboard.
     fn controlled(&mut self) -> Option<&mut Live> {
         let live = self.live.as_mut()?;
@@ -291,35 +340,78 @@ impl RemoteScreen {
         live.is_some_and(|live| live.mode == Mode::Control)
     }
 
+    fn is_recorded(&self) -> bool {
+        self.live.as_ref().is_some_and(|live| live.is_recorded)
+    }
+
     fn place(&self, window: &Window) -> Place {
-        let (area, size) = (self.area.get(), self.picture.size());
+        let (area, part) = (self.area.get(), self.part());
         if self.is_scaled {
-            Place::scaled(area, size)
+            Place::scaled(area, part)
         } else {
-            Place::real_size(area, size, self.pan, window.scale_factor())
+            Place::real_size(area, part, self.pan, window.scale_factor())
         }
     }
 
+    /// The part of the screen in view: one monitor, or all of them.
+    fn part(&self) -> Rect {
+        let whole = self.picture.whole();
+        let monitor = self.live.as_ref().and_then(|live| live.monitor);
+        let part = monitor.map_or(whole, |monitor| monitor.overlap(whole));
+        if part.is_empty() { whole } else { part }
+    }
+
+    /// A browser gives the clipboard later, and may ask the person first.
+    #[cfg(target_family = "wasm")]
     fn send_clipboard(&mut self, cx: &mut Context<Self>) {
-        let text = cx.read_from_clipboard().and_then(|item| item.text());
+        let read = cx.read_from_clipboard_async();
+        cx.spawn(async move |screen, cx| {
+            let read = read.await;
+            let _ = screen.update(cx, |screen, cx| match read {
+                Ok(item) => screen.send_copied(item, cx),
+                Err(_) => {
+                    let words = "The browser did not let LabTether read the clipboard.";
+                    cx.emit(ScreenEvent::Say(ToastLevel::Error, words.to_owned()));
+                }
+            });
+        })
+        .detach();
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn send_clipboard(&mut self, cx: &mut Context<Self>) {
+        let item = cx.read_from_clipboard();
+        self.send_copied(item, cx);
+    }
+
+    fn send_copied(&mut self, item: Option<ClipboardItem>, cx: &mut Context<Self>) {
+        let text = item.and_then(|item| item.text());
         let text = text.filter(|text| !text.is_empty());
-        let device = self.device_name().to_owned();
         let Some(live) = self.controlled() else {
             return;
         };
-        let (level, words) = match text.map(|text| latin1(&text)) {
-            None => (ToastLevel::Error, "The clipboard holds no text.".to_owned()),
-            Some(None) => (
-                ToastLevel::Error,
-                "The clipboard holds characters that VNC cannot send.".to_owned(),
-            ),
-            Some(Some(text)) if text.len() > MAX_CLIPBOARD_BYTES => (
-                ToastLevel::Error,
-                "The text on the clipboard is too long to send.".to_owned(),
-            ),
-            Some(Some(text)) => {
-                live.connection.send(Command::Clipboard(text));
-                (ToastLevel::Info, format!("Sent the clipboard to {device}."))
+        match text {
+            Some(text) => live.connection.send(Command::Clipboard(text)),
+            None => {
+                let words = "The clipboard holds no text.".to_owned();
+                cx.emit(ScreenEvent::Say(ToastLevel::Error, words));
+            }
+        }
+    }
+
+    fn say_copied(&self, sent: Result<(), TextProblem>, cx: &mut Context<Self>) {
+        let (level, words) = match sent {
+            Ok(()) => {
+                let words = format!("Sent the clipboard to {}.", self.device_name());
+                (ToastLevel::Info, words)
+            }
+            Err(TextProblem::Letters) => {
+                let words = "The clipboard holds characters that VNC cannot send.";
+                (ToastLevel::Error, words.to_owned())
+            }
+            Err(TextProblem::TooLong) => {
+                let words = "The text on the clipboard is too long to send.";
+                (ToastLevel::Error, words.to_owned())
             }
         };
         cx.emit(ScreenEvent::Say(level, words));
@@ -352,6 +444,11 @@ impl RemoteScreen {
 }
 
 impl Live {
+    fn look_at(&mut self, monitor: Option<Rect>) {
+        self.monitor = monitor;
+        self.connection.send(Command::LookAt(monitor));
+    }
+
     fn send_keys(&self, presses: Vec<KeyPress>) {
         for press in presses {
             self.connection.send(Command::Press(press));
@@ -370,7 +467,7 @@ impl Live {
             control: modifiers.control,
             alt: modifiers.alt,
             // Cmd belongs to the Mac in front of the person.
-            platform: modifiers.platform && !cfg!(target_os = "macos"),
+            platform: modifiers.platform && !self.on_mac,
         });
         self.send_keys(presses);
     }
@@ -422,8 +519,11 @@ impl DesktopShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.remote
-            .update(cx, |screen, cx| screen.choose(device, window, cx));
+        let node = self.state.node(&device.id);
+        let asks_password = node.is_some_and(offer::may_have_password);
+        self.remote.update(cx, |screen, cx| {
+            screen.choose(device, asks_password, window, cx);
+        });
         self.select_page(Page::RemoteView, cx);
     }
 

@@ -1,16 +1,24 @@
 //! The files of a device: lists, small changes, and files that go up or come down in parts.
 
+#[cfg_attr(target_family = "wasm", path = "in_page.rs")]
+#[cfg_attr(not(target_family = "wasm"), path = "on_disk.rs")]
+mod local;
 mod transfer;
 
 use std::time::Duration;
 
 use http::Method;
 pub use labtether_protocol::{DeviceFile, DeviceFileKind, FileList};
+pub use local::{LocalFile, local_name};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+#[cfg(not(target_family = "wasm"))]
+use tokio::time::timeout;
 pub use transfer::TransferError;
 
 use crate::endpoints::validate_path_segment;
+#[cfg(target_family = "wasm")]
+use crate::page_clock::timeout;
 use crate::{ClientError, HubClient};
 
 /// A little more than the Hub gives a device for the same request.
@@ -39,7 +47,7 @@ async fn within<T>(
     limit: Duration,
     call: impl Future<Output = Result<T, ClientError>>,
 ) -> Result<T, ClientError> {
-    tokio::time::timeout(limit, call)
+    timeout(limit, call)
         .await
         .unwrap_or_else(|_| Err(ClientError::Transport("no answer in time".to_owned())))
 }

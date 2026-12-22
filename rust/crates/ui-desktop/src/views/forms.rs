@@ -5,29 +5,34 @@ use std::ops::Range;
 
 use gpui::{
     AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, uniform_list,
+    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
+    uniform_list,
 };
 use labtether_ui_kit::{
     Icon, TextStyles, clickable, dialog, dialog_footer, field_label, icon, list_row, note,
     primary_button, quiet_button, secondary_button, segment, segments, solid, theme,
 };
+use labtether_ui_state::forms::sign_in::SignInForm;
 use labtether_ui_state::forms::{
     Field, FieldSpec, Form, GroupForm, KeyAccess, KeyForm, KeyLife, OpenForm, Role, SILENCE_HOURS,
 };
 
 use super::parts::on_click;
-use super::{Ui, add_device, connections, dialogs, record_forms};
+use super::{
+    Ui, add_device, channel_form, connections, dialogs, record_forms, recordings, sign_in_forms,
+};
 use crate::DesktopShell;
 use crate::answers::host_test_words;
 use crate::keybindings::FORM_CONTEXT;
 
-const WIDE: f32 = 580.0;
+pub(super) const WIDE: f32 = 580.0;
 const MEMBERS_HEIGHT: f32 = 216.0;
 
 /// Commands and keys are long.
 pub(super) const fn width(form: &Form) -> f32 {
     match form {
-        Form::AddDevice(_) | Form::ApiKey(_) | Form::Record(_) => WIDE,
+        Form::AddDevice(_) | Form::ApiKey(_) | Form::Record(_) | Form::Channel(_) => WIDE,
+        Form::SignIn(form) => sign_in_forms::width(form),
         _ => dialogs::WIDTH,
     }
 }
@@ -58,7 +63,10 @@ pub(super) fn render(ui: &Ui, open: &OpenForm, cx: &Context<DesktopShell>) -> Di
         }
         Form::Group(form) => fields(ui, open).child(members(ui, form, cx)),
         Form::Record(form) => record_forms::render(ui, open, form, cx),
+        Form::SignIn(form) => sign_in_forms::render(ui, open, form, cx),
+        Form::Channel(form) => channel_form::render(ui, open, form, cx),
         Form::Silence { hours, .. } => column().child(durations(*hours, cx)),
+        Form::Recording(form) => recordings::settings(form, cx),
     };
     let whole_form = open.error.as_ref().filter(|error| {
         let shown = |spec: FieldSpec| error.field == Some(spec.field);
@@ -76,6 +84,14 @@ pub(super) fn render(ui: &Ui, open: &OpenForm, cx: &Context<DesktopShell>) -> Di
             .min_h(px(0.0))
             .child(record_forms::scrolling(content))
             .children(record_forms::problem_out_of_sight(form, open).map(problem)),
+        Form::SignIn(form) => panel
+            .min_h(px(0.0))
+            .child(sign_in_forms::scrolling(content))
+            .children(sign_in_forms::test_result(form)),
+        Form::Channel(form) => panel
+            .min_h(px(0.0))
+            .child(channel_form::scrolling(content))
+            .children(channel_form::test_result(form)),
         _ => panel.child(content),
     };
     panel
@@ -94,7 +110,9 @@ fn footer(ui: &Ui, open: &OpenForm, cx: &Context<DesktopShell>) -> Div {
         shell.close_dialog(window, cx);
     }));
     let test: Option<fn(&mut DesktopShell, &mut Context<DesktopShell>)> = match &open.form {
-        Form::DockerHost(_) => Some(DesktopShell::test_docker_host),
+        Form::DockerHost(_) | Form::Channel(_) | Form::SignIn(SignInForm::SingleSignOn(_)) => {
+            Some(DesktopShell::test_form)
+        }
         Form::Record(form) if form.can_test() => Some(DesktopShell::test_connection),
         _ => None,
     };
@@ -352,6 +370,24 @@ fn member(shell: &DesktopShell, index: usize, cx: &Context<DesktopShell>) -> Opt
         return None;
     };
     let chosen = form.members.contains(&id);
+    Some(
+        tick_row(format!("member-{id}"), name, chosen)
+            .on_click(on_click(cx, move |shell, _, cx| {
+                shell.change_form(
+                    |form| {
+                        if let Form::Group(form) = form {
+                            form.toggle(&id);
+                        }
+                    },
+                    cx,
+                );
+            }))
+            .into_any_element(),
+    )
+}
+
+/// A name with a tick when it is chosen.
+pub(super) fn tick_row(id: String, name: String, chosen: bool) -> Stateful<Div> {
     let mark = div()
         .flex()
         .flex_none()
@@ -366,29 +402,16 @@ fn member(shell: &DesktopShell, index: usize, cx: &Context<DesktopShell>) -> Opt
                 .bg(solid(theme().accent))
                 .child(icon(Icon::Check, 12.0, solid(theme().on_accent)))
         });
-    Some(
-        clickable(list_row(format!("member-{id}")), false)
-            .role(gpui::Role::CheckBox)
-            .aria_selected(chosen)
-            .child(mark)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .text_body()
-                    .truncate()
-                    .child(name),
-            )
-            .on_click(on_click(cx, move |shell, _, cx| {
-                shell.change_form(
-                    |form| {
-                        if let Form::Group(form) = form {
-                            form.toggle(&id);
-                        }
-                    },
-                    cx,
-                );
-            }))
-            .into_any_element(),
-    )
+    clickable(list_row(id), false)
+        .role(gpui::Role::CheckBox)
+        .aria_selected(chosen)
+        .child(mark)
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .text_body()
+                .truncate()
+                .child(name),
+        )
 }

@@ -7,19 +7,34 @@
 //! - `device_page` opens the view of one device, and `device_watch` asks for its open part.
 //! - `hub_lists` names the lists of the Hub, and `hub_map` and `hub_records` turn them
 //!   into rows.
+//! - `live_sign_in` and `browser_sign_in` sign a person in on that thread.
+//! - `web` is what only a browser needs, and `tasks` runs work beside the window in both.
 //! - `launch` opens the window first and then finds the Hub.
 //! - `connect` sets up the Hub, and `store` remembers it.
-//! - `remote_view` shows the screen of a device.
+//! - `incidents` is what a person does with incidents, and `live_incidents` asks the Hub.
+//! - `remote_view` shows the screen of a device, and `recording_player` a recording of it.
 //! - `terminal` is a shell on a device, from the socket to the cells on screen.
-//! - `files` is what a person does on the Files page, and `live_files` asks the Hub for it.
+//! - `files` is what a person does on the Files page, `live_files` asks the Hub for it,
+//!   and `file_dialogs` asks for files of this computer.
+//! - `docker` is what a person does on the Containers page, `docker_form` runs its forms, and
+//!   `live_docker` and `docker_calls` ask the Hub for it.
 //! - `form_dialog` and `record_dialog` run the forms, and `hub_calls` sends every change.
 
+#[cfg(any(test, target_family = "wasm"))]
+mod address;
 mod answers;
+#[cfg(not(target_family = "wasm"))]
+mod browser_sign_in;
 mod clock;
 mod connect;
+mod connect_steps;
 mod connection_form;
 mod device_page;
 mod device_watch;
+mod docker;
+mod docker_calls;
+mod docker_form;
+mod file_dialogs;
 mod files;
 mod form_dialog;
 mod hub_calls;
@@ -27,20 +42,30 @@ mod hub_lists;
 mod hub_map;
 mod hub_records;
 pub mod hub_sync;
+mod incidents;
 mod inputs;
 pub mod keybindings;
 mod launch;
 mod live;
+mod live_docker;
 mod live_events;
 mod live_files;
+mod live_incidents;
+mod live_sign_in;
 mod live_sync;
 mod record_dialog;
+mod recording_player;
 mod remote_view;
 pub mod services;
 mod session;
+mod sign_in_calls;
+mod sign_in_dialog;
 mod store;
+mod tasks;
 mod terminal;
 mod views;
+#[cfg(target_family = "wasm")]
+mod web;
 
 use std::sync::Arc;
 
@@ -55,18 +80,25 @@ use labtether_ui_state::{
 use tokio::sync::mpsc;
 
 pub use clock::Clock;
+use docker::DockerUi;
+pub use docker_calls::DockerAnswer;
 use form_dialog::FormInputs;
 pub use hub_lists::{FullSyncSnapshot, ListAnswer};
 use inputs::Inputs;
 pub use launch::{Environment, Startup};
 pub use live::{ActionAnswer, DEFAULT_POLL_INTERVAL, HubUpdate, LiveHubConfig};
+pub use live_docker::{DockerCommand, DockerUpdate, DockerWatch, LogStart};
 pub use live_files::{FileCommand, FileUpdate, NotTransferred};
+pub use live_incidents::{IncidentCommand, IncidentLook, IncidentUpdate};
+pub use live_sign_in::SignInWith;
+use recording_player::RecordingPlayer;
 use remote_view::RemoteScreen;
 pub use services::{LivePlatformServices, LogQuery, PlatformServices, Watch};
 use session::{Candidate, HubSession, NextDialog};
 pub use store::{HubStore, SavedHub};
 pub use terminal::TerminalRequest;
 use terminal::Terminals;
+pub use views::MIN_WIDTH;
 use views::long_list::LongList;
 
 pub struct DesktopShell {
@@ -87,8 +119,11 @@ pub struct DesktopShell {
     logs_list: LongList,
     audit_list: LongList,
     remote: Entity<RemoteScreen>,
+    /// While somebody watches a recording.
+    player: Option<Entity<RecordingPlayer>>,
     terminals: Terminals,
     service_log_list: LongList,
+    docker: DockerUi,
     /// The Hub on screen.
     session: Option<HubSession>,
     /// How `session` was set up, so that editing the connection can keep the token.
@@ -98,6 +133,8 @@ pub struct DesktopShell {
     sessions_started: u64,
     store: Option<HubStore>,
     version: String,
+    #[cfg(target_family = "wasm")]
+    web: web::WebShell,
     _subscriptions: Vec<Subscription>,
     _fresh_times: Task<()>,
 }
@@ -109,8 +146,15 @@ impl DesktopShell {
         window.focus(&focus, cx);
         let mut subscriptions = vec![
             cx.on_focus_lost(window, |_, window, cx| {
-                // Later, because the window is still being drawn here.
-                cx.defer_in(window, Self::focus_page);
+                // Later, because the window is still being drawn here. A form that went to its
+                // next step has the keyboard by then.
+                let lost = window.focused(cx);
+                cx.defer_in(window, move |shell, window, cx| {
+                    let now = window.focused(cx);
+                    if now.is_none() || now == lost {
+                        shell.focus_page(window, cx);
+                    }
+                });
             }),
             cx.observe_window_appearance(window, |_, window, cx| {
                 follow_system_theme(window);
@@ -121,6 +165,7 @@ impl DesktopShell {
         follow_system_theme(window);
         let inputs = Inputs::new(&state, &mut subscriptions, cx);
         let remote = Self::new_remote_screen(&mut subscriptions, window, cx);
+        let docker = DockerUi::new(&mut subscriptions, cx);
         Self {
             state,
             inputs,
@@ -136,14 +181,18 @@ impl DesktopShell {
             logs_list: LongList::new(),
             audit_list: LongList::new(),
             remote,
+            player: None,
             terminals: Terminals::default(),
             service_log_list: LongList::new(),
+            docker,
             session: None,
             session_config: None,
             candidate: None,
             sessions_started: 0,
             store: None,
             version: env!("CARGO_PKG_VERSION").to_owned(),
+            #[cfg(target_family = "wasm")]
+            web: web::WebShell::new(cx),
             _subscriptions: subscriptions,
             _fresh_times: Self::keep_times_fresh(cx),
         }
@@ -239,11 +288,7 @@ impl DesktopShell {
         cx: &mut Context<Self>,
     ) {
         let was_open = self.state.palette.open;
-        let target = self
-            .state
-            .palette
-            .apply_event(event, &Page::ALL, &self.state.nodes);
-        match target {
+        match self.state.palette_event(event) {
             Some(PaletteTarget::Page(page)) => self.select_page(page, cx),
             Some(PaletteTarget::Device(asset_id)) => self.open_device(&asset_id, cx),
             None => {}
@@ -287,7 +332,9 @@ impl DesktopShell {
         let first = match dialog {
             // Enter must not carry out something a person has not read yet.
             Dialog::Confirm(_) | Dialog::File(_) => &self.cancel_focus,
-            Dialog::Connection | Dialog::Form(_) => &self.dialog_focus,
+            Dialog::Connection | Dialog::Form(_) | Dialog::Docker(_) | Dialog::Incident(_) => {
+                &self.dialog_focus
+            }
         };
         window.focus(first, cx);
         self.state.dialog = Some(dialog);
@@ -297,9 +344,10 @@ impl DesktopShell {
     /// A form that was sent stays until the Hub has answered: the answer may hold a key that is
     /// shown only once.
     pub(crate) fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.state.form_mut().is_some_and(|form| form.sending) {
+        if self.state.form_mut().is_some_and(|form| form.sending) || self.incident_is_sent() {
             return;
         }
+        self.docker.close_form();
         if self.state.dialog.take() == Some(Dialog::Connection) {
             self.cancel_connect(cx);
         }
@@ -318,6 +366,7 @@ impl DesktopShell {
             }
         } else {
             self.close_panel(cx);
+            self.close_player(window, cx);
             window.focus(&self.focus, cx);
         }
     }
@@ -332,8 +381,11 @@ impl DesktopShell {
             Page::Topology => infra.selected_topology_node_id = None,
             Page::Services => infra.selected_service_id = None,
             Page::Groups => infra.selected_group_id = None,
-            Page::Containers => infra.show_container_hosts = false,
-            Page::Alerts => self.state.automation.show_alert_rules = false,
+            Page::Containers => return self.close_docker_panel(cx),
+            Page::Alerts => {
+                self.state.automation.show_alert_rules = false;
+                return self.choose_incident(None, cx);
+            }
             Page::Actions => self.state.automation.selected_action_id = None,
             Page::Schedules => self.state.automation.selected_schedule_id = None,
             // Escape does not close a screen that is open.
@@ -366,6 +418,7 @@ impl DesktopShell {
             Page::Devices => &self.inputs.devices_filter,
             Page::Files => &self.inputs.files_filter,
             Page::Logs => &self.inputs.logs_filter,
+            Page::Containers if self.state.infra.docker.log.is_some() => &self.docker.search,
             _ => return,
         };
         input.update(cx, |input, cx| input.focus(window, cx));
@@ -375,7 +428,11 @@ impl DesktopShell {
 /// GPUI says "light" on Linux even when the desktop does not say anything, so there the app
 /// stays dark.
 fn follow_system_theme(window: &Window) {
-    if cfg!(any(target_os = "macos", target_os = "windows")) {
+    if cfg!(any(
+        target_os = "macos",
+        target_os = "windows",
+        target_family = "wasm"
+    )) {
         use_light_theme(matches!(
             window.appearance(),
             WindowAppearance::Light | WindowAppearance::VibrantLight

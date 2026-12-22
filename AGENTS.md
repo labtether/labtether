@@ -137,7 +137,8 @@ Read user-facing text once against this list before you ship it.
 - `rust/crates/cli/*`, `rust/crates/client-core`, `rust/crates/mobile-ffi` — CLI, shared PQ HTTP client, UniFFI iOS core
 - `rust/crates/connectors/*` — Proxmox, Docker, storage, and integration connectors
 - `rust/crates/ui-state`, `rust/crates/ui-kit`, `rust/crates/ui-desktop` — GPUI desktop UI (all 19 pages)
-- `rust/apps/*` — `labtether-hub-rs`, `labtether-agent-rs`, `labtether-cli-rs`, `labtether-desktop`
+- `rust/apps/*` — `labtether-hub-rs`, `labtether-agent-rs`, `labtether-cli-rs`, `labtether-desktop`, and `labtether-web`: the desktop app as WebAssembly, which the Hub serves to browsers
+- Code in `client-core`, `ui-state`, `ui-kit` and `ui-desktop` also runs in a browser: no threads, files, sockets or clocks of `std` or `tokio`. In `ui-desktop` take `spawn`, `sleep` and `timeout` from `crate::tasks`; what only one side has goes behind `cfg(target_family = "wasm")`
 - `rust/deploy/` — hardened Dockerfiles, `docker-compose.v3.yml` (`docker-compose.build.yml` builds its image from source), and agent installers; the setup guide is `rust/docs/set-up-labtether.md`
 - `rust/xtask/` — workspace verification, affected-crate selector, cutover audit, iOS XCFramework builder
 - `services/push-relay/` — Cloudflare Worker push relay for the iOS app

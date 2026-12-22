@@ -10,10 +10,10 @@ use crate::store::{StoreError, StoredAlert, StoredAsset, unix_now};
 /// Legacy JSON snapshot schema version covering `assets` and `alert_incidents`.
 pub const SNAPSHOT_FORMAT_VERSION_V1: u32 = 1;
 
-/// Current JSON snapshot schema version covering all 36 PostgreSQL tables (`0001`–`0011`).
+/// Current JSON snapshot schema version covering the PostgreSQL tables of [`ALL_BACKUP_TABLES`].
 pub const SNAPSHOT_FORMAT_VERSION: u32 = 2;
 
-/// All 36 PostgreSQL tables in foreign-key dependency order (parents before children).
+/// PostgreSQL tables in a backup, in foreign-key dependency order (parents before children).
 pub const ALL_BACKUP_TABLES: &[&str] = &[
     "assets",
     "alert_incidents",
@@ -27,6 +27,9 @@ pub const ALL_BACKUP_TABLES: &[&str] = &[
     "agent_credentials",
     "docker_hosts",
     "connections",
+    "user_two_factor",
+    "sso_identities",
+    "sso_settings",
     "asset_groups",
     "asset_group_members",
     "maintenance_windows",
@@ -36,6 +39,7 @@ pub const ALL_BACKUP_TABLES: &[&str] = &[
     "alert_silences",
     "incidents",
     "incident_notes",
+    "device_incidents",
     "saved_actions",
     "schedules",
     "webhooks",
@@ -51,11 +55,14 @@ pub const ALL_BACKUP_TABLES: &[&str] = &[
     "update_targets",
     "power_requests",
     "runtime_settings",
+    "notification_channels",
+    "notification_deliveries",
+    "push_phones",
 ];
 
 /// Point-in-time JSON backup snapshot of Hub storage.
 ///
-/// Format version `2` carries full row dumps for all 36 PostgreSQL tables in `tables`
+/// Format version `2` carries full row dumps for all of these PostgreSQL tables in `tables`
 /// alongside the top-level `assets` and `alerts` projections. Format version `1`
 /// snapshots (`assets` and `alerts` only) remain accepted on restore.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -167,21 +174,42 @@ impl HubSnapshot {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
 
     use serde_json::json;
 
     use super::{
         ALL_BACKUP_TABLES, HubSnapshot, SNAPSHOT_FORMAT_VERSION, SNAPSHOT_FORMAT_VERSION_V1,
     };
+    use crate::postgres::MIGRATOR;
     use crate::store::StoreError;
 
-    /// Risk: dropping tables from the backup registry or breaking v1 restore compatibility
-    /// would cause silent data loss on disaster recovery or upgrades.
+    /// Risk: a migration adds a table that nobody adds to the backup, so its rows are
+    /// missing after a restore.
     #[test]
-    fn snapshot_validates_all_36_tables_and_preserves_v1_restore() {
-        assert_eq!(ALL_BACKUP_TABLES.len(), 36);
+    fn backup_holds_every_table_the_migrations_create() {
+        const CREATE: &str = "CREATE TABLE IF NOT EXISTS ";
+        // Recordings can be larger than everything else, so a backup leaves them out.
+        const LEFT_OUT: [&str; 2] = ["session_recordings", "session_recording_parts"];
+        let created: BTreeSet<&str> = MIGRATOR
+            .iter()
+            .flat_map(|migration| migration.sql.as_str().lines())
+            .filter_map(|line| line.strip_prefix(CREATE)?.split([' ', '(']).next())
+            .filter(|table| !LEFT_OUT.contains(table))
+            .collect();
+        let saved: BTreeSet<&str> = ALL_BACKUP_TABLES.iter().copied().collect();
+        assert_eq!(created, saved);
+        assert_eq!(
+            saved.len(),
+            ALL_BACKUP_TABLES.len(),
+            "a table is listed twice"
+        );
+    }
 
+    /// Risk: breaking v1 restore compatibility would cause silent data loss on disaster
+    /// recovery or upgrades.
+    #[test]
+    fn snapshot_rejects_unknown_tables_and_preserves_v1_restore() {
         let v1_json = br#"{
             "format_version": 1,
             "exported_unix": 1700000000,

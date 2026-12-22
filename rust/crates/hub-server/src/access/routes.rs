@@ -46,14 +46,28 @@ fn needed_v1(method: &Method, segments: &[&str]) -> Need {
 fn needed_v2(method: &Method, segments: &[&str]) -> Need {
     match segments {
         ["auth", "login"]
+        | ["auth", "start"]
+        | ["auth", "login", "2fa"]
+        | ["auth", "providers"]
+        | ["auth", "oidc", "start" | "callback"]
         | ["agents", "ws"]
         | ["agents", "remote-view", "ws"]
         | ["agents", "heartbeat"]
         | ["enrollment", "enroll"] => Need::Public,
+        // The handler takes only the Hub API token, and makes a caller who guesses it wait.
+        ["auth", "setup"] => Need::Public,
+        // Devices show their own secret here, checked by the handler.
+        ["agents", "update", "manifest" | "signature"] | ["agents", "update", "files", _]
+            if *method == Method::GET =>
+        {
+            Need::Public
+        }
         ["auth", ..] | ["whoami"] => Need::SignedIn,
         ["backup", ..] => Need::Admin,
         // A limited key must not make a stronger key or account.
         ["users" | "api-keys", ..] if *method != Method::GET => Need::Admin,
+        // Decides who becomes an admin.
+        ["settings", "oidc", ..] => Need::Admin,
         ["mcp"] => scope("hub", "write"),
         ["health", ..] => scope("hub", "read"),
         ["nodes"] => scope("assets", "read"),
@@ -74,17 +88,41 @@ fn needed_v2(method: &Method, segments: &[&str]) -> Need {
         ["connections", ..] => Need::Admin,
         ["storage"] => scope("assets", "read"),
         ["guests", _, _] => scope("assets", "run"),
-        ["containers", ..] | ["connectors", "docker", ..] => read_or_write("docker", method),
+        // Mounts and privileges of a container can give control of its host, and its
+        // environment and the text of a stack can hold passwords.
+        ["connectors", "docker", _, "containers"] if *method != Method::GET => {
+            scope("docker-admin", "write")
+        }
+        ["connectors", "docker", _, "containers", _, "update"]
+        | ["stacks", _, _, "check" | "update"] => scope("docker-admin", "write"),
+        ["stacks", _, _] if *method == Method::PUT => scope("docker-admin", "write"),
+        ["connectors", "docker", _, "containers", _, "environment"] | ["stacks", _, _, "file"] => {
+            scope("docker-admin", "read")
+        }
+        // Its variables, folders and networks, and what it wrote.
+        ["connectors", "docker", _, "containers", _] if *method != Method::DELETE => {
+            Need::Inside("docker:read".to_owned())
+        }
+        ["connectors", "docker", _, "containers", _, "logs"] => {
+            Need::Inside("docker:read".to_owned())
+        }
+        // An error of Compose can quote a line of the Compose file.
+        ["stacks", _, _, "output"] => scope("docker", "write"),
+        ["containers" | "stacks", ..] | ["connectors", "docker", ..] => {
+            read_or_write("docker", method)
+        }
         ["synthetic-checks", ..] => read_or_write("services", method),
         ["assets", _, rest @ ..] => needed_asset(method, rest),
         [area @ ("actions" | "schedules"), _, "run"] => scope(area, "run"),
         ["updates", "plans", _, "execute"] | ["updates", "rollouts", _, "advance"] => {
             scope("updates", "run")
         }
+        ["updates", "agent", ..] if *method != Method::GET => scope("updates", "run"),
         [
             area @ ("agents" | "alerts" | "actions" | "api-keys" | "audit" | "connectors"
-            | "events" | "groups" | "logs" | "schedules" | "security" | "services"
-            | "settings" | "terminal" | "updates" | "users" | "web-services" | "webhooks"),
+            | "events" | "groups" | "incidents" | "logs" | "notifications" | "recordings"
+            | "schedules" | "security" | "services" | "settings" | "terminal" | "updates"
+            | "users" | "web-services" | "webhooks"),
             ..,
         ] => read_or_write(area, method),
         _ => Need::Admin,

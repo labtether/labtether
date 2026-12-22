@@ -12,16 +12,18 @@ use labtether_client_core::hub_records::NodeRecord;
 use labtether_ui_state::forms::{FormAnswer, FormRequest};
 use labtether_ui_state::{DeviceQuery, HubAction, HubFailure};
 use tokio::sync::{mpsc, watch};
-use tokio::task::{AbortHandle, JoinSet};
-use tokio::time::{Instant, MissedTickBehavior, sleep_until, timeout};
 
 use crate::device_watch;
 use crate::hub_calls;
 use crate::hub_lists::{FullSyncSnapshot, List, ListSet, ListTags, Outcome, fetch_lists};
 use crate::live::{ActionAnswer, Hub, HubCommand, HubUpdate, REQUEST_TIMEOUT};
+use crate::live_docker::LiveDocker;
 use crate::live_events::HubEvent;
 use crate::live_files::LiveFiles;
+use crate::live_incidents::LiveIncidents;
 use crate::services::{LogQuery, Watch};
+use crate::tasks::time::{Instant, MissedTickBehavior, interval, sleep_until, timeout};
+use crate::tasks::{AbortHandle, JoinSet, spawn};
 
 /// The Hub waits up to 20 seconds for a device before it says that a run is still going on.
 const ACTION_TIMEOUT: Duration = Duration::from_secs(35);
@@ -71,6 +73,8 @@ pub(crate) struct HubSync {
     device: watch::Sender<Option<DeviceQuery>>,
     tasks: JoinSet<Finished>,
     files: LiveFiles,
+    docker: LiveDocker,
+    incidents: LiveIncidents,
     syncing: bool,
     due: Due,
     tags: Tags,
@@ -102,8 +106,9 @@ impl HubSync {
         let now = Instant::now();
         let open = watch.as_ref().and_then(|watch| watch.device.clone());
         let (device, queries) = watch::channel(open);
-        tokio::spawn(device_watch::run(hub.clone(), queries, updates.clone()));
+        spawn(device_watch::run(hub.clone(), queries, updates.clone()));
         Self {
+            docker: LiveDocker::new(&hub, &updates),
             hub,
             poll_interval,
             updates,
@@ -111,6 +116,7 @@ impl HubSync {
             device,
             tasks: JoinSet::new(),
             files: LiveFiles::new(),
+            incidents: LiveIncidents::new(poll_interval),
             syncing: false,
             due: Self::everything(),
             tags: Tags::default(),
@@ -137,7 +143,7 @@ impl HubSync {
     }
 
     pub(crate) async fn run(mut self, commands: &mut mpsc::UnboundedReceiver<HubCommand>) {
-        let mut ticker = tokio::time::interval(self.poll_interval);
+        let mut ticker = interval(self.poll_interval);
         ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
         while !self.updates.is_closed() {
             self.start_sync();
@@ -210,6 +216,12 @@ impl HubSync {
             }
             HubCommand::Watch(watch) => self.look_elsewhere(watch),
             HubCommand::Files(command) => self.files.take(command, &self.hub, &self.updates),
+            // The sign-in is over.
+            HubCommand::Code(_) => {}
+            HubCommand::Docker(command) => self.docker.take(command),
+            HubCommand::Incidents(command) => {
+                self.incidents.take(command, &self.hub, &self.updates);
+            }
             HubCommand::Run(action) => {
                 let hub = self.hub.clone();
                 self.tasks.spawn(async move {
@@ -219,7 +231,7 @@ impl HubSync {
                 });
             }
             HubCommand::OpenTerminal(request) => {
-                tokio::spawn(request.run(self.hub.clone()));
+                spawn(request.run(self.hub.clone()));
             }
             HubCommand::Submit(id, request) => {
                 let hub = self.hub.clone();
@@ -293,6 +305,7 @@ impl HubSync {
                 }
             }
             Finished::Action(action, result) => {
+                self.docker.ask_again();
                 // The session is gone, so there is nothing left to ask.
                 let ends = matches!(action, HubAction::SignOut(_)) && result.is_ok();
                 let waits = result.is_ok() && !ends;
@@ -376,7 +389,7 @@ impl HubSync {
             listener.abort();
         }
         if let Some(stream) = self.hub.events.clone() {
-            let listening = tokio::spawn(stream.listen(self.events_tx.clone()));
+            let listening = spawn(stream.listen(self.events_tx.clone()));
             self.listener = Some(listening.abort_handle());
         }
     }

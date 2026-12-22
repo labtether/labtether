@@ -1,6 +1,6 @@
 [package]
 name = "labtether-agent-macos-sys"
-description = "The macOS system calls the LabTether Rust agent needs, behind safe functions: sysctl, the interface table, Mach host statistics, the mount table, volume space and the host UUID"
+description = "The macOS system calls the LabTether Rust agent needs, behind safe functions: sysctl, the interface table, Mach host statistics, the mount table, volume space, the host UUID, the screen, the mouse and the keyboard"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,6 +9,16 @@ publish.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc.workspace = true
+block2.workspace = true
+dispatch2.workspace = true
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-core-foundation.workspace = true
+objc2-core-graphics.workspace = true
+objc2-core-media.workspace = true
+objc2-core-video.workspace = true
+objc2-foundation.workspace = true
+objc2-screen-capture-kit.workspace = true
 
 # The one crate allowed `unsafe`: the workspace forbids it everywhere else.
 # Every block must carry a SAFETY comment and hold one unsafe operation.

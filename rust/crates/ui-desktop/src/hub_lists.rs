@@ -2,6 +2,7 @@
 //! it, and what the Hub answered.
 
 use labtether_client_core::admin::{ApiKeySummary, EnrollmentTokenSummary, UserSummary};
+use labtether_client_core::agent_updates::AgentUpdates;
 use labtether_client_core::connections::{ConnectionRecord, StorageVolume};
 use labtether_client_core::docker_hosts::DockerHostRecord;
 use labtether_client_core::endpoints::{
@@ -15,15 +16,19 @@ use labtether_client_core::hub_records::{
     ContainerHostRecord, ContainerRecord, EdgeRecord, HealthCheckRecord, WebServiceRecord,
     WebhookRecord,
 };
+use labtether_client_core::notifications::{NOTIFICATIONS_PATH, Notifications};
 use labtether_client_core::record_edits::AlertRuleRecord;
+use labtether_client_core::recordings::{RECORDINGS_PATH, RecordingList};
+use labtether_client_core::sso::SsoSettings;
+use labtether_client_core::two_factor::{SessionSummary, TwoFactorStatus};
 use labtether_client_core::v3_mutations::SecurityPostureDto;
 use labtether_client_core::{ClientError, HubClient};
 use labtether_ui_state::{LogLevelFilter, Page};
 use serde::Deserialize;
-use tokio::time::timeout;
 
 use crate::live::REQUEST_TIMEOUT;
 use crate::services::LogQuery;
+use crate::tasks::time::timeout;
 
 const AUDIT_LINES: u32 = 500;
 /// The most that the Hub sends at once.
@@ -120,6 +125,7 @@ impl ListSet {
                 List::DeviceAccess,
                 List::Silences,
                 List::Storage,
+                List::AgentUpdates,
             ],
             Page::Topology => &[List::Edges],
             Page::Services => &[List::Services],
@@ -132,9 +138,23 @@ impl ListSet {
             Page::Groups => &[List::Groups],
             Page::Health => &[List::HealthChecks],
             Page::Users => &[List::Users, List::AccountStatus],
-            Page::Security => &[List::ApiKeys, List::EnrollmentTokens, List::Posture],
-            Page::AuditLog => &[List::Audit],
-            Page::Settings => &[List::WhoAmI, List::Posture, List::Connections],
+            Page::Security => &[
+                List::ApiKeys,
+                List::EnrollmentTokens,
+                List::Posture,
+                List::TwoFactor,
+                List::Sessions,
+                List::SingleSignOn,
+            ],
+            Page::AuditLog => &[List::Audit, List::Recordings],
+            Page::Settings => &[
+                List::WhoAmI,
+                List::Posture,
+                List::Connections,
+                List::Notifications,
+                List::Groups,
+                List::AgentUpdates,
+            ],
             Page::Dashboard | Page::Terminal | Page::Files | Page::RemoteView => &[],
         })
     }
@@ -229,9 +249,15 @@ lists! {
     device_access, DeviceAccess: Vec<DeviceCredentialSummary> = "api/v2/enrollment/devices", None;
     silences, Silences: Vec<AlertSilenceSummary> = "api/v2/alerts/silences", None;
     alert_rules, AlertRules: Vec<AlertRuleRecord> = "api/v2/alerts/rules", None;
+    notifications, Notifications: Notifications = NOTIFICATIONS_PATH, Some(Page::Settings);
     posture, Posture: SecurityPostureDto = "api/v2/security/posture", Some(Page::Security);
     whoami, WhoAmI: WhoAmIResponse = "api/v2/whoami", None;
+    agent_updates, AgentUpdates: AgentUpdates = "api/v2/updates/agent", None;
     account_status, AccountStatus: SetupStatus = "api/v2/auth/setup", None;
+    two_factor, TwoFactor: TwoFactorStatus = "api/v2/auth/2fa", Some(Page::Security);
+    sessions, Sessions: Vec<SessionSummary> = "api/v2/auth/sessions", Some(Page::Security);
+    single_sign_on, SingleSignOn: SsoSettings = "api/v2/settings/oidc", Some(Page::Security);
+    recordings, Recordings: RecordingList = RECORDINGS_PATH, None;
 }
 
 impl ListTags {

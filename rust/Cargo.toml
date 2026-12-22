@@ -3,6 +3,7 @@ resolver = "3"
 members = [
   "crates/protocol",
   "crates/pq-crypto",
+  "crates/release-trust",
   "crates/rfb",
   "crates/agent/capabilities",
   "crates/agent/config",
@@ -11,7 +12,9 @@ members = [
   "crates/agent/macos-sys",
   "crates/agent/windows-sys",
   "crates/agent/platform",
+  "crates/agent/screen",
   "crates/agent/security",
+  "crates/agent/update",
   "crates/cli/client",
   "crates/cli/platform",
   "crates/client-core",
@@ -30,13 +33,16 @@ members = [
   "apps/labtether-cli",
   "apps/labtether-hub",
   "apps/labtether-desktop",
+  "apps/labtether-web",
   "xtask",
 ]
+exclude = ["crates/vendor"]
 # Headless crates compile and test without desktop display libraries (X11/Wayland/Metal).
 # Use `cargo check -p labtether-desktop` or `cargo xtask check --all` to include GPUI crates.
 default-members = [
   "crates/protocol",
   "crates/pq-crypto",
+  "crates/release-trust",
   "crates/rfb",
   "crates/agent/capabilities",
   "crates/agent/config",
@@ -45,7 +51,9 @@ default-members = [
   "crates/agent/macos-sys",
   "crates/agent/windows-sys",
   "crates/agent/platform",
+  "crates/agent/screen",
   "crates/agent/security",
+  "crates/agent/update",
   "crates/cli/client",
   "crates/cli/platform",
   "crates/client-core",
@@ -77,6 +85,7 @@ alacritty_terminal = { version = "0.26.0", default-features = false }
 # Internal workspace crates (single source, no cross-repo git-rev pins).
 labtether-protocol = { path = "crates/protocol" }
 labtether-pq-crypto = { path = "crates/pq-crypto" }
+labtether-release-trust = { path = "crates/release-trust" }
 labtether-rfb = { path = "crates/rfb" }
 labtether-agent-capabilities = { path = "crates/agent/capabilities" }
 labtether-agent-config = { path = "crates/agent/config" }
@@ -85,7 +94,9 @@ labtether-agent-local-api = { path = "crates/agent/local-api" }
 labtether-agent-macos-sys = { path = "crates/agent/macos-sys" }
 labtether-agent-windows-sys = { path = "crates/agent/windows-sys" }
 labtether-agent-platform = { path = "crates/agent/platform" }
+labtether-agent-screen = { path = "crates/agent/screen" }
 labtether-agent-security = { path = "crates/agent/security" }
+labtether-agent-update = { path = "crates/agent/update" }
 labtether-cli-client = { path = "crates/cli/client" }
 labtether-cli-platform = { path = "crates/cli/platform" }
 labtether-client-core = { path = "crates/client-core" }
@@ -104,6 +115,9 @@ labtether-ui-desktop = { path = "crates/ui-desktop" }
 # Shared runtime, post-quantum crypto, HTTP, and serialization dependencies.
 aws-lc-rs = { version = "1.20.0", features = ["prebuilt-nasm"] }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
+# Checks the passwords of accounts that were moved from LabTether 2.x.
+bcrypt = { version = "0.19.3", default-features = false, features = ["std"] }
+brotli = "9.1.2"
 data-encoding = "2.11"
 # Only for the password question of VNC, which is DES.
 des = "0.9.0"
@@ -115,7 +129,9 @@ getrandom = "0.4"
 gpui = "0.3.0"
 # Without these features Linux opens no window (`x11`, `wayland`) and macOS draws no text
 # (`font-kit`). `cargo xtask check-policy` fails if one is dropped.
-gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
+# Its only default feature is threads in the browser, which needs nightly Rust. LabTether's web
+# app draws on one thread and builds on stable.
+gpui_platform = { version = "0.3.0", default-features = false, features = ["font-kit", "wayland", "x11"] }
 http = "1.5"
 http-body-util = "0.1.5"
 hyper = { version = "1.12", default-features = false, features = ["client", "http1", "server"] }
@@ -124,15 +140,19 @@ hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"
 # Only the type of a picture that GPUI draws.
 image = { version = "0.25.10", default-features = false }
 jiff = "0.2.45"
+js-sys = "0.3.107"
 libc = "0.2.191"
 log = "0.4.35"
+percent-encoding = "2.3"
 png = "0.18.1"
 portable-pty = "0.9.0"
+qrcodegen = "1.8.0"
 rpassword = "7.5.5"
 rustix = { version = "1.1.6", default-features = false, features = ["event", "std", "fs", "net", "param", "process", "thread"] }
 rustls = { version = "0.23.49", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
 rustls-native-certs = "0.8.5"
 rustls-pki-types = { version = "1.16.0", features = ["std"] }
+semver = "1.0.28"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["raw_value"] }
 sha2 = "0.11"
@@ -145,11 +165,44 @@ unicode-segmentation = "1.14.0"
 uniffi = "0.33.0"
 ureq = { version = "3.5.2", default-features = false, features = ["rustls-no-provider"] }
 url = "2.5.8"
+wasm-bindgen = "0.2.130"
+wasm-bindgen-cli-support = "0.2.130"
+wasm-bindgen-futures = "0.4.80"
+web-sys = "0.3.107"
+web-time = "1.1.0"
 windows-sys = "0.61.2"
-x509-parser = { version = "0.18.1", default-features = false }
+x509-parser = { version = "0.18.1", default-features = false, features = ["verify-aws"] }
 
 # Test-only dependencies.
 rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "pem", "aws_lc_rs"] }
+
+# The helper that shows the screen of a device. Its windows load the libraries of the desktop
+# when they open, so the agent still builds and runs where there is none.
+arboard = { version = "3.7.0", default-features = false }
+ashpd = { version = "0.14.3", default-features = false, features = ["async-io", "remote_desktop", "screencast"] }
+cosmic-text = "0.19.0"
+softbuffer = { version = "0.4.8", default-features = false, features = ["wayland", "wayland-dlopen", "x11", "x11-dlopen"] }
+windows-capture = "2.0.1"
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "wayland", "wayland-dlopen", "x11"] }
+x11rb = { version = "0.14.0", features = ["damage", "randr", "xfixes", "xkb", "xtest"] }
+xkbcommon-dl = { version = "0.4.2", features = ["x11"] }
+xkeysym = "0.2.1"
+
+# The same for macOS, only for `labtether-agent-macos-sys`.
+block2 = "0.6.2"
+dispatch2 = "0.3.1"
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSPasteboard", "std"] }
+objc2-core-foundation = "0.3.2"
+objc2-core-graphics = "0.3.2"
+objc2-core-media = "0.3.2"
+objc2-core-video = "0.3.2"
+objc2-foundation = "0.3.2"
+objc2-screen-capture-kit = "0.3.2"
+
+# The terminal in a browser needs a commit that no release has yet, see the manifest there.
+[patch.crates-io]
+alacritty_terminal = { path = "crates/vendor/alacritty_terminal" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -276,3 +329,13 @@ opt-level = 1
 
 [profile.release.build-override]
 opt-level = 0
+
+# The web app is downloaded, so its size counts for more than its build time.
+[profile.web]
+inherits = "release"
+# wasm-bindgen reads the custom sections and drops the names itself.
+strip = "none"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"

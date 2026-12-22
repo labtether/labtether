@@ -7,7 +7,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use labtether_agent_core::remote_view::RemoteView;
-use labtether_agent_core::v3_loop::{V3CommandExecutor, V3FileService, V3Terminals};
+use labtether_agent_core::v3_loop::{
+    V3CommandExecutor, V3FileService, V3StackService, V3Terminals,
+};
 use labtether_agent_core::ws_transport::AgentCommandReply;
 use labtether_protocol::CommandRequestData;
 
@@ -15,7 +17,7 @@ use crate::v3_actions::HubActions;
 
 const MAX_COMMAND_BYTES: usize = 512;
 const MAX_ECHO_ARGS: usize = 32;
-/// Followed by a secret that the Hub takes once.
+/// Followed by a secret that the Hub takes once, and by who wants to see the screen.
 const OPEN_SCREEN: &str = "sysop.remote_view.open:";
 const REJECTED_MESSAGE: &str = "command not permitted by agent policy";
 
@@ -45,9 +47,9 @@ impl HostCommandExecutor {
     }
 
     /// Commands run on a thread of their own, so this one may wait.
-    fn open_screen(&self, secret: &str) -> AgentCommandReply {
+    fn open_screen(&self, request: &str) -> AgentCommandReply {
         let opened = match &self.screen {
-            Some(screen) => tokio::runtime::Handle::current().block_on(screen.open(secret)),
+            Some(screen) => tokio::runtime::Handle::current().block_on(screen.open(request)),
             None => Err("Remote View is not set up on this device.".to_owned()),
         };
         match opened {
@@ -64,8 +66,8 @@ impl HostCommandExecutor {
 impl V3CommandExecutor for HostCommandExecutor {
     fn execute(&self, command: CommandRequestData) -> AgentCommandReply {
         let raw = command.command.as_str();
-        if let Some(secret) = raw.strip_prefix(OPEN_SCREEN) {
-            return self.open_screen(secret);
+        if let Some(request) = raw.strip_prefix(OPEN_SCREEN) {
+            return self.open_screen(request);
         }
         if let Some(reply) = self.actions.run(raw) {
             return reply;
@@ -111,6 +113,16 @@ impl V3CommandExecutor for HostCommandExecutor {
 
     fn files(&self) -> Option<Arc<dyn V3FileService>> {
         self.actions.files()
+    }
+
+    fn stacks(&self) -> Option<Arc<dyn V3StackService>> {
+        self.actions.stacks()
+    }
+
+    fn open_sessions(&self) -> usize {
+        let shells = self.terminals().map_or(0, |shells| shells.open());
+        let screens = self.screen.as_ref().map_or(0, |view| view.open_screens());
+        shells + screens
     }
 }
 

@@ -44,7 +44,11 @@ pub(super) async fn list_actions(
     headers: HeaderMap,
 ) -> Result<Json<Vec<Versioned<SavedActionRecord>>>, ApiError> {
     require_bearer(&state, &headers)?;
-    let actions = state.read(|data| data.actions.values().cloned().collect::<Vec<_>>());
+    let mut actions = state.read(|data| data.actions.values().cloned().collect::<Vec<_>>());
+    if !access::may_look_inside() {
+        // It ends with the last line that the command printed.
+        actions.iter_mut().for_each(|it| it.last_run_error = None);
+    }
     Ok(Json(actions.into_iter().map(Versioned::from).collect()))
 }
 

@@ -6,9 +6,9 @@ use std::time::Duration;
 use labtether_client_core::ClientError;
 use labtether_ui_state::{DeviceQuery, HubFailure, PartData, PartQuery};
 use tokio::sync::{mpsc, watch};
-use tokio::time::{sleep, timeout};
 
 use crate::live::{Hub, HubUpdate};
+use crate::tasks::time::{self, timeout};
 
 /// Runs until the app drops the other end of `queries`.
 pub(crate) async fn run(
@@ -45,7 +45,7 @@ async fn follow(hub: &Hub, query: &DeviceQuery, updates: &mpsc::UnboundedSender<
         let query = query.clone();
         let _ = updates.send(HubUpdate::Device { query, result });
         match pause {
-            Some(pause) => sleep(pause).await,
+            Some(pause) => time::pause(pause).await,
             None => std::future::pending().await,
         }
     }

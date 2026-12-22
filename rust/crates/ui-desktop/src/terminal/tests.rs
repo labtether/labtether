@@ -77,7 +77,8 @@ fn a_picture_shows_colours_wide_characters_and_the_selection() {
 /// Risk: arrows, Ctrl keys or Tab do nothing in a shell or in full-screen programs.
 #[test]
 fn keys_become_what_programs_expect() {
-    let key = |name: &'static str, mode| keys::encode(&Keystroke::parse(name).unwrap(), mode);
+    let key =
+        |name: &'static str, mode| keys::encode(&Keystroke::parse(name).unwrap(), mode, false);
     let plain = TermMode::empty();
     for (name, bytes) in [
         ("ctrl-c", &b"\x03"[..]),

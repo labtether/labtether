@@ -239,7 +239,9 @@ fn check_pq_tls(root: &Path) -> AuditCheck {
 }
 
 fn check_pages(root: &Path) -> AuditCheck {
-    let code = strip_rs(&read(&root.join("crates/ui-state/src/lib.rs")));
+    let ui_state = root.join("crates/ui-state/src");
+    let code = read(&ui_state.join("pages.rs")) + &read(&ui_state.join("lib.rs"));
+    let code = strip_rs(&code);
     let body = code
         .split_once("pub enum Page")
         .and_then(|(_, r)| r.split_once('{'))
@@ -354,12 +356,17 @@ fn strip_comment<'a>(line: &'a str, marker: &str) -> &'a str {
 
 fn section<'a>(text: &'a str, target: &str) -> Vec<&'a str> {
     let hdr = format!("[{target}]");
+    lines_under(text, |l| l == hdr)
+}
+
+/// The lines below every header that `wanted` accepts.
+fn lines_under(text: &str, wanted: impl Fn(&str) -> bool) -> Vec<&str> {
     let mut on = false;
     text.lines()
         .map(|l| strip_comment(l, "#").trim())
         .filter(|l| {
             if l.starts_with('[') && l.ends_with(']') {
-                on = *l == hdr.as_str();
+                on = wanted(l);
                 false
             } else {
                 on && !l.is_empty()
@@ -368,8 +375,12 @@ fn section<'a>(text: &'a str, target: &str) -> Vec<&'a str> {
         .collect()
 }
 
+/// What a crate depends on, on every platform or on some (`[target.'...'.dependencies]`).
 fn toml_deps(text: &str) -> BTreeSet<String> {
-    section(text, "dependencies")
+    let dependencies = |l: &str| {
+        l == "[dependencies]" || (l.starts_with("[target.") && l.ends_with(".dependencies]"))
+    };
+    lines_under(text, dependencies)
         .into_iter()
         .filter_map(|l| Some(l.split_once('=')?.0.trim().split('.').next()?.trim().into()))
         .collect()

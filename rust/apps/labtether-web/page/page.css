@@ -1,0 +1,6 @@
+html, body { height: 100%; margin: 0; overflow: hidden; background: #0a0a0c; color: #ededef; }
+#start, noscript p { position: fixed; inset: 0; margin: auto; height: 3em; padding: 0 1em; text-align: center; font: 15px/1.5 system-ui, sans-serif; }
+canvas { position: relative; }
+@media (prefers-color-scheme: light) {
+  html, body { background: #f6f6f7; color: #18181b; }
+}

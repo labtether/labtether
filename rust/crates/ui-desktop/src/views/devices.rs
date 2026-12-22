@@ -22,7 +22,7 @@ use super::parts::{
     ActionMenu, close_panel, device_link, device_state, device_tone, health_tone, hub_button,
     link_list, moment, no_rows, on_click, row_dot, row_end, silence_item, silenced, state_word,
 };
-use super::{PageView, Ui, device_view, remote_view};
+use super::{PageView, Ui, agent_updates, device_view, remote_view};
 use crate::DesktopShell;
 use crate::terminal::offers_terminal;
 
@@ -288,6 +288,7 @@ fn details(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Div {
                     rows.child(key_value("Platform", platform_label(&node.platform)))
                 })
                 .children(type_words(node).map(|words| key_value("Type", words)))
+                .children(agent_updates::device_rows(ui, id, cx))
                 .when(name != id && !is_connected(node), |rows| {
                     rows.child(key_value("ID", id.to_owned()))
                 })

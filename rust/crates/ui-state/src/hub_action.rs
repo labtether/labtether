@@ -8,6 +8,8 @@ use std::fmt;
 use labtether_client_core::connections::GuestAction;
 
 use crate::device_action::DeviceAction;
+use crate::docker::DockerAction;
+use crate::sign_in_action::SignInAction;
 
 /// What a power action does to a device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,6 +69,8 @@ pub enum HubAction {
         connector_id: String,
         action: ContainerAction,
     },
+    /// Everything else on the Containers page.
+    Docker(DockerAction),
     RunAction(Target),
     DeleteAction(Target),
     /// The target is called "the link to pve01".
@@ -85,6 +89,9 @@ pub enum HubAction {
     SetWebhookEnabled(Target, bool),
     TestWebhook(Target),
     DeleteWebhook(Target),
+    SetChannelEnabled(Target, bool),
+    TestChannel(Target),
+    DeleteChannel(Target),
     SetScheduleEnabled(Target, bool),
     RunSchedule(Target),
     DeleteSchedule(Target),
@@ -100,10 +107,22 @@ pub enum HubAction {
     RemoveDockerHost(Target),
     TestConnection(Target),
     RemoveConnection(Target),
+    /// The target is one device, or called "3 agents".
+    UpdateAgents {
+        target: Target,
+        asset_ids: Vec<String>,
+    },
+    /// Leaves the devices alone that the update has not reached.
+    StopAgentUpdate(Target),
+    CheckAgentRelease(Target),
+    SetAutomaticAgentUpdates(Target, bool),
+    /// The target is called "the recording of nas01".
+    DeleteRecording(Target),
     /// Ends the session of the person who uses the app.
     SignOut(Target),
     /// From the view of one device.
     Device(DeviceAction),
+    SignIn(SignInAction),
 }
 
 /// The question asked before an action that a stray click must not start.
@@ -117,6 +136,7 @@ impl HubAction {
     /// The word on the button or menu item.
     pub const fn label(&self) -> &'static str {
         match self {
+            Self::Docker(action) => action.label(),
             Self::AcknowledgeAlert(_) => "Acknowledge",
             Self::Power(_, PowerAction::Restart) => "Restart",
             Self::Power(_, PowerAction::ShutDown) => "Shut down",
@@ -141,14 +161,19 @@ impl HubAction {
             Self::EndGroupWindow { .. } => "End maintenance",
             Self::SetWebhookEnabled(_, on)
             | Self::SetScheduleEnabled(_, on)
-            | Self::SetHealthCheckEnabled(_, on) => {
+            | Self::SetHealthCheckEnabled(_, on)
+            | Self::SetChannelEnabled(_, on)
+            | Self::SetAutomaticAgentUpdates(_, on) => {
                 if *on {
                     "Turn on"
                 } else {
                     "Turn off"
                 }
             }
-            Self::TestWebhook(_) => "Send test",
+            Self::UpdateAgents { .. } => "Update",
+            Self::StopAgentUpdate(_) => "Stop",
+            Self::CheckAgentRelease(_) => "Check now",
+            Self::TestWebhook(_) | Self::TestChannel(_) => "Send test",
             Self::DeleteGroup(_)
             | Self::DeleteLink(_)
             | Self::DeleteAction(_)
@@ -156,7 +181,9 @@ impl HubAction {
             | Self::DeleteSchedule(_)
             | Self::DeleteService(_)
             | Self::DeleteHealthCheck(_)
-            | Self::DeleteAlertRule(_) => "Delete",
+            | Self::DeleteAlertRule(_)
+            | Self::DeleteRecording(_)
+            | Self::DeleteChannel(_) => "Delete",
             Self::SetUserEnabled(_, true) => "Enable",
             Self::SetUserEnabled(_, false) => "Disable",
             Self::RevokeApiKey(_) | Self::RevokeEnrollmentToken(_) => "Revoke",
@@ -165,12 +192,14 @@ impl HubAction {
             Self::RemoveDockerHost(_) | Self::RemoveConnection(_) => "Remove",
             Self::SignOut(_) => "Sign out",
             Self::Device(action) => action.label(),
+            Self::SignIn(action) => action.label(),
         }
     }
 
     /// The word on the button while the Hub has not answered.
     pub const fn busy_label(&self) -> &'static str {
         match self {
+            Self::Docker(action) => action.busy_label(),
             Self::AcknowledgeAlert(_) => "Acknowledging",
             Self::RevokeApiKey(_)
             | Self::RevokeEnrollmentToken(_)
@@ -196,9 +225,14 @@ impl HubAction {
             | Self::DeleteSchedule(_)
             | Self::DeleteService(_)
             | Self::DeleteHealthCheck(_)
-            | Self::DeleteAlertRule(_) => "Deleting",
+            | Self::DeleteAlertRule(_)
+            | Self::DeleteRecording(_)
+            | Self::DeleteChannel(_) => "Deleting",
             Self::SignOut(_) => "Signing out",
             Self::Device(action) => action.busy_label(),
+            Self::SignIn(action) => action.busy_label(),
+            Self::StopAgentUpdate(_) => "Stopping",
+            Self::CheckAgentRelease(_) => "Checking",
             _ => "Sending",
         }
     }
@@ -206,6 +240,9 @@ impl HubAction {
     /// Whether the button gets the red style.
     pub const fn is_danger(&self) -> bool {
         if let Self::Device(action) = self {
+            return action.is_danger();
+        }
+        if let Self::Docker(action) = self {
             return action.is_danger();
         }
         matches!(
@@ -229,10 +266,13 @@ impl HubAction {
                 | Self::DeleteLink(_)
                 | Self::DeleteAction(_)
                 | Self::DeleteWebhook(_)
+                | Self::DeleteChannel(_)
+                | Self::DeleteRecording(_)
                 | Self::DeleteSchedule(_)
                 | Self::DeleteService(_)
                 | Self::DeleteHealthCheck(_)
                 | Self::DeleteAlertRule(_)
+                | Self::SignIn(_)
         )
     }
 
@@ -241,7 +281,11 @@ impl HubAction {
         if let Self::Device(action) = self {
             return action.confirmation();
         }
+        if let Self::SignIn(action) = self {
+            return Some(action.confirmation());
+        }
         let body = match self {
+            Self::Docker(action) => return action.confirmation(),
             Self::RevokeApiKey(_) => Some("Anything using this key stops working."),
             Self::RevokeEnrollmentToken(_) => Some("New devices cannot use this token."),
             Self::RevokeDeviceAccess(_) => {
@@ -259,6 +303,14 @@ impl HubAction {
             Self::DeleteGroup(_) => Some("Its devices stay."),
             Self::DeleteLink(_) => Some("Both devices stay."),
             Self::DeleteService(_) => Some("Nothing changes on the device."),
+            Self::UpdateAgents { asset_ids, .. } if asset_ids.len() > 1 => Some(
+                "First one device, then the others. It stops when one fails. Each device finishes \
+                 its work first. Terminals and screens still open after 5 minutes are closed.",
+            ),
+            Self::UpdateAgents { .. } => Some(
+                "The device finishes its work, then the agent restarts. Terminals and screens \
+                 still open after 5 minutes are closed.",
+            ),
             Self::SetUserEnabled(_, false) => {
                 Some("They are signed out, cannot sign in, and their API keys stop working.")
             }
@@ -267,7 +319,10 @@ impl HubAction {
         let asks = self.is_danger()
             || matches!(
                 self,
-                Self::RunAction(_) | Self::RunSchedule(_) | Self::Guest(..)
+                Self::RunAction(_)
+                    | Self::RunSchedule(_)
+                    | Self::UpdateAgents { .. }
+                    | Self::Guest(..)
             );
         let target = self.target();
         asks.then(|| Confirmation {
@@ -283,6 +338,7 @@ impl HubAction {
     pub fn done_message(&self) -> String {
         let target = self.target();
         match self {
+            Self::Docker(action) => action.done_message(),
             Self::AcknowledgeAlert(_) => format!("Acknowledged {target}."),
             Self::RevokeApiKey(_) | Self::RevokeEnrollmentToken(_) => format!("Revoked {target}."),
             Self::RevokeDeviceAccess(_) => format!("Revoked access of {target}."),
@@ -301,7 +357,7 @@ impl HubAction {
                 ContainerAction::Restart => format!("Restarted {target}."),
             },
             Self::RunAction(_) | Self::RunSchedule(_) => format!("Ran {target}."),
-            Self::TestWebhook(_) => format!("{target} took the test."),
+            Self::TestWebhook(_) | Self::TestChannel(_) => format!("{target} took the test."),
             Self::EndSilence { .. }
             | Self::EndGroupWindow {
                 kind: GroupWindowKind::Silence,
@@ -310,7 +366,8 @@ impl HubAction {
             Self::EndGroupWindow { .. } => format!("Maintenance ended on {target}."),
             Self::SetWebhookEnabled(_, on)
             | Self::SetScheduleEnabled(_, on)
-            | Self::SetHealthCheckEnabled(_, on) => {
+            | Self::SetHealthCheckEnabled(_, on)
+            | Self::SetChannelEnabled(_, on) => {
                 let word = if *on { "on" } else { "off" };
                 format!("{target} is {word}.")
             }
@@ -327,11 +384,21 @@ impl HubAction {
             | Self::DeleteSchedule(_)
             | Self::DeleteService(_)
             | Self::DeleteHealthCheck(_)
-            | Self::DeleteAlertRule(_) => {
+            | Self::DeleteAlertRule(_)
+            | Self::DeleteRecording(_)
+            | Self::DeleteChannel(_) => {
                 format!("Deleted {target}.")
+            }
+            Self::UpdateAgents { .. } => format!("Updating {target}."),
+            Self::StopAgentUpdate(_) => "No further agent is updated.".to_owned(),
+            Self::CheckAgentRelease(_) => "Checked for the agent release.".to_owned(),
+            Self::SetAutomaticAgentUpdates(_, on) => {
+                let word = if *on { "on" } else { "off" };
+                format!("{target} are {word}.")
             }
             Self::SignOut(_) => "Signed out.".to_owned(),
             Self::Device(action) => action.done_message(),
+            Self::SignIn(action) => action.done_message(),
         }
     }
 
@@ -340,7 +407,7 @@ impl HubAction {
         let target = self.target();
         match self {
             Self::Power(_, PowerAction::Wake) => format!("Could not wake {target}."),
-            Self::TestWebhook(_) => format!("The test to {target} failed."),
+            Self::TestWebhook(_) | Self::TestChannel(_) => format!("The test to {target} failed."),
             Self::RevokeDeviceAccess(_) => format!("Could not revoke access of {target}."),
             Self::EndSilence { .. }
             | Self::EndGroupWindow {
@@ -348,14 +415,19 @@ impl HubAction {
                 ..
             } => format!("Could not end the silence of {target}."),
             Self::EndGroupWindow { .. } => format!("Could not end maintenance on {target}."),
+            Self::StopAgentUpdate(_) => "Could not stop the agent update.".to_owned(),
+            Self::CheckAgentRelease(_) => "Could not check for the agent release.".to_owned(),
             Self::SetWebhookEnabled(_, on)
             | Self::SetScheduleEnabled(_, on)
-            | Self::SetHealthCheckEnabled(_, on) => {
+            | Self::SetHealthCheckEnabled(_, on)
+            | Self::SetChannelEnabled(_, on)
+            | Self::SetAutomaticAgentUpdates(_, on) => {
                 let word = if *on { "on" } else { "off" };
                 format!("Could not turn {target} {word}.")
             }
             Self::SignOut(_) => "Could not sign out.".to_owned(),
             Self::Device(action) => action.failed_message(),
+            Self::SignIn(action) => action.failed_message(),
             _ => format!("Could not {} {target}.", self.label().to_lowercase()),
         }
     }
@@ -385,13 +457,23 @@ impl HubAction {
             | Self::DeleteLink(target)
             | Self::DeleteAction(target)
             | Self::DeleteWebhook(target)
+            | Self::SetChannelEnabled(target, _)
+            | Self::TestChannel(target)
+            | Self::DeleteChannel(target)
+            | Self::DeleteRecording(target)
             | Self::DeleteSchedule(target)
             | Self::DeleteService(target)
             | Self::SetHealthCheckEnabled(target, _)
             | Self::DeleteHealthCheck(target)
             | Self::DeleteAlertRule(target)
+            | Self::UpdateAgents { target, .. }
+            | Self::StopAgentUpdate(target)
+            | Self::CheckAgentRelease(target)
+            | Self::SetAutomaticAgentUpdates(target, _)
             | Self::SignOut(target) => target,
             Self::Device(action) => action.device(),
+            Self::SignIn(action) => action.target(),
+            Self::Docker(action) => &action.target,
         }
     }
 }

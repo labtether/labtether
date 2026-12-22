@@ -4,9 +4,12 @@
 mod enrollment;
 mod models;
 mod pg_sync;
+mod sessions;
 mod setup;
+mod sso;
 #[cfg(test)]
 mod tests;
+mod two_factor;
 
 use std::sync::{Arc, RwLock};
 
@@ -18,6 +21,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{delete, get, post};
 use data_encoding::HEXLOWER;
+use labtether_client_core::two_factor::CodeNeeded;
 use labtether_hub_core::TokenRegistry;
 use labtether_hub_core::auth::{
     AuthError, AuthService, DEFAULT_SESSION_TTL_SECS, Principal, Role, UserRecord,
@@ -28,6 +32,7 @@ use labtether_hub_db::unix_now;
 use crate::access::{self, Caller};
 use crate::accounts::Accounts;
 use crate::audit_log::AuditLog;
+use crate::data_key::KeySlot;
 use crate::http_util::{ApiError, no_store_json, read_json_body};
 use crate::pg_backing::PgHubRepos;
 use crate::sign_in_limit::{Client, SignInLimit};
@@ -36,6 +41,8 @@ use enrollment::{
     create_enrollment_token, enroll_agent, list_certs, list_enrollment_tokens, revoke_cert,
     revoke_enrollment_token,
 };
+use sso::SingleSignOn;
+use two_factor::TwoFactor;
 
 pub use models::{
     AuthKind, CreateEnrollmentTokenRequest, CreateEnrollmentTokenResponse, EnrollAgentRequest,
@@ -62,6 +69,8 @@ pub struct AuthApiState {
     accounts: Accounts,
     agents: Option<Arc<AgentBroker>>,
     limit: SignInLimit,
+    two_factor: TwoFactor,
+    sso: SingleSignOn,
 }
 
 impl Default for AuthApiState {
@@ -98,6 +107,8 @@ impl AuthApiState {
             pg: None,
             agents: None,
             limit: SignInLimit::default(),
+            two_factor: TwoFactor::default(),
+            sso: SingleSignOn::default(),
         }
     }
 
@@ -119,6 +130,13 @@ impl AuthApiState {
         self
     }
 
+    /// Encrypts the keys of authenticator apps and the client secret of a provider.
+    pub fn with_key(mut self, key: KeySlot) -> Self {
+        self.two_factor.key = key.clone();
+        self.sso.key = key;
+        self
+    }
+
     pub fn accounts(&self) -> &Accounts {
         &self.accounts
     }
@@ -132,12 +150,14 @@ impl AuthApiState {
         self.pg.as_ref()
     }
 
-    /// Hydrates accounts, sessions, API keys, enrollment tokens and agent certificates.
+    /// Hydrates accounts, sessions, API keys, sign-in settings, enrollment tokens and agent
+    /// certificates.
     pub async fn hydrate_from_pg(&self) -> Result<(), String> {
         let Some(pg) = &self.pg else {
             return Ok(());
         };
         self.accounts.hydrate_from_pg().await?;
+        self.sso.hydrate_from_pg(pg).await?;
         pg_sync::hydrate_enrollment(pg, &self.enrollment).await
     }
 
@@ -174,8 +194,31 @@ impl AuthApiState {
 pub fn auth_router(state: AuthApiState) -> Router {
     Router::new()
         .route("/api/v2/auth/login", post(login))
+        .route("/api/v2/auth/login/2fa", post(two_factor::end_sign_in))
         .route("/api/v2/auth/logout", post(logout))
+        .route(
+            "/api/v2/auth/2fa",
+            get(two_factor::state_of_mine).delete(two_factor::turn_off),
+        )
+        .route("/api/v2/auth/2fa/setup", post(two_factor::set_up))
+        .route("/api/v2/auth/2fa/verify", post(two_factor::turn_on))
+        .route(
+            "/api/v2/auth/2fa/recovery-codes",
+            post(two_factor::new_recovery_codes),
+        )
+        .route(
+            "/api/v2/auth/sessions",
+            get(sessions::list_mine).delete(sessions::end_my_others),
+        )
+        .route("/api/v2/auth/sessions/{id}", delete(sessions::end_mine))
+        .route("/api/v2/users/{id}/2fa", delete(two_factor::reset_for_user))
+        .route(
+            "/api/v2/users/{id}/sessions",
+            delete(sessions::end_for_user),
+        )
+        .merge(sso::routes())
         .route("/api/v2/auth/me", get(me))
+        .route("/api/v2/auth/start", get(setup::before_sign_in))
         .route(
             "/api/v2/auth/setup",
             get(setup::setup_status).post(setup::create_owner),
@@ -210,55 +253,64 @@ async fn login(
     let auth = Arc::clone(&state.auth);
     let username = req.username.trim().to_ascii_lowercase();
     let tried = state.limit.password(client, &username)?;
-    let result =
-        tokio::task::spawn_blocking(move || -> Result<(LoginResponse, String, i64), ApiError> {
-            let guard = auth
-                .read()
-                .map_err(|_| auth_err(ApiError::internal("authentication state unavailable")))?;
-            let (token, session) = guard
-                .authenticate_password(&req.username, &req.password, DEFAULT_SESSION_TTL_SECS)
-                .map_err(map_login_error)?;
-            let principal = match guard.validate_session_at(&token, session.created_unix) {
-                Ok(principal) => principal,
-                Err(err) => {
-                    let _ = guard.revoke_session(&token);
-                    return Err(map_login_error(err));
-                }
-            };
-            let hash = sha256_hex(&token);
-            Ok((
-                LoginResponse {
-                    token,
-                    user_id: principal.user_id,
-                    username: principal.username,
-                    role: principal.role,
-                    expires_unix: session.expires_unix,
-                },
-                hash,
-                session.created_unix,
-            ))
-        })
-        .await
-        .map_err(|_| auth_err(ApiError::internal("authentication worker failed")))?;
-    let (outcome, token_hash, created_unix) = match result {
-        Ok(done) => done,
+    let result = tokio::task::spawn_blocking(move || {
+        let guard = auth
+            .read()
+            .map_err(|_| auth_err(ApiError::internal("authentication state unavailable")))?;
+        guard
+            .verify_password(&req.username, &req.password)
+            .map_err(map_login_error)
+    })
+    .await
+    .map_err(|_| auth_err(ApiError::internal("authentication worker failed")))?;
+    let user = match result {
+        Ok(user) => user,
         Err(refused) => {
             state.limit.wrong_password(tried, &username).await;
             return Err(refused);
         }
     };
     tried.right();
+    // Only now, so nobody learns from the first step whether an account has a second one.
+    if state.accounts.service().uses_two_factor(&user.id) {
+        let needed: CodeNeeded = state.two_factor.challenge(&user.id)?;
+        return Ok(no_store_json(StatusCode::OK, needed));
+    }
+    start_session(&state, &user.id, "").await
+}
+
+/// Signs a person in who passed every step, and answers with their token. `detail` says in
+/// the audit log how they signed in.
+async fn start_session(
+    state: &AuthApiState,
+    user_id: &str,
+    detail: &str,
+) -> Result<Response, ApiError> {
+    let (outcome, session) = {
+        let auth = state.accounts.service();
+        let user = auth.user(user_id).map_err(map_login_error)?;
+        let issued = auth.issue_session(user_id, DEFAULT_SESSION_TTL_SECS);
+        let (token, session) = issued.map_err(map_login_error)?;
+        let outcome = LoginResponse {
+            token,
+            user_id: user.id,
+            username: user.username,
+            role: user.role,
+            expires_unix: session.expires_unix,
+        };
+        (outcome, session)
+    };
     let audit = state.accounts.audit();
     audit
-        .record_for(&outcome.username, "auth.login", "", "allowed", "")
+        .record_for(&outcome.username, "auth.login", "", "allowed", detail)
         .await;
     if let Some(pg) = &state.pg {
         pg_sync::persist_session(
             pg,
-            &token_hash,
-            &outcome.user_id,
-            created_unix,
-            outcome.expires_unix,
+            &session.token_hash,
+            &session.user_id,
+            session.created_unix,
+            session.expires_unix,
         )
         .await;
     }

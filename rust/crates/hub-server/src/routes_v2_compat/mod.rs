@@ -9,7 +9,7 @@ mod handlers;
 mod health_check_edit;
 mod health_checks;
 mod pg_sync;
-mod validation;
+pub(crate) mod validation;
 mod web_services;
 
 #[cfg(test)]

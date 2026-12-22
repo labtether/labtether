@@ -5,16 +5,22 @@
 
 mod add_device;
 mod api_key;
+mod channel;
+mod recording;
 pub mod records;
 mod request;
+pub mod sign_in;
 
 use labtether_client_core::docker_hosts::DockerHostTest;
 
 pub use add_device::{AddDevice, DeviceSystem, IssuedToken, install_command};
 pub use api_key::{KeyAccess, KeyForm, KeyLife};
+pub use channel::{ChannelForm, SignInWith};
+pub use recording::{RecordingForm, size_label};
 pub use request::{FormAnswer, FormRequest, device_address};
 
 use records::{RecordForm, Slot};
+use sign_in::{SignInField, SignInForm};
 
 use crate::GroupItem;
 use crate::hub_action::{GroupWindowKind, Target};
@@ -52,6 +58,14 @@ pub enum Field {
     Secret,
     /// SHA-256 of a certificate.
     Fingerprint,
+    SignIn(SignInField),
+    Port,
+    /// The address that mail comes from.
+    Sender,
+    Recipients,
+    Topic,
+    /// An access token, or an address that works like one.
+    Token,
 }
 
 impl Field {
@@ -75,7 +89,12 @@ impl Field {
     pub const fn is_secret(self) -> bool {
         matches!(
             self,
-            Self::Password | Self::PasswordAgain | Self::ClientKey | Self::Secret
+            Self::Password
+                | Self::PasswordAgain
+                | Self::ClientKey
+                | Self::Secret
+                | Self::Token
+                | Self::SignIn(SignInField::ClientSecret)
         )
     }
 }
@@ -194,10 +213,13 @@ pub enum Form {
     DockerHost(DockerHostForm),
     Group(GroupForm),
     Record(Box<RecordForm>),
+    SignIn(SignInForm),
+    Channel(Box<ChannelForm>),
     Silence {
         subject: SilenceSubject,
         hours: i64,
     },
+    Recording(RecordingForm),
 }
 
 /// How long a silence can last.
@@ -217,6 +239,8 @@ impl Form {
                 Some(group) => format!("Edit {}", group.name),
             },
             Self::Record(form) => form.title(),
+            Self::SignIn(form) => form.title().to_owned(),
+            Self::Channel(form) => form.title(),
             Self::Silence { subject, .. } => match subject {
                 SilenceSubject::Device(target)
                 | SilenceSubject::Group(target, GroupWindowKind::Silence) => {
@@ -226,6 +250,7 @@ impl Form {
                     format!("Start maintenance on {target}")
                 }
             },
+            Self::Recording(_) => "Recording settings".to_owned(),
         }
     }
 
@@ -245,7 +270,9 @@ impl Form {
             Self::ApiKey(form) if form.created.is_none() => {
                 vec![spec(Field::Name, "Name", "Home Assistant")]
             }
-            Self::AddDevice(_) | Self::ApiKey(_) | Self::Silence { .. } => Vec::new(),
+            Self::AddDevice(_) | Self::ApiKey(_) | Self::Silence { .. } | Self::Recording(_) => {
+                Vec::new()
+            }
             Self::User(_) => vec![
                 spec(Field::Username, "Name", "alice"),
                 spec(Field::Password, "Password, 8 characters or more", ""),
@@ -257,7 +284,11 @@ impl Form {
                     spec(Field::Address, "Address", "tcp://192.0.2.10:2376"),
                 ];
                 if form.certificates {
-                    let path = "File path, or the text itself";
+                    let path = if cfg!(target_family = "wasm") {
+                        "The text of the file"
+                    } else {
+                        "File path, or the text itself"
+                    };
                     fields.extend([
                         spec(Field::CaCertificate, "CA certificate, ca.pem", path),
                         spec(
@@ -270,11 +301,13 @@ impl Form {
                 }
                 fields
             }
+            Self::SignIn(form) => form.fields(),
             Self::Group(_) => vec![
                 spec(Field::Name, "Name", "Storage"),
                 spec(Field::Description, "Description", ""),
             ],
             Self::Record(form) => form.fields(),
+            Self::Channel(form) => form.fields(),
         }
     }
 
@@ -282,6 +315,7 @@ impl Form {
     pub const fn submit_label(&self) -> Option<&'static str> {
         match self {
             Self::Record(form) => form.submit_label(),
+            Self::SignIn(form) => form.submit_label(),
             Self::Owner => Some("Create owner"),
             Self::AddDevice(form) if form.token.is_none() => Some("Show command"),
             Self::ApiKey(form) if form.created.is_none() => Some("Create key"),
@@ -289,7 +323,8 @@ impl Form {
             Self::User(_) => Some("Add user"),
             Self::DockerHost(_) => Some("Add"),
             Self::Group(form) if form.saved.is_none() => Some("Create group"),
-            Self::Group(_) => Some("Save"),
+            Self::Group(_) | Self::Recording(_) => Some("Save"),
+            Self::Channel(form) => Some(form.submit_label()),
             Self::Silence { subject, .. } => Some(match subject {
                 SilenceSubject::Group(_, GroupWindowKind::Maintenance) => "Start maintenance",
                 _ => "Silence alerts",
@@ -348,6 +383,10 @@ impl OpenForm {
     }
 
     pub fn clear_error_at(&mut self, field: Field) {
+        if let Form::Channel(form) = &mut self.form {
+            // It was about what was typed before.
+            form.test = None;
+        }
         if self
             .error
             .as_ref()
@@ -376,6 +415,11 @@ impl OpenForm {
                 true
             }
             (Form::DockerHost(form), FormAnswer::HostTest(test)) => {
+                form.test = Some(test.clone());
+                true
+            }
+            (Form::SignIn(form), FormAnswer::SignIn(answer)) => form.take_answer(answer),
+            (Form::Channel(form), FormAnswer::ChannelTest(test)) => {
                 form.test = Some(test.clone());
                 true
             }

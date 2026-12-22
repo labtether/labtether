@@ -90,6 +90,9 @@ pub struct RemoteViewTicketDto {
     pub protocol: String,
     pub target_port: u16,
     pub expires_unix: i64,
+    /// The Hub keeps what is on the screen.
+    #[serde(default)]
+    pub recorded: bool,
 }
 
 impl fmt::Debug for RemoteViewTicketDto {
@@ -100,6 +103,7 @@ impl fmt::Debug for RemoteViewTicketDto {
             .field("protocol", &self.protocol)
             .field("target_port", &self.target_port)
             .field("expires_unix", &self.expires_unix)
+            .field("recorded", &self.recorded)
             .finish()
     }
 }

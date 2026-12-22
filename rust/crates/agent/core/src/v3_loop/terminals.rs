@@ -19,6 +19,9 @@ const OUTPUT_FRAMES: usize = 64;
 pub trait V3Terminals: Send + Sync + 'static {
     /// Begins a connection. Everything the shells say goes to `frames`.
     fn connect(&self, frames: mpsc::Sender<AgentWsFrame>) -> Box<dyn V3TerminalLink>;
+
+    /// How many shells are open now.
+    fn open(&self) -> usize;
 }
 
 /// The shells of one connection. Dropping it ends them.

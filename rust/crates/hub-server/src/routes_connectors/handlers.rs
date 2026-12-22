@@ -112,7 +112,7 @@ pub(super) async fn docker_container_action(
     } else {
         ContainerAction::from_str(&action).map_err(map_docker_error)?
     };
-    let label: String = container_id.chars().take(12).collect();
+    let label = state.container_name(&id, &container_id).await?;
     state
         .control_on_host(&id, &container_id, &label, parsed_action)
         .await?;

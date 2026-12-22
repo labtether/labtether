@@ -13,7 +13,9 @@ use http::{HeaderValue, Uri};
 use labtether_pq_crypto::{
     PqError, is_post_quantum_kx, native_root_cert_store, pq_client_config, root_cert_store_from_pem,
 };
-use labtether_protocol::{CommandRequestData, FileAnswer, FileRequest, HeartbeatData};
+use labtether_protocol::{
+    CommandRequestData, FileAnswer, FileRequest, HeartbeatData, StackReply, StackRequest,
+};
 use rustls::NamedGroup;
 use rustls::pki_types::ServerName;
 use serde::{Deserialize, Serialize};
@@ -28,6 +30,7 @@ use tokio_tungstenite::tungstenite::{self, Message as WsMessage};
 use crate::net::{Endpoint, HubStream};
 use crate::v3_loop::Secret;
 
+pub mod download;
 mod remote_view;
 
 pub use remote_view::open_remote_view_socket;
@@ -220,6 +223,14 @@ pub enum AgentWsFrame {
         /// More answers to the same request follow.
         #[serde(default)]
         more: bool,
+    },
+    StackRequest {
+        request_id: String,
+        request: StackRequest,
+    },
+    StackReply {
+        request_id: String,
+        reply: StackReply,
     },
     Error {
         #[serde(default, skip_serializing_if = "Option::is_none")]

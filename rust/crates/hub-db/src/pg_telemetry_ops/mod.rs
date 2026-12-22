@@ -2,6 +2,7 @@
 
 mod device_history;
 mod ops;
+mod rollout_targets;
 mod telemetry;
 
 use std::fmt;
@@ -14,6 +15,7 @@ pub use ops::{
     PgPowerRequestRow, PgRuntimeSettingRow, PgServiceCatalogRow, PgUpdatePlanProgress,
     PgUpdatePlanRow,
 };
+pub use rollout_targets::PgUpdateTargetRow;
 pub use telemetry::{
     PgAuditChainRow, PgLogEntryRow, PgMetricPointRow, PgSyntheticCheckRow, PgSyntheticResultRow,
 };

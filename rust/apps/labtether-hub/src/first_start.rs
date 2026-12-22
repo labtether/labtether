@@ -97,7 +97,7 @@ pub fn next_steps(
             "LABTETHER_EXTERNAL_URL is not set. Other devices need it to connect.".to_owned(),
         );
     }
-    lines.push("Open LabTether on your computer and enter this address.".to_owned());
+    lines.push("Open this address in a browser, or enter it in the desktop app.".to_owned());
     lines
 }
 

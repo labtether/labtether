@@ -2,7 +2,11 @@
 
 use std::collections::BTreeSet;
 
+use labtether_client_core::agent_updates::AgentUpdates;
 use labtether_client_core::connections::ConnectionRecord;
+use labtether_client_core::recordings::RecordingList;
+use labtether_client_core::sso::SsoSettings;
+use labtether_client_core::two_factor::{SessionSummary, TwoFactorStatus};
 
 use crate::rows::{RowFilter, Rows};
 
@@ -17,6 +21,7 @@ pub struct UserItem {
     pub disabled: bool,
     /// The account has no password, so nobody can sign in with it.
     pub no_password: bool,
+    pub two_factor: bool,
 }
 
 impl UserItem {
@@ -148,6 +153,17 @@ pub struct AdminUiState {
     pub devices_with_access: BTreeSet<String>,
     /// The servers that the Hub asks for devices and storage, by name. Only for admins.
     pub connections: Vec<ConnectionRecord>,
+    /// Of the person who uses the app. `None` with an API token or key.
+    pub two_factor: Option<TwoFactorStatus>,
+    /// The person's own sign-ins.
+    pub sessions: Vec<SessionSummary>,
+    pub single_sign_on: Option<SsoSettings>,
+    /// `None` until the Hub has answered.
+    pub agent_updates: Option<AgentUpdates>,
+    /// `None` until the Hub has answered.
+    pub recordings: Option<RecordingList>,
+    /// Whether the Audit Log page shows them.
+    pub recordings_on_screen: bool,
 }
 
 impl AdminUiState {
@@ -160,6 +176,14 @@ impl AdminUiState {
     pub fn set_users(&mut self, mut users: Vec<UserItem>) {
         users.sort_by(|a, b| (&a.username, &a.id).cmp(&(&b.username, &b.id)));
         self.users = users;
+    }
+
+    /// The one of this app first, then the newest.
+    pub fn set_sessions(&mut self, mut sessions: Vec<SessionSummary>) {
+        sessions.sort_by(|a, b| {
+            (b.current, b.created_unix, &b.id).cmp(&(a.current, a.created_unix, &a.id))
+        });
+        self.sessions = sessions;
     }
 
     /// Working keys first, then by name.

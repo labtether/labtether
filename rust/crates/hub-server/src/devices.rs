@@ -2,6 +2,7 @@
 //!
 //! A command counts as done only when the device says so.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -99,6 +100,12 @@ impl Devices {
             .list_connected_agents()
             .iter()
             .any(|agent| agent.asset_id == asset_id)
+    }
+
+    /// The ids of the devices whose agent is connected now.
+    pub(crate) fn connected(&self) -> HashSet<String> {
+        let agents = self.agents.list_connected_agents().into_iter();
+        agents.map(|agent| agent.asset_id).collect()
     }
 
     pub async fn list(&self) -> Result<Vec<StoredAsset>, StoreError> {

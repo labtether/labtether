@@ -9,6 +9,7 @@ use gpui::{
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::TextInput;
+use super::area::several_lines;
 
 pub(super) const CONTEXT: &str = "LtTextInput";
 
@@ -32,6 +33,7 @@ actions!(
         SelectHome,
         SelectEnd,
         SelectAll,
+        Arrive,
         Cut,
         Copy,
         Paste,
@@ -39,17 +41,19 @@ actions!(
     ]
 );
 
-/// Selects the text of the field that has the keyboard, as Tab does everywhere.
+/// Selects the text of the field that has the keyboard, as Tab does everywhere. Several lines
+/// stay as they are: typing would replace them all.
 pub fn select_focused_text(window: &mut Window, cx: &mut App) {
-    window.dispatch_action(Box::new(SelectAll), cx);
+    window.dispatch_action(Box::new(Arrive), cx);
 }
 
 /// Binds the editing keys. Call once when the app starts. The keys work only while a field
 /// has the keyboard.
 pub fn bind_text_input_keys(cx: &mut App) {
-    let context = Some(CONTEXT);
+    super::area::bind_keys(cx);
+    let context = Some("LtTextInput || LtTextArea");
     // `KeyBinding::new` does not take GPUI's `secondary-` prefix.
-    let mac = cfg!(target_os = "macos");
+    let mac = cx.platform_info().is_mac();
     let keys = |on_mac: &'static str, elsewhere: &'static str| if mac { on_mac } else { elsewhere };
     cx.bind_keys([
         KeyBinding::new("backspace", Backspace, context),
@@ -66,7 +70,6 @@ pub fn bind_text_input_keys(cx: &mut App) {
         KeyBinding::new(keys("cmd-a", "ctrl-a"), SelectAll, context),
         KeyBinding::new(keys("cmd-c", "ctrl-c"), Copy, context),
         KeyBinding::new(keys("cmd-x", "ctrl-x"), Cut, context),
-        KeyBinding::new(keys("cmd-v", "ctrl-v"), Paste, context),
         KeyBinding::new(keys("alt-left", "ctrl-left"), WordLeft, context),
         KeyBinding::new(keys("alt-right", "ctrl-right"), WordRight, context),
         KeyBinding::new(
@@ -86,6 +89,10 @@ pub fn bind_text_input_keys(cx: &mut App) {
         ),
         KeyBinding::new(keys("alt-delete", "ctrl-delete"), DeleteWord, context),
     ]);
+    // A browser hands the clipboard to the page only when it does the pasting itself.
+    if !cfg!(target_family = "wasm") {
+        cx.bind_keys([KeyBinding::new(keys("cmd-v", "ctrl-v"), Paste, context)]);
+    }
     if mac {
         cx.bind_keys([
             KeyBinding::new("cmd-left", Home, context),
@@ -133,8 +140,8 @@ pub(super) fn on_edit_actions(field: Stateful<Div>, cx: &mut Context<TextInput>)
         },
         WordLeft => |input, window, cx| input.move_to(input.previous_word(input.caret()), window, cx),
         WordRight => |input, window, cx| input.move_to(input.next_word(input.caret()), window, cx),
-        Home => |input, window, cx| input.move_to(0, window, cx),
-        End => |input, window, cx| input.move_to(input.content.len(), window, cx),
+        Home => |input, window, cx| input.move_to(input.line_start(), window, cx),
+        End => |input, window, cx| input.move_to(input.line_end(), window, cx),
         SelectLeft => |input, window, cx| {
             input.select_to(input.previous_char(input.caret()), window, cx)
         },
@@ -145,11 +152,13 @@ pub(super) fn on_edit_actions(field: Stateful<Div>, cx: &mut Context<TextInput>)
         SelectWordRight => |input, window, cx| {
             input.select_to(input.next_word(input.caret()), window, cx)
         },
-        SelectHome => |input, window, cx| input.select_to(0, window, cx),
-        SelectEnd => |input, window, cx| input.select_to(input.content.len(), window, cx),
-        SelectAll => |input, window, cx| {
-            input.move_to(0, window, cx);
-            input.select_to(input.content.len(), window, cx);
+        SelectHome => |input, window, cx| input.select_to(input.line_start(), window, cx),
+        SelectEnd => |input, window, cx| input.select_to(input.line_end(), window, cx),
+        SelectAll => |input, window, cx| input.select_everything(window, cx),
+        Arrive => |input, window, cx| {
+            if input.area.is_none() {
+                input.select_everything(window, cx);
+            }
         },
         Copy => |input, _, cx| input.copy_selection(cx),
         Cut => |input, window, cx| {
@@ -192,7 +201,19 @@ impl TextInput {
         }
     }
 
+    fn select_everything(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.move_to(0, window, cx);
+        self.select_to(self.content.len(), window, cx);
+    }
+
+    fn caret_moved(&mut self) {
+        if let Some(area) = &mut self.area {
+            area.caret_moved();
+        }
+    }
+
     pub(super) fn move_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
+        self.caret_moved();
         self.selected_range = offset..offset;
         self.selection_reversed = false;
         window.notify_text_selection_changed(&self.focus_handle);
@@ -200,6 +221,7 @@ impl TextInput {
     }
 
     pub(super) fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
+        self.caret_moved();
         if self.selection_reversed {
             self.selected_range.start = offset;
         } else {
@@ -221,7 +243,10 @@ impl TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let text = single_line(text);
+        let text = match self.area {
+            Some(_) => several_lines(text),
+            None => single_line(text),
+        };
         let range = range
             .or_else(|| self.marked_range.clone())
             .unwrap_or_else(|| self.selected_range.clone());
@@ -234,6 +259,7 @@ impl TextInput {
     }
 
     pub(super) fn text_changed(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.caret_moved();
         window.notify_text_input_changed(&self.focus_handle);
         cx.emit(super::TextInputEvent::Changed);
         cx.notify();
@@ -257,6 +283,9 @@ impl TextInput {
     }
 
     pub(super) fn index_for_position(&self, position: Point<Pixels>) -> usize {
+        if let Some(area) = &self.area {
+            return self.area_index(area, position);
+        }
         let (Some(bounds), Some(line)) = (self.last_bounds, self.last_layout.as_ref()) else {
             return self.content.len();
         };

@@ -1,6 +1,6 @@
 //! What the shell drew: the terminal emulator, and one picture of it to paint. Free of GPUI.
 
-use std::time::Instant;
+use std::time::Duration;
 
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
@@ -9,9 +9,13 @@ use alacritty_terminal::selection::Selection;
 use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::term::{Config, Osc52, Term, TermMode, viewport_to_point};
-use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Processor, Rgb as VteRgb};
+use alacritty_terminal::vte::ansi::{
+    Color, CursorShape, NamedColor, Processor, Rgb as VteRgb, Timeout,
+};
 use labtether_ui_kit::{Rgb, Tint, terminal_color, theme};
 use tokio::sync::mpsc;
+
+use crate::tasks::time::Instant;
 
 pub(super) use alacritty_terminal::selection::SelectionType;
 
@@ -92,9 +96,27 @@ impl EventListener for Answers {
     }
 }
 
+/// When to show a picture that a program has not finished.
+#[derive(Default)]
+struct ShowAt(Option<Instant>);
+
+impl Timeout for ShowAt {
+    fn set_timeout(&mut self, duration: Duration) {
+        self.0 = Some(Instant::now() + duration);
+    }
+
+    fn clear_timeout(&mut self) {
+        self.0 = None;
+    }
+
+    fn pending_timeout(&self) -> bool {
+        self.0.is_some()
+    }
+}
+
 pub(crate) struct Screen {
     term: Term<Answers>,
-    parser: Processor,
+    parser: Processor<ShowAt>,
     pub phase: Phase,
 }
 
@@ -116,7 +138,7 @@ impl Screen {
     /// then this returns when [`Self::show_all`] must be called if it never finishes.
     pub fn feed(&mut self, bytes: &[u8]) -> Option<Instant> {
         self.parser.advance(&mut self.term, bytes);
-        self.parser.sync_timeout().sync_timeout()
+        self.parser.sync_timeout().0
     }
 
     pub fn show_all(&mut self) {
@@ -125,6 +147,11 @@ impl Screen {
 
     pub fn resize(&mut self, size: GridSize) {
         self.term.resize(size);
+    }
+
+    pub fn size(&self) -> GridSize {
+        let count = |cells: usize| u16::try_from(cells).unwrap_or(u16::MAX);
+        GridSize::new(count(self.term.columns()), count(self.term.screen_lines()))
     }
 
     pub fn mode(&self) -> TermMode {

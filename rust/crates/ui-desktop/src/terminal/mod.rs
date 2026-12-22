@@ -22,12 +22,13 @@ use gpui::{
 use labtether_ui_state::{NodeRecord, Page, Target, ToastLevel};
 
 use link::Line;
+pub(crate) use link::Shared;
 pub use link::TerminalRequest;
-pub(crate) use screen::Phase;
+pub(crate) use screen::{GridSize, Phase, Screen};
 pub(crate) use view::{TerminalNews, TerminalView};
 
 use crate::DesktopShell;
-use crate::keybindings::{ToggleCommandPalette, default_keybindings};
+use crate::keybindings::{IN_BROWSER, ToggleCommandPalette, default_keybindings};
 
 /// Key context of a terminal.
 const KEY_CONTEXT: &str = "LtTerminal";
@@ -50,7 +51,8 @@ actions!(
 /// the window elsewhere, such as Ctrl-R and Tab. Cmd is never a key of a shell.
 pub(crate) fn key_bindings(cx: &App) -> Vec<KeyBinding> {
     let context = Some(KEY_CONTEXT);
-    let mut bindings: Vec<KeyBinding> = default_keybindings()
+    let on_mac = cx.platform_info().is_mac();
+    let mut bindings: Vec<KeyBinding> = default_keybindings(on_mac)
         .iter()
         .filter_map(|binding| match binding.keystrokes() {
             [key] if !key.inner().modifiers.platform => Some(key.inner()),
@@ -74,19 +76,22 @@ pub(crate) fn key_bindings(cx: &App) -> Vec<KeyBinding> {
         KeyBinding::new("shift-pageup", ScrollUp, context),
         KeyBinding::new("shift-pagedown", ScrollDown, context),
     ]);
-    if cfg!(target_os = "macos") {
-        bindings.extend([
-            KeyBinding::new("cmd-c", CopySelection, context),
-            KeyBinding::new("cmd-v", PasteText, context),
-        ]);
+    let (copy, paste): (&str, &[&str]) = if on_mac {
+        ("cmd-c", &["cmd-v"])
     } else {
-        bindings.extend([
-            KeyBinding::new("ctrl-shift-c", CopySelection, context),
-            KeyBinding::new("ctrl-shift-v", PasteText, context),
-            KeyBinding::new("shift-insert", PasteText, context),
-            // The way out with the keyboard: from here every page and device can be opened.
-            KeyBinding::new("ctrl-shift-k", ToggleCommandPalette, context),
-        ]);
+        // The way out with the keyboard: from here every page and device can be opened.
+        bindings.push(KeyBinding::new(
+            "ctrl-shift-k",
+            ToggleCommandPalette,
+            context,
+        ));
+        ("ctrl-shift-c", &["ctrl-shift-v", "shift-insert"])
+    };
+    bindings.push(KeyBinding::new(copy, CopySelection, context));
+    // A page may not read the clipboard. The browser pastes by itself, see `TerminalView::paste`.
+    if !IN_BROWSER {
+        let paste = paste.iter().copied();
+        bindings.extend(paste.map(|key| KeyBinding::new(key, PasteText, context)));
     }
     bindings
 }
@@ -136,6 +141,13 @@ impl Terminals {
     pub fn shown(&self) -> Option<&TerminalTab> {
         let id = self.shown?;
         self.tabs.iter().find(|tab| tab.id == id)
+    }
+
+    /// Whether a shell runs in one of the tabs.
+    #[cfg(target_family = "wasm")]
+    pub fn has_open(&self, cx: &App) -> bool {
+        let mut tabs = self.tabs.iter();
+        tabs.any(|tab| tab.view.read(cx).phase() == Phase::Open)
     }
 
     /// Ends every shell, because the Hub or the person is another one now.

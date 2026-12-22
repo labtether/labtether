@@ -54,11 +54,21 @@ mod fake_docker;
 #[path = "suite/docker_hosts.rs"]
 mod docker_hosts;
 
+#[path = "suite/browser_session.rs"]
+mod browser_session;
 #[path = "suite/fake_servers.rs"]
 mod fake_servers;
 
 #[path = "suite/connections.rs"]
 mod connections;
+#[path = "suite/fake_engine.rs"]
+mod fake_engine;
+
+#[path = "suite/docker_containers.rs"]
+mod docker_containers;
+
+#[path = "suite/stacks.rs"]
+mod stacks;
 
 #[path = "suite/sign_in_limit.rs"]
 mod sign_in_limit;
@@ -80,3 +90,17 @@ mod connector_last_seen;
 
 #[path = "suite/device_files.rs"]
 mod device_files;
+
+#[path = "suite/people.rs"]
+mod people;
+
+#[path = "suite/two_factor.rs"]
+mod two_factor;
+
+#[path = "suite/fake_provider.rs"]
+mod fake_provider;
+
+#[path = "suite/incidents.rs"]
+mod incidents;
+#[path = "suite/single_sign_on.rs"]
+mod single_sign_on;

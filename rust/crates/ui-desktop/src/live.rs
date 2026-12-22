@@ -1,30 +1,37 @@
-//! The background thread that talks to the Hub. Everything slow happens here: reading the
+//! The background work that talks to the Hub. Everything slow happens here: reading the
 //! certificates of the system, signing in, connecting, and working out what changed.
 
 use std::fmt;
 use std::sync::Arc;
-use std::thread;
 use std::time::Duration;
 
 use labtether_client_core::connections::ConnectionTest;
 use labtether_client_core::docker_hosts::DockerHostTest;
 use labtether_client_core::hub_records::{AlertRecord, NodeRecord, RunStep};
-use labtether_client_core::people::{SignIn, SignedIn};
+use labtether_client_core::people::SignedIn;
 use labtether_client_core::{ClientError, HubClient, TransportFailure};
+#[cfg(not(target_family = "wasm"))]
 use labtether_pq_crypto::{native_root_cert_store, root_cert_store_from_pem};
 use labtether_ui_state::forms::{FormAnswer, FormRequest};
-use labtether_ui_state::{DeviceQuery, HubAction, HubFailure, PartData, validate_hub_url};
+use labtether_ui_state::{
+    DeviceQuery, HubAction, HubFailure, PartData, ToastLevel, validate_hub_url,
+};
+#[cfg(not(target_family = "wasm"))]
 use rustls::RootCertStore;
-use tokio::runtime::Builder as RuntimeBuilder;
 use tokio::sync::{Notify, mpsc};
-use tokio::time::timeout;
 
 use crate::hub_lists::FullSyncSnapshot;
+use crate::live_docker::{DockerCommand, DockerUpdate};
 use crate::live_events::EventStream;
 use crate::live_files::{FileCommand, FileUpdate};
+use crate::live_incidents::{IncidentCommand, IncidentUpdate};
+use crate::live_sign_in::{SignInWith, Talk, sign_in};
 use crate::live_sync::HubSync;
 use crate::services::Watch;
+use crate::tasks::{self, time::timeout};
 use crate::terminal::TerminalRequest;
+#[cfg(target_family = "wasm")]
+use crate::web::reach;
 
 pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(5);
 const MIN_POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -37,9 +44,11 @@ pub struct LiveHubConfig {
     /// An API token, or the token of a person who signed in before.
     pub api_token: Option<String>,
     /// Signs in first. The token that comes back takes the place of `api_token`.
-    pub sign_in: Option<SignIn>,
+    pub sign_in: Option<SignInWith>,
     /// Name of the person that `api_token` belongs to.
     pub username: Option<String>,
+    /// That person signs in with single sign-on.
+    pub single_sign_on: bool,
     pub ca_pem: Option<Vec<u8>>,
     pub strict_pq: bool,
     pub poll_interval: Duration,
@@ -52,6 +61,7 @@ impl Default for LiveHubConfig {
             api_token: None,
             sign_in: None,
             username: None,
+            single_sign_on: false,
             ca_pem: None,
             strict_pq: true,
             poll_interval: DEFAULT_POLL_INTERVAL,
@@ -74,14 +84,24 @@ pub(crate) enum HubCommand {
     Run(HubAction),
     Submit(u64, FormRequest),
     Watch(Watch),
+    Incidents(IncidentCommand),
     OpenTerminal(TerminalRequest),
     Files(FileCommand),
+    /// The code for [`HubUpdate::CodeNeeded`].
+    Code(String),
+    Docker(DockerCommand),
 }
 
 /// What the Hub sent. Lists come only when something in them changed, so an app that nobody
 /// touches has nothing to draw.
 pub enum HubUpdate {
-    /// The name and password were right. Comes before everything else.
+    /// The password was right, and the account has two-factor sign-in.
+    CodeNeeded,
+    /// Another code can be sent.
+    CodeRefused(HubFailure),
+    /// The person signs in on this page of the provider.
+    OpenBrowser(String),
+    /// The sign-in worked. Comes before everything about devices.
     SignedIn(SignedIn),
     /// Devices and alerts, which come first. `None` for the one that did not change.
     Fleet {
@@ -110,6 +130,8 @@ pub enum HubUpdate {
         query: DeviceQuery,
         result: Result<PartData, HubFailure>,
     },
+    Docker(DockerUpdate),
+    Incidents(IncidentUpdate),
 }
 
 /// What came back with an action that the Hub carried out.
@@ -130,6 +152,8 @@ pub enum ActionAnswer {
     ConnectionTest(ConnectionTest),
     /// It takes longer than a request may. The Hub said what is still going on.
     StillRunning(String),
+    /// The Hub said it in its own words.
+    Told(ToastLevel, String),
 }
 
 pub(crate) struct LiveHubWorker {
@@ -138,16 +162,20 @@ pub(crate) struct LiveHubWorker {
 }
 
 impl LiveHubWorker {
-    /// Returns at once. The thread reads the certificates and connects.
+    /// Returns at once. The work beside the window reads the certificates and connects.
     pub(crate) fn start(config: LiveHubConfig) -> (Self, mpsc::UnboundedReceiver<HubUpdate>) {
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (update_tx, update_rx) = mpsc::unbounded_channel();
         let shutdown = Arc::new(Notify::new());
         let worker_shutdown = Arc::clone(&shutdown);
-        // Without a thread the channel closes, and the pages stay on "Connecting".
-        let _ = thread::Builder::new()
-            .name("labtether-hub".to_owned())
-            .spawn(move || run_worker(&config, cmd_rx, update_tx, &worker_shutdown));
+        let no_answer = update_tx.clone();
+        tasks::start(
+            "labtether-hub",
+            move || async move { run_worker(&config, cmd_rx, update_tx, &worker_shutdown).await },
+            move || {
+                let _ = no_answer.send(HubUpdate::SyncFailed(HubFailure::NoAnswer));
+            },
+        );
         (Self { cmd_tx, shutdown }, update_rx)
     }
 
@@ -167,6 +195,10 @@ impl LiveHubWorker {
         self.send(HubCommand::Watch(watch));
     }
 
+    pub(crate) fn incidents(&self, command: IncidentCommand) {
+        self.send(HubCommand::Incidents(command));
+    }
+
     pub(crate) fn open_terminal(&self, request: TerminalRequest) {
         self.send(HubCommand::OpenTerminal(request));
     }
@@ -175,47 +207,46 @@ impl LiveHubWorker {
         self.send(HubCommand::Files(command));
     }
 
+    pub(crate) fn send_code(&self, code: String) {
+        self.send(HubCommand::Code(code));
+    }
+
+    pub(crate) fn docker(&self, command: DockerCommand) {
+        self.send(HubCommand::Docker(command));
+    }
+
     fn send(&self, command: HubCommand) {
         let _ = self.cmd_tx.send(command);
     }
 }
 
 impl Drop for LiveHubWorker {
-    /// Tells the thread to end and does not wait for it: a host name lookup that hangs must not
+    /// Tells the work to end and does not wait for it: a host name lookup that hangs must not
     /// freeze the window.
     fn drop(&mut self) {
         self.shutdown.notify_one();
     }
 }
 
-fn run_worker(
+async fn run_worker(
     config: &LiveHubConfig,
     mut commands: mpsc::UnboundedReceiver<HubCommand>,
     updates: mpsc::UnboundedSender<HubUpdate>,
     shutdown: &Notify,
 ) {
-    let runtime = match RuntimeBuilder::new_current_thread().enable_all().build() {
-        Ok(runtime) => runtime,
-        Err(_) => {
-            let _ = updates.send(HubUpdate::SyncFailed(HubFailure::NoAnswer));
-            return;
+    let worker = async {
+        if let Some((hub, watch)) = open_hub(config, &mut commands, &updates).await {
+            let interval = config.poll_interval.max(MIN_POLL_INTERVAL);
+            HubSync::new(hub, interval, updates, watch)
+                .run(&mut commands)
+                .await;
         }
     };
-    runtime.block_on(async {
-        let worker = async {
-            if let Some((hub, watch)) = open_hub(config, &mut commands, &updates).await {
-                let interval = config.poll_interval.max(MIN_POLL_INTERVAL);
-                HubSync::new(hub, interval, updates, watch)
-                    .run(&mut commands)
-                    .await;
-            }
-        };
-        tokio::select! {
-            biased;
-            () = shutdown.notified() => {}
-            () = worker => {}
-        }
-    });
+    tokio::select! {
+        biased;
+        () = shutdown.notified() => {}
+        () = worker => {}
+    }
 }
 
 /// Signs in when needed. Tries again only when a person asks, because the same password or
@@ -227,7 +258,12 @@ async fn open_hub(
 ) -> Option<(Hub, Option<Watch>)> {
     let mut watch = None;
     loop {
-        let failure = match Hub::open(config).await {
+        let mut talk = Talk {
+            commands,
+            updates,
+            watch: &mut watch,
+        };
+        let failure = match Hub::open(config, &mut talk).await {
             Ok((hub, signed_in)) => {
                 if let Some(signed_in) = signed_in {
                     updates.send(HubUpdate::SignedIn(signed_in)).ok()?;
@@ -240,6 +276,7 @@ async fn open_hub(
         loop {
             let answer = match commands.recv().await? {
                 HubCommand::Refresh => break,
+                HubCommand::Code(_) => continue,
                 HubCommand::Watch(now) => {
                     watch = Some(now);
                     continue;
@@ -260,6 +297,14 @@ async fn open_hub(
                     Some(answer) => HubUpdate::Files(answer),
                     None => continue,
                 },
+                HubCommand::Docker(command) => match command.refused(failure.clone()) {
+                    Some(answer) => HubUpdate::Docker(answer),
+                    None => continue,
+                },
+                HubCommand::Incidents(command) => match command.refused(failure.clone()) {
+                    Some(answer) => HubUpdate::Incidents(answer),
+                    None => continue,
+                },
             };
             updates.send(answer).ok()?;
         }
@@ -275,37 +320,33 @@ pub(crate) struct Hub {
 }
 
 impl Hub {
-    pub(crate) async fn open(
-        config: &LiveHubConfig,
-    ) -> Result<(Self, Option<SignedIn>), HubFailure> {
+    /// The Hub with the access that the app has already. Nothing is sent, and nobody signs in.
+    pub(crate) fn known(config: &LiveHubConfig) -> Result<Self, HubFailure> {
         let url = validate_hub_url(&config.hub_url).map_err(|_| HubFailure::UnknownAnswer)?;
-        let roots = match &config.ca_pem {
-            Some(pem) => root_cert_store_from_pem(pem).map_err(|_| HubFailure::BadCertificate)?,
-            None => native_root_cert_store().unwrap_or_else(|_| RootCertStore::empty()),
-        };
-        let mut token = config.api_token.clone();
-        let client =
-            HubClient::with_root_certs(&url, token.clone(), roots.clone(), config.strict_pq)
-                .map_err(|_| HubFailure::BadCertificate)?;
-        let mut hub = Self {
+        let (client, trust) = reach(config, &url)?;
+        let token = config.api_token.as_deref();
+        let events = EventStream::new(&url, token, trust, config.strict_pq);
+        Ok(Self {
             client,
-            events: None,
+            events,
             strict_pq: config.strict_pq,
+        })
+    }
+
+    async fn open(
+        config: &LiveHubConfig,
+        talk: &mut Talk<'_>,
+    ) -> Result<(Self, Option<SignedIn>), HubFailure> {
+        let mut hub = Self::known(config)?;
+        let Some(with) = &config.sign_in else {
+            return Ok((hub, None));
         };
-        let mut signed_in = None;
-        if let Some(who) = &config.sign_in {
-            let answer = match timeout(REQUEST_TIMEOUT, hub.client.sign_in(who)).await {
-                Ok(Ok(answer)) => answer,
-                Ok(Err(ClientError::Unauthorized)) => return Err(HubFailure::WrongPassword),
-                Ok(Err(error)) => return Err(hub.explain(&error).await),
-                Err(_) => return Err(HubFailure::NoAnswer),
-            };
-            hub.client = hub.client.with_token(answer.token.clone());
-            token = Some(answer.token.clone());
-            signed_in = Some(answer);
-        }
-        hub.events = EventStream::new(&url, token.as_deref(), roots, config.strict_pq);
-        Ok((hub, signed_in))
+        let who = sign_in(&hub, with, talk).await?;
+        let mut config = config.clone();
+        config.continue_as(who.clone());
+        hub.client = hub.client.with_token(who.token.clone());
+        hub.events = Self::known(&config)?.events;
+        Ok((hub, Some(who)))
     }
 
     /// Why a request failed, in words for a person.
@@ -315,6 +356,7 @@ impl Hub {
             ClientError::HttpStatus { .. } => match error.hub_code().as_deref() {
                 Some("group_changed") => HubFailure::GroupChanged,
                 Some("changed") => HubFailure::RecordChanged,
+                Some("incident_changed") => HubFailure::IncidentChanged,
                 _ => match (error.hub_sentence(), error.hub_field()) {
                     (Some(why), Some(field)) => HubFailure::Refused { field, why },
                     (Some(why), None) => HubFailure::Said(why),
@@ -341,4 +383,17 @@ impl Hub {
             }
         }
     }
+}
+
+/// The client for the Hub at `url`, and the certificates that it trusts.
+#[cfg(not(target_family = "wasm"))]
+fn reach(config: &LiveHubConfig, url: &str) -> Result<(HubClient, RootCertStore), HubFailure> {
+    let roots = match &config.ca_pem {
+        Some(pem) => root_cert_store_from_pem(pem).map_err(|_| HubFailure::BadCertificate)?,
+        None => native_root_cert_store().unwrap_or_else(|_| RootCertStore::empty()),
+    };
+    let token = config.api_token.clone();
+    let client = HubClient::with_root_certs(url, token, roots.clone(), config.strict_pq)
+        .map_err(|_| HubFailure::BadCertificate)?;
+    Ok((client, roots))
 }

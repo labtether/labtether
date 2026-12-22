@@ -6,7 +6,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use labtether_hub_core::auth::Role;
 
-use super::models::{AuthKind, OwnerCreated, OwnerSetupStatus, SetupRequest};
+use super::models::{AuthKind, BeforeSignIn, OwnerCreated, OwnerSetupStatus, SetupRequest};
 use super::{AuthApiState, MAX_REQUEST_BYTES, auth_err, require_caller};
 use crate::accounts::{AccountError, NewAccount};
 use crate::http_util::{ApiError, extract_bearer, no_store_json, read_json_body};
@@ -26,6 +26,29 @@ pub(super) async fn setup_status(
     Ok(no_store_json(
         StatusCode::OK,
         OwnerSetupStatus { account_exists },
+    ))
+}
+
+/// Tells the page in a browser whether to show the sign-in, the first setup, or neither because
+/// its session goes on. Anybody may ask, because nobody is signed in yet. Creating the account
+/// still takes the Hub API token.
+pub(super) async fn before_sign_in(
+    State(state): State<AuthApiState>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let caller = require_caller(&state, &headers).ok();
+    let person = caller.filter(|caller| caller.kind == AuthKind::Session);
+    let account_exists = state
+        .accounts
+        .service()
+        .has_accounts()
+        .map_err(|err| refused(err.into()))?;
+    Ok(no_store_json(
+        StatusCode::OK,
+        BeforeSignIn {
+            account_exists,
+            username: person.map(|person| person.name),
+        },
     ))
 }
 

@@ -20,12 +20,15 @@ use crate::ws_transport::{
 
 mod access;
 mod files;
+mod stacks;
 mod terminals;
 
 use access::AfterRefusal;
 pub use access::{DeviceAccess, Secret, set_aside, set_aside_path};
 use files::FileSession;
 pub use files::{FileReplies, V3FileService};
+use stacks::StackSession;
+pub use stacks::{V3StackService, watch_stacks};
 use terminals::Shells;
 pub use terminals::{V3TerminalLink, V3Terminals};
 
@@ -104,6 +107,16 @@ pub trait V3CommandExecutor: Send + Sync + 'static {
     /// What reads and changes files for the Hub, on a device that offers them.
     fn files(&self) -> Option<Arc<dyn V3FileService>> {
         None
+    }
+
+    /// What runs Compose stacks for the Hub, on a device that has Docker.
+    fn stacks(&self) -> Option<Arc<dyn V3StackService>> {
+        None
+    }
+
+    /// How many terminals and screens people have open on this device.
+    fn open_sessions(&self) -> usize {
+        self.terminals().map_or(0, |shells| shells.open())
     }
 }
 
@@ -241,6 +254,7 @@ async fn run_session(
     let mut running: JoinSet<Finished> = JoinSet::new();
     let mut shells = Shells::connect(executor);
     let (files, mut file_answers) = FileSession::new(executor.files());
+    let (stacks, mut stack_answers) = StackSession::new(executor.stacks());
 
     loop {
         tokio::select! {
@@ -269,6 +283,9 @@ async fn run_session(
                 }
                 Ok(Some(AgentWsFrame::FileRequest { request_id, request })) => {
                     files.handle(request_id, request);
+                }
+                Ok(Some(AgentWsFrame::StackRequest { request_id, request })) => {
+                    stacks.handle(request_id, request);
                 }
                 Ok(Some(AgentWsFrame::DeviceCredential { asset_id, credential })) => {
                     match access.save(&asset_id, credential) {
@@ -299,6 +316,12 @@ async fn run_session(
             Some(answer) = file_answers.recv() => {
                 if let Err(err) = session.send_frame(&answer).await {
                     log::warn!("v3 file answer send failed: {err}");
+                    return SessionOutcome::Disconnected;
+                }
+            }
+            Some(answer) = stack_answers.recv() => {
+                if let Err(err) = session.send_frame(&answer).await {
+                    log::warn!("v3 stack answer send failed: {err}");
                     return SessionOutcome::Disconnected;
                 }
             }

@@ -6,6 +6,7 @@
 use labtether_client_core::connections::ConnectionDraft;
 use labtether_client_core::device_details::DeviceAnswer;
 use labtether_client_core::hub_calls::Switchable;
+use labtether_client_core::notifications::ChannelTest;
 use labtether_client_core::people::SignIn;
 use labtether_client_core::record_edits::{RecordDraft, RecordKind};
 use labtether_client_core::v3_mutations::PowerActionRequestDto;
@@ -13,7 +14,10 @@ use labtether_client_core::{ClientError, HubClient};
 use labtether_ui_state::forms::{FormAnswer, FormRequest};
 use labtether_ui_state::{ContainerAction, DeviceAction, HubAction, PowerAction};
 
+use crate::docker_calls;
 use crate::live::ActionAnswer;
+use crate::live_sign_in::first_sign_in;
+use crate::sign_in_calls;
 
 /// Sends `action` and returns once the Hub has done it.
 pub(crate) async fn send(
@@ -40,6 +44,7 @@ pub(crate) async fn send(
             .docker_container_action(connector_id, id, container_word(*action))
             .await
             .map(drop)?,
+        HubAction::Docker(action) => return docker_calls::send(client, action).await,
         HubAction::RunAction(_) => {
             let run = client.run_saved_action(id).await?;
             return Ok(ActionAnswer::Run {
@@ -72,6 +77,16 @@ pub(crate) async fn send(
             });
         }
         HubAction::DeleteWebhook(_) => client.delete_webhook(id).await?,
+        HubAction::SetChannelEnabled(_, on) => {
+            client
+                .set_enabled(Switchable::NotificationChannel, id, *on)
+                .await?;
+        }
+        HubAction::TestChannel(_) => {
+            let ChannelTest { ok, error } = client.test_channel(id).await?;
+            return Ok(ActionAnswer::Delivery { ok, error });
+        }
+        HubAction::DeleteChannel(_) => client.delete_channel(id).await?,
         HubAction::SetScheduleEnabled(_, on) => {
             client.set_enabled(Switchable::Schedule, id, *on).await?;
         }
@@ -113,6 +128,15 @@ pub(crate) async fn send(
             }
             done => done?,
         },
+        HubAction::UpdateAgents { asset_ids, .. } => {
+            client.update_agents(asset_ids).await.map(drop)?;
+        }
+        HubAction::StopAgentUpdate(_) => client.stop_agent_update().await.map(drop)?,
+        HubAction::CheckAgentRelease(_) => client.check_agent_release().await.map(drop)?,
+        HubAction::SetAutomaticAgentUpdates(_, on) => {
+            client.set_automatic_agent_updates(*on).await?;
+        }
+        HubAction::DeleteRecording(_) => client.delete_recording(id).await?,
         HubAction::SignOut(_) => client.sign_out().await?,
         HubAction::Device(action) => {
             let answer = match action {
@@ -131,6 +155,7 @@ pub(crate) async fn send(
                 DeviceAnswer::Running => ActionAnswer::StillRunning(action.running_message()),
             });
         }
+        HubAction::SignIn(action) => sign_in_calls::send(client, action).await?,
     }
     Ok(ActionAnswer::Done)
 }
@@ -147,7 +172,7 @@ pub(crate) async fn submit(
                 username: owner.username,
                 password: owner.password,
             };
-            return client.sign_in(&who).await.map(FormAnswer::SignedIn);
+            return first_sign_in(client, &who).await.map(FormAnswer::SignedIn);
         }
         FormRequest::CreateEnrollmentToken(token) => {
             return client
@@ -181,6 +206,20 @@ pub(crate) async fn submit(
             let saved = client.save_record(id.as_deref(), &draft).await;
             return saved.map(FormAnswer::Saved);
         }
+        FormRequest::SignIn(request) => return sign_in_calls::submit(client, request).await,
+        FormRequest::TestChannel { id, draft } => {
+            let test = client.test_channel_draft(id.as_deref(), &draft).await;
+            return test.map(FormAnswer::ChannelTest);
+        }
+        FormRequest::SaveChannel {
+            id: Some(id),
+            draft,
+        } => {
+            client.change_channel(&id, &draft).await.map(drop)?;
+        }
+        FormRequest::SaveChannel { id: None, draft } => {
+            client.add_channel(&draft).await.map(drop)?;
+        }
         FormRequest::AddUser(user) => client.create_user(&user).await.map(drop)?,
         FormRequest::AddDockerHost(host) => client.add_docker_host(&host).await.map(drop)?,
         FormRequest::AddGroup(group) => client.add_group(&group).await.map(drop)?,
@@ -192,6 +231,9 @@ pub(crate) async fn submit(
         }
         FormRequest::OpenGroupWindow { group, window } => {
             client.open_group_window(&group.id, &window).await?;
+        }
+        FormRequest::ChangeRecording { now, wanted } => {
+            client.change_recording_settings(now, wanted).await?;
         }
     }
     Ok(FormAnswer::Done)

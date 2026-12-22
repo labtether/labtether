@@ -9,6 +9,9 @@ use tokio::sync::Mutex as AsyncMutex;
 use crate::access;
 use crate::pg_backing::PgHubRepos;
 
+/// The actor of what the Hub does by itself. The database refuses an entry without one.
+pub(crate) const HUB_ITSELF: &str = "system";
+
 const MAX_ENTRIES: usize = 10_000;
 const LOADED_ENTRIES: i64 = 1_000;
 

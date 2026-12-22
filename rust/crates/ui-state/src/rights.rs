@@ -4,16 +4,19 @@
 
 use labtether_client_core::record_edits::RecordKind;
 
+use crate::Page;
 use crate::hub_action::HubAction;
 
 /// Areas that an operator and a viewer cannot open at all.
-const ADMIN_AREAS: [&str; 6] = [
+const ADMIN_AREAS: [&str; 8] = [
     "users",
     "credentials",
     "settings",
     "security",
     "api-keys",
     "audit",
+    "docker-admin",
+    "recordings",
 ];
 
 /// What is inside a device, which a viewer cannot open.
@@ -92,6 +95,36 @@ impl Rights {
         }
     }
 
+    /// Whether `page` has something for this caller. A page of which only a part is closed
+    /// stays open.
+    pub fn may_open(&self, page: Page) -> bool {
+        match page {
+            Page::Dashboard | Page::Settings => true,
+            Page::Devices => self.can("assets:read"),
+            Page::Topology => self.can("topology:read"),
+            Page::Services => self.can("web-services:read"),
+            Page::Containers => self.can("docker:read"),
+            Page::Terminal => self.can("terminal:write"),
+            Page::Files => self.can("files:read"),
+            Page::RemoteView => self.can("remote-view:read"),
+            Page::Logs => self.can("logs:read"),
+            Page::Alerts => self.can("alerts:read") || self.can("incidents:read"),
+            Page::Actions => self.can("actions:read"),
+            Page::Webhooks => self.can("webhooks:read"),
+            Page::Schedules => self.can("schedules:read"),
+            Page::Groups => self.can("groups:read"),
+            Page::Health => self.can("services:read"),
+            Page::Users => self.can("users:read"),
+            // Everybody has their own two-factor sign-in and sign-ins there.
+            Page::Security => {
+                self.kind == SignInKind::Person
+                    || self.can("credentials:read")
+                    || self.can("security:read")
+            }
+            Page::AuditLog => self.can("audit:read"),
+        }
+    }
+
     pub fn allows(&self, action: &HubAction) -> bool {
         match action {
             HubAction::AcknowledgeAlert(_)
@@ -103,8 +136,10 @@ impl Rights {
             }
             HubAction::Power(..) | HubAction::Guest(..) => self.can("assets:run"),
             HubAction::Container { .. } => self.can("docker:write"),
+            HubAction::Docker(action) => self.can(action.scope()),
             HubAction::RunAction(_) => self.can("actions:run"),
             HubAction::DeleteLink(_) => self.can("topology:write"),
+            HubAction::DeleteRecording(_) => self.can("recordings:write"),
             HubAction::DeleteAction(_) => self.can("actions:write"),
             HubAction::RunSchedule(_) | HubAction::SetScheduleEnabled(_, true) => {
                 self.can("schedules:run")
@@ -115,6 +150,9 @@ impl Rights {
             HubAction::SetWebhookEnabled(..)
             | HubAction::TestWebhook(_)
             | HubAction::DeleteWebhook(_) => self.can("webhooks:write"),
+            HubAction::SetChannelEnabled(..)
+            | HubAction::TestChannel(_)
+            | HubAction::DeleteChannel(_) => self.can("notifications:write"),
             HubAction::EndGroupWindow { .. } | HubAction::DeleteGroup(_) => {
                 self.can("groups:write")
             }
@@ -127,8 +165,14 @@ impl Rights {
             | HubAction::RemoveDockerHost(_)
             | HubAction::TestConnection(_)
             | HubAction::RemoveConnection(_) => self.is_full_admin(),
+            HubAction::UpdateAgents { .. }
+            | HubAction::StopAgentUpdate(_)
+            | HubAction::CheckAgentRelease(_) => self.can("updates:run"),
+            HubAction::SetAutomaticAgentUpdates(..) => self.can("settings:write"),
             HubAction::SignOut(_) => self.kind == SignInKind::Person,
             HubAction::Device(action) => self.can(action.scope()),
+            HubAction::SignIn(action) if action.is_own() => self.kind == SignInKind::Person,
+            HubAction::SignIn(_) => self.is_full_admin(),
         }
     }
 }
@@ -136,6 +180,7 @@ impl Rights {
 #[cfg(test)]
 mod tests {
     use super::{Rights, SignInKind};
+    use crate::{DesktopState, Page, PaletteUiEvent};
 
     fn rights(kind: SignInKind, role: &str, scopes: &[&str]) -> Rights {
         Rights {
@@ -164,5 +209,36 @@ mod tests {
         assert!(key.can("docker:write") && key.can("alerts:read"));
         assert!(!key.can("alerts:write") && !key.is_full_admin());
         assert!(rights(SignInKind::HubToken, "", &[]).can("users:write"));
+    }
+
+    /// Risk: the menu leads a viewer to pages that say no, shows a heading with nothing below
+    /// it, or hides the page where they protect their own account.
+    #[test]
+    fn the_menu_holds_only_pages_that_open() {
+        let mut state = DesktopState::default();
+        assert_eq!(state.open_pages(), Page::ALL);
+
+        state.rights = Some(rights(SignInKind::Person, "viewer", &["*"]));
+        let menu = state.menu();
+        let headings: Vec<_> = menu.iter().filter_map(|(title, _)| *title).collect();
+        assert_eq!(
+            headings,
+            ["Infrastructure", "Monitoring", "Automation", "Admin"]
+        );
+        assert_eq!(menu[4].1, [Page::Security, Page::Settings]);
+        state.palette_event(PaletteUiEvent::Open);
+        state.palette_event(PaletteUiEvent::SetQuery("terminal".to_owned()));
+        assert!(state.palette.entries.is_empty());
+
+        state.rights = Some(rights(SignInKind::Person, "admin", &["*"]));
+        assert_eq!(state.open_pages(), Page::ALL);
+        state.refresh_palette();
+        assert_eq!(state.palette.entries.len(), 1);
+        let key = rights(SignInKind::ApiKey, "admin", &["docker:read"]);
+        state.rights = Some(key);
+        assert_eq!(
+            state.open_pages(),
+            [Page::Dashboard, Page::Containers, Page::Settings]
+        );
     }
 }

@@ -4,7 +4,7 @@ use std::sync::{Arc, RwLock};
 
 use labtether_hub_db::{HubStore, NEVER_SEEN, StoreError, StoredAlert, StoredAsset};
 
-use crate::alerting::{AlertingEngine, Standing, is_rule_summary};
+use crate::alerting::{AlertingEngine, Severity, Standing, is_rule_summary};
 use crate::groups::GroupManager;
 
 /// Whether an alert says that the device is gone, that it reported a problem, or that it
@@ -37,17 +37,18 @@ impl AlertKind {
     }
 
     /// A rule has a severity of its own, so this is only what counts without it.
-    pub fn severity(self) -> &'static str {
+    const fn severity(self) -> Severity {
         match self {
-            Self::Offline => "critical",
-            Self::Status | Self::Rule => "warning",
+            Self::Offline => Severity::Critical,
+            Self::Status | Self::Rule => Severity::Warning,
         }
     }
 }
 
 type SuppressionSources = (Arc<RwLock<GroupManager>>, Arc<RwLock<AlertingEngine>>);
 
-/// Reads silences and maintenance windows that keep a device's alert from opening.
+/// Reads silences and maintenance windows that keep a device's alert from opening, and the
+/// rules that say how serious one is.
 #[derive(Debug, Clone, Default)]
 pub struct AlertSuppression {
     sources: Option<SuppressionSources>,
@@ -65,6 +66,17 @@ impl AlertSuppression {
             let engine = alerting.read().unwrap_or_else(|err| err.into_inner());
             engine.is_silenced("", asset_id, now)
         })
+    }
+
+    /// How serious the alert of a device with this text is.
+    pub fn severity(&self, asset_id: &str, summary: &str) -> Severity {
+        let kind = AlertKind::of_summary(summary);
+        let of_rule = self.sources.as_ref().filter(|_| kind == AlertKind::Rule);
+        let of_rule = of_rule.and_then(|(_, alerting)| {
+            let engine = alerting.read().unwrap_or_else(|err| err.into_inner());
+            engine.severity_of_summary(asset_id, summary)
+        });
+        of_rule.unwrap_or(kind.severity())
     }
 
     pub fn is_suppressed(&self, asset_id: &str, now: i64) -> bool {

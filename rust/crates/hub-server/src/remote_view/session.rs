@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket, close_code};
+use data_encoding::BASE64URL_NOPAD;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use labtether_protocol::CommandRequestData;
@@ -11,6 +12,7 @@ use tokio::sync::oneshot;
 use tokio::time::{Instant, interval, timeout};
 
 use super::limits::Place;
+use super::recorder::ScreenRecorder;
 use super::{CONTROL_SCOPE, RemoteViewState};
 use crate::access::Standing;
 use crate::ws_broker::{BrokerError, WRITE_TIMEOUT};
@@ -18,6 +20,8 @@ use crate::ws_broker::{BrokerError, WRITE_TIMEOUT};
 const OPEN_COMMAND: &str = "sysop.remote_view.open";
 /// The agent connects to its screen server and then to the Hub before it answers.
 const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long both sides have to read why a screen closed.
+const GOODBYE_TIMEOUT: Duration = Duration::from_secs(2);
 const ACCESS_CHECK: Duration = Duration::from_secs(5);
 const PING: Duration = Duration::from_secs(20);
 const SILENCE: Duration = Duration::from_secs(65);
@@ -37,7 +41,7 @@ enum End {
     AccessEnded,
     NotVnc,
     TooLong,
-    /// The device could not show its screen, in its own words.
+    /// The device could not show its screen, or closed it, in its own words.
     Refused(String),
 }
 
@@ -68,6 +72,7 @@ pub(super) struct Session {
     pub actor: String,
     pub device: String,
     pub mode: Mode,
+    pub is_recorded: bool,
     /// `None` when the routes run without the check in front of them, as in a test.
     pub standing: Option<Standing>,
     pub place: Option<Place>,
@@ -77,23 +82,36 @@ impl Session {
     pub async fn run(mut self, viewer: WebSocket) {
         let (mut to_viewer, mut from_viewer) = viewer.split();
         let mut opened = None;
+        let recorder = ScreenRecorder::default();
+        let mut device = None;
         let end = match self.reach_agent().await {
             Ok(agent) => {
-                let (mut to_agent, mut from_agent) = agent.split();
+                let (to_agent, from_agent) = device.insert(agent.split());
                 let end = tokio::select! {
-                    end = self.input(&mut from_viewer, &mut to_agent, &mut opened) => end,
-                    end = self.picture(&mut from_agent, &mut to_viewer) => end,
+                    end = self.input(&mut from_viewer, to_agent, &mut opened, &recorder) => end,
+                    end = self.picture(from_agent, &mut to_viewer, &recorder) => end,
                     end = self.watch() => end,
                 };
-                close(&mut to_agent, &End::PersonLeft).await;
+                close(to_agent, &End::PersonLeft).await;
                 end
             }
             Err(end) => end,
         };
+        drop(recorder);
         close(&mut to_viewer, &end).await;
         // Before the audit log, which may have to wait for the database.
         self.place.take();
         self.record_end(opened, &end).await;
+        // Input that nobody reads makes the system cut the connection, and the reason is lost.
+        let _ = timeout(GOODBYE_TIMEOUT, async {
+            let device = device.as_mut().map(|(_, from_agent)| from_agent);
+            tokio::join!(hear_out(&mut from_viewer), async {
+                if let Some(from_agent) = device {
+                    hear_out(from_agent).await;
+                }
+            })
+        })
+        .await;
     }
 
     /// Asks the agent for a WebSocket and waits for it.
@@ -104,7 +122,7 @@ impl Session {
             .issue(session, OPEN_TIMEOUT)
             .ok_or_else(|| End::Refused("The Hub is busy. Try again.".to_owned()))?;
         let request = CommandRequestData {
-            command: format!("{OPEN_COMMAND}:{secret}"),
+            command: self.open_command(&secret),
             timeout: OPEN_TIMEOUT.as_secs() as i64,
             ..CommandRequestData::default()
         };
@@ -127,12 +145,23 @@ impl Session {
         }
     }
 
+    /// Also says who wants to see the screen, for the person at the device.
+    fn open_command(&self, secret: &str) -> String {
+        let mode = match self.mode {
+            Mode::ViewOnly => "view",
+            Mode::Control => "control",
+        };
+        let person = BASE64URL_NOPAD.encode(self.actor.as_bytes());
+        format!("{OPEN_COMMAND}:{secret}:{mode}:{person}")
+    }
+
     /// Passes on what the person sends, as far as they may.
     async fn input(
         &self,
         from_viewer: &mut Receiver,
         to_agent: &mut Sender,
         opened: &mut Option<Instant>,
+        recorder: &ScreenRecorder,
     ) -> End {
         let mut gate = Gate::new(self.mode);
         let mut ping = interval(PING);
@@ -167,6 +196,8 @@ impl Session {
                 *opened = Some(Instant::now());
                 self.record("remote_view.open", "succeeded", self.kind())
                     .await;
+                // The description of the screen follows what is sent next.
+                recorder.start(self).await;
             }
             if !allowed.is_empty() && !send(to_agent, Message::Binary(allowed.into())).await {
                 return End::ScreenServerLeft;
@@ -176,7 +207,12 @@ impl Session {
 
     /// Passes on what the screen server sends. A person with a slow connection gets fewer
     /// pictures, not older ones: their app asks for the next one when it has the last.
-    async fn picture(&self, from_agent: &mut Receiver, to_viewer: &mut Sender) -> End {
+    async fn picture(
+        &self,
+        from_agent: &mut Receiver,
+        to_viewer: &mut Sender,
+        recorder: &ScreenRecorder,
+    ) -> End {
         let mut ping = interval(PING);
         let mut heard = Instant::now();
         loop {
@@ -194,15 +230,16 @@ impl Session {
             };
             heard = Instant::now();
             match message {
-                Some(Ok(message @ Message::Binary(_))) => {
+                Some(Ok(Message::Binary(bytes))) => {
                     if !self.has_access() {
                         return End::AccessEnded;
                     }
-                    if !send(to_viewer, message).await {
+                    recorder.picture(&bytes);
+                    if !send(to_viewer, Message::Binary(bytes)).await {
                         return End::PersonLeft;
                     }
                 }
-                Some(Ok(Message::Close(_))) => return End::ScreenServerLeft,
+                Some(Ok(Message::Close(frame))) => return closed_by_device(frame.as_ref()),
                 Some(Ok(_)) => {}
                 Some(Err(_)) | None => return End::DeviceOffline,
             }
@@ -263,8 +300,23 @@ impl Session {
     }
 }
 
+/// The agent says why it closed its own picture. A VNC server gives no reason.
+fn closed_by_device(frame: Option<&CloseFrame>) -> End {
+    let words = frame.map_or("", |frame| frame.reason.as_str());
+    let words: String = words.chars().filter(|it| !it.is_control()).collect();
+    if words.trim().is_empty() {
+        End::ScreenServerLeft
+    } else {
+        End::Refused(words)
+    }
+}
+
 async fn send(to: &mut Sender, message: Message) -> bool {
     matches!(timeout(WRITE_TIMEOUT, to.send(message)).await, Ok(Ok(())))
+}
+
+async fn hear_out(from: &mut Receiver) {
+    while let Some(Ok(_)) = from.next().await {}
 }
 
 async fn close(to: &mut Sender, end: &End) {

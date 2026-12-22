@@ -2,6 +2,7 @@
 # Build context: rust/
 # Example: DOCKER_BUILDKIT=1 docker build -f rust/deploy/Dockerfile.hub.alpine -t labtether-hub-rs:alpine rust
 
+# First the app for the browser, as WebAssembly, then the Hub with it inside.
 FROM alpine:3.25 AS builder
 
 ARG TARGETARCH
@@ -19,7 +20,8 @@ RUN apk add --no-cache \
         perl \
         pkgconfig \
     && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-        | sh -s -- -y --no-modify-path --default-toolchain stable --profile minimal
+        | sh -s -- -y --no-modify-path --default-toolchain stable --profile minimal \
+            --target wasm32-unknown-unknown
 
 ENV PATH="/root/.cargo/bin:${PATH}"
 
@@ -34,7 +36,9 @@ COPY xtask xtask
 RUN --mount=type=cache,target=/root/.cargo/registry,sharing=locked \
     --mount=type=cache,target=/root/.cargo/git,sharing=locked \
     --mount=type=cache,id=labtether-hub-alpine-target-${TARGETARCH},target=/src/target,sharing=locked \
-    CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS}" cargo +stable build --locked --release -p labtether-hub-rs \
+    export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS}" \
+    && cargo +stable run --locked -p xtask --features web -- build-web --out-dir /src/web-pages \
+    && LABTETHER_WEB_DIR=/src/web-pages cargo +stable build --locked --release -p labtether-hub-rs \
     && install -m 0755 /src/target/release/labtether-hub-rs /usr/local/bin/labtether-hub-rs
 
 FROM alpine:3.25 AS runtime

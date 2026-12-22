@@ -259,6 +259,7 @@ pub(crate) fn user(dto: UserSummary) -> UserItem {
         created_unix: moment(Some(dto.created_unix)),
         disabled: dto.disabled,
         no_password: !dto.can_sign_in,
+        two_factor: dto.two_factor,
     }
 }
 

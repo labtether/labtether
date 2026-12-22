@@ -1,4 +1,5 @@
-//! Remote View: the devices that offer their screen, and the open screen in place of the list.
+//! Remote View: the devices that offer their screen, or say why they cannot, and the open screen
+//! in place of the list.
 
 use gpui::{
     AnyElement, App, Context, Div, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
@@ -15,13 +16,12 @@ use super::parts::{close_panel, no_rows, on_click};
 use super::{PageView, Ui};
 use crate::DesktopShell;
 use crate::remote_view::RemoteScreen;
+use crate::remote_view::offer::{asks_somebody, may_have_password, obstacle, offers_screen};
 
-/// What an agent with a VNC server says about itself.
-const CAPABILITY: &str = "remote_view";
 const READ: &str = "remote-view:read";
 const WRITE: &str = "remote-view:write";
-/// The line for the settings of an agent, with the usual port of VNC.
-const SETTING: &str = "LABTETHER_REMOTE_VIEW_VNC=127.0.0.1:5900";
+/// The line for the settings of an agent.
+const SETTING: &str = "LABTETHER_REMOTE_VIEW=ask";
 
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     let app: &App = cx;
@@ -66,21 +66,20 @@ pub(super) fn button(
     })
 }
 
-fn offers_screen(node: &NodeRecord) -> bool {
-    node.connected && node.capabilities.iter().any(|name| name == CAPABILITY)
-}
-
 fn screens<'a>(ui: &'a Ui) -> impl Iterator<Item = &'a NodeRecord> {
-    ui.state.nodes.iter().filter(|node| offers_screen(node))
+    let nodes = ui.state.nodes.iter();
+    nodes.filter(|node| offers_screen(node) || obstacle(node).is_some())
 }
 
 fn no_screens(cx: &Context<DesktopShell>) -> Div {
     empty_state(
         "No device offers its screen",
-        format!("An agent offers the screen of its VNC server with {SETTING} in its settings."),
+        format!(
+            "With {SETTING} in its settings, an agent shows the screen when the person at the device allows it."
+        ),
     )
     .child(
-        small(secondary_button("copy-vnc-setting", "Copy setting"))
+        small(secondary_button("copy-screen-setting", "Copy setting"))
             .on_click(on_click(cx, |shell, _, cx| {
                 shell.copy(SETTING.to_owned(), "the setting", cx)
             })),
@@ -96,7 +95,8 @@ fn screen_row(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Statefu
     clickable(tall_row(format!("screen-row-{id}")), is_chosen)
         .child(two_lines(
             SharedString::from(name.clone()),
-            platform_label(&node.platform),
+            obstacle(node)
+                .map_or_else(|| platform_label(&node.platform), |(why, _)| why.to_owned()),
         ))
         .on_click(on_click(cx, move |shell, window, cx| {
             let device = Target::new(id.as_str(), name.clone());
@@ -110,7 +110,9 @@ fn connect_panel(
     device: &Target,
     cx: &Context<DesktopShell>,
 ) -> Div {
-    let is_offered = ui.state.node(&device.id).is_some_and(offers_screen);
+    let node = ui.state.node(&device.id);
+    let is_offered = node.is_some_and(offers_screen);
+    let obstacle = node.and_then(obstacle);
     let connecting = screen.is_connecting();
     let may_control = ui.state.can(WRITE);
     let mode = |id: &'static str, label: &'static str, view_only: bool| {
@@ -163,25 +165,35 @@ fn connect_panel(
             }
         }))
         .when(!is_offered, |panel| {
-            panel.child(
-                div()
-                    .text_body()
-                    .child("This device does not offer its screen now."),
-            )
+            let (why, help) = obstacle.unwrap_or(("This device does not offer its screen now", ""));
+            panel
+                .child(div().text_body().child(format!("{why}.")))
+                .when(!help.is_empty(), |panel| {
+                    panel.child(div().text_meta().child(help))
+                })
         })
         .when(is_offered, |panel| {
             panel
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.0))
-                        .child(field_label(
-                            "VNC password, if there is one",
-                            screen.password.clone(),
-                        ))
-                        .children(problem("screen-password-error", screen.password_problem())),
-                )
+                .when(node.is_some_and(may_have_password), |panel| {
+                    panel.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.0))
+                            .child(field_label(
+                                "VNC password, if there is one",
+                                screen.password.clone(),
+                            ))
+                            .children(problem("screen-password-error", screen.password_problem())),
+                    )
+                })
+                .when(node.is_some_and(asks_somebody), |panel| {
+                    panel.child(
+                        div()
+                            .text_body()
+                            .child("Somebody at the device has to allow it."),
+                    )
+                })
                 .child(if may_control {
                     div().flex().child(
                         segments()

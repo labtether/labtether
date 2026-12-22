@@ -5,12 +5,15 @@ use labtether_client_core::docker_hosts::{DockerHostTest, NewDockerHost};
 use labtether_client_core::enrollment::{CreatedEnrollmentToken, NewEnrollmentToken};
 use labtether_client_core::fleet_calls::{GroupDraft, NewGroupWindow};
 use labtether_client_core::hub_calls::{CreatedApiKey, FirstAccount, GroupEdit, NewApiKey};
+use labtether_client_core::notifications::{ChannelDraft, ChannelTest};
 use labtether_client_core::people::{NewUser, SignedIn};
 use labtether_client_core::record_edits::{RecordDraft, SavedRecord};
+use labtether_client_core::recordings::RecordingSettings;
 use labtether_client_core::v3_mutations::CreateAlertSilencePayload;
 
 use super::add_device::check_device_address;
 use super::records::Typed;
+use super::sign_in::{SignInAnswer, SignInRequest};
 use super::{Field, Form, FormError, SilenceSubject};
 use crate::hub_action::{GroupWindowKind, Target};
 use crate::{GroupItem, complete_hub_address};
@@ -46,6 +49,16 @@ pub enum FormRequest {
         id: Option<String>,
         draft: ConnectionDraft,
     },
+    /// Sends a test message without saving anything.
+    TestChannel {
+        id: Option<String>,
+        draft: Box<ChannelDraft>,
+    },
+    /// Adds a channel, or changes the one with `id`.
+    SaveChannel {
+        id: Option<String>,
+        draft: Box<ChannelDraft>,
+    },
     SilenceDevice {
         device: Target,
         silence: CreateAlertSilencePayload,
@@ -53,6 +66,11 @@ pub enum FormRequest {
     OpenGroupWindow {
         group: Target,
         window: NewGroupWindow,
+    },
+    SignIn(SignInRequest),
+    ChangeRecording {
+        now: RecordingSettings,
+        wanted: RecordingSettings,
     },
 }
 
@@ -67,6 +85,8 @@ pub enum FormAnswer {
     HostTest(DockerHostTest),
     ConnectionTest(ConnectionTest),
     Saved(SavedRecord),
+    SignIn(SignInAnswer),
+    ChannelTest(ChannelTest),
 }
 
 impl Form {
@@ -147,7 +167,13 @@ impl Form {
                 }
             }
             Self::Record(form) => return form.request(Typed(&typed)),
+            Self::SignIn(form) => FormRequest::SignIn(form.request(&typed)?),
+            Self::Channel(form) => form.request(&typed)?,
             Self::Silence { subject, hours } => silence(subject, hours * HOUR, now_unix),
+            Self::Recording(form) => FormRequest::ChangeRecording {
+                now: form.saved,
+                wanted: form.wanted,
+            },
         })
     }
 }
@@ -235,7 +261,9 @@ impl FormRequest {
             Self::CreateEnrollmentToken(_)
             | Self::CreateApiKey(_)
             | Self::TestDockerHost(_)
-            | Self::TestConnection { .. } => String::new(),
+            | Self::TestConnection { .. }
+            | Self::TestChannel { .. } => String::new(),
+            Self::SignIn(request) => request.done_message(),
             Self::AddUser(user) => format!("Added {}.", user.username),
             Self::AddDockerHost(host) => format!("Added {}.", host.name),
             Self::AddGroup(group) => format!("Created {}.", group.name),
@@ -248,6 +276,8 @@ impl FormRequest {
             Self::ChangeGroup { name, .. } | Self::SaveRecord { name, .. } => {
                 format!("Saved {name}.")
             }
+            Self::SaveChannel { id: None, draft } => format!("Added {}.", draft.name),
+            Self::SaveChannel { draft, .. } => format!("Saved {}.", draft.name),
             Self::OpenGroupWindow { group, window } if window.block_actions => {
                 format!("Maintenance started on {group}.")
             }
@@ -255,6 +285,12 @@ impl FormRequest {
             | Self::OpenGroupWindow { group: target, .. } => {
                 format!("Alerts silenced for {target}.")
             }
+            Self::ChangeRecording { now, wanted } => match wanted.enabled {
+                on if on == now.enabled => "Saved the recording settings.",
+                true => "Session recording is on.",
+                false => "Session recording is off.",
+            }
+            .to_owned(),
         }
     }
 }

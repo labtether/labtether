@@ -3,18 +3,18 @@
 
 use std::collections::HashMap;
 use std::future::pending;
-use std::path::PathBuf;
 use std::pin::pin;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use labtether_client_core::ClientError;
-use labtether_client_core::files::{FileList, TextPreview, TransferError};
+use labtether_client_core::files::{FileList, LocalFile, TextPreview, TransferError};
 use labtether_ui_state::HubFailure;
 use labtether_ui_state::files::{FileChange, FolderQuestion, TransferWay};
 use tokio::sync::{Semaphore, mpsc, oneshot};
 
 use crate::live::{Hub, HubUpdate};
+use crate::tasks::{spawn, time::Instant};
 
 /// Files on their way at the same time. The others wait.
 const AT_ONCE: usize = 2;
@@ -47,7 +47,7 @@ pub enum FileCommand {
         /// On the device.
         path: String,
         /// On this computer.
-        local: PathBuf,
+        local: LocalFile,
         /// Replace a file on the device.
         overwrite: bool,
     },
@@ -126,7 +126,7 @@ impl LiveFiles {
             _ => {}
         }
         let (hub, updates, places) = (hub.clone(), updates.clone(), Arc::clone(&self.places));
-        tokio::spawn(async move {
+        spawn(async move {
             let update = run(command, &hub, &updates, &places, stopped).await;
             if let Some(update) = update {
                 let _ = updates.send(HubUpdate::Files(update));

@@ -21,6 +21,9 @@ pub struct SavedHub {
     /// Who the saved token belongs to. `None` for an API token.
     #[serde(default)]
     pub username: Option<String>,
+    /// That person signs in with single sign-on.
+    #[serde(default)]
+    pub single_sign_on: bool,
     #[serde(default)]
     pub ca_pem: Option<String>,
 }
@@ -147,10 +150,12 @@ fn write_private(path: &Path, content: &[u8]) -> io::Result<()> {
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(&draft)?;
-    file.write_all(content)?;
-    file.sync_all()?;
-    drop(file);
+    {
+        // Closed at the end of the block: Windows does not replace a file with an open one.
+        let mut file = options.open(&draft)?;
+        file.write_all(content)?;
+        file.sync_all()?;
+    }
     fs::rename(&draft, path)
 }
 
@@ -180,6 +185,7 @@ mod tests {
             hub_url: "https://hub01:8443".to_owned(),
             require_pq: true,
             username: None,
+            single_sign_on: false,
             ca_pem: None,
         };
         write_private(&store.hub_file(), &serde_json::to_vec(&hub).unwrap()).unwrap();

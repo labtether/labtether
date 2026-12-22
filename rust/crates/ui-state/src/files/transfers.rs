@@ -1,6 +1,6 @@
 //! Files on their way to a device or from it.
 
-use std::path::PathBuf;
+use labtether_client_core::files::LocalFile;
 
 use super::{FilesState, size_words};
 use crate::hub_action::Target;
@@ -34,7 +34,7 @@ pub struct FileTransfer {
     /// On the device.
     pub path: String,
     /// On this computer.
-    pub local: PathBuf,
+    pub local: LocalFile,
     pub done: u64,
     pub size: u64,
     pub state: TransferState,

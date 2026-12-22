@@ -18,6 +18,8 @@ use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, watch};
 use tokio_rustls::TlsAcceptor;
 
+use crate::browser::OverTls;
+
 /// Default maximum concurrent TLS connections accepted by the Hub.
 pub const DEFAULT_MAX_CONCURRENT_CONNECTIONS: usize = 1024;
 /// Default timeout for reading HTTP/1 request headers after TLS handshake.
@@ -182,6 +184,7 @@ pub(crate) async fn serve_pq_tls_with_acceptor_and_limits<F>(
         let routes = TowerToHyperService::new(app.clone().into_service::<Incoming>());
         let service = service_fn(move |mut request: Request<Incoming>| {
             request.extensions_mut().insert(ConnectInfo(peer));
+            request.extensions_mut().insert(OverTls);
             routes.call(request)
         });
         let mut conn_shutdown = shutdown_rx.clone();

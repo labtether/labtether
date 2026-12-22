@@ -1,0 +1,56 @@
+name: Build iOS Core
+
+# Called by rc.yml, so that each workflow file stays under the 500-line limit.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-ios-${{ inputs.version }}
+  cancel-in-progress: false
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  build-ios-xcframework:
+    name: Build LabTetherCore.xcframework
+    runs-on: macos-26
+    timeout-minutes: 25
+    env:
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Rust build cache and sccache
+        uses: ./.github/actions/setup-rust-build
+        with:
+          cache_key: rc-ios-xcframework-stable
+          save_cache: ${{ github.ref == 'refs/heads/main' }}
+          targets: aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+          sccache_prefix: ios-xcframework-v1
+          r2_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          r2_bucket: ${{ vars.LABTETHER_SCCACHE_R2_BUCKET }}
+          r2_access_key_id: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
+          r2_secret_access_key: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
+      - name: Build LabTetherCore.xcframework and Swift bindings
+        run: ../scripts/ci/rc-release.sh build-ios-xcframework
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-ios-xcframework
+          path: dist/ios-xcframework
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2

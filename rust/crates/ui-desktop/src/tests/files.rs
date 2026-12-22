@@ -22,7 +22,10 @@ fn state(role: &str) -> DesktopState {
         role: "operator".to_owned(),
         kind: SignInKind::ApiKey,
         scopes: match role {
-            "reader" => vec!["files:read".to_owned()],
+            // The app does not connect without the first two.
+            "reader" => ["assets:read", "alerts:read", "files:read"]
+                .map(str::to_owned)
+                .to_vec(),
             _ => vec!["*".to_owned()],
         },
     });

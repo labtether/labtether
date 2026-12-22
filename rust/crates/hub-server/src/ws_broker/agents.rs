@@ -11,6 +11,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
 use super::files::FileQuestions;
+use super::stacks::StackQuestions;
 use super::{BrokerError, BrokerFrame, HubEvent, RealtimeEventBus};
 
 /// Snapshot of a connected agent session.
@@ -65,6 +66,7 @@ pub(super) struct BrokerInner {
     pub(super) sessions: BTreeMap<String, RegisteredSession>,
     pending: HashMap<String, PendingCommand>,
     pub(super) files: FileQuestions,
+    pub(super) stacks: StackQuestions,
 }
 
 /// Registry of active agent WebSocket sessions with request/reply correlation.
@@ -132,6 +134,7 @@ impl AgentBroker {
             if let Some(old) = replaced {
                 drain_pending_for_session(&mut guard.pending, old.info.session_id);
                 guard.files.drop_session(old.info.session_id);
+                guard.stacks.drop_session(old.info.session_id);
                 Some(old.info.asset_id)
             } else {
                 None
@@ -180,6 +183,7 @@ impl AgentBroker {
             if let Some(removed) = session {
                 drain_pending_for_session(&mut guard.pending, removed.info.session_id);
                 guard.files.drop_session(removed.info.session_id);
+                guard.stacks.drop_session(removed.info.session_id);
                 Some(removed.info.asset_id)
             } else {
                 None

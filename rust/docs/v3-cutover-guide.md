@@ -1,6 +1,6 @@
 # LabTether v3 Cutover Guide
 
-New to LabTether? Start with [Set up LabTether](set-up-labtether.md).
+New to LabTether? Start with [Set up LabTether](set-up-labtether.md). To bring the data of a 2.0 Hub along, follow [Move from LabTether 2.0](move-from-2.0.md).
 
 Run the Rust + GPUI v3 stack alongside the Go/Next.js v2 Hub until verification passes on your test hosts.
 
@@ -25,7 +25,7 @@ Rust + GPUI workspace (`rust/Cargo.toml`, edition `2024`, `channel = "stable"`, 
 | Hub backend | `crates/hub-db`, `crates/hub-core`, `crates/hub-server` |
 | Connectors | `crates/connectors/{proxmox,docker,storage,integrations}` |
 | GPUI UI | `crates/ui-state`, `crates/ui-kit`, `crates/ui-desktop` |
-| Binaries and tooling | `apps/{labtether-agent,labtether-cli,labtether-hub,labtether-desktop}`, `xtask` |
+| Binaries and tooling | `apps/{labtether-agent,labtether-cli,labtether-hub,labtether-desktop,labtether-web}`, `xtask` |
 
 Encryption requirements:
 
@@ -56,7 +56,7 @@ cargo xtask cutover-audit
 
 ## Database Migrations, Backup, and Restore
 
-`labtether-hub-rs` reads `DATABASE_URL` and applies SQLx migrations `0001` through `0011` before running `migrate`, `backup`, or `restore`:
+`labtether-hub-rs` reads `DATABASE_URL` and applies every SQLx migration in `crates/hub-db/migrations` before running `migrate`, `backup`, or `restore`:
 
 ```bash
 export DATABASE_URL="postgres://labtether:replace-with-password@192.0.2.10:5432/labtether"
@@ -73,13 +73,13 @@ cargo run --release -p labtether-hub-rs -- restore --input /var/lib/labtether/ba
 
 In containers, call `/usr/local/bin/labtether-hub-rs` with the same flags (`-o` and `-i` are aliases for `--output` and `--input`).
 
-The JSON snapshot (`HubSnapshot` format version 2) exports and restores all 36 tables from migrations `0001` through `0011` in foreign-key dependency order with atomic `0600` writes. Older format version 1 snapshots (`assets` and `alerts`) remain supported on restore.
+The JSON snapshot (`HubSnapshot` format version 2) exports and restores all tables from these migrations, except the recordings of terminals and screens, in foreign-key dependency order with atomic `0600` writes. Older format version 1 snapshots (`assets` and `alerts`) remain supported on restore.
 
 An admin can also do this over the API, without stopping the Hub first: `GET /api/v2/backup/export` and `POST /api/v2/backup/restore`. After that restore the Hub disconnects all devices and answers every request with "A backup was restored. Restart the Hub to use it.", until you run `docker compose restart labtether-hub-rs`.
 
 ### The encryption key
 
-The database holds the client keys of Docker hosts, the tokens of connections (Proxmox VE, Portainer, TrueNAS, Proxmox Backup Server) and the secrets of webhooks only in encrypted form. The key for them is not in the database, so a backup needs both. The Hub makes the key on its first start and keeps it in `encryption.key` in its data folder. It never replaces that file. `LABTETHER_ENCRYPTION_KEY` (32 random bytes in base64) is used instead when the Hub gets it.
+The database holds the client keys of Docker hosts, the tokens of connections (Proxmox VE, Portainer, TrueNAS, Proxmox Backup Server), the secrets of webhooks, the passwords and tokens of notification channels, the keys of two-factor sign-in and the client secret of single sign-on only in encrypted form. The key for them is not in the database, so a backup needs both. The Hub makes the key on its first start and keeps it in `encryption.key` in its data folder. It never replaces that file. `LABTETHER_ENCRYPTION_KEY` (32 random bytes in base64) is used instead when the Hub gets it.
 
 With Docker Compose, save both:
 
@@ -98,7 +98,7 @@ docker compose run --rm --no-deps -T --entrypoint sh labtether-hub-rs \
 docker compose up -d
 ```
 
-Without the right key the Hub still starts. Its log, the Docker host, the connection and the webhook say that the saved secret cannot be read, and the webhook sends nothing. Put the key back, enter the token of the connection again, or remove the host or webhook and add it again.
+Without the right key the Hub still starts. Its log, the Docker host, the connection, the webhook and the channel say that the saved secret cannot be read, and the webhook and the channel send nothing. Put the key back, enter the token of the connection or the password of the channel again, or remove the host or webhook and add it again.
 
 ### Upgrading from PostgreSQL 18 to PostgreSQL 19
 
@@ -126,7 +126,7 @@ docker build -f rust/deploy/Dockerfile.agent -t labtether-agent-rs:local rust
 | --- | --- |
 | nothing (`LABTETHER_TLS_MODE=auto`) | Makes its own CA and certificate and keeps them in the `hub-data` volume. The certificate names `localhost` and the host in `LABTETHER_EXTERNAL_URL`. |
 | `LABTETHER_TLS_CERT` and `LABTETHER_TLS_KEY` | Uses your certificate. These win over `LABTETHER_TLS_MODE`. |
-| `LABTETHER_TLS_MODE=disabled` | Serves plain HTTP. Only for a proxy on the same machine that handles HTTPS. |
+| `LABTETHER_TLS_MODE=disabled` | Serves plain HTTP. Only for a proxy on the same machine that handles HTTPS. Set `LABTETHER_EXTERNAL_URL` to the `https://` address of the proxy, or nobody can sign in with a browser. |
 
 To use your own certificate, copy `hub.crt`, `hub.key` and `ca.crt` into the `hub-certs` volume, readable by user `65532`, and add this to `.env`:
 
@@ -140,12 +140,14 @@ The certificate must also name `localhost`, which the health check of the contai
 
 The Hub serves its CA at `/api/v1/ca.crt` and prints the SHA-256 fingerprint in its log at each start.
 
+When `LABTETHER_EXTERNAL_URL` names another host, the Hub makes its server certificate again at the next start, with the same CA and key. It never replaces a `server.crt` in the `certs` folder that another CA signed. If that one does not name the host, the Hub says so in its log.
+
 ### Updating from v3.0.0-alpha.1
 
 - The published port was 8080 and is now 8443. If your `.env` has no `LABTETHER_PORT`, add `LABTETHER_PORT=8080` to keep the old one. Agents and apps that use the old address need this.
 - The compose file now uses the published image instead of building it. `LABTETHER_HUB_IMAGE` selects another one.
 - Your own certificates in `hub-certs` keep working with the same `.env`.
-- Without `LABTETHER_TLS_CERT` the Hub used plain HTTP and now makes its own certificates. Behind a proxy that handles HTTPS, set `LABTETHER_TLS_MODE=disabled`.
+- Without `LABTETHER_TLS_CERT` the Hub used plain HTTP and now makes its own certificates. Behind a proxy that handles HTTPS, set `LABTETHER_TLS_MODE=disabled` and `LABTETHER_EXTERNAL_URL` to the `https://` address of the proxy.
 - With `LABTETHER_TLS_MODE=auto` the Hub makes its server certificate once more, because Python 3.13 and newer, and so Home Assistant, refuse the old one. The CA, its fingerprint and the server's key stay the same.
 - Schedules, actions and update plans that name a device now hold its ID. A name that matches no device, or several, gets the ending `(unknown device)` and receives no commands. Make those again with the device you want.
 - `LABTETHER_ADMIN_PASSWORD` creates an account only when the Hub has none. It never changes an existing password.
@@ -166,9 +168,29 @@ export LABTETHER_AGENT_TOKEN="replace-with-agent-token"
 
 `docker-compose.v3.yml` probes `/healthz` with `/usr/local/bin/labtether-hub-rs healthcheck`, which negotiates strict post-quantum TLS 1.3 (`X25519MLKEM768`) directly without shipping `curl` in the container image.
 
+## Notifications
+
+An admin or operator adds channels in the desktop app under Settings: email (SMTP), ntfy, Gotify, Slack and iPhone. Test sends a message with the settings in the form before they are saved. Each channel gets all alerts of all devices until it is limited to warnings, critical alerts, or some devices and groups.
+
+- The Hub waits 20 seconds for more alerts, at most a minute, and joins them into one message.
+- An alert that is acknowledged, silenced or in maintenance sends nothing. The end is sent only when the start was.
+- A channel sends at most 10 messages in 10 minutes. The rest waits and is joined.
+- After 3 alerts from one device in an hour, the channel says so once. It sends nothing more about the device until that stays the same for 15 minutes.
+- When a server does not answer, the Hub tries again after 30 seconds and then less and less often, for 24 hours. After a refused password it tries again after 15 minutes, or when the channel is changed or tested. This continues after a restart of the Hub.
+- After a start, the Hub waits a minute for its devices before it sends.
+- If the Hub is killed between sending a message and saving that it did, the message can arrive twice.
+
+| Setting | What it is for |
+| --- | --- |
+| `TZ` | The time zone of the times in messages, such as `Europe/Berlin`. |
+| `LABTETHER_EXTERNAL_URL` | The link in the messages. |
+| `LABTETHER_PUSH_RELAY_URL` | The relay for iPhones, `https://push.labtether.com` by default. `off` sends nothing to iPhones. |
+
+Mail needs STARTTLS or TLS when the server asks for a password. For a server with a private CA, choose Own CA and enter its certificate.
+
 ## Agent
 
-`install-agent.sh` and `install-agent.ps1` download a release, check it against `SHA256SUMS`, trust the Hub's CA by its fingerprint and start the agent. Run them with `--help` (`Get-Help` on Windows) for all options, and again to update.
+`install-agent.sh` and `install-agent.ps1` download a release, check it against `SHA256SUMS`, trust the Hub's CA by its fingerprint and start the agent. Run them with `--help` (`Get-Help` on Windows) for all options.
 
 The agent reads `/etc/labtether/agent.env` (`C:\ProgramData\LabTether\agent.env` on Windows). The process environment wins over the file.
 
@@ -177,6 +199,7 @@ The agent reads `/etc/labtether/agent.env` (`C:\ProgramData\LabTether\agent.env`
 | `LABTETHER_HUB_URL` | The Hub's address |
 | `LABTETHER_AGENT_TOKEN_FILE` | File with the token (`LABTETHER_AGENT_TOKEN` holds the token itself) |
 | `LABTETHER_TLS_CA_FILE` | The Hub's CA certificate |
+| `LABTETHER_UPDATES` | `on` (default), `manual` or `off`; see [Updates](#updates) |
 
 A device joins with an enrollment token, made for one device, or with the Hub's `LABTETHER_AGENT_TOKEN`. After an enrollment token the Hub gives the device its own credential. The agent saves it as `/var/lib/labtether/device-credential.json` (`C:\ProgramData\LabTether\device-credential.json` on Windows), connects with it and then deletes the token file. Keep that file: without it the device needs a new token. When the Hub says the device is already connected, revoke its access there first, then run the installer again.
 
@@ -193,6 +216,40 @@ docker run -d --name labtether-agent --hostname nas01 \
   -e LABTETHER_TLS_CA_FILE=/etc/labtether/ca.crt \
   labtether-agent-rs:local
 ```
+
+### Updates
+
+An agent updates to the version of its Hub. The Hub does it by itself, or a person selects **Update** on the Devices page or in Settings. Automatic updates are turned off for all devices in Settings, and for one device in its `agent.env`:
+
+| `LABTETHER_UPDATES` | What happens |
+| --- | --- |
+| `on` | Updates by hand and automatically |
+| `manual` | Only updates that a person starts |
+| `off` | No updates |
+
+The device's own setting wins over the Hub. Restart the agent after a change.
+
+On the device itself, `sudo labtether-agent-rs update` does the same. With `--allow-older` it also goes back to an older version. The Hub can never do that.
+
+The agent accepts only programs that [LabTether signed](../../docs/agent-release-signing.md). It downloads them from its Hub, so a device needs no internet access. It keeps the earlier program until the new one is connected to the Hub. When that takes longer than 120 seconds (`LABTETHER_UPDATE_WAIT_SECS`), or the new program stops three times, the earlier program comes back and the Hub shows why.
+
+Before the agent restarts, it lets the device finish its work:
+
+- It never cuts off a command, a package update, a Compose run or a file on its way. After 30 minutes without a pause (`LABTETHER_UPDATE_BUSY_SECS`) there is no update, and the agent stays as it is. The Hub goes on with the other devices, and tries this one again after an hour when automatic updates are on.
+- It waits up to 5 minutes for open terminals and Remote View, then closes them. The result names how many.
+- The Hub shows what an update waits for.
+
+`sudo labtether-agent-rs update` does not wait.
+
+The Hub updates one device first and then the others in steps. It stops when a device fails. **Stop** under **Settings** leaves the devices alone that the update has not reached; **Update** goes on with them later. Automatic updates stay stopped until an update works that a person started.
+
+Updated another way:
+
+- Agents in a container: pull the new image.
+- Agents from a package manager: update the package.
+- Agents that an earlier version of the installer set up: run the installer once.
+
+The Hub asks GitHub for the release with its own version when it starts, and then each hour until it finds it. Automatic updates begin two minutes later. `LABTETHER_AGENT_RELEASE_URL` names another folder with the same files, for a Hub without internet access. The Hub itself is not updated this way. Settings shows its version.
 
 ## CLI v3
 

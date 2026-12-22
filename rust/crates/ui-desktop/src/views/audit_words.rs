@@ -4,7 +4,10 @@ use labtether_ui_state::{AuditLogItem, AuditOutcome, DesktopState};
 
 use super::file_words;
 use super::words::event_words;
-use super::{audit_connections, audit_records};
+use super::{
+    audit_connections, audit_docker, audit_records, audit_sign_in, audit_updates, incident_words,
+    recording_words,
+};
 
 /// The actor that the Hub writes for its own API token.
 const HUB_TOKEN: &str = "api-token";
@@ -18,7 +21,8 @@ pub(super) fn sentence(state: &DesktopState, entry: &AuditLogItem) -> String {
         return words;
     }
     let target = target(state, entry);
-    if let Some(words) = whole_sentence(entry, &who, &target) {
+    let about_a_sign_in = audit_sign_in::sentence(entry, &who);
+    if let Some(words) = about_a_sign_in.or_else(|| whole_sentence(entry, &who, &target)) {
         return words;
     }
     let Some(Words { did, tried, thing }) = words(entry) else {
@@ -79,6 +83,9 @@ pub(super) const fn say(did: &'static str, tried: &'static str, thing: &'static 
 }
 
 fn words(entry: &AuditLogItem) -> Option<Words> {
+    if let Some(words) = recording_words::of_audit(entry) {
+        return Some(words);
+    }
     let is_silence = entry.summary == "Alerts silenced";
     Some(match entry.event.as_str() {
         "alert.ack" | "alert.acknowledged" => say(
@@ -162,6 +169,14 @@ fn words(entry: &AuditLogItem) -> Option<Words> {
         "webhook.disable" => say("turned off the webhook {}", "turn off the webhook {}", ""),
         "webhook.test" => say("sent a test to {}", "send a test to {}", "a webhook"),
         "webhook.delete" => say("deleted the webhook {}", "delete the webhook {}", ""),
+        "notification.create" => say("added the channel {}", "add the channel {}", ""),
+        "notification.update" => say("changed the channel {}", "change the channel {}", ""),
+        "notification.enable" => say("turned on the channel {}", "turn on the channel {}", ""),
+        "notification.disable" => say("turned off the channel {}", "turn off the channel {}", ""),
+        "notification.delete" => say("deleted the channel {}", "delete the channel {}", ""),
+        "notification.test" => say("sent a test to {}", "send a test to {}", "a channel"),
+        "notification.phone.add" => say("signed up an iPhone", "sign up an iPhone", ""),
+        "notification.phone.delete" => say("signed out an iPhone", "sign out an iPhone", ""),
         "docker.host.added" => say("added the Docker host {}", "add the Docker host {}", ""),
         "docker.host.removed" => say(
             "removed the Docker host {}",
@@ -187,32 +202,16 @@ fn words(entry: &AuditLogItem) -> Option<Words> {
             "revoke the access of {}",
             "a device",
         ),
-        "rollout.create" | "update_plan.create" => say(
-            "created the update plan {}",
-            "create the update plan {}",
-            "",
-        ),
-        "rollout.advance" | "update_plan.run" => {
-            say("ran the update plan {}", "run the update plan {}", "")
-        }
-        "update_plan.approve" => say(
-            "approved the update plan {}",
-            "approve the update plan {}",
-            "",
-        ),
-        "update_plan.cancel" => say(
-            "canceled the update plan {}",
-            "cancel the update plan {}",
-            "",
-        ),
-        "update_plan.delete" => say(
-            "deleted the update plan {}",
-            "delete the update plan {}",
-            "",
-        ),
+        event if event.starts_with("incident.") => return incident_words::of_audit(event),
         "backup.restore" => say("restored a backup", "restore a backup", ""),
         "setting.update" => say("changed the setting {}", "change the setting {}", ""),
-        event => return audit_records::words(event).or_else(|| audit_connections::words(event)),
+        event => {
+            return audit_records::words(event)
+                .or_else(|| audit_connections::words(event))
+                .or_else(|| audit_sign_in::words(event))
+                .or_else(|| audit_updates::words(event))
+                .or_else(|| audit_docker::words(event));
+        }
     })
 }
 
@@ -224,9 +223,9 @@ fn thing(entry: &AuditLogItem) -> &'static str {
     }
 }
 
-fn actor(state: &DesktopState, id: &str) -> String {
+pub(super) fn actor(state: &DesktopState, id: &str) -> String {
     match id {
-        "" => "The Hub".to_owned(),
+        "" | "system" => "The Hub".to_owned(),
         HUB_TOKEN => "The Hub API token".to_owned(),
         "unknown" => "Somebody".to_owned(),
         _ => match id.strip_prefix("schedule ") {
@@ -244,6 +243,9 @@ fn actor(state: &DesktopState, id: &str) -> String {
 fn target(state: &DesktopState, entry: &AuditLogItem) -> String {
     let id = entry.target.as_str();
     let device = || state.device_name(id).to_owned();
+    if let Some(target) = recording_words::audit_target(state, entry) {
+        return target;
+    }
     // On a failure the summary is the reason, such as "nas01 could not stop nginx: ...".
     let asked = if entry.outcome == Some(AuditOutcome::Allowed) {
         Some(entry.summary.as_str())
@@ -276,32 +278,41 @@ fn target(state: &DesktopState, entry: &AuditLogItem) -> String {
         event if audit_records::words(event).is_some() => {
             audit_records::target(state, entry).unwrap_or_default()
         }
+        event if event.starts_with("image.") || event.starts_with("stack.") => id.to_owned(),
         "setting.update" => id.replace(['.', '_'], " "),
-        "docker.host.added"
+        "agent.update.start"
+        | "agent.update.stop"
+        | "docker.host.added"
         | "docker.host.removed"
         | "auth.login"
         | "auth.login.blocked"
         | "auth.token.blocked" => id.to_owned(),
+        event if audit_sign_in::names_its_user(event) => entry.summary.clone(),
         // The Hub stores its own name here.
         "backup.restore" => String::new(),
+        "notification.phone.add" | "notification.phone.delete" => String::new(),
         "alert.silence.created" | "alert.silence.ended" => match state.node(id) {
             Some(_) => device(),
             None => named_elsewhere(state, id).unwrap_or_default(),
         },
         event if names_its_target(event) => entry.summary.trim().to_owned(),
+        event if event.starts_with("incident.") => entry.summary.trim().to_owned(),
         "group.update" | "maintenance.start" | "maintenance.end" | "action.run"
-        | "schedule.run" | "webhook.test" | "update_plan.run" => {
+        | "schedule.run" | "webhook.test" | "notification.test" | "update_plan.run" => {
             let (infra, jobs) = (&state.infra, &state.automation);
             let mut groups = infra.groups.iter().map(|it| (&it.id, &it.name));
             let mut actions = jobs.actions.iter().map(|it| (&it.id, &it.name));
             let mut schedules = jobs.schedules.iter().map(|it| (&it.id, &it.name));
             let mut webhooks = jobs.webhooks.iter().map(|it| (&it.id, &it.name));
+            let channels = state.channels.iter().flat_map(|it| &it.channels);
+            let mut channels = channels.map(|it| (&it.id, &it.name));
             let is_it = |(known, _): &(&String, &String)| *known == id;
             groups
                 .find(is_it)
                 .or_else(|| actions.find(is_it))
                 .or_else(|| schedules.find(is_it))
                 .or_else(|| webhooks.find(is_it))
+                .or_else(|| channels.find(is_it))
                 .map(|(_, name)| name.clone())
                 .or_else(|| named_elsewhere(state, id))
                 .unwrap_or_default()
@@ -328,6 +339,11 @@ fn names_its_target(event: &str) -> bool {
             | "webhook.enable"
             | "webhook.disable"
             | "webhook.delete"
+            | "notification.create"
+            | "notification.update"
+            | "notification.enable"
+            | "notification.disable"
+            | "notification.delete"
             | "auth.owner.created"
             | "auth.user.created"
             | "auth.user.enabled"

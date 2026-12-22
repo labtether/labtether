@@ -66,7 +66,8 @@ async fn containers_of_an_added_host_are_listed_and_controlled() {
     assert_eq!(state_of(&hub, PLEX).await, "running");
     let (status, error) = act(&hub, STUCK, "stop").await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
-    assert_eq!(error, "Docker 01 could not stop bbbbbbbbbbbb.");
+    let reason = "Docker 01 could not stop stuck: cannot stop container: permission denied.";
+    assert_eq!(error, reason);
     assert_eq!(state_of(&hub, STUCK).await, "running");
 
     docker.go_down().await;

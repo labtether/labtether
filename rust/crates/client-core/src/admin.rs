@@ -24,6 +24,9 @@ pub struct UserSummary {
     /// False for an account without a password, made by an older Hub.
     #[serde(default = "yes")]
     pub can_sign_in: bool,
+    /// Needs a code from an authenticator app after the password.
+    #[serde(default)]
+    pub two_factor: bool,
 }
 
 const fn yes() -> bool {

@@ -1,6 +1,7 @@
 //! A terminal on screen: keys, mouse, clipboard, and drawing when the shell wrote something.
 
 use std::ops::Range;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
@@ -12,11 +13,12 @@ use gpui::{
     StatefulInteractiveElement, Styled, Task, UTF16Selection, Window, div, px,
 };
 
-use super::element::{GlyphCache, TerminalElement};
+use super::element::{GlyphCache, TerminalElement, room_for};
 use super::keys::{self, Mouse};
 use super::link::{INPUT_PIECE, Line, Shared};
 use super::screen::{GridSize, Phase, Picture, SelectionType, Spot};
 use super::{CopySelection, KEY_CONTEXT, PasteText, ScrollDown, ScrollUp};
+use crate::keybindings::IN_BROWSER;
 
 /// Output that keeps coming is drawn at most this often.
 const DRAW_PAUSE: Duration = Duration::from_millis(8);
@@ -116,6 +118,25 @@ impl TerminalView {
         window.focus(&self.focus, cx);
     }
 
+    pub fn is_focused(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
+    }
+
+    /// Whether the Hub keeps what is on this screen.
+    pub fn is_recorded(&self) -> bool {
+        self.shared.is_recorded.load(Ordering::Acquire)
+    }
+
+    /// Nobody can type in a recording that is played.
+    fn is_playback(&self) -> bool {
+        self.line.strong_count() == 0
+    }
+
+    /// The room for a recording. It keeps the size that it had.
+    pub fn recorded_size(&self, window: &Window) -> Size<Pixels> {
+        room_for(self.shared.screen().size(), window)
+    }
+
     pub fn phase(&self) -> Phase {
         self.shared.screen().phase.clone()
     }
@@ -171,7 +192,12 @@ impl TerminalView {
         if !self.composing.is_empty() {
             return;
         }
-        let bytes = keys::encode(&event.keystroke, self.mode());
+        // The browser pastes when nothing took the key.
+        if IN_BROWSER && keys::is_paste(&event.keystroke) {
+            return;
+        }
+        let on_mac = cx.platform_info().is_mac();
+        let bytes = keys::encode(&event.keystroke, self.mode(), on_mac);
         if let Some(bytes) = bytes {
             cx.stop_propagation();
             self.send(bytes, cx);
@@ -220,7 +246,7 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) -> bool {
         let mode = self.mode();
-        if held.shift || !mode.intersects(TermMode::MOUSE_MODE) {
+        if self.is_playback() || held.shift || !mode.intersects(TermMode::MOUSE_MODE) {
             return false;
         }
         let Some(spot) = self.spot(position) else {
@@ -310,7 +336,8 @@ impl TerminalView {
     }
 
     fn on_scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(layout) = self.layout else {
+        // The page around a recording scrolls, so that all of it can be seen.
+        let Some(layout) = self.layout.filter(|_| !self.is_playback()) else {
             return;
         };
         cx.stop_propagation();

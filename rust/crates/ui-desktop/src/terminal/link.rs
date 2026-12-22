@@ -10,13 +10,12 @@ use futures_util::{SinkExt, StreamExt};
 use labtether_ui_state::HubFailure;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, mpsc, watch};
-use tokio::time::{Instant, sleep, sleep_until, timeout};
-use tokio_tungstenite::tungstenite::Message;
 
 use super::screen::{GridSize, Phase, Screen};
 use crate::Clock;
 use crate::live::Hub;
-use crate::live_events::Socket;
+use crate::live_events::{Message, Socket};
+use crate::tasks::time::{Instant, sleep, sleep_until, timeout};
 
 /// The largest piece of input in one message. The Hub takes up to 64 KiB.
 pub(super) const INPUT_PIECE: usize = 16 * 1024;
@@ -44,6 +43,8 @@ pub(crate) struct Shared {
     /// The window waits for the screen. Without this, a program that writes without end takes
     /// it again before the window wakes up.
     wanted: AtomicBool,
+    /// The Hub keeps what is on the screen.
+    pub is_recorded: AtomicBool,
     /// Wakes the window when there is something new to draw.
     pub changed: Notify,
 }
@@ -53,6 +54,7 @@ impl Shared {
         Self {
             screen: Mutex::new(screen),
             wanted: AtomicBool::new(false),
+            is_recorded: AtomicBool::new(false),
             changed: Notify::new(),
         }
     }
@@ -65,7 +67,7 @@ impl Shared {
     }
 
     /// Puts output on the screen. Returns when to look again, see [`Screen::feed`].
-    fn feed(&self, bytes: &[u8]) -> Option<std::time::Instant> {
+    pub fn feed(&self, bytes: &[u8]) -> Option<Instant> {
         let mut look_again = None;
         for piece in bytes.chunks(OUTPUT_PIECE) {
             while self.wanted.load(Ordering::Acquire) {
@@ -175,6 +177,8 @@ impl TerminalRequest {
             Ok(Err(error)) => return Err(hub.explain(&error).await),
             Err(_) => return Err(HubFailure::NoAnswer),
         };
+        let is_recorded = &self.shared.is_recorded;
+        is_recorded.store(session.recorded, Ordering::Release);
         let sockets = hub.events.as_ref().ok_or(HubFailure::NoAnswer)?;
         let socket = sockets.open_at(&session.socket_path()).await;
         socket.ok_or(HubFailure::NoAnswer)
@@ -193,7 +197,7 @@ impl TerminalRequest {
             };
             let message = tokio::select! {
                 input = self.input.recv() => match input {
-                    Some(bytes) => Message::Binary(bytes.into()),
+                    Some(bytes) => Message::binary(bytes),
                     None => {
                         let _ = socket.send(Message::Close(None)).await;
                         return;
@@ -211,7 +215,7 @@ impl TerminalRequest {
                     }
                     let GridSize { columns: cols, rows } = size;
                     match serde_json::to_string(&Control::Resize { cols, rows }) {
-                        Ok(text) => Message::Text(text.into()),
+                        Ok(text) => Message::text(text),
                         Err(_) => continue,
                     }
                 }
@@ -253,7 +257,7 @@ async fn read(mut socket: SplitStream<Socket>, shared: &Shared) -> String {
         };
         match message {
             Some(Ok(Message::Binary(bytes))) => {
-                show_at = shared.feed(&bytes).map(Instant::from_std);
+                show_at = shared.feed(&bytes);
             }
             Some(Ok(Message::Text(text))) => {
                 if let Ok(News::Closed { reason }) = serde_json::from_str(text.as_str()) {

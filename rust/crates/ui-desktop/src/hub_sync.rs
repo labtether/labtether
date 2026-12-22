@@ -67,6 +67,9 @@ pub fn apply_full_sync_snapshot(state: &mut DesktopState, snapshot: FullSyncSnap
     if let Some(rules) = rows(snapshot.alert_rules, hub_records::alert_rule) {
         automation.set_alert_rules(rules.into_iter().flatten().collect());
     }
+    if let Some(channels) = snapshot.notifications.into_new() {
+        state.channels = Some(channels);
+    }
     let admin = &mut state.admin;
     if let Some(audit) = rows(snapshot.audit, hub_map::audit_entry) {
         admin.set_audit_logs(audit);
@@ -86,8 +89,14 @@ pub fn apply_full_sync_snapshot(state: &mut DesktopState, snapshot: FullSyncSnap
         let working = devices.into_iter().filter(|device| !device.revoked);
         admin.devices_with_access = working.map(|device| device.asset_id).collect();
     }
+    if let Some(recordings) = snapshot.recordings.into_new() {
+        admin.recordings = Some(recordings);
+    }
     if let Some(posture) = snapshot.posture.into_new() {
         admin.security_posture = Some(hub_map::posture(posture));
+    }
+    if let Some(updates) = snapshot.agent_updates.into_new() {
+        admin.agent_updates = Some(updates);
     }
     if let Some(status) = snapshot.account_status.into_new() {
         admin.account_exists = Some(status.account_exists);
@@ -97,6 +106,15 @@ pub fn apply_full_sync_snapshot(state: &mut DesktopState, snapshot: FullSyncSnap
     }
     if let Some(users) = rows(snapshot.users, hub_map::user) {
         admin.set_users(users);
+    }
+    if let Some(status) = snapshot.two_factor.into_new() {
+        admin.two_factor = Some(status);
+    }
+    if let Some(sessions) = snapshot.sessions.into_new() {
+        admin.set_sessions(sessions);
+    }
+    if let Some(settings) = snapshot.single_sign_on.into_new() {
+        admin.single_sign_on = Some(settings);
     }
     if let Some(whoami) = snapshot.whoami.into_new() {
         let rights = hub_map::rights(&whoami);

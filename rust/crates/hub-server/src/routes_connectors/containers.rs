@@ -6,7 +6,7 @@ use std::time::Duration;
 use labtether_client_core::endpoints::ContainerSummary;
 use labtether_client_core::hub_records::{ContainerHostRecord, ContainerRecord};
 use labtether_connector_docker::{
-    ConnectorError, ContainerAction, ContainerPort, DockerClient, DockerContainer,
+    ConnectorError, ContainerAction, ContainerPort, DockerClient, DockerContainer, plain_reason,
 };
 use tokio::task::JoinSet;
 
@@ -14,8 +14,8 @@ use super::ConnectorsApiState;
 use super::errors::ApiError;
 
 /// Docker gives a container 10 seconds to stop before it answers.
-const ACTION_TIMEOUT: Duration = Duration::from_secs(60);
-const COMPOSE_PROJECT_LABEL: &str = "com.docker.compose.project";
+pub(super) const ACTION_TIMEOUT: Duration = Duration::from_secs(60);
+pub(super) const COMPOSE_PROJECT_LABEL: &str = "com.docker.compose.project";
 
 /// A container found on a Docker host.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,7 +57,7 @@ pub(crate) struct ContainerActionDone {
 }
 
 impl ConnectorsApiState {
-    fn docker_hosts(&self) -> Result<Vec<(String, String, DockerClient)>, ApiError> {
+    pub(super) fn docker_hosts(&self) -> Result<Vec<(String, String, DockerClient)>, ApiError> {
         let mut hosts: Vec<_> = self.read_registry(|reg| {
             reg.docker
                 .iter()
@@ -68,6 +68,14 @@ impl ConnectorsApiState {
             hosts.extend(connections.docker_environments());
         }
         Ok(hosts)
+    }
+
+    /// Finds one host by the ID of its connector.
+    pub(super) fn docker_host(&self, id: &str) -> Result<(String, DockerClient), ApiError> {
+        let mut hosts = self.docker_hosts()?.into_iter();
+        let host = hosts.find(|(known, ..)| known == id);
+        let host = host.map(|(_, name, client)| (name, client));
+        host.ok_or_else(|| ApiError::not_found("This Docker host does not exist."))
     }
 
     /// Asks every Docker host for its containers at the same time.
@@ -154,15 +162,12 @@ impl ConnectorsApiState {
         label: &str,
         action: ContainerAction,
     ) -> Result<(), ApiError> {
-        let mut hosts = self.docker_hosts()?.into_iter();
-        let host = hosts.find(|(id, ..)| id == connector_id);
-        let (_, host, client) =
-            host.ok_or_else(|| ApiError::not_found("This Docker host does not exist."))?;
+        let (host, client) = self.docker_host(connector_id)?;
         let result = client
             .with_timeout(ACTION_TIMEOUT)
             .container_action(container_id, action)
             .await
-            .map_err(|err| action_error(&host, label, action, err));
+            .map_err(|err| action_error(&host, label, action, &err));
         let outcome = if result.is_ok() { "applied" } else { "failed" };
         let detail = result.as_ref().err().map_or("", |err| err.message());
         let target = format!("{label} on {host}");
@@ -226,9 +231,13 @@ pub(crate) fn list_error(host: &str, err: &ConnectorError) -> String {
     }
 }
 
-fn action_error(host: &str, label: &str, action: ContainerAction, err: ConnectorError) -> ApiError {
+fn action_error(
+    host: &str,
+    label: &str,
+    action: ContainerAction,
+    err: &ConnectorError,
+) -> ApiError {
     match err {
-        ConnectorError::InvalidContainerId(message) => ApiError::bad_request(message),
         ConnectorError::HttpStatus { status: 304, .. } => ApiError::conflict(match action {
             ContainerAction::Stop => format!("{label} is already stopped."),
             _ => format!("{label} is already running."),
@@ -236,13 +245,34 @@ fn action_error(host: &str, label: &str, action: ContainerAction, err: Connector
         ConnectorError::HttpStatus { status: 404, .. } => {
             ApiError::not_found(format!("{label} does not exist on {host}."))
         }
-        ConnectorError::HttpStatus { status: 409, .. } => {
-            ApiError::conflict(format!("{host} cannot {} {label} now.", action.as_str()))
-        }
-        ConnectorError::Timeout => ApiError::gateway_timeout(format!("No answer from {host}.")),
-        ConnectorError::Transport(_) | ConnectorError::Tls(_) | ConnectorError::Unauthorized => {
-            ApiError::bad_gateway(list_error(host, &err))
-        }
-        _ => ApiError::bad_gateway(format!("{host} could not {} {label}.", action.as_str())),
+        _ => refusal(host, &format!("{} {label}", action.as_str()), err),
+    }
+}
+
+/// Says why `host` did not do something, in Docker's own words. `what` follows "could not".
+pub(super) fn refusal(host: &str, what: &str, err: &ConnectorError) -> ApiError {
+    let ConnectorError::HttpStatus { status, message } = err else {
+        return match err {
+            ConnectorError::InvalidContainerId(message)
+            | ConnectorError::InvalidResourceId(message) => ApiError::bad_request(message),
+            ConnectorError::Timeout => ApiError::gateway_timeout(format!("No answer from {host}.")),
+            ConnectorError::Transport(_)
+            | ConnectorError::Tls(_)
+            | ConnectorError::Unauthorized => ApiError::bad_gateway(list_error(host, err)),
+            _ => ApiError::bad_gateway(format!("{host} could not {what}.")),
+        };
+    };
+    let reason = plain_reason(message);
+    let text = if reason.is_empty() {
+        format!("{host} could not {what}.")
+    } else if reason.ends_with(['.', '!', '?']) {
+        format!("{host} could not {what}: {reason}")
+    } else {
+        format!("{host} could not {what}: {reason}.")
+    };
+    match status {
+        400 => ApiError::bad_request(text),
+        409 => ApiError::conflict(text),
+        _ => ApiError::bad_gateway(text),
     }
 }

@@ -13,8 +13,9 @@ use labtether_ui_state::{
 use tokio::sync::mpsc;
 
 use crate::clock::Clock;
+use crate::live_incidents::IncidentLook;
 use crate::services::{LivePlatformServices, LogQuery, PlatformServices, Watch};
-use crate::{DesktopShell, HubUpdate, LiveHubConfig, hub_sync};
+use crate::{DesktopShell, DockerCommand, HubUpdate, LiveHubConfig, hub_sync};
 
 /// How long good news stays in the corner. Errors stay until they are closed.
 const TOAST_TIME: Duration = Duration::from_secs(5);
@@ -28,6 +29,8 @@ pub(crate) struct HubSession {
     pub services: Arc<dyn PlatformServices>,
     /// What the Hub side knows about the screen.
     watched: Option<Watch>,
+    /// Which incidents it was asked to follow. `None` before the first time.
+    pub looked: Option<Option<IncidentLook>>,
     _updates: Task<()>,
 }
 
@@ -43,6 +46,8 @@ pub(crate) struct Candidate {
 pub(crate) enum NextDialog {
     CreateOwner,
     SignIn,
+    /// The next field of the dialog that is open.
+    NextField,
 }
 
 impl LiveHubConfig {
@@ -69,6 +74,7 @@ impl DesktopShell {
         self.state
             .configure_settings(config.hub_url.clone(), config.api_token.is_some());
         self.state.settings.username = config.username.clone();
+        self.state.settings.single_sign_on = config.single_sign_on;
     }
 
     pub(crate) fn start_session(
@@ -100,6 +106,7 @@ impl DesktopShell {
             id,
             services,
             watched: None,
+            looked: None,
             _updates: task,
         }
     }
@@ -135,12 +142,22 @@ impl DesktopShell {
                 .then(|| self.state.device_query())
                 .flatten(),
         };
+        let docker = self.docker_watch();
+        if let Some(session) = &mut self.session
+            && self.docker.watched.as_ref() != Some(&(session.id, docker.clone()))
+        {
+            session
+                .services
+                .docker(DockerCommand::Watch(docker.clone()));
+            self.docker.watched = Some((session.id, docker));
+        }
         if let Some(session) = &mut self.session
             && session.watched.as_ref() != Some(&watch)
         {
             session.services.watch(watch.clone());
             session.watched = Some(watch);
         }
+        self.follow_incidents();
     }
 
     /// Opens the dialog that an answer of the Hub asked for.
@@ -155,6 +172,7 @@ impl DesktopShell {
             }
             NextDialog::CreateOwner => {}
             NextDialog::SignIn => shell.sign_in_again(window, cx),
+            NextDialog::NextField => shell.focus_next_field(window, cx),
         });
     }
 
@@ -165,8 +183,15 @@ impl DesktopShell {
             match update {
                 HubUpdate::SignedIn(who) => {
                     candidate.config.continue_as(who);
+                    if candidate.config.single_sign_on {
+                        // The browser is in front.
+                        cx.activate(true);
+                    }
                     return;
                 }
+                HubUpdate::CodeNeeded => return self.code_needed(cx),
+                HubUpdate::CodeRefused(failure) => return self.code_refused(&failure, cx),
+                HubUpdate::OpenBrowser(page) => return self.sign_in_on(page, cx),
                 HubUpdate::SyncFailed(failure) => {
                     self.candidate_refused(failure);
                     cx.notify();
@@ -190,7 +215,10 @@ impl DesktopShell {
         let connection = state.connection.clone();
         let mut changed = false;
         match update {
-            HubUpdate::SignedIn(_) => {}
+            HubUpdate::SignedIn(_)
+            | HubUpdate::CodeNeeded
+            | HubUpdate::CodeRefused(_)
+            | HubUpdate::OpenBrowser(_) => {}
             HubUpdate::Fleet { nodes, alerts } => {
                 state.mark_connected(now);
                 if let Some(mut nodes) = nodes {
@@ -198,7 +226,7 @@ impl DesktopShell {
                     sort_devices(&mut nodes);
                     changed |= !look_same(&state.nodes, &nodes, &clock);
                     state.set_nodes(nodes);
-                    state.palette.refresh(&Page::ALL, &state.nodes);
+                    state.refresh_palette();
                 }
                 if let Some(alerts) = alerts {
                     let old = state.alerts.to_vec();
@@ -210,6 +238,7 @@ impl DesktopShell {
                 state.mark_connected(now);
                 let had_accounts = state.admin.account_exists;
                 changed |= hub_sync::apply_full_sync_snapshot(state, *lists);
+                state.refresh_palette();
                 if state.admin.account_exists == Some(false) && had_accounts.is_none() {
                     self.next_dialog = Some(NextDialog::CreateOwner);
                 }
@@ -229,6 +258,15 @@ impl DesktopShell {
                 changed = true;
             }
             HubUpdate::Files(update) => changed = self.files_answered(update, now, cx),
+            HubUpdate::Docker(update) => changed = self.docker_answered(update, now, cx),
+            HubUpdate::Incidents(update) => changed = self.incidents_answered(update, cx),
+        }
+        if self.state.connection != connection
+            && let Some(session) = &mut self.session
+        {
+            // A Hub that was not there has not heard what to follow.
+            session.looked = None;
+            self.docker.watched = None;
         }
         if changed || self.state.connection != connection {
             cx.notify();
@@ -237,10 +275,11 @@ impl DesktopShell {
 
     /// Asks the Hub for everything again.
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
-        let Some(session) = &self.session else {
+        let Some(session) = &mut self.session else {
             return;
         };
         session.services.request_refresh();
+        session.looked = None;
         self.reload_files();
         if self.state.connection != ConnectionState::Connected {
             self.state.begin_connect();

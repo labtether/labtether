@@ -4,7 +4,7 @@ Installs the LabTether agent on Windows and connects it to a Hub.
 
 .DESCRIPTION
 Run it in PowerShell as an administrator. The agent runs as the scheduled task
-"LabTetherAgent" from the next start of Windows on, and right away. To update,
+"LabTetherAgent" from the next start of Windows on, and right away. To update by hand,
 run the script again with -HubUrl.
 
 .PARAMETER HubUrl
@@ -45,6 +45,8 @@ $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
 $TaskName = "LabTetherAgent"
+# The helper for Remote View starts with the session of each person who signs in.
+$ScreenTaskName = "LabTetherScreen"
 $WaitSeconds = 30
 $ConfigDir = "$env:ProgramData\LabTether"
 $TokenDest = "$ConfigDir\agent-token"
@@ -59,9 +61,12 @@ $AccessFiles = @("agent.env", "agent-token", "ca.crt", "device-credential.json")
 $LogFile = "$ConfigDir\agent.log"
 $BinaryName = "labtether-agent-rs.exe"
 $DestBinary = "$InstallDir\$BinaryName"
+# The files of an update that the agent did itself.
+$UpdateDir = "$InstallDir\.labtether-update"
 $LogCommand = "Get-Content -Tail 50 '$LogFile'"
 $System = "S-1-5-18"
 $Administrators = "S-1-5-32-544"
+$Users = "S-1-5-32-545"
 $TrustedInstaller = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
 $CreatorOwner = "S-1-3-0"
 # The rights to write, delete, change access and take ownership, also in their generic form.
@@ -81,7 +86,7 @@ function Assert-Url([string]$Url, [string]$Label) {
     if ($uri.Scheme -ne "https" -and -not $local) { throw "$Label must start with https://." }
 }
 
-function Set-AdminOnlyAccess([string]$Path) {
+function Set-AdminOnlyAccess([string]$Path, [switch]$UsersMayRead) {
     $isDirectory = Test-Path -LiteralPath $Path -PathType Container
     $acl = if ($isDirectory) { New-Object Security.AccessControl.DirectorySecurity } else { New-Object Security.AccessControl.FileSecurity }
     $acl.SetAccessRuleProtection($true, $false)
@@ -89,6 +94,10 @@ function Set-AdminOnlyAccess([string]$Path) {
     foreach ($sidText in @($System, $Administrators)) {
         $sid = New-Object Security.Principal.SecurityIdentifier($sidText)
         $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, "FullControl", $inherit, "None", "Allow")))
+    }
+    if ($UsersMayRead) {
+        $sid = New-Object Security.Principal.SecurityIdentifier($Users)
+        $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, "ReadAndExecute", $inherit, "None", "Allow")))
     }
     $acl.SetOwner((New-Object Security.Principal.SecurityIdentifier($Administrators)))
     Set-Acl -LiteralPath $Path -AclObject $acl
@@ -162,7 +171,7 @@ function New-InstallDir([string]$Path) {
     $parent = Split-Path -Parent $Path
     if ($parent) { New-InstallDir $parent }
     New-Item -ItemType Directory -Path $Path | Out-Null
-    if ($Path -ne "$env:ProgramFiles\LabTether") { Set-AdminOnlyAccess $Path }
+    if ($Path -ne "$env:ProgramFiles\LabTether") { Set-AdminOnlyAccess $Path -UsersMayRead }
 }
 
 function Assert-Administrator {
@@ -173,9 +182,11 @@ function Assert-Administrator {
 }
 
 function Remove-AgentTask {
-    if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
-        Stop-ScheduledTask -TaskName $TaskName
-        Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
+    foreach ($name in @($TaskName, $ScreenTaskName)) {
+        if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) {
+            Stop-ScheduledTask -TaskName $name
+            Unregister-ScheduledTask -TaskName $name -Confirm:$false
+        }
     }
     # Earlier versions of this script made a service with the same name.
     if (Get-Service -Name $TaskName -ErrorAction SilentlyContinue) {
@@ -255,8 +266,11 @@ function Restore-OldAccess {
 }
 
 function Register-AgentTask {
-    # Each start begins a new log.
-    $command = "/d /s /c `"`"$DestBinary`" > `"$LogFile`" 2>&1`""
+    # Each start of the task begins a new log. The agent starts again when it stops. While an
+    # update is open, the earlier program decides before each start which one that is.
+    $previous = "$UpdateDir\previous.exe"
+    $start = "((if exist `"$previous`" `"$previous`" start-guard) & `"$DestBinary`" & ping -n 6 127.0.0.1 >nul)"
+    $command = "/d /q /s /c `"set `"LABTETHER_SERVICE=task`" & (for /l %i in (1,0,2) do $start) > `"$LogFile`" 2>&1`""
     $task = @{
         TaskName  = $TaskName
         Action    = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -Argument $command
@@ -267,19 +281,33 @@ function Register-AgentTask {
     }
     Register-ScheduledTask @task -Force | Out-Null
     Start-ScheduledTask -TaskName $TaskName
+
+    # Runs as the person, without a window of its own and without more rights than they have. The
+    # helper ends when an update replaced its program, and starts again as the new one.
+    $loop = "for /l %i in (1,0,2) do (`"$DestBinary`" screen & ping -n 11 127.0.0.1 >nul)"
+    $screen = @{
+        TaskName  = $ScreenTaskName
+        Action    = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\conhost.exe" -Argument "--headless `"$env:SystemRoot\System32\cmd.exe`" /d /q /s /c `"$loop`""
+        Trigger   = New-ScheduledTaskTrigger -AtLogOn
+        Principal = New-ScheduledTaskPrincipal -GroupId $Users -RunLevel Limited
+        Settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+            -MultipleInstances Parallel -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero)
+    }
+    Register-ScheduledTask @screen -Force | Out-Null
+    Start-ScheduledTask -TaskName $ScreenTaskName
 }
 
 if (-not [IO.Path]::IsPathRooted($InstallDir) -or $InstallDir -match '["%&|<>^\r\n]') { throw "-InstallDir must be a full path." }
 
 if ($Uninstall) {
     if ($DryRun) {
-        Write-Output "Would remove $DestBinary and the task $TaskName, and keep $ConfigDir."
+        Write-Output "Would remove $DestBinary and the tasks $TaskName and $ScreenTaskName, and keep $ConfigDir."
         return
     }
     Assert-Administrator
     Remove-AgentTask
-    foreach ($path in @($DestBinary, $StatusFile)) {
-        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
+    foreach ($path in @($DestBinary, $StatusFile, $UpdateDir)) {
+        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
     }
     Write-Output "The agent is removed. Its settings are still in $ConfigDir."
     return
@@ -294,14 +322,15 @@ if (-not $DownloadUrl) { $DownloadUrl = "https://github.com/labtether/labtether/
 $DownloadUrl = $DownloadUrl.TrimEnd("/")
 Assert-Url $DownloadUrl "-DownloadUrl"
 if ($env:PROCESSOR_ARCHITECTURE -ne "AMD64") { throw "There is no agent for Windows on $env:PROCESSOR_ARCHITECTURE." }
-$archive = "rust-windows-xwin-amd64-$Version.tar.gz"
+# The same file that an agent downloads when it updates itself.
+$program = "labtether-agent-rs-$($Version.Substring(1))-windows-amd64.exe"
 if ($CaCertPath -and $CaFingerprint) { throw "Use -CaCertPath or -CaFingerprint, not both." }
 if ($CaCertPath -and (Get-Content -LiteralPath $CaCertPath -Raw) -notmatch '-----BEGIN CERTIFICATE-----') {
     throw "$CaCertPath is not a PEM certificate."
 }
 
 if ($DryRun) {
-    Write-Output "Would download $DownloadUrl/$archive, install it as $DestBinary and connect it to $HubUrl."
+    Write-Output "Would download $DownloadUrl/$program, install it as $DestBinary and connect it to $HubUrl."
     return
 }
 
@@ -323,14 +352,12 @@ $switching = $false
 try {
     Set-AdminOnlyAccess $tmpDir
     Invoke-WebRequest -Uri "$DownloadUrl/SHA256SUMS" -OutFile "$tmpDir\SHA256SUMS" -UseBasicParsing
-    Invoke-WebRequest -Uri "$DownloadUrl/$archive" -OutFile "$tmpDir\$archive" -UseBasicParsing
-    $expected = Get-ExpectedHash "$tmpDir\SHA256SUMS" $archive
-    if ((Get-FileHash -LiteralPath "$tmpDir\$archive" -Algorithm SHA256).Hash -ne $expected) {
-        throw "The checksum of $archive does not match. Nothing was installed."
+    Invoke-WebRequest -Uri "$DownloadUrl/$program" -OutFile "$tmpDir\$program" -UseBasicParsing
+    $expected = Get-ExpectedHash "$tmpDir\SHA256SUMS" $program
+    if ((Get-FileHash -LiteralPath "$tmpDir\$program" -Algorithm SHA256).Hash -ne $expected) {
+        throw "The checksum of $program does not match. Nothing was installed."
     }
-    & "$env:SystemRoot\System32\tar.exe" -xzf "$tmpDir\$archive" -C $tmpDir "./$BinaryName"
-    if ($LASTEXITCODE -ne 0) { throw "$archive does not contain the agent." }
-    $newBinary = "$tmpDir\$BinaryName"
+    $newBinary = "$tmpDir\$program"
     & $newBinary help status | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Agent $Version is too old for this script. Give a newer -Version." }
 
@@ -371,6 +398,8 @@ try {
     Write-EnvFile $hasCa
 
     if (Test-Path -LiteralPath $StatusFile) { Remove-Item -LiteralPath $StatusFile -Force }
+    # An update that was still open is over: its earlier program must not come back.
+    if (Test-Path -LiteralPath $UpdateDir) { Remove-Item -LiteralPath $UpdateDir -Recurse -Force }
     Copy-Item -LiteralPath $newBinary -Destination $DestBinary -Force
     Register-AgentTask
 
