@@ -4,6 +4,7 @@
 mod agents;
 mod events;
 mod remote_view;
+mod stacks;
 mod terminal;
 mod websocket;
 
@@ -15,6 +16,7 @@ pub use remote_view::{
     DEFAULT_MAX_TICKETS, DEFAULT_TICKET_TTL, IssuedRemoteViewTicket, MAX_TICKET_TTL,
     RemoteViewProtocol, RemoteViewTicket, RemoteViewTicketStore,
 };
+pub use stacks::NoStackAnswer;
 pub use terminal::{
     DEFAULT_TERMINAL_INPUT_CAPACITY, DEFAULT_TERMINAL_OUTPUT_CAPACITY, MAX_TERMINAL_CHUNK_BYTES,
     MAX_TERMINAL_DIMENSION, MIN_TERMINAL_DIMENSION, TerminalEvent, TerminalSessionBroker,

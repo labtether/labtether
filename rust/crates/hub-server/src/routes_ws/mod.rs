@@ -33,7 +33,7 @@ const OVERSIZED_TERMINAL_REASON: &str = "terminal payload exceeds maximum chunk 
 const INPUT_QUEUE_FULL_REASON: &str = "terminal input queue is full";
 const ACCESS_ENDED_REASON: &str = "Your access ended. Sign in again.";
 /// How often a quiet socket checks that its caller still has access.
-const ACCESS_CHECK_INTERVAL: Duration = Duration::from_secs(5);
+pub(crate) const ACCESS_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 
 /// Shared state backing [`ws_router`].
 #[derive(Clone)]
@@ -197,7 +197,7 @@ async fn terminal_ws(
 }
 
 /// Closes the socket when its caller was disabled, signed out or lost the access it needs.
-async fn access_ended(socket: &mut WebSocket, standing: Option<&Standing>) -> bool {
+pub(crate) async fn access_ended(socket: &mut WebSocket, standing: Option<&Standing>) -> bool {
     if standing.is_none_or(Standing::holds) {
         return false;
     }
@@ -352,7 +352,7 @@ async fn forward_terminal_input(
     }
 }
 
-async fn send_ws(socket: &mut WebSocket, message: Message) -> bool {
+pub(crate) async fn send_ws(socket: &mut WebSocket, message: Message) -> bool {
     matches!(
         tokio::time::timeout(WRITE_TIMEOUT, socket.send(message)).await,
         Ok(Ok(()))

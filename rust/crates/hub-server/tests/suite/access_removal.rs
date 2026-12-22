@@ -20,11 +20,11 @@ const HUB_TOKEN: &str = "hub-api-token";
 const PASSWORD: &str = "correct horse 42";
 const EVENTS: &str = "/api/v2/events/ws";
 /// Longer than the Hub's own wait between two checks.
-const CLOSE_WAIT: Duration = Duration::from_secs(8);
+pub const CLOSE_WAIT: Duration = Duration::from_secs(8);
 
-type Socket = WebSocketStream<TcpStream>;
+pub type Socket = WebSocketStream<TcpStream>;
 
-async fn open(hub: &TestHub, token: &str, path: &str) -> Socket {
+pub async fn open(hub: &TestHub, token: &str, path: &str) -> Socket {
     let url = format!("ws://{}{path}", hub.addr);
     let mut request = url.into_client_request().expect("request");
     let bearer = format!("Bearer {token}").parse().expect("header");
@@ -34,7 +34,7 @@ async fn open(hub: &TestHub, token: &str, path: &str) -> Socket {
 }
 
 /// Reads until the Hub closes the socket and returns the code and any text before it.
-async fn read_to_close(socket: &mut Socket) -> (Option<u16>, Vec<String>) {
+pub async fn read_to_close(socket: &mut Socket) -> (Option<u16>, Vec<String>) {
     let mut texts = Vec::new();
     loop {
         match timeout(CLOSE_WAIT, socket.next()).await.expect("closed") {

@@ -195,6 +195,7 @@ async fn handle_client_frame(
                 state.agents.unregister_session(&session.asset_id);
                 return;
             }
+            state.agents.note_stacks(session, &data.capabilities);
             let stored = stored_asset_from_heartbeat(session, &data);
             let alert = match state.engine.record_device(stored, &data).await {
                 Ok(alert) => alert,
@@ -269,7 +270,13 @@ async fn handle_client_frame(
         BrokerFrame::Register { .. } => {
             send_nonblocking_error(outbound_weak, "session is already registered".to_owned());
         }
+        BrokerFrame::StackReply { request_id, reply } => {
+            state
+                .agents
+                .stack_answer(session.session_id, &request_id, reply);
+        }
         BrokerFrame::Command { .. }
+        | BrokerFrame::StackRequest { .. }
         | BrokerFrame::Registered { .. }
         | BrokerFrame::DeviceCredential { .. } => {
             send_nonblocking_error(outbound_weak, "unexpected client frame".to_owned());

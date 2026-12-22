@@ -37,6 +37,8 @@ const ADMIN_ONLY_CATEGORIES: &[&str] = &[
     "security",
     "api-keys",
     "audit",
+    // Who creates a container or a stack chooses its mounts and can take over the host.
+    "docker-admin",
 ];
 
 const KNOWN_SCOPE_CATEGORIES: &[&str] = &[
@@ -45,6 +47,7 @@ const KNOWN_SCOPE_CATEGORIES: &[&str] = &[
     "services",
     "processes",
     "docker",
+    "docker-admin",
     "connectors",
     "groups",
     "alerts",

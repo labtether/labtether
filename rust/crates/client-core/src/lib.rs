@@ -1,6 +1,8 @@
 //! Shared typed Hub HTTP client for LabTether desktop, CLI, and mobile clients.
 
 pub mod admin;
+pub mod container_spec;
+pub mod containers;
 mod diagnose;
 pub mod docker_hosts;
 pub mod endpoints;
@@ -12,6 +14,7 @@ pub mod hub_records;
 mod optional_time;
 pub mod people;
 pub mod raw_http;
+pub mod stacks;
 pub mod v3_mutations;
 
 pub use diagnose::TransportFailure;

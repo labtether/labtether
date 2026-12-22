@@ -2,6 +2,7 @@
 //! TrueNAS, Proxmox Backup Server, Home Assistant, and SSRF-safe web probes.
 
 mod containers;
+mod docker;
 mod docker_hosts;
 mod errors;
 mod handlers;
@@ -38,7 +39,7 @@ use handlers::{
 use models::{normalize_registration, sanitize_summary_url};
 
 pub(super) use crate::http_util::read_json_body;
-pub(crate) use containers::list_error as docker_host_error;
+pub(crate) use containers::{LiveContainers, list_error as docker_host_error};
 pub use models::{
     ConnectorKind, ConnectorSummary, DockerActionResponse, ErrorBody, ProbeRequest,
     ProxmoxGuestSummary,
@@ -83,6 +84,7 @@ pub struct ConnectorsApiState {
     audit: AuditLog,
     inner: Arc<RwLock<ConnectorRegistry>>,
     hosts: DockerHosts,
+    changes: docker::ContainerChanges,
 }
 
 impl fmt::Debug for ConnectorsApiState {
@@ -113,6 +115,7 @@ impl ConnectorsApiState {
             audit: AuditLog::default(),
             inner: Arc::new(RwLock::new(ConnectorRegistry::default())),
             hosts: DockerHosts::default(),
+            changes: docker::ContainerChanges::default(),
         }
     }
 
@@ -314,8 +317,9 @@ pub fn connectors_router(state: ConnectorsApiState) -> Router {
         )
         .route(
             "/api/v2/connectors/docker/{id}/containers",
-            get(docker_containers),
+            get(docker_containers).post(docker::create),
         )
+        .merge(docker::routes())
         .route(
             "/api/v2/connectors/docker/{id}/containers/{container_id}/{action}",
             post(docker_container_action),
