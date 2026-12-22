@@ -117,6 +117,9 @@ impl MaintenanceDaemon {
             if let Ok(n) = pg.telemetry_ops.prune_logs_before(cutoff).await {
                 pruned += usize::try_from(n).unwrap_or(0);
             }
+            if let Ok(n) = pg.automation.prune_webhook_deliveries_before(cutoff).await {
+                pruned += usize::try_from(n).unwrap_or(0);
+            }
         }
         pruned
     }

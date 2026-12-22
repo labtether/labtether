@@ -1,6 +1,7 @@
 //! Authenticated connector API sub-router for Proxmox VE, Docker, Portainer,
 //! TrueNAS, Proxmox Backup Server, Home Assistant, and SSRF-safe web probes.
 
+mod containers;
 mod errors;
 mod handlers;
 mod models;
@@ -23,6 +24,7 @@ use labtether_connector_proxmox::ProxmoxClient;
 use labtether_connector_storage::{PbsClient, TrueNasClient};
 use labtether_hub_core::TokenRegistry;
 
+use crate::audit_log::AuditLog;
 use crate::http_util;
 use crate::pg_backing::PgHubRepos;
 
@@ -75,6 +77,7 @@ impl Default for ConnectorRegistry {
 pub struct ConnectorsApiState {
     api_tokens: Arc<TokenRegistry>,
     pg: Option<Arc<PgHubRepos>>,
+    audit: AuditLog,
     inner: Arc<RwLock<ConnectorRegistry>>,
 }
 
@@ -103,12 +106,19 @@ impl ConnectorsApiState {
         Self {
             api_tokens,
             pg: None,
+            audit: AuditLog::default(),
             inner: Arc::new(RwLock::new(ConnectorRegistry::default())),
         }
     }
 
     pub fn with_pg(mut self, pg: Option<Arc<PgHubRepos>>) -> Self {
         self.pg = pg;
+        self
+    }
+
+    /// Writes container actions to the Hub's shared audit log.
+    pub fn with_audit(mut self, audit: AuditLog) -> Self {
+        self.audit = audit;
         self
     }
 

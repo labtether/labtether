@@ -112,16 +112,10 @@ pub(super) async fn docker_container_action(
     } else {
         ContainerAction::from_str(&action).map_err(map_docker_error)?
     };
-    let client = state.read_registry(|reg| {
-        reg.docker
-            .get(&id)
-            .map(|entry| entry.client.clone())
-            .ok_or_else(|| ApiError::not_found("docker connector not found"))
-    })??;
-    client
-        .container_action(&container_id, parsed_action)
-        .await
-        .map_err(map_docker_error)?;
+    let label: String = container_id.chars().take(12).collect();
+    state
+        .control_on_host(&id, &container_id, &label, parsed_action)
+        .await?;
     Ok(Json(DockerActionResponse {
         connector_id: id,
         container_id,

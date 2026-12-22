@@ -1,22 +1,19 @@
 //! `/api/v2/assets/{id}` detail and iOS system-operations sub-routes
 //! (processes, services, disks, network, packages, cron, users).
 
-use std::time::Duration;
-
 use axum::Json;
 use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use labtether_hub_db::StoredAsset;
-use labtether_protocol::{CommandRequestData, canonical_enrollment_asset_id};
+use labtether_protocol::canonical_enrollment_asset_id;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::http_util::{ApiError, read_json_body, require_bearer};
+use crate::access;
+use crate::http_util::{ApiError, finish_or_continue, read_json_body, require_bearer};
 
 use super::{MAX_REQUEST_BYTES, ParityApiState};
-
-const SYSOP_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Serialize)]
 pub(super) struct AssetDetailResponse {
@@ -49,11 +46,7 @@ pub(super) async fn get_asset_detail(
 ) -> Result<Json<AssetDetailResponse>, ApiError> {
     require_bearer(&state.api_tokens, &headers)?;
     let asset = require_stored_asset(&state, &asset_id).await?;
-    let connected = state
-        .agents
-        .list_connected_agents()
-        .iter()
-        .any(|a| a.asset_id == asset.asset_id);
+    let connected = state.devices.is_connected(&asset.asset_id);
     let active_alert = state
         .store
         .get_alert(&asset.asset_id)
@@ -73,12 +66,12 @@ pub(super) async fn list_asset_processes(
     Path(asset_id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    query_sysop(
+    read_from_device(
         &state,
         &headers,
         &asset_id,
+        "list its processes",
         "sysop.processes",
-        json!({ "processes": [] }),
     )
     .await
 }
@@ -99,13 +92,12 @@ pub(super) async fn kill_asset_process(
     if !matches!(signal.as_str(), "term" | "sigterm" | "kill" | "sigkill") {
         return Err(ApiError::bad_request("signal must be term or kill"));
     }
-    dispatch_sysop_or_fallback(
-        &state,
-        &asset.asset_id,
-        format!("sysop.process.kill:{}:{signal}", req.pid),
-        json!({ "pid": req.pid, "signal": signal, "status": "queued" }),
-    )
-    .await
+    let change = DeviceChange {
+        audit_action: "process.kill",
+        doing: format!("stop process {}", req.pid),
+        command: format!("sysop.process.kill:{}:{signal}", req.pid),
+    };
+    change_device(state, asset, change).await
 }
 
 pub(super) async fn list_asset_services(
@@ -113,12 +105,12 @@ pub(super) async fn list_asset_services(
     Path(asset_id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    query_sysop(
+    read_from_device(
         &state,
         &headers,
         &asset_id,
+        "list its services",
         "sysop.services",
-        json!({ "services": [] }),
     )
     .await
 }
@@ -140,13 +132,17 @@ pub(super) async fn asset_service_action(
             "service action must be start, stop, or restart",
         ));
     }
-    dispatch_sysop_or_fallback(
-        &state,
-        &asset.asset_id,
-        format!("sysop.service.{act}:{svc}"),
-        json!({ "service": svc, "action": act, "status": "queued" }),
-    )
-    .await
+    let audit_action = match act.as_str() {
+        "start" => "service.start",
+        "stop" => "service.stop",
+        _ => "service.restart",
+    };
+    let change = DeviceChange {
+        audit_action,
+        doing: format!("{act} {svc}"),
+        command: format!("sysop.service.{act}:{svc}"),
+    };
+    change_device(state, asset, change).await
 }
 
 pub(super) async fn list_asset_disks(
@@ -154,14 +150,7 @@ pub(super) async fn list_asset_disks(
     Path(asset_id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    query_sysop(
-        &state,
-        &headers,
-        &asset_id,
-        "sysop.disks",
-        json!({ "filesystems": [] }),
-    )
-    .await
+    read_from_device(&state, &headers, &asset_id, "list its disks", "sysop.disks").await
 }
 
 pub(super) async fn list_asset_network(
@@ -169,12 +158,12 @@ pub(super) async fn list_asset_network(
     Path(asset_id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    query_sysop(
+    read_from_device(
         &state,
         &headers,
         &asset_id,
+        "list its network interfaces",
         "sysop.network",
-        json!({ "interfaces": [] }),
     )
     .await
 }
@@ -184,12 +173,12 @@ pub(super) async fn list_asset_packages(
     Path(asset_id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    query_sysop(
+    read_from_device(
         &state,
         &headers,
         &asset_id,
+        "list its packages",
         "sysop.packages.installed",
-        json!({ "inventory": "installed", "packages": [] }),
     )
     .await
 }
@@ -199,12 +188,12 @@ pub(super) async fn list_asset_upgradable_packages(
     Path(asset_id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    query_sysop(
+    read_from_device(
         &state,
         &headers,
         &asset_id,
+        "check for updates",
         "sysop.packages.upgradable",
-        json!({ "inventory": "upgradable", "packages": [] }),
     )
     .await
 }
@@ -234,18 +223,23 @@ pub(super) async fn asset_package_action(
         if trimmed.is_empty()
             || trimmed.len() > 128
             || trimmed.starts_with('-')
+            || trimmed.contains(',')
             || trimmed.chars().any(char::is_control)
         {
             return Err(ApiError::bad_request("invalid package name"));
         }
     }
-    dispatch_sysop_or_fallback(
-        &state,
-        &asset.asset_id,
-        format!("sysop.packages.{act}:{}", req.packages.join(",")),
-        json!({ "action": act, "packages": req.packages, "status": "queued" }),
-    )
-    .await
+    let names: Vec<&str> = req.packages.iter().map(|name| name.trim()).collect();
+    let change = DeviceChange {
+        audit_action: if act == "install" {
+            "packages.install"
+        } else {
+            "packages.update"
+        },
+        doing: format!("{act} {}", names.join(", ")),
+        command: format!("sysop.packages.{act}:{}", names.join(",")),
+    };
+    change_device(state, asset, change).await
 }
 
 pub(super) async fn list_asset_cron(
@@ -253,12 +247,12 @@ pub(super) async fn list_asset_cron(
     Path(asset_id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    query_sysop(
+    read_from_device(
         &state,
         &headers,
         &asset_id,
+        "list its cron jobs",
         "sysop.cron",
-        json!({ "entries": [] }),
     )
     .await
 }
@@ -268,55 +262,68 @@ pub(super) async fn list_asset_users(
     Path(asset_id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    query_sysop(
-        &state,
-        &headers,
-        &asset_id,
-        "sysop.users",
-        json!({ "sessions": [] }),
-    )
-    .await
+    read_from_device(&state, &headers, &asset_id, "list its users", "sysop.users").await
 }
 
-async fn query_sysop(
+async fn read_from_device(
     state: &ParityApiState,
     headers: &HeaderMap,
     asset_id: &str,
+    doing: &str,
     command: &str,
-    default_data: Value,
 ) -> Result<Json<Value>, ApiError> {
     require_bearer(&state.api_tokens, headers)?;
     let asset = require_stored_asset(state, asset_id).await?;
-    dispatch_sysop_or_fallback(state, &asset.asset_id, command.to_owned(), default_data).await
+    let data = state.devices.read(&asset.asset_id, doing, command).await?;
+    Ok(Json(json!({ "data": data })))
 }
 
-async fn dispatch_sysop_or_fallback(
-    state: &ParityApiState,
-    asset_id: &str,
+struct DeviceChange {
+    audit_action: &'static str,
+    /// Completes "nas01 could not …".
+    doing: String,
     command: String,
-    fallback_data: Value,
+}
+
+/// Changes something on a device and writes the outcome to the audit log.
+///
+/// Slow work goes on after the answer `{"status":"running"}`.
+async fn change_device(
+    state: ParityApiState,
+    asset: StoredAsset,
+    change: DeviceChange,
 ) -> Result<Json<Value>, ApiError> {
-    let connected = state
-        .agents
-        .list_connected_agents()
-        .iter()
-        .any(|a| a.asset_id == asset_id);
-    if connected {
-        let req = CommandRequestData {
-            command,
-            timeout: SYSOP_TIMEOUT.as_secs() as i64,
-            ..CommandRequestData::default()
+    let actor = access::actor();
+    let work = async move {
+        let result = state
+            .devices
+            .run(&asset.asset_id, &change.doing, &change.command)
+            .await;
+        let (outcome, detail) = match &result {
+            Ok(_) => ("succeeded", change.doing.clone()),
+            Err(err) => ("failed", err.to_string()),
         };
-        if let Ok(reply) = state
-            .agents
-            .dispatch_command(asset_id, req, SYSOP_TIMEOUT)
-            .await
-            && let Ok(parsed) = serde_json::from_str::<Value>(&reply.output)
-        {
-            return Ok(Json(json!({ "data": parsed })));
+        let audit = &state.audit;
+        audit
+            .record_for(
+                &actor,
+                change.audit_action,
+                &asset.asset_id,
+                outcome,
+                &detail,
+            )
+            .await;
+        result
+    };
+    let data = match finish_or_continue(work).await? {
+        Some(reply) => {
+            let output = reply?.output;
+            serde_json::from_str(&output)
+                .unwrap_or_else(|_| json!({ "status": "ok", "output": output }))
         }
-    }
-    Ok(Json(json!({ "data": fallback_data })))
+        None => json!({ "status": "running" }),
+    };
+    Ok(Json(json!({ "data": data })))
 }
 
 async fn require_stored_asset(

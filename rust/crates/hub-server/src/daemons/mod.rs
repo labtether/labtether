@@ -2,5 +2,7 @@
 
 pub mod alert_evaluator;
 pub mod collector;
+pub mod health_checks;
 pub mod maintenance;
 pub mod scheduler;
+pub mod webhook_events;

@@ -4,36 +4,42 @@
 //! `mobile-ffi`, `cli`, and `ui-desktop` without altering existing fleet or
 //! admin routes.
 
+mod containers;
 mod handlers;
+mod health_checks;
 mod pg_sync;
 mod validation;
 
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use axum::body::Body;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::get;
 use axum::{Json, Router};
-use labtether_client_core::endpoints::{
-    AuditEventSummary, ContainerSummary, HealthCheckSummary, ServiceSummary, TopologyEdgeSummary,
-};
+use labtether_client_core::endpoints::{ContainerSummary, HealthCheckSummary, ServiceSummary};
 use labtether_hub_core::TokenRegistry;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::audit_log::AuditLog;
 use crate::http_util;
 pub(super) use crate::http_util::ApiError;
 pub use crate::http_util::ErrorBody;
 use crate::pg_backing::PgHubRepos;
+use crate::routes_connectors::ConnectorsApiState;
+use crate::topology_edges::TopologyEdges;
 
+use containers::{list_container_hosts, list_containers, upsert_container};
 use handlers::{
-    append_audit_event, get_security_posture, list_audit_events, list_containers, list_edges,
-    list_synthetic_checks, list_web_services, upsert_container, upsert_edge,
-    upsert_synthetic_check, upsert_web_service,
+    append_audit_event, get_security_posture, list_audit_events, list_edges, list_web_services,
+    upsert_edge, upsert_web_service,
 };
+pub use health_checks::CheckResult;
+use health_checks::{list_synthetic_checks, upsert_synthetic_check};
 
 /// Hybrid post-quantum TLS 1.3 key exchange group identifier.
 pub const PQ_KEY_EXCHANGE_GROUP: &str = "X25519MLKEM768"; // gitleaks:allow
@@ -79,11 +85,11 @@ impl SecurityPostureResponse {
 #[derive(Debug, Default)]
 pub(super) struct CompatRecords {
     next_id: u64,
-    pub(super) edges: Vec<TopologyEdgeSummary>,
     pub(super) web_services: Vec<ServiceSummary>,
     pub(super) containers: Vec<ContainerSummary>,
-    pub(super) audit_events: Vec<AuditEventSummary>,
     pub(super) synthetic_checks: Vec<HealthCheckSummary>,
+    /// The newest result of each check that has run, by check id.
+    pub(super) check_results: BTreeMap<String, CheckResult>,
     posture: SecurityPostureResponse,
 }
 
@@ -99,6 +105,9 @@ impl CompatRecords {
 pub struct V2CompatState {
     api_tokens: Arc<TokenRegistry>,
     pg: Option<Arc<PgHubRepos>>,
+    pub(super) audit: AuditLog,
+    pub(super) edges: TopologyEdges,
+    pub(super) connectors: ConnectorsApiState,
     inner: Arc<RwLock<CompatRecords>>,
 }
 
@@ -139,8 +148,8 @@ impl V2CompatState {
         };
         Self {
             api_tokens,
-            pg: None,
             inner: Arc::new(RwLock::new(inner)),
+            ..Self::default()
         }
     }
 
@@ -149,11 +158,24 @@ impl V2CompatState {
         self
     }
 
+    /// Reads and writes the Hub's shared audit log instead of a private one.
+    pub fn with_audit(mut self, audit: AuditLog) -> Self {
+        self.audit = audit;
+        self
+    }
+
+    /// Lists containers from the configured Docker hosts and shares one set of edges.
+    pub fn with_live_data(mut self, connectors: ConnectorsApiState, edges: TopologyEdges) -> Self {
+        self.connectors = connectors;
+        self.edges = edges;
+        self
+    }
+
     pub fn pg_repos(&self) -> Option<&Arc<PgHubRepos>> {
         self.pg.as_ref()
     }
 
-    /// Hydrates topology edges, web services, synthetic checks, and audit events from PostgreSQL.
+    /// Hydrates web services and synthetic checks from PostgreSQL.
     pub async fn hydrate_from_pg(&self) -> Result<(), String> {
         let Some(pg) = &self.pg else {
             return Ok(());
@@ -184,24 +206,12 @@ impl V2CompatState {
         self.read_records(|r| r.posture.strict_pq_enforced)
     }
 
-    pub fn set_edges(&self, edges: Vec<TopologyEdgeSummary>) {
-        self.write_records(|r| r.edges = edges);
-    }
-
     pub fn set_web_services(&self, services: Vec<ServiceSummary>) {
         self.write_records(|r| r.web_services = services);
     }
 
     pub fn set_containers(&self, containers: Vec<ContainerSummary>) {
         self.write_records(|r| r.containers = containers);
-    }
-
-    /// Replaces stored audit events, retaining only the newest [`MAX_RECORDS`] entries.
-    pub fn set_audit_events(&self, mut events: Vec<AuditEventSummary>) {
-        if events.len() > MAX_RECORDS {
-            events.drain(..events.len() - MAX_RECORDS);
-        }
-        self.write_records(|r| r.audit_events = events);
     }
 
     pub fn set_synthetic_checks(&self, checks: Vec<HealthCheckSummary>) {
@@ -212,24 +222,12 @@ impl V2CompatState {
         self.write_records(|r| r.posture = posture);
     }
 
-    pub fn edges(&self) -> Vec<TopologyEdgeSummary> {
-        self.read_records(|r| r.edges.clone())
-    }
-
     pub fn web_services(&self) -> Vec<ServiceSummary> {
         self.read_records(|r| r.web_services.clone())
     }
 
     pub fn containers(&self) -> Vec<ContainerSummary> {
         self.read_records(|r| r.containers.clone())
-    }
-
-    pub fn audit_events(&self) -> Vec<AuditEventSummary> {
-        self.read_records(|r| r.audit_events.clone())
-    }
-
-    pub fn synthetic_checks(&self) -> Vec<HealthCheckSummary> {
-        self.read_records(|r| r.synthetic_checks.clone())
     }
 
     pub fn security_posture(&self) -> SecurityPostureResponse {
@@ -257,6 +255,7 @@ pub fn v2_compat_router(state: V2CompatState) -> Router {
             "/api/v2/containers",
             get(list_containers).post(upsert_container),
         )
+        .route("/api/v2/containers/hosts", get(list_container_hosts))
         .route(
             "/api/v2/audit/events",
             get(list_audit_events).post(append_audit_event),
