@@ -91,24 +91,16 @@ mod tests {
         let client = Client::from_ip(Some("192.0.2.7".parse().expect("address")));
         let now = Instant::now();
         for _ in 0..5 {
-            let password = limit.password_at(client, "demo", now).ok().expect("try");
+            let password = limit.password_at(client, "demo", now).expect("try");
             password.right();
             assert!(limit.code_at(client, "usr_1", now).is_ok());
         }
-        limit
-            .password_at(client, "demo", now)
-            .ok()
-            .expect("try")
-            .right();
+        limit.password_at(client, "demo", now).expect("try").right();
         let wait = limit.code_at(client, "usr_1", now).err();
         assert_eq!(wait, Some(Duration::from_secs(5)));
         assert!(limit.code_at(client, "usr_2", now).is_ok());
         let later = now + Duration::from_secs(5);
-        limit
-            .code_at(client, "usr_1", later)
-            .ok()
-            .expect("try")
-            .right();
+        limit.code_at(client, "usr_1", later).expect("try").right();
         assert!(limit.code_at(client, "usr_1", later).is_ok());
     }
 }

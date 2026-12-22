@@ -67,8 +67,8 @@ pub async fn audit(hub: &TestHub, action: &str) -> Vec<(String, String, String)>
     let (_, list) = call(hub, HUB_TOKEN, Method::GET, "/api/v2/audit", None).await;
     let text = |entry: &Value, name: &str| entry[name].as_str().unwrap_or_default().to_owned();
     let entries = list.as_array().expect("audit list").iter();
-    let entries = entries.filter(|entry| entry["action"] == action);
+    let entries = entries.filter(|entry| entry["event_type"] == action);
     entries
-        .map(|e| (text(e, "actor"), text(e, "outcome"), text(e, "detail")))
+        .map(|e| (text(e, "actor_id"), text(e, "decision"), text(e, "summary")))
         .collect()
 }
