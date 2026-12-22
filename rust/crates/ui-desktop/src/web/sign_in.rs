@@ -51,10 +51,24 @@ impl DesktopShell {
             loop {
                 let answer = async { HubClient::in_browser(&address)?.before_sign_in().await };
                 let answer = timeout(REQUEST_TIMEOUT, answer).await;
-                let done = matches!(answer, Ok(Ok(_)));
+                // Such as a Hub without HTTPS. Asking again gives the same answer.
+                let refusal = match &answer {
+                    Ok(Err(
+                        error @ ClientError::HttpStatus {
+                            status: 400 | 403, ..
+                        },
+                    )) => error.hub_sentence(),
+                    _ => None,
+                };
+                let done = matches!(answer, Ok(Ok(_))) || refusal.is_some();
                 let told = shell.update_in(cx, |shell, window, cx| {
-                    match answer {
-                        Ok(Ok(here)) => shell.somebody_is_here(here, window, cx),
+                    match (answer, refusal) {
+                        (Ok(Ok(here)), _) => shell.somebody_is_here(here, window, cx),
+                        (_, Some(refusal)) => {
+                            let error = ConnectError::new(ConnectField::Password, refusal);
+                            shell.show_gate(Gate::SignIn { ended: false }, window, cx);
+                            shell.state.connect_form.fail(error);
+                        }
                         _ => shell.web.gate = Gate::Asking { no_answer: true },
                     }
                     cx.notify();
