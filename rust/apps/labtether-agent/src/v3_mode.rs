@@ -16,11 +16,12 @@ use labtether_agent_config::files::{
 };
 use labtether_agent_config::{Environment, LogLevel};
 use labtether_agent_core::v3_loop::{
-    DeviceAccess, V3AgentLoopConfig, V3HeartbeatProvider, run_v3_agent_loop,
+    DeviceAccess, V3AgentLoopConfig, V3HeartbeatProvider, V3StackService, run_v3_agent_loop,
+    watch_stacks,
 };
 use labtether_agent_core::ws_transport::WsTransportConfig;
 use labtether_agent_platform::PLATFORM;
-use labtether_protocol::{HeartbeatData, canonical_enrollment_asset_id};
+use labtether_protocol::{HeartbeatData, STACKS_CAPABILITY, canonical_enrollment_asset_id};
 use tokio::sync::{mpsc, watch};
 
 use crate::v3_actions::HubActions;
@@ -208,6 +209,7 @@ pub struct HostHeartbeatProvider {
     platform: String,
     version: String,
     capabilities: Vec<String>,
+    stacks: Option<Arc<dyn V3StackService>>,
 }
 
 impl HostHeartbeatProvider {
@@ -218,7 +220,22 @@ impl HostHeartbeatProvider {
             platform: transport.platform.clone(),
             version,
             capabilities: transport.capabilities.clone(),
+            stacks: None,
         }
+    }
+
+    pub fn with_stacks(mut self, stacks: Option<Arc<dyn V3StackService>>) -> Self {
+        self.stacks = stacks;
+        self
+    }
+
+    /// Stacks are offered only while Docker answers and Compose is installed.
+    fn capabilities(&self) -> Vec<String> {
+        let mut capabilities = self.capabilities.clone();
+        if self.stacks.as_ref().is_some_and(|it| it.is_available()) {
+            capabilities.push(STACKS_CAPABILITY.to_owned());
+        }
+        capabilities
     }
 }
 
@@ -245,7 +262,7 @@ impl V3HeartbeatProvider for HostHeartbeatProvider {
             status: "online".to_owned(),
             platform: self.platform.clone(),
             metadata,
-            capabilities: self.capabilities.clone(),
+            capabilities: self.capabilities(),
             ..Default::default()
         }
     }
@@ -269,10 +286,11 @@ pub async fn run_v3(
         cfg.transport.strict_pq,
     );
     cfg.transport.capabilities = actions.capabilities();
-    let heartbeat = Arc::new(HostHeartbeatProvider::new(
-        &cfg.transport,
-        cfg.version.clone(),
-    ));
+    let stacks = actions.stacks();
+    let heartbeat = Arc::new(
+        HostHeartbeatProvider::new(&cfg.transport, cfg.version.clone()).with_stacks(stacks.clone()),
+    );
+    let looking = stacks.map(|stacks| tokio::spawn(watch_stacks(stacks)));
     let executor = Arc::new(HostCommandExecutor::new(
         cfg.transport.hostname.clone(),
         cfg.version.clone(),
@@ -290,6 +308,9 @@ pub async fn run_v3(
 
     let stats = run_v3_agent_loop(loop_cfg, heartbeat, executor, shutdown).await;
     let _ = writer.await;
+    if let Some(looking) = looking {
+        looking.abort();
+    }
     log::info!(
         "labtether-agent-rs v3 loop exited connections={} heartbeats={} commands={} reconnect_errors={}",
         stats.connections,

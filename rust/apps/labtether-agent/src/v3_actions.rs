@@ -4,9 +4,11 @@
 //! already used and answered by the same page, so nothing here starts a
 //! program. Anything not in the table is refused.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use labtether_agent_config::Settings;
+use labtether_agent_core::v3_loop::V3StackService;
 use labtether_agent_core::ws_transport::AgentCommandReply;
 use labtether_agent_core::{Features, RequestContext};
 use labtether_protocol::{
@@ -120,6 +122,7 @@ fn is_name(name: &str) -> bool {
 /// The device commands this build and this machine can carry out.
 pub struct HubActions {
     features: Features,
+    stacks: Option<Arc<dyn V3StackService>>,
     asset_id: String,
     next_id: AtomicU64,
 }
@@ -130,15 +133,17 @@ impl HubActions {
         commands: &labtether_agent_capabilities::Commands,
         asset_id: String,
     ) -> Self {
-        Self::with_features(
-            labtether_agent_capabilities::hub_commands(settings, commands),
-            asset_id,
-        )
+        let features = labtether_agent_capabilities::hub_commands(settings, commands);
+        Self {
+            stacks: labtether_agent_capabilities::hub_stacks(settings, commands),
+            ..Self::with_features(features, asset_id)
+        }
     }
 
     pub fn with_features(features: Features, asset_id: String) -> Self {
         Self {
             features,
+            stacks: None,
             asset_id,
             next_id: AtomicU64::new(1),
         }
@@ -161,6 +166,10 @@ impl HubActions {
             )
             .map(str::to_owned)
             .collect()
+    }
+
+    pub fn stacks(&self) -> Option<Arc<dyn V3StackService>> {
+        self.stacks.clone()
     }
 
     /// Answers a `sysop.*` command; `None` when `command` is something else.

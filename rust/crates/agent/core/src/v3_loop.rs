@@ -19,9 +19,12 @@ use crate::ws_transport::{
 };
 
 mod access;
+mod stacks;
 
 use access::AfterRefusal;
 pub use access::{DeviceAccess, Secret, set_aside, set_aside_path};
+use stacks::StackSession;
+pub use stacks::{V3StackService, watch_stacks};
 
 /// The wait after the Hub refused everything this device has.
 const REFUSED_WAIT: Duration = Duration::from_secs(60);
@@ -89,6 +92,11 @@ pub struct V3LoopStats {
 /// Executes inbound Hub commands on Tokio's blocking worker pool.
 pub trait V3CommandExecutor: Send + Sync + 'static {
     fn execute(&self, command: CommandRequestData) -> AgentCommandReply;
+
+    /// What runs Compose stacks for the Hub, on a device that has Docker.
+    fn stacks(&self) -> Option<Arc<dyn V3StackService>> {
+        None
+    }
 }
 
 /// Supplies heartbeat payloads sent on connect and each heartbeat interval.
@@ -223,6 +231,7 @@ async fn run_session(
     let mut ticker = tokio::time::interval_at(Instant::now() + interval, interval);
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut running: JoinSet<Finished> = JoinSet::new();
+    let (stacks, mut stack_answers) = StackSession::new(executor.stacks());
 
     loop {
         tokio::select! {
@@ -247,6 +256,9 @@ async fn run_session(
             frame = session.recv_frame() => match frame {
                 Ok(Some(AgentWsFrame::Command { request_id, command })) => {
                     start_command(&mut running, executor, request_id, command);
+                }
+                Ok(Some(AgentWsFrame::StackRequest { request_id, request })) => {
+                    stacks.handle(request_id, request);
                 }
                 Ok(Some(AgentWsFrame::DeviceCredential { asset_id, credential })) => {
                     match access.save(&asset_id, credential) {
@@ -274,6 +286,12 @@ async fn run_session(
                     return SessionOutcome::Disconnected;
                 }
             },
+            Some(answer) = stack_answers.recv() => {
+                if let Err(err) = session.send_frame(&answer).await {
+                    log::warn!("v3 stack answer send failed: {err}");
+                    return SessionOutcome::Disconnected;
+                }
+            }
         }
     }
 }

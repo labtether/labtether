@@ -73,8 +73,11 @@ mod windows_pages;
 #[cfg(target_os = "linux")]
 mod wol;
 
+use std::sync::Arc;
+
 use labtether_agent_config::Settings;
 use labtether_agent_core::Features;
+use labtether_agent_core::v3_loop::V3StackService;
 
 pub use commands::Commands;
 #[cfg(target_os = "linux")]
@@ -167,6 +170,18 @@ pub fn hub_commands(settings: &Settings, commands: &Commands) -> Features {
     #[cfg(not(target_os = "linux"))]
     let _ = commands;
     features
+}
+
+/// What runs Compose stacks for a v3 Hub. `None` where this agent cannot.
+pub fn hub_stacks(settings: &Settings, commands: &Commands) -> Option<Arc<dyn V3StackService>> {
+    #[cfg(target_os = "linux")]
+    return docker::stacks::HubStacks::new(settings, commands)
+        .map(|stacks| Arc::new(stacks) as Arc<dyn V3StackService>);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (settings, commands);
+        None
+    }
 }
 
 #[cfg(test)]

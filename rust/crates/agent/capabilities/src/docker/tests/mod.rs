@@ -11,6 +11,7 @@ mod events;
 mod management;
 mod scenario;
 mod sessions;
+mod stacks;
 mod stats;
 
 use std::cell::RefCell;
