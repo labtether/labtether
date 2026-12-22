@@ -3,6 +3,7 @@
 //! Whoever types a code already knew the password, so an address from which the person
 //! signed in before gets no exception here, and the waits get longer than for a password.
 
+use std::hash::BuildHasher;
 use std::time::{Duration, Instant};
 
 use super::{ADDRESS, Client, Rule, SignInLimit, count, in_words, wait, wait_error};

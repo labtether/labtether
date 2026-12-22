@@ -46,9 +46,11 @@ mod pg_removal;
 mod pg_old_targets;
 
 #[path = "suite/people.rs"]
+#[allow(dead_code, reason = "the API suite uses more of it")]
 mod people;
 
 #[path = "suite/fake_provider.rs"]
+#[allow(dead_code, reason = "the API suite uses more of it")]
 mod fake_provider;
 
 #[path = "suite/pg_sign_in.rs"]

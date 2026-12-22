@@ -5,7 +5,7 @@ use gpui::{
     div, px,
 };
 use labtether_client_core::two_factor::TwoFactorSetup;
-use labtether_ui_kit::{TextStyles, field_label, qr_code};
+use labtether_ui_kit::{field_label, qr_code};
 use labtether_ui_state::forms::sign_in::{SignInField, SignInForm, SsoForm};
 use labtether_ui_state::forms::{Field, Form, OpenForm};
 use labtether_ui_state::qr_picture;

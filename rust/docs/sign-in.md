@@ -39,7 +39,7 @@ The connection to the provider uses post-quantum key exchange when the provider 
 
 ## For client apps
 
-All bodies are JSON. Answers with a secret carry `Cache-Control: no-store`. A session goes in `Authorization: Bearer <session_token>`.
+All bodies are JSON. Answers with a secret carry `Cache-Control: no-store`. A session has the field `token`, which goes in `Authorization: Bearer <token>`.
 
 ### Password and code
 

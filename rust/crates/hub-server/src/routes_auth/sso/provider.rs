@@ -5,6 +5,7 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use axum::http::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue};
+use axum::http::request::Builder;
 use axum::http::{Method, Request, StatusCode, Uri};
 use data_encoding::BASE64;
 use http_body_util::{BodyExt, Full, Limited};
@@ -171,6 +172,32 @@ impl Provider {
         struct Refusal {
             error: String,
         }
+        let (request, form) = self.exchange_request(settings, secret, &exchange)?;
+        let page = &self.metadata.token_endpoint;
+        let (code, answer) = send(&self.http, page, request, form).await?;
+        if !code.is_success() {
+            let refusal: Refusal = serde_json::from_slice(&answer).unwrap_or_default();
+            return Err(match refusal.error.as_str() {
+                "invalid_client" | "unauthorized_client" => client_refused(),
+                "invalid_grant" => refused_sign_in(),
+                _ if code == StatusCode::UNAUTHORIZED => client_refused(),
+                _ if code.is_client_error() => refused_sign_in(),
+                _ => Problem::provider(format!("{} reports an error.", host_of(page))),
+            });
+        }
+        let tokens: Option<Tokens> = serde_json::from_slice(&answer).ok();
+        tokens
+            .and_then(|tokens| tokens.id_token)
+            .ok_or_else(|| Problem::provider(format!("{} sent no ID token.", host_of(page))))
+    }
+
+    /// The request that exchanges a code, and the form in it.
+    fn exchange_request(
+        &self,
+        settings: &PgSsoSettings,
+        secret: Option<&str>,
+        exchange: &Exchange<'_>,
+    ) -> Result<(Builder, String), Problem> {
         let mut form = Serializer::new(String::new());
         form.append_pair("grant_type", "authorization_code")
             .append_pair("code", exchange.code)
@@ -191,22 +218,7 @@ impl Provider {
                 form.append_pair("client_id", &settings.client_id);
             }
         }
-        let page = &self.metadata.token_endpoint;
-        let (code, answer) = send(&self.http, page, request, form.finish()).await?;
-        if !code.is_success() {
-            let refusal: Refusal = serde_json::from_slice(&answer).unwrap_or_default();
-            return Err(match refusal.error.as_str() {
-                "invalid_client" | "unauthorized_client" => client_refused(),
-                "invalid_grant" => refused_sign_in(),
-                _ if code == StatusCode::UNAUTHORIZED => client_refused(),
-                _ if code.is_client_error() => refused_sign_in(),
-                _ => Problem::provider(format!("{} reports an error.", host_of(page))),
-            });
-        }
-        let tokens: Option<Tokens> = serde_json::from_slice(&answer).ok();
-        tokens
-            .and_then(|tokens| tokens.id_token)
-            .ok_or_else(|| Problem::provider(format!("{} sent no ID token.", host_of(page))))
+        Ok((request, form.finish()))
     }
 
     /// Checks an ID token with the keys that were read, and returns its claims.
@@ -296,7 +308,7 @@ async fn get(http: &PqHttpClient, page: &str) -> Result<Bytes, Problem> {
 async fn send(
     http: &PqHttpClient,
     page: &str,
-    request: axum::http::request::Builder,
+    request: Builder,
     body: String,
 ) -> Result<(StatusCode, Bytes), Problem> {
     let host = host_of(page);
