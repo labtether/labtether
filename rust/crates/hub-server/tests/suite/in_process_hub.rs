@@ -1,7 +1,9 @@
 //! Real end-to-end integration test against an in-process Hub server (no HTTP mocks).
 
 use labtether_cli_client::{Client as CliClient, ProxyEnv, Secret};
-use labtether_client_core::{AlertAckResponse, ClientError, HubClient, HubHealth, NodeSummary};
+use labtether_client_core::{
+    AlertAckResponse, AlertSummary, ClientError, HubClient, HubHealth, NodeSummary,
+};
 use labtether_hub_db::{MIGRATIONS, plan_migrations};
 use labtether_hub_server::TestHub;
 use labtether_mobile_ffi::MobileHubClient;
@@ -212,4 +214,33 @@ async fn hub_heartbeat_alerts_auth_revocation_and_client_round_trip() {
         authed.post_heartbeat("agent-token-test", &online_hb).await,
         Err(ClientError::Unauthorized)
     ));
+}
+
+/// Risk: a client that asks often keeps an old list after a change, or a caller whose access
+/// ended learns from a `304` that nothing changed.
+#[tokio::test]
+async fn a_list_is_sent_again_only_when_it_changed() {
+    let hub = TestHub::start("api-token-test", "agent-token-test").await;
+    let client = HubClient::new(&hub.base_url(), Some("api-token-test".to_owned())).unwrap();
+    let read = async |known: Option<&str>| {
+        let answer = client.read_if_changed::<Vec<AlertSummary>>("api/v2/alerts", known);
+        answer.await.expect("read alerts")
+    };
+    let (alerts, tag) = read(None).await.expect("first answer has the list");
+    assert!(alerts.is_empty());
+    let tag = tag.expect("the list carries a tag");
+    assert!(read(Some(&tag)).await.is_none());
+
+    client
+        .post_heartbeat("agent-token-test", &sample_heartbeat("degraded"))
+        .await
+        .expect("heartbeat accepted");
+    let (alerts, new_tag) = read(Some(&tag)).await.expect("the list changed");
+    assert_eq!(alerts.len(), 1);
+    let new_tag = new_tag.expect("the list carries a tag");
+    assert_ne!(new_tag, tag);
+
+    let stranger = HubClient::new(&hub.base_url(), Some("wrong".to_owned())).unwrap();
+    let refused = stranger.read_if_changed::<Vec<AlertSummary>>("api/v2/alerts", Some(&new_tag));
+    assert!(matches!(refused.await, Err(ClientError::Unauthorized)));
 }

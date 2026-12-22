@@ -10,6 +10,7 @@ pub mod devices;
 pub mod healthcheck;
 pub mod http_util;
 pub mod mcp;
+mod not_modified;
 pub mod pg_backing;
 pub mod routes_admin;
 pub mod routes_auth;
@@ -115,7 +116,8 @@ pub fn router(state: AppState) -> Router {
         .merge(v2_compat_router(v2_compat))
         .merge(ws_router(ws))
         .merge(mcp_router(mcp))
-        .merge(parity_router(parity));
+        .merge(parity_router(parity))
+        .layer(axum::middleware::from_fn(not_modified::answer));
     gate.protect(routes)
 }
 
