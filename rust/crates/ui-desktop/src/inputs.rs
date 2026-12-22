@@ -3,7 +3,7 @@
 
 use gpui::{AppContext, Context, Entity, Subscription};
 use labtether_ui_kit::{Icon, TextInput, TextInputEvent};
-use labtether_ui_state::{ConnectField, DesktopState, Page, PaletteUiEvent};
+use labtether_ui_state::{ConnectField, DesktopState, PaletteUiEvent};
 
 use crate::DesktopShell;
 use crate::incidents::IncidentInputs;
@@ -90,11 +90,7 @@ impl Inputs {
                 }));
             };
         on_change(&inputs.palette, |shell, text, _| {
-            let nodes = &shell.state.nodes;
-            shell
-                .state
-                .palette
-                .apply_event(PaletteUiEvent::SetQuery(text), &Page::ALL, nodes);
+            shell.state.palette_event(PaletteUiEvent::SetQuery(text));
             shell.palette_scroll.scroll_to_item(0);
         });
         on_change(&inputs.devices_filter, |shell, text, _| {

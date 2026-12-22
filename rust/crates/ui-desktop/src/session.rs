@@ -7,7 +7,7 @@ use gpui::{Context, Task, Window};
 use labtether_client_core::people::SignedIn;
 use labtether_ui_state::forms::{Form, OpenForm};
 use labtether_ui_state::{
-    ConnectionState, DeviceStatus, Dialog, HubAction, HubFailure, NodeRecord, Page, ToastLevel,
+    ConnectionState, DeviceStatus, Dialog, HubAction, HubFailure, NodeRecord, ToastLevel,
     sort_devices,
 };
 use tokio::sync::mpsc;
@@ -226,7 +226,7 @@ impl DesktopShell {
                     sort_devices(&mut nodes);
                     changed |= !look_same(&state.nodes, &nodes, &clock);
                     state.set_nodes(nodes);
-                    state.palette.refresh(&Page::ALL, &state.nodes);
+                    state.refresh_palette();
                 }
                 if let Some(alerts) = alerts {
                     let old = state.alerts.to_vec();
@@ -238,6 +238,7 @@ impl DesktopShell {
                 state.mark_connected(now);
                 let had_accounts = state.admin.account_exists;
                 changed |= hub_sync::apply_full_sync_snapshot(state, *lists);
+                state.refresh_palette();
                 if state.admin.account_exists == Some(false) && had_accounts.is_none() {
                     self.next_dialog = Some(NextDialog::CreateOwner);
                 }

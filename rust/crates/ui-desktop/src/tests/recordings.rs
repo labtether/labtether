@@ -3,7 +3,7 @@
 use gpui::TestAppContext;
 use labtether_client_core::recordings::{RecordingList, RecordingRecord, RecordingSettings};
 use labtether_ui_state::forms::FormRequest;
-use labtether_ui_state::{HubAction, Rights, SignInKind};
+use labtether_ui_state::{HubAction, Page, Rights, SignInKind};
 
 use super::{click, connected_state, mount};
 
@@ -71,8 +71,10 @@ fn only_an_admin_gets_to_the_recordings(cx: &mut TestAppContext) {
         state.rights = Some(rights);
         state.admin.recordings = Some(list());
         state.admin.recordings_on_screen = true;
-        let (_view, _hub, _answers, cx) = mount(state, cx);
-        click(cx, "nav-audit-log");
+        let (view, _hub, _answers, cx) = mount(state, cx);
+        // An operator has no menu entry for it, and an old link still leads there.
+        view.update(cx, |shell, cx| shell.select_page(Page::AuditLog, cx));
+        cx.run_until_parked();
         let row = cx.debug_bounds("recording-row-rec-1");
         assert_eq!(row.is_some(), shows, "{role}");
     }

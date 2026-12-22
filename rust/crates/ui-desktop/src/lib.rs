@@ -287,11 +287,7 @@ impl DesktopShell {
         cx: &mut Context<Self>,
     ) {
         let was_open = self.state.palette.open;
-        let target = self
-            .state
-            .palette
-            .apply_event(event, &Page::ALL, &self.state.nodes);
-        match target {
+        match self.state.palette_event(event) {
             Some(PaletteTarget::Page(page)) => self.select_page(page, cx),
             Some(PaletteTarget::Device(asset_id)) => self.open_device(&asset_id, cx),
             None => {}
