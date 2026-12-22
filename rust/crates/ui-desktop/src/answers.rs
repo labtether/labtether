@@ -75,6 +75,7 @@ impl DesktopShell {
     /// The Hub ended the session. The app forgets it and asks who is there.
     fn signed_out(&mut self, cx: &mut Context<Self>) {
         self.session = None;
+        self.terminals.close_all();
         self.state.clear_hub_data();
         self.state.settings.has_token = false;
         if let Some(mut config) = self.session_config.take() {
@@ -134,6 +135,7 @@ impl DesktopShell {
             return;
         };
         config.continue_as(who);
+        self.terminals.close_all();
         self.state.clear_hub_data();
         self.save_hub(&config, cx);
         self.connect_to(config, cx);

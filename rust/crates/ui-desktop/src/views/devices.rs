@@ -21,6 +21,7 @@ use super::parts::{
 };
 use super::{PageView, Ui};
 use crate::DesktopShell;
+use crate::terminal::offers_terminal;
 
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     let state = ui.state;
@@ -147,6 +148,8 @@ fn details(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Div {
     let tone = device_tone(DeviceStatus::parse(&node.status));
     let target = Target::new(id, name.clone());
     let logs_of = target.clone();
+    let terminal_on = target.clone();
+    let has_terminal = offers_terminal(node) && state.can("terminal:write");
     let capabilities: Vec<_> = node
         .capabilities
         .iter()
@@ -168,6 +171,12 @@ fn details(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Div {
                 .flex_wrap()
                 .items_center()
                 .gap(px(8.0))
+                .when(has_terminal, |buttons| {
+                    let button = small(secondary_button("device-terminal", "Open terminal"));
+                    buttons.child(button.on_click(on_click(cx, move |shell, window, cx| {
+                        shell.open_terminal(terminal_on.clone(), window, cx)
+                    })))
+                })
                 .child(
                     small(secondary_button("device-logs", "Logs"))
                         .on_click(on_click(cx, move |shell, _, cx| {

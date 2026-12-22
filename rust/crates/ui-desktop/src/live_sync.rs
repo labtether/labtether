@@ -207,6 +207,9 @@ impl HubSync {
                     Finished::Action(action, result)
                 });
             }
+            HubCommand::OpenTerminal(request) => {
+                tokio::spawn(request.run(self.hub.clone()));
+            }
             HubCommand::Submit(id, request) => {
                 let hub = self.hub.clone();
                 self.tasks

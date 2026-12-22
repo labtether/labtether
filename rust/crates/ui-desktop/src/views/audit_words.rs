@@ -13,7 +13,7 @@ const SHORT_ID: usize = 12;
 pub(super) fn sentence(state: &DesktopState, entry: &AuditLogItem) -> String {
     let who = actor(state, &entry.actor);
     let target = target(state, entry);
-    if let Some(words) = whole_sentence(entry, &target) {
+    if let Some(words) = whole_sentence(entry, &who, &target) {
         return words;
     }
     let Some(Words { did, tried, thing }) = words(entry) else {
@@ -37,7 +37,8 @@ pub(super) fn sentence(state: &DesktopState, entry: &AuditLogItem) -> String {
     }
 }
 
-fn whole_sentence(entry: &AuditLogItem, target: &str) -> Option<String> {
+fn whole_sentence(entry: &AuditLogItem, who: &str, target: &str) -> Option<String> {
+    let summary = entry.summary.trim();
     let target = |other: &str| if target.is_empty() { other } else { target }.to_owned();
     Some(match entry.event.as_str() {
         "auth.login.blocked" => format!(
@@ -51,6 +52,11 @@ fn whole_sentence(entry: &AuditLogItem, target: &str) -> Option<String> {
         "agent.moved_to_credential" => format!("{} got access of its own", target("A device")),
         "alert.opened" => format!("Alert opened on {}", target("a device")),
         "alert.resolved" => format!("Alert resolved on {}", target("a device")),
+        // Otherwise the person closed the tab or left the shell.
+        "terminal.close" if !["Closed in the app.", "The shell ended."].contains(&summary) => {
+            let device = target("a device");
+            format!("The terminal of {who} on {device} ended. {summary}")
+        }
         _ => return None,
     })
 }
@@ -96,6 +102,16 @@ fn words(entry: &AuditLogItem) -> Option<Words> {
         "process.kill" => say("stopped {}", "stop {}", "a process"),
         "packages.install" => say("installed {}", "install {}", "packages"),
         "packages.update" => say("updated {}", "update {}", "packages"),
+        "terminal.open" => say(
+            "opened a terminal on {}",
+            "open a terminal on {}",
+            "a device",
+        ),
+        "terminal.close" => say(
+            "closed the terminal on {}",
+            "close the terminal on {}",
+            "a device",
+        ),
         "device.command" => say("ran {}", "run {}", "a command"),
         "group.create" => say("created the group {}", "create the group {}", ""),
         "group.update" => say("changed the group {}", "change the group {}", ""),
@@ -440,6 +456,20 @@ mod tests {
                 Allowed,
                 "restart nginx",
                 "alice restarted nginx on nas01",
+            ),
+            (
+                "terminal.close",
+                "node-7f",
+                Allowed,
+                "The shell ended.",
+                "alice closed the terminal on nas01",
+            ),
+            (
+                "terminal.close",
+                "node-7f",
+                Allowed,
+                "The device disconnected.",
+                "The terminal of alice on nas01 ended. The device disconnected.",
             ),
             ("auth.login", "", Allowed, "", "alice signed in"),
             (

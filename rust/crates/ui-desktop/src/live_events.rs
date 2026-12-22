@@ -1,5 +1,6 @@
 //! The event stream of the Hub, over post-quantum TLS like everything else. It says that
-//! something changed; the lists themselves still come from the usual requests.
+//! something changed; the lists themselves still come from the usual requests. Terminals open
+//! their sockets here, too.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -39,7 +40,7 @@ struct EventName {
     event: String,
 }
 
-/// How to reach the event stream of one Hub.
+/// How to open a WebSocket on one Hub, first of all its event stream.
 #[derive(Clone)]
 pub(crate) struct EventStream {
     url: Url,
@@ -47,10 +48,10 @@ pub(crate) struct EventStream {
     tls: Arc<ClientConfig>,
 }
 
-trait Duplex: AsyncRead + AsyncWrite + Send + Unpin {}
+pub(crate) trait Duplex: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Duplex for T {}
 
-type Socket = WebSocketStream<Box<dyn Duplex>>;
+pub(crate) type Socket = WebSocketStream<Box<dyn Duplex>>;
 
 impl EventStream {
     /// `None` when the address or the token cannot be used. The app then only asks more often.
@@ -76,7 +77,7 @@ impl EventStream {
     pub(crate) async fn listen(self, events: mpsc::UnboundedSender<HubEvent>) {
         let mut pause = Duration::from_secs(1);
         loop {
-            match tokio::time::timeout(HANDSHAKE_TIMEOUT, self.open()).await {
+            match tokio::time::timeout(HANDSHAKE_TIMEOUT, self.open(&self.url)).await {
                 Ok(Ok(socket)) => {
                     pause = Duration::from_secs(1);
                     if events.send(HubEvent::Connected).is_err()
@@ -94,21 +95,30 @@ impl EventStream {
         }
     }
 
-    async fn open(&self) -> Result<Socket, Refusal> {
-        let host = self.url.host_str().ok_or(Refusal::ForGood)?;
+    /// A socket at another path of the same Hub, or `None` when the Hub does not give one.
+    pub(crate) async fn open_at(&self, path: &str) -> Option<Socket> {
+        let mut url = self.url.clone();
+        let base = url.path().strip_suffix(PATH)?;
+        let path = format!("{base}{path}");
+        url.set_path(&path);
+        let opened = tokio::time::timeout(HANDSHAKE_TIMEOUT, self.open(&url)).await;
+        opened.ok()?.ok()
+    }
+
+    async fn open(&self, url: &Url) -> Result<Socket, Refusal> {
+        let host = url.host_str().ok_or(Refusal::ForGood)?;
         let host = host.trim_matches(['[', ']']);
-        let port = self.url.port_or_known_default().ok_or(Refusal::ForGood)?;
+        let port = url.port_or_known_default().ok_or(Refusal::ForGood)?;
         let tcp = TcpStream::connect((host, port)).await?;
         let _ = tcp.set_nodelay(true);
-        let stream: Box<dyn Duplex> = if self.url.scheme() == "wss" {
+        let stream: Box<dyn Duplex> = if url.scheme() == "wss" {
             let name = ServerName::try_from(host.to_owned()).map_err(|_| Refusal::ForGood)?;
             let connector = TlsConnector::from(Arc::clone(&self.tls));
             Box::new(connector.connect(name, tcp).await?)
         } else {
             Box::new(tcp)
         };
-        let mut request = self
-            .url
+        let mut request = url
             .as_str()
             .into_client_request()
             .map_err(|_| Refusal::ForGood)?;
