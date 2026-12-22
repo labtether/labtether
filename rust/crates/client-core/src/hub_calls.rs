@@ -15,7 +15,7 @@ use crate::hub_records::{
 use crate::{ClientError, HubClient};
 
 /// Name and password of the first admin account.
-#[derive(Clone, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct FirstAccount {
     pub username: String,
     pub password: String,
@@ -32,7 +32,7 @@ impl fmt::Debug for FirstAccount {
 }
 
 /// What a new API key may do.
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct NewApiKey {
     pub name: String,
     /// `viewer`, `operator` or `admin`.
@@ -42,7 +42,7 @@ pub struct NewApiKey {
 }
 
 /// A new API key. The Hub sends `secret` this once.
-#[derive(Clone, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 pub struct CreatedApiKey {
     pub id: String,
     pub name: String,
@@ -190,7 +190,10 @@ impl HubClient {
         self.read("edges").await
     }
 
-    async fn read<T: for<'de> Deserialize<'de>>(&self, path: &str) -> Result<T, ClientError> {
+    pub(crate) async fn read<T: for<'de> Deserialize<'de>>(
+        &self,
+        path: &str,
+    ) -> Result<T, ClientError> {
         let path = format!("api/v2/{path}");
         self.send_json(Method::GET, &path, Option::<&()>::None)
             .await

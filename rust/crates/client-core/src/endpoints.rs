@@ -237,7 +237,8 @@ fn build_query_path(base: &str, params: &[(&str, &str)]) -> String {
     format!("{base}?{}", serializer.finish())
 }
 
-fn logs_path(asset_id: Option<&str>, level: Option<&str>, limit: Option<u32>) -> String {
+/// The address of [`HubClient::list_logs`], for [`HubClient::read_if_changed`].
+pub fn logs_path(asset_id: Option<&str>, level: Option<&str>, limit: Option<u32>) -> String {
     let limit_text = limit.map(|n| n.to_string());
     let mut params = Vec::new();
     if let Some(id) = asset_id.map(str::trim).filter(|s| !s.is_empty()) {
@@ -252,7 +253,8 @@ fn logs_path(asset_id: Option<&str>, level: Option<&str>, limit: Option<u32>) ->
     build_query_path("api/v2/logs", &params)
 }
 
-fn audit_events_path(limit: Option<u32>) -> String {
+/// The address of [`HubClient::list_audit_events`], for [`HubClient::read_if_changed`].
+pub fn audit_events_path(limit: Option<u32>) -> String {
     let limit_text = limit.map(|n| n.to_string());
     let mut params = Vec::new();
     if let Some(ref count) = limit_text {

@@ -10,8 +10,16 @@ use crate::{ClientError, HubClient};
 /// A maintenance window of a group.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MaintenanceWindow {
+    #[serde(default)]
+    pub id: String,
     pub start_unix: i64,
     pub end_unix: i64,
+    #[serde(default)]
+    pub suppress_alerts: bool,
+    #[serde(default)]
+    pub block_actions: bool,
+    #[serde(default)]
+    pub block_updates: bool,
 }
 
 /// A group from `GET /api/v2/groups`.
@@ -40,6 +48,8 @@ pub struct ActionRecord {
     pub last_run_unix: Option<i64>,
     #[serde(default)]
     pub last_run_status: Option<String>,
+    #[serde(default)]
+    pub last_run_error: Option<String>,
 }
 
 /// A schedule from `GET /api/v2/schedules`.
@@ -61,6 +71,8 @@ pub struct ScheduleRecord {
     pub last_run_unix: Option<i64>,
     #[serde(default)]
     pub last_run_status: Option<String>,
+    #[serde(default)]
+    pub last_error: Option<String>,
 }
 
 impl HubClient {

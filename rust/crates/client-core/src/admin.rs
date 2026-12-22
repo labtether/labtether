@@ -17,6 +17,17 @@ pub struct UserSummary {
     pub auth_provider: String,
     #[serde(default)]
     pub created_unix: i64,
+    #[serde(default)]
+    pub display_name: String,
+    #[serde(default)]
+    pub disabled: bool,
+    /// False for an account without a password, made by an older Hub.
+    #[serde(default = "yes")]
+    pub can_sign_in: bool,
+}
+
+const fn yes() -> bool {
+    true
 }
 
 /// An API key from `GET /api/v2/api-keys`. The key itself is never listed.
@@ -32,6 +43,15 @@ pub struct ApiKeySummary {
     pub expires_unix: Option<i64>,
     #[serde(default)]
     pub revoked: bool,
+    #[serde(default)]
+    pub scopes: Vec<String>,
+    /// The first characters of the key, to tell keys apart.
+    #[serde(default)]
+    pub prefix: String,
+    #[serde(default)]
+    pub last_used_unix: Option<i64>,
+    #[serde(default)]
+    pub created_by: Option<String>,
 }
 
 /// An enrollment token from `GET /api/v2/enrollment/tokens`. The token itself is never listed.

@@ -60,6 +60,8 @@ pub struct PowerActionRequestDto {
 /// Response returned by `POST /api/v2/assets/{asset_id}/power`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PowerActionResponseDto {
+    /// The v3 Hub calls it `request_id`.
+    #[serde(alias = "request_id")]
     pub id: String,
     pub asset_id: String,
     pub action: String,
