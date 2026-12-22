@@ -4,6 +4,7 @@
 mod capture;
 
 use std::path::Path;
+use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -15,7 +16,7 @@ use ashpd::desktop::screencast::{
     CursorMode, Screencast, SelectSourcesOptions, SourceType, Stream,
 };
 use ashpd::desktop::{PersistMode, ResponseError, Session};
-use futures_util::StreamExt;
+use futures_util::{Stream as Signals, StreamExt};
 use labtether_agent_platform::screen::Obstacle;
 use labtether_agent_security::screen_stream;
 use labtether_rfb::{KeyPress, Rect};
@@ -92,10 +93,9 @@ async fn open_to_watch() -> Result<Source, ashpd::Error> {
     let is_closed = Arc::new(AtomicBool::new(false));
     let (open, mut done) = mpsc::unbounded_channel();
     let screen = Capture::start(pictures, places, Arc::clone(&is_closed), open)?;
-    let mut closed = Box::pin(session.receive_closed().await?);
     tokio::spawn(async move {
         tokio::select! {
-            _ = closed.next() => is_closed.store(true, Ordering::Release),
+            () = until_closed(session.receive_closed()) => is_closed.store(true, Ordering::Release),
             _ = done.recv() => {}
         }
         let _ = session.close().await;
@@ -130,10 +130,9 @@ async fn open_to_control() -> Result<Source, ashpd::Error> {
     let (moves, next) = mpsc::unbounded_channel();
     let monitors = places.clone();
     let screen = Capture::start(pictures, places, Arc::clone(&is_closed), moves.clone())?;
-    let mut closed = Box::pin(session.receive_closed().await?);
     tokio::spawn(async move {
         tokio::select! {
-            _ = closed.next() => is_closed.store(true, Ordering::Release),
+            () = until_closed(session.receive_closed()) => is_closed.store(true, Ordering::Release),
             () = act(&portal, &session, next, &monitors) => {}
         }
         let _ = session.close().await;
@@ -143,6 +142,13 @@ async fn open_to_control() -> Result<Source, ashpd::Error> {
         screen: Box::new(screen),
         hands: Some(Box::new(hands)),
     })
+}
+
+/// The person at the device ends it with the means of the desktop, or the desktop is gone.
+async fn until_closed<S: Signals>(closed: impl Future<Output = Result<S, ashpd::Error>>) {
+    if let Ok(closed) = closed.await {
+        let _ = pin!(closed).next().await;
+    }
 }
 
 /// One monitor: its number in PipeWire and where it lies on the picture.

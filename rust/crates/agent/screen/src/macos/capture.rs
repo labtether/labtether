@@ -45,7 +45,7 @@ impl Capture {
         let numbered = displays.iter().enumerate();
         let streams = numbered
             .map(|(index, display)| Stream::start(display, index, shows_pointer, &pictures))
-            .collect::<Result<_, _>>()
+            .collect::<Result<Vec<_>, _>>()
             .map_err(Stop::lost)?;
         Ok(Self {
             shows_pointer,

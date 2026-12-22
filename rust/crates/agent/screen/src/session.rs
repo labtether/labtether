@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use labtether_agent_platform::screen::{DATA, END, MAX_PART_BYTES, Order, part_head};
 use labtether_rfb::{GREETING, Host, KeyPress, Mode, Takes, Wish, copied_text};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::sync::{broadcast, mpsc};
 use tokio::time::{sleep, timeout};
 
@@ -16,7 +16,7 @@ use crate::door::Stream;
 use crate::helper::Shared;
 use crate::lock::Lock;
 use crate::notice::{Answer, Notice, Notices};
-use crate::source::{self, Hands, Screen, Source};
+use crate::source::{self, Hands, Screen, Source, Stop};
 use paint::Look;
 
 /// The app waits a little longer than this.
@@ -199,7 +199,7 @@ async fn pass(
     let (pictures, mut painted) = mpsc::channel(WAITING_PICTURES);
     let (answers, mut answered) = mpsc::unbounded_channel();
     if !start_painter(source.screen, wanted, pictures.clone()) {
-        return end(NO_NOTICE);
+        return Some(Stop::lost("there is no thread for the pictures").0);
     }
     let mut input = Input {
         host: Host::new(mode, size, NAME),

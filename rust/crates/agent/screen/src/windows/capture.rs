@@ -74,7 +74,7 @@ impl Capture {
             height: monitor.bottom.abs_diff(monitor.top),
         };
         self.monitors = found.iter().map(place).collect();
-        let views = found.iter().map(|monitor| {
+        let views = found.iter().map(|monitor| -> Result<View, String> {
             let handle = windows_capture::monitor::Monitor::from_raw_hmonitor(monitor.handle);
             let formats = [DxgiDuplicationFormat::Bgra8];
             let frames = DxgiDuplicationApi::new_options(handle, &formats);
@@ -84,7 +84,7 @@ impl Capture {
                 has_picture: false,
             })
         });
-        self.views = views.collect::<Result<_, String>>()?;
+        self.views = views.collect::<Result<_, _>>()?;
         Ok(())
     }
 

@@ -61,21 +61,23 @@ fn listen(shared: Shared) -> std::io::Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    runtime.block_on(async {
-        let mut door = Door::open()?;
-        log::info!("the screen helper is ready");
-        loop {
-            match door.next().await {
-                Ok(stream) => {
-                    tokio::spawn(answer(stream, shared.clone()));
-                }
-                Err(error) => {
-                    log::warn!("the agent could not connect: {error}");
-                    tokio::time::sleep(PAUSE).await;
-                }
+    runtime.block_on(serve(shared))
+}
+
+async fn serve(shared: Shared) -> std::io::Result<()> {
+    let mut door = Door::open()?;
+    log::info!("the screen helper is ready");
+    loop {
+        match door.next().await {
+            Ok(stream) => {
+                tokio::spawn(answer(stream, shared.clone()));
+            }
+            Err(error) => {
+                log::warn!("the agent could not connect: {error}");
+                tokio::time::sleep(PAUSE).await;
             }
         }
-    })
+    }
 }
 
 async fn answer(mut stream: Stream, shared: Shared) {

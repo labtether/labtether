@@ -245,7 +245,7 @@ impl Stream {
         };
         let queue = DispatchQueue::new("com.labtether.screen", DispatchQueueAttr::SERIAL);
         let kind = SCStreamOutputType::Screen;
-        let receiver = ProtocolObject::from_ref(&*output);
+        let receiver: &ProtocolObject<dyn SCStreamOutput> = ProtocolObject::from_ref(&*output);
         // SAFETY: the stream keeps the output and the queue for as long as it needs them.
         let added = unsafe {
             stream.addStreamOutput_type_sampleHandlerQueue_error(receiver, kind, Some(&queue))

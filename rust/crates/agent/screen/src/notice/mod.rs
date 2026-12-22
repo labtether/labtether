@@ -5,8 +5,8 @@ mod card;
 mod draw;
 
 use std::process::ExitCode;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use winit::application::ApplicationHandler;
@@ -30,7 +30,8 @@ pub enum Answer {
 /// Opens notices from any thread.
 #[derive(Clone)]
 pub struct Notices {
-    windows: EventLoopProxy<Request>,
+    /// On Windows only one thread at a time may use it.
+    windows: Arc<Mutex<EventLoopProxy<Request>>>,
     next: Arc<AtomicU64>,
     questions: Arc<AtomicUsize>,
 }
@@ -82,14 +83,20 @@ impl Notices {
     }
 
     pub fn quit(&self) {
-        let _ = self.windows.send_event(Request::Quit);
+        let _ = self.windows().send_event(Request::Quit);
+    }
+
+    fn windows(&self) -> EventLoopProxy<Request> {
+        let windows = self.windows.lock();
+        windows.unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     fn open(&self, text: String, questions: Option<Arc<AtomicUsize>>) -> Notice {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tell, answers) = mpsc::unbounded_channel();
+        let windows = self.windows();
         // When the windows are gone, the notice has no answers, and so the screen stays closed.
-        let _ = self.windows.send_event(Request::Open {
+        let _ = windows.send_event(Request::Open {
             id,
             text,
             is_question: questions.is_some(),
@@ -97,7 +104,7 @@ impl Notices {
         });
         Notice {
             id,
-            windows: self.windows.clone(),
+            windows,
             answers,
             questions,
         }
@@ -141,7 +148,7 @@ pub fn prepare() -> Result<Windows, EventLoopError> {
 impl Windows {
     pub fn notices(&self) -> Notices {
         Notices {
-            windows: self.0.create_proxy(),
+            windows: Arc::new(Mutex::new(self.0.create_proxy())),
             next: Arc::default(),
             questions: Arc::default(),
         }
