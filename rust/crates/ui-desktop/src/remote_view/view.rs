@@ -63,9 +63,9 @@ impl RemoteScreen {
         };
         let size = |id: &'static str, label: &'static str, is_scaled: bool| {
             segment(id, label, self.is_scaled == is_scaled).on_click(cx.listener(
-                move |screen, _, _, cx| {
+                move |screen, _, window, cx| {
                     screen.is_scaled = is_scaled;
-                    cx.notify();
+                    screen.take_keyboard(window, cx);
                 },
             ))
         };
@@ -74,26 +74,24 @@ impl RemoteScreen {
         } else {
             "Full screen"
         };
-        div()
+        // First in the row, so that no other button moves when the device copies text.
+        let buttons = div()
             .flex()
-            .flex_none()
             .flex_row()
             .flex_wrap()
+            .justify_end()
             .items_center()
             .gap(px(8.0))
-            .when(self.is_full_screen, |bar| bar.px(px(12.0)).pt(px(12.0)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(160.0))
-                    .child(
-                        div()
-                            .text_name()
-                            .truncate()
-                            .child(self.device_name().to_owned()),
-                    )
-                    .child(div().text_meta().truncate().child(hint)),
-            )
+            .when(has_text, |bar| {
+                bar.child(
+                    small(secondary_button("screen-copy-clipboard", "Get clipboard")).on_click(
+                        cx.listener(|screen, _, window, cx| {
+                            screen.copy_from_device(cx);
+                            screen.take_keyboard(window, cx);
+                        }),
+                    ),
+                )
+            })
             .child(
                 segments()
                     .child(size("screen-scaled", "Scaled", true))
@@ -120,12 +118,6 @@ impl RemoteScreen {
                     ),
                 )
             })
-            .when(has_text, |bar| {
-                bar.child(
-                    small(secondary_button("screen-copy-clipboard", "Copy clipboard"))
-                        .on_click(cx.listener(|screen, _, _, cx| screen.copy_from_device(cx))),
-                )
-            })
             .child(
                 small(secondary_button("screen-full-screen", full_screen)).on_click(cx.listener(
                     |screen, _, window, cx| {
@@ -137,7 +129,30 @@ impl RemoteScreen {
             .child(
                 small(quiet_button("screen-disconnect", "Disconnect"))
                     .on_click(cx.listener(|screen, _, window, cx| screen.disconnect(window, cx))),
+            );
+        div()
+            .flex()
+            .flex_none()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap_x(px(16.0))
+            .gap_y(px(8.0))
+            .when(self.is_full_screen, |bar| bar.px(px(12.0)).pt(px(12.0)))
+            .child(
+                div()
+                    .flex_1()
+                    // Room for the whole hint. The buttons take their own line when it does not fit.
+                    .min_w(px(230.0))
+                    .child(
+                        div()
+                            .text_name()
+                            .truncate()
+                            .child(self.device_name().to_owned()),
+                    )
+                    .child(div().text_meta().truncate().child(hint)),
             )
+            .child(buttons)
     }
 
     /// After a button, so that the person can type on.
