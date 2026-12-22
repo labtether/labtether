@@ -9,6 +9,7 @@ pub mod fleet_calls;
 pub mod fleet_records;
 pub mod hub_calls;
 pub mod hub_records;
+pub mod incidents;
 mod optional_time;
 pub mod people;
 pub mod raw_http;

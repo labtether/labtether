@@ -2,6 +2,7 @@
 
 use labtether_ui_state::{AuditLogItem, AuditOutcome, DesktopState};
 
+use super::incident_words;
 use super::words::event_words;
 
 /// The actor that the Hub writes for its own API token.
@@ -56,14 +57,14 @@ fn whole_sentence(entry: &AuditLogItem, target: &str) -> Option<String> {
 }
 
 /// `{}` is the target, or `thing` when its name is gone.
-struct Words {
+pub(super) struct Words {
     did: &'static str,
     /// Follows "could not".
     tried: &'static str,
     thing: &'static str,
 }
 
-const fn say(did: &'static str, tried: &'static str, thing: &'static str) -> Words {
+pub(super) const fn say(did: &'static str, tried: &'static str, thing: &'static str) -> Words {
     Words { did, tried, thing }
 }
 
@@ -184,6 +185,7 @@ fn words(entry: &AuditLogItem) -> Option<Words> {
             "delete the update plan {}",
             "",
         ),
+        event if event.starts_with("incident.") => return incident_words::of_audit(event),
         "backup.restore" => say("restored a backup", "restore a backup", ""),
         "setting.update" => say("changed the setting {}", "change the setting {}", ""),
         _ => return None,
@@ -198,7 +200,7 @@ fn thing(entry: &AuditLogItem) -> &'static str {
     }
 }
 
-fn actor(state: &DesktopState, id: &str) -> String {
+pub(super) fn actor(state: &DesktopState, id: &str) -> String {
     match id {
         "" => "The Hub".to_owned(),
         HUB_TOKEN => "The Hub API token".to_owned(),
@@ -263,6 +265,7 @@ fn target(state: &DesktopState, entry: &AuditLogItem) -> String {
             None => named_elsewhere(state, id).unwrap_or_default(),
         },
         event if names_its_target(event) => entry.summary.trim().to_owned(),
+        event if event.starts_with("incident.") => entry.summary.trim().to_owned(),
         "group.update" | "maintenance.start" | "maintenance.end" | "action.run"
         | "schedule.run" | "webhook.test" | "update_plan.run" => {
             let (infra, jobs) = (&state.infra, &state.automation);

@@ -13,6 +13,7 @@ use labtether_ui_state::{
 use tokio::sync::mpsc;
 
 use crate::clock::Clock;
+use crate::live_incidents::IncidentLook;
 use crate::services::{LivePlatformServices, LogQuery, PlatformServices, Watch};
 use crate::{DesktopShell, HubUpdate, LiveHubConfig, hub_sync};
 
@@ -28,6 +29,8 @@ pub(crate) struct HubSession {
     pub services: Arc<dyn PlatformServices>,
     /// What the Hub side knows about the screen.
     watched: Option<Watch>,
+    /// Which incidents it was asked to follow. `None` before the first time.
+    pub looked: Option<Option<IncidentLook>>,
     _updates: Task<()>,
 }
 
@@ -99,6 +102,7 @@ impl DesktopShell {
             id,
             services,
             watched: None,
+            looked: None,
             _updates: task,
         }
     }
@@ -137,6 +141,7 @@ impl DesktopShell {
             session.services.watch(watch.clone());
             session.watched = Some(watch);
         }
+        self.follow_incidents();
     }
 
     /// Opens the dialog that an answer of the Hub asked for.
@@ -218,6 +223,13 @@ impl DesktopShell {
                 self.form_done(id, result, cx);
                 changed = true;
             }
+            HubUpdate::Incidents(update) => changed = self.incidents_answered(update, cx),
+        }
+        if self.state.connection != connection
+            && let Some(session) = &mut self.session
+        {
+            // A Hub that was not there has not heard what to follow.
+            session.looked = None;
         }
         if changed || self.state.connection != connection {
             cx.notify();
@@ -226,10 +238,11 @@ impl DesktopShell {
 
     /// Asks the Hub for everything again.
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
-        let Some(session) = &self.session else {
+        let Some(session) = &mut self.session else {
             return;
         };
         session.services.request_refresh();
+        session.looked = None;
         if self.state.connection != ConnectionState::Connected {
             self.state.begin_connect();
         }

@@ -7,6 +7,7 @@
 //! - `hub_lists` names the lists of the Hub, and `hub_map` turns them into rows.
 //! - `launch` opens the window first and then finds the Hub.
 //! - `connect` sets up the Hub, and `store` remembers it.
+//! - `incidents` is what a person does with incidents, and `live_incidents` asks the Hub.
 //! - `form_dialog` runs the forms, and `hub_calls` sends every change.
 
 mod answers;
@@ -17,11 +18,13 @@ mod hub_calls;
 mod hub_lists;
 mod hub_map;
 pub mod hub_sync;
+mod incidents;
 mod inputs;
 pub mod keybindings;
 mod launch;
 mod live;
 mod live_events;
+mod live_incidents;
 mod live_sync;
 pub mod services;
 mod session;
@@ -46,6 +49,7 @@ pub use hub_lists::{FullSyncSnapshot, ListAnswer};
 use inputs::Inputs;
 pub use launch::{Environment, Startup};
 pub use live::{ActionAnswer, DEFAULT_POLL_INTERVAL, HubUpdate, LiveHubConfig};
+pub use live_incidents::{IncidentCommand, IncidentLook, IncidentUpdate};
 pub use services::{LivePlatformServices, LogQuery, PlatformServices, Watch};
 use session::{Candidate, HubSession, NextDialog};
 pub use store::{HubStore, SavedHub};
@@ -253,7 +257,7 @@ impl DesktopShell {
         let first = match dialog {
             // Enter must not carry out something a person has not read yet.
             Dialog::Confirm(_) => &self.cancel_focus,
-            Dialog::Connection | Dialog::Form(_) => &self.dialog_focus,
+            Dialog::Connection | Dialog::Form(_) | Dialog::Incident(_) => &self.dialog_focus,
         };
         window.focus(first, cx);
         self.state.dialog = Some(dialog);
@@ -263,7 +267,7 @@ impl DesktopShell {
     /// A form that was sent stays until the Hub has answered: the answer may hold a key that is
     /// shown only once.
     pub(crate) fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.state.form_mut().is_some_and(|form| form.sending) {
+        if self.state.form_mut().is_some_and(|form| form.sending) || self.incident_is_sent() {
             return;
         }
         if self.state.dialog.take() == Some(Dialog::Connection) {
@@ -295,6 +299,7 @@ impl DesktopShell {
             Page::Services => infra.selected_service_id = None,
             Page::Groups => infra.selected_group_id = None,
             Page::Containers => infra.show_container_hosts = false,
+            Page::Alerts => return self.choose_incident(None, cx),
             Page::Actions => self.state.automation.selected_action_id = None,
             Page::Schedules => self.state.automation.selected_schedule_id = None,
             _ => {}

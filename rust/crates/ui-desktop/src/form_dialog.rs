@@ -173,6 +173,9 @@ impl DesktopShell {
 
     /// The main button of the form, or Enter in one of its fields.
     pub(crate) fn submit_form(&mut self, cx: &mut Context<Self>) {
+        if self.submit_incident(cx) {
+            return;
+        }
         self.send_form(|request| request, cx);
     }
 

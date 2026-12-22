@@ -19,6 +19,7 @@ use crate::hub_calls;
 use crate::hub_lists::{FullSyncSnapshot, List, ListSet, ListTags, Outcome, fetch_lists};
 use crate::live::{ActionAnswer, Hub, HubCommand, HubUpdate, REQUEST_TIMEOUT};
 use crate::live_events::HubEvent;
+use crate::live_incidents::LiveIncidents;
 use crate::services::{LogQuery, Watch};
 
 /// The Hub waits up to 20 seconds for a device before it says that a run is still going on.
@@ -66,6 +67,7 @@ pub(crate) struct HubSync {
     updates: mpsc::UnboundedSender<HubUpdate>,
     watch: Option<Watch>,
     tasks: JoinSet<Finished>,
+    incidents: LiveIncidents,
     syncing: bool,
     due: Due,
     tags: Tags,
@@ -101,6 +103,7 @@ impl HubSync {
             updates,
             watch,
             tasks: JoinSet::new(),
+            incidents: LiveIncidents::new(poll_interval),
             syncing: false,
             due: Self::everything(),
             tags: Tags::default(),
@@ -199,6 +202,9 @@ impl HubSync {
                 self.due = Self::everything();
             }
             HubCommand::Watch(watch) => self.look_elsewhere(watch),
+            HubCommand::Incidents(command) => {
+                self.incidents.take(command, &self.hub, &self.updates);
+            }
             HubCommand::Run(action) => {
                 let hub = self.hub.clone();
                 self.tasks.spawn(async move {

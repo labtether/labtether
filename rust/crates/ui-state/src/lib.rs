@@ -6,6 +6,7 @@ mod automation_ui;
 mod connection;
 pub mod forms;
 mod hub_action;
+pub mod incidents;
 mod infra;
 mod logs;
 mod notifications;
@@ -19,6 +20,7 @@ mod topology;
 use std::collections::HashMap;
 
 use forms::OpenForm;
+use incidents::{IncidentDialog, IncidentsState};
 
 pub use access::{
     AccessState, DEFAULT_TERMINAL_MAX_LINES, FileBreadcrumb, FileBrowserState, FileEntry,
@@ -246,6 +248,8 @@ pub enum Dialog {
     /// Sets up or changes the Hub, using [`DesktopState::connect_form`].
     Connection,
     Form(Box<OpenForm>),
+    /// Opens or changes an incident.
+    Incident(Box<IncidentDialog>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -278,6 +282,7 @@ pub struct DesktopState {
     pub rights: Option<Rights>,
     pub infra: InfraState,
     pub access: AccessState,
+    pub incidents: IncidentsState,
     pub automation: AutomationUiState,
     pub admin: AdminUiState,
     pub palette: CommandPaletteState,
@@ -311,6 +316,7 @@ impl Default for DesktopState {
             rights: None,
             infra: InfraState::default(),
             access: AccessState::default(),
+            incidents: IncidentsState::default(),
             automation: AutomationUiState::default(),
             admin: AdminUiState::default(),
             palette: CommandPaletteState::default(),
@@ -374,6 +380,7 @@ impl DesktopState {
         self.rights = None;
         self.infra = fresh.infra;
         self.access = fresh.access;
+        self.incidents = fresh.incidents;
         self.automation = fresh.automation;
         self.admin = fresh.admin;
         self.pending.clear();

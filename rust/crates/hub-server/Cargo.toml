@@ -17,6 +17,7 @@ http-body-util.workspace = true
 hyper.workspace = true
 hyper-rustls.workspace = true
 hyper-util = { workspace = true, features = ["client-legacy", "http1", "service", "tokio"] }
+jiff.workspace = true
 labtether-client-core.workspace = true
 labtether-connector-docker.workspace = true
 labtether-connector-integrations.workspace = true

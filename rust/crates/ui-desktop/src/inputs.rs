@@ -6,11 +6,15 @@ use labtether_ui_kit::{Icon, TextInput, TextInputEvent};
 use labtether_ui_state::{ConnectField, DesktopState, Page, PaletteUiEvent};
 
 use crate::DesktopShell;
+use crate::incidents::IncidentInputs;
 
 pub(crate) struct Inputs {
     pub palette: Entity<TextInput>,
     pub devices_filter: Entity<TextInput>,
     pub logs_filter: Entity<TextInput>,
+    pub incident_note: Entity<TextInput>,
+    /// While a dialog is about an incident.
+    pub incident: Option<IncidentInputs>,
     pub hub_address: Entity<TextInput>,
     pub api_token: Entity<TextInput>,
     pub username: Entity<TextInput>,
@@ -44,6 +48,9 @@ impl Inputs {
                 input.set_text(state.access.logs.rows().filter().query.clone(), cx);
                 input
             }),
+            incident_note: cx
+                .new(|cx| TextInput::new("incident-note", "Note", cx).placeholder("Add a note")),
+            incident: None,
             hub_address: cx.new(|cx| {
                 TextInput::new("hub-address", "Hub address", cx).placeholder("https://hub01:8443")
             }),

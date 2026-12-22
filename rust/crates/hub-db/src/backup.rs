@@ -10,10 +10,10 @@ use crate::store::{StoreError, StoredAlert, StoredAsset, unix_now};
 /// Legacy JSON snapshot schema version covering `assets` and `alert_incidents`.
 pub const SNAPSHOT_FORMAT_VERSION_V1: u32 = 1;
 
-/// Current JSON snapshot schema version covering all 35 PostgreSQL tables (`0001`–`0010`).
+/// Current JSON snapshot schema version covering the PostgreSQL tables of [`ALL_BACKUP_TABLES`].
 pub const SNAPSHOT_FORMAT_VERSION: u32 = 2;
 
-/// All 35 PostgreSQL tables in foreign-key dependency order (parents before children).
+/// PostgreSQL tables in a backup, in foreign-key dependency order (parents before children).
 pub const ALL_BACKUP_TABLES: &[&str] = &[
     "assets",
     "alert_incidents",
@@ -35,6 +35,7 @@ pub const ALL_BACKUP_TABLES: &[&str] = &[
     "alert_silences",
     "incidents",
     "incident_notes",
+    "device_incidents",
     "saved_actions",
     "schedules",
     "webhooks",
@@ -54,7 +55,7 @@ pub const ALL_BACKUP_TABLES: &[&str] = &[
 
 /// Point-in-time JSON backup snapshot of Hub storage.
 ///
-/// Format version `2` carries full row dumps for all 35 PostgreSQL tables in `tables`
+/// Format version `2` carries full row dumps for all of these PostgreSQL tables in `tables`
 /// alongside the top-level `assets` and `alerts` projections. Format version `1`
 /// snapshots (`assets` and `alerts` only) remain accepted on restore.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -178,8 +179,8 @@ mod tests {
     /// Risk: dropping tables from the backup registry or breaking v1 restore compatibility
     /// would cause silent data loss on disaster recovery or upgrades.
     #[test]
-    fn snapshot_validates_all_35_tables_and_preserves_v1_restore() {
-        assert_eq!(ALL_BACKUP_TABLES.len(), 35);
+    fn snapshot_validates_all_tables_and_preserves_v1_restore() {
+        assert_eq!(ALL_BACKUP_TABLES.len(), 36);
 
         let v1_json = br#"{
             "format_version": 1,

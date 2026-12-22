@@ -59,3 +59,6 @@ mod last_seen;
 
 #[path = "suite/connector_last_seen.rs"]
 mod connector_last_seen;
+
+#[path = "suite/incidents.rs"]
+mod incidents;

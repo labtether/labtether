@@ -22,6 +22,8 @@ pub enum HubFailure {
     UnknownAnswer,
     /// Somebody else changed the group that this app tried to change.
     GroupChanged,
+    /// The same for an incident.
+    IncidentChanged,
     /// The Hub said why, in a sentence.
     Said(String),
 }
@@ -41,6 +43,7 @@ impl HubFailure {
             Self::GroupChanged => {
                 "Someone else changed this group. Check it and save again.".to_owned()
             }
+            Self::IncidentChanged => "Someone else changed this incident first.".to_owned(),
             Self::Said(sentence) => sentence.clone(),
         }
     }

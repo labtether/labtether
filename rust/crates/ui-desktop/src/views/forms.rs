@@ -5,7 +5,8 @@ use std::ops::Range;
 
 use gpui::{
     AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, uniform_list,
+    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
+    uniform_list,
 };
 use labtether_ui_kit::{
     Icon, TextStyles, clickable, dialog, dialog_footer, field_label, icon, list_row, note,
@@ -336,6 +337,24 @@ fn member(shell: &DesktopShell, index: usize, cx: &Context<DesktopShell>) -> Opt
         return None;
     };
     let chosen = form.members.contains(&id);
+    Some(
+        tick_row(format!("member-{id}"), name, chosen)
+            .on_click(on_click(cx, move |shell, _, cx| {
+                shell.change_form(
+                    |form| {
+                        if let Form::Group(form) = form {
+                            form.toggle(&id);
+                        }
+                    },
+                    cx,
+                );
+            }))
+            .into_any_element(),
+    )
+}
+
+/// A name with a tick when it is chosen.
+pub(super) fn tick_row(id: String, name: String, chosen: bool) -> Stateful<Div> {
     let mark = div()
         .flex()
         .flex_none()
@@ -350,29 +369,16 @@ fn member(shell: &DesktopShell, index: usize, cx: &Context<DesktopShell>) -> Opt
                 .bg(solid(theme().accent))
                 .child(icon(Icon::Check, 12.0, solid(theme().on_accent)))
         });
-    Some(
-        clickable(list_row(format!("member-{id}")), false)
-            .role(gpui::Role::CheckBox)
-            .aria_selected(chosen)
-            .child(mark)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .text_body()
-                    .truncate()
-                    .child(name),
-            )
-            .on_click(on_click(cx, move |shell, _, cx| {
-                shell.change_form(
-                    |form| {
-                        if let Form::Group(form) = form {
-                            form.toggle(&id);
-                        }
-                    },
-                    cx,
-                );
-            }))
-            .into_any_element(),
-    )
+    clickable(list_row(id), false)
+        .role(gpui::Role::CheckBox)
+        .aria_selected(chosen)
+        .child(mark)
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .text_body()
+                .truncate()
+                .child(name),
+        )
 }

@@ -20,6 +20,7 @@ use tokio::time::timeout;
 
 use crate::hub_lists::FullSyncSnapshot;
 use crate::live_events::EventStream;
+use crate::live_incidents::{IncidentCommand, IncidentUpdate};
 use crate::live_sync::HubSync;
 use crate::services::Watch;
 
@@ -71,6 +72,7 @@ pub(crate) enum HubCommand {
     Run(HubAction),
     Submit(u64, FormRequest),
     Watch(Watch),
+    Incidents(IncidentCommand),
 }
 
 /// What the Hub sent. Lists come only when something in them changed, so an app that nobody
@@ -99,6 +101,7 @@ pub enum HubUpdate {
         id: u64,
         result: Result<FormAnswer, HubFailure>,
     },
+    Incidents(IncidentUpdate),
 }
 
 /// What came back with an action that the Hub carried out.
@@ -151,6 +154,10 @@ impl LiveHubWorker {
 
     pub(crate) fn watch(&self, watch: Watch) {
         self.send(HubCommand::Watch(watch));
+    }
+
+    pub(crate) fn incidents(&self, command: IncidentCommand) {
+        self.send(HubCommand::Incidents(command));
     }
 
     fn send(&self, command: HubCommand) {
@@ -230,6 +237,10 @@ async fn open_hub(
                     id,
                     result: Err(failure.clone()),
                 },
+                HubCommand::Incidents(command) => match command.refused(failure.clone()) {
+                    Some(answer) => HubUpdate::Incidents(answer),
+                    None => continue,
+                },
             };
             updates.send(answer).ok()?;
         }
@@ -282,6 +293,7 @@ impl Hub {
             ClientError::Unauthorized => HubFailure::TokenRefused,
             ClientError::HttpStatus { .. } => match error.hub_code().as_deref() {
                 Some("group_changed") => HubFailure::GroupChanged,
+                Some("incident_changed") => HubFailure::IncidentChanged,
                 _ => error
                     .hub_sentence()
                     .map_or(HubFailure::UnknownAnswer, HubFailure::Said),

@@ -6,6 +6,7 @@ pub mod automation;
 pub mod device_alerts;
 pub mod device_details;
 pub mod groups;
+pub mod incidents;
 pub mod operations;
 pub mod secrets;
 pub mod telemetry;

@@ -21,6 +21,7 @@ use crate::audit_log::AuditLog;
 use crate::daemons::collector::CollectorSupervisor;
 use crate::data_key::{KeySlot, is_sealed_text};
 use crate::devices::Devices;
+use crate::incidents::{FleetView, Incidents};
 use crate::restore_hold::RestoreHold;
 use crate::sign_in_limit::SignInLimit;
 use crate::topology_edges::TopologyEdges;
@@ -63,6 +64,7 @@ pub struct AppState {
     audit: AuditLog,
     devices: Devices,
     edges: TopologyEdges,
+    incidents: Incidents,
     key: KeySlot,
     restore_hold: RestoreHold,
     applied_migrations: Arc<BTreeMap<u32, String>>,
@@ -244,6 +246,14 @@ impl AppState {
             strict_pq,
         )
         .with_audit(audit.clone());
+        let fleet_view = FleetView {
+            store: Arc::clone(&store),
+            groups: Arc::clone(&groups),
+            edges: edges.clone(),
+            suppression: engine.suppression().clone(),
+        };
+        let tokens = Arc::clone(&api_tokens);
+        let incidents = Incidents::new(pg.as_ref(), fleet_view, audit.clone(), tokens);
 
         Self {
             api_tokens,
@@ -274,6 +284,7 @@ impl AppState {
             audit,
             devices,
             edges,
+            incidents,
             key,
             restore_hold,
             applied_migrations: Arc::new(applied_migrations),
@@ -287,6 +298,7 @@ impl AppState {
         };
         self.audit.hydrate_from_pg().await?;
         self.edges.hydrate_from_pg().await?;
+        self.incidents.hydrate_from_pg().await?;
         self.fleet.hydrate_from_pg().await?;
         self.admin.hydrate_from_pg().await?;
         self.auth.hydrate_from_pg().await?;
@@ -402,6 +414,11 @@ impl AppState {
 
     pub(crate) fn devices(&self) -> &Devices {
         &self.devices
+    }
+
+    /// Every incident, and the news about them.
+    pub fn incidents(&self) -> &Incidents {
+        &self.incidents
     }
 
     /// The key that encrypts saved credentials. Set it before the Hub loads its database.
