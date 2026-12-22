@@ -15,6 +15,7 @@ use labtether_agent_config::files::{
     MAX_CA_FILE_BYTES, MAX_SECRET_FILE_BYTES, read_bounded, read_trimmed,
 };
 use labtether_agent_config::{Environment, LogLevel};
+use labtether_agent_core::remote_view::{self, RemoteView};
 use labtether_agent_core::v3_loop::{
     DeviceAccess, V3AgentLoopConfig, V3HeartbeatProvider, run_v3_agent_loop,
 };
@@ -43,6 +44,8 @@ pub struct V3RuntimeConfig {
     pub heartbeat_interval: Duration,
     pub version: String,
     pub log_level: LogLevel,
+    /// `LABTETHER_REMOTE_VIEW_VNC`: the VNC server on this device that shows its screen.
+    pub screen_server: Option<String>,
 }
 
 /// Inspects the settings in `env` and returns `Ok(Some(cfg))` when v3
@@ -89,6 +92,7 @@ pub fn v3_config_from(
         heartbeat_interval,
         version: version.trim().to_owned(),
         log_level,
+        screen_server: env.get("LABTETHER_REMOTE_VIEW_VNC").map(str::to_owned),
     }))
 }
 
@@ -208,17 +212,32 @@ pub struct HostHeartbeatProvider {
     platform: String,
     version: String,
     capabilities: Vec<String>,
+    screen: Option<Arc<RemoteView>>,
 }
 
 impl HostHeartbeatProvider {
-    pub fn new(transport: &WsTransportConfig, version: String) -> Self {
+    pub fn new(
+        transport: &WsTransportConfig,
+        version: String,
+        screen: Option<Arc<RemoteView>>,
+    ) -> Self {
         Self {
             asset_id: transport.asset_id.clone(),
             hostname: transport.hostname.clone(),
             platform: transport.platform.clone(),
             version,
             capabilities: transport.capabilities.clone(),
+            screen,
         }
+    }
+
+    /// The screen is offered only while its VNC server runs.
+    fn capabilities(&self) -> Vec<String> {
+        let mut capabilities = self.capabilities.clone();
+        if self.screen.as_ref().is_some_and(|it| it.is_available()) {
+            capabilities.push(remote_view::CAPABILITY.to_owned());
+        }
+        capabilities
     }
 }
 
@@ -245,7 +264,7 @@ impl V3HeartbeatProvider for HostHeartbeatProvider {
             status: "online".to_owned(),
             platform: self.platform.clone(),
             metadata,
-            capabilities: self.capabilities.clone(),
+            capabilities: self.capabilities(),
             ..Default::default()
         }
     }
@@ -269,15 +288,19 @@ pub async fn run_v3(
         cfg.transport.strict_pq,
     );
     cfg.transport.capabilities = actions.capabilities();
+    let screen = screen_of(&cfg);
     let heartbeat = Arc::new(HostHeartbeatProvider::new(
         &cfg.transport,
         cfg.version.clone(),
+        screen.clone(),
     ));
     let executor = Arc::new(HostCommandExecutor::new(
         cfg.transport.hostname.clone(),
         cfg.version.clone(),
         actions,
+        screen.clone(),
     ));
+    let looking = screen.map(|screen| tokio::spawn(screen.watch()));
     let (link, events) = mpsc::unbounded_channel();
     let writer = tokio::spawn(status.follow(events));
     let loop_cfg = V3AgentLoopConfig {
@@ -290,6 +313,9 @@ pub async fn run_v3(
 
     let stats = run_v3_agent_loop(loop_cfg, heartbeat, executor, shutdown).await;
     let _ = writer.await;
+    if let Some(looking) = looking {
+        looking.abort();
+    }
     log::info!(
         "labtether-agent-rs v3 loop exited connections={} heartbeats={} commands={} reconnect_errors={}",
         stats.connections,
@@ -298,6 +324,17 @@ pub async fn run_v3(
         stats.reconnect_errors,
     );
     ExitCode::SUCCESS
+}
+
+/// A mistake in this setting must not take the device offline.
+fn screen_of(cfg: &V3RuntimeConfig) -> Option<Arc<RemoteView>> {
+    match remote_view::screen_server(cfg.screen_server.as_deref()?) {
+        Ok(server) => Some(Arc::new(RemoteView::new(server, cfg.transport.clone()))),
+        Err(error) => {
+            log::error!("Remote View is off: LABTETHER_REMOTE_VIEW_VNC: {error}");
+            None
+        }
+    }
 }
 
 #[cfg(test)]

@@ -19,7 +19,7 @@ use super::parts::{
     ActionMenu, close_panel, device_link, device_state, device_tone, health_tone, hub_button,
     link_list, moment, no_rows, on_click, row_dot, row_end, silence_item, silenced, state_word,
 };
-use super::{PageView, Ui};
+use super::{PageView, Ui, remote_view};
 use crate::DesktopShell;
 
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
@@ -174,6 +174,7 @@ fn details(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Div {
                             shell.open_logs_of(logs_of.clone(), cx)
                         })),
                 )
+                .children(remote_view::button(ui, node, target.clone(), cx))
                 .children(power_button(ui, node, target.clone(), cx))
                 .child(div().flex_1())
                 .children(device_menu(ui, node, target, cx)),

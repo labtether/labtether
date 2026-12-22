@@ -45,6 +45,7 @@ fn needed_v2(method: &Method, segments: &[&str]) -> Need {
     match segments {
         ["auth", "login"]
         | ["agents", "ws"]
+        | ["agents", "remote-view", "ws"]
         | ["agents", "heartbeat"]
         | ["enrollment", "enroll"] => Need::Public,
         ["auth", ..] | ["whoami"] => Need::SignedIn,
@@ -55,7 +56,9 @@ fn needed_v2(method: &Method, segments: &[&str]) -> Need {
         ["health", ..] => scope("hub", "read"),
         ["nodes"] => scope("assets", "read"),
         ["agents", _, "command"] => scope("shell", "run"),
-        ["terminal", _, "ws"] | ["remote-view", ..] => scope("terminal", "write"),
+        ["terminal", _, "ws"] => scope("terminal", "write"),
+        // Enough to watch. The handlers ask for `remote-view:write` to type and click.
+        ["remote-view", ..] => scope("remote-view", "read"),
         ["enrollment", ..] | ["certs", ..] => read_or_write("credentials", method),
         ["edges"] | ["topology", ..] => read_or_write("topology", method),
         // The address decides where the Hub connects to, so only an admin changes hosts.

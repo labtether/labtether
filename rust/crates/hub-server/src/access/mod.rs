@@ -99,6 +99,13 @@ impl Standing {
             None => false,
         }
     }
+
+    /// Whether the caller has `scope` as well, for a WebSocket that does more than its route
+    /// says.
+    pub(crate) fn may(&self, scope: &str) -> bool {
+        let caller = self.gate.identify(&self.token);
+        caller.is_some_and(|(caller, _)| caller.may(scope))
+    }
 }
 
 tokio::task_local! {

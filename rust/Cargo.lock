@@ -1573,6 +1573,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "des"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "916a94e407b54f9034d71dd748234cd1e516ced6284009906ae246f177eafe5a"
+dependencies = [
+ "cipher",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3836,6 +3845,7 @@ dependencies = [
  "labtether-mobile-ffi",
  "labtether-pq-crypto",
  "labtether-protocol",
+ "labtether-rfb",
  "rcgen",
  "rustls",
  "rustls-pki-types",
@@ -3881,18 +3891,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "labtether-rfb"
+version = "3.0.0-alpha.1"
+dependencies = [
+ "des",
+ "flate2",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "labtether-ui-desktop"
 version = "3.0.0-alpha.1"
 dependencies = [
  "futures-util",
  "gpui",
  "http",
+ "image",
  "jiff",
  "labtether-client-core",
  "labtether-hub-db",
  "labtether-hub-server",
  "labtether-pq-crypto",
  "labtether-protocol",
+ "labtether-rfb",
  "labtether-ui-kit",
  "labtether-ui-state",
  "rcgen",

@@ -27,6 +27,7 @@ labtether-hub-core.workspace = true
 labtether-hub-db.workspace = true
 labtether-pq-crypto.workspace = true
 labtether-protocol.workspace = true
+labtether-rfb.workspace = true
 rustls.workspace = true
 rustls-pki-types.workspace = true
 serde.workspace = true

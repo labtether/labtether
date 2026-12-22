@@ -39,6 +39,9 @@ const ADMIN_ONLY_CATEGORIES: &[&str] = &[
     "audit",
 ];
 
+/// A screen can show passwords and private work, so even watching it needs more than a viewer.
+const OPERATOR_CATEGORIES: &[&str] = &["remote-view"];
+
 const KNOWN_SCOPE_CATEGORIES: &[&str] = &[
     "assets",
     "files",
@@ -68,6 +71,7 @@ const KNOWN_SCOPE_CATEGORIES: &[&str] = &[
     "failover",
     "bulk",
     "terminal",
+    "remote-view",
     "dead-letters",
     "logs",
     "credentials",
@@ -202,7 +206,7 @@ impl Role {
         match self {
             Self::Admin => true,
             Self::Operator => true,
-            Self::Viewer => action == "read",
+            Self::Viewer => action == "read" && !OPERATOR_CATEGORIES.contains(&category),
         }
     }
 }

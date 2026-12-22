@@ -13,6 +13,7 @@ pub mod incidents;
 mod optional_time;
 pub mod people;
 pub mod raw_http;
+pub mod remote_view;
 pub mod v3_mutations;
 
 pub use diagnose::TransportFailure;

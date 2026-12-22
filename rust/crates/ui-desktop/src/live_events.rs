@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use http::{HeaderValue, StatusCode, header::AUTHORIZATION};
+use http::{HeaderMap, HeaderValue, StatusCode, header::AUTHORIZATION};
 use labtether_pq_crypto::pq_client_config;
 use rustls::{ClientConfig, RootCertStore};
 use rustls_pki_types::ServerName;
@@ -39,18 +39,20 @@ struct EventName {
     event: String,
 }
 
-/// How to reach the event stream of one Hub.
+/// How to open a WebSocket on one Hub, first of all its event stream.
 #[derive(Clone)]
 pub(crate) struct EventStream {
     url: Url,
     authorization: Option<HeaderValue>,
     tls: Arc<ClientConfig>,
+    /// Sent along with the token.
+    headers: HeaderMap,
 }
 
-trait Duplex: AsyncRead + AsyncWrite + Send + Unpin {}
+pub(crate) trait Duplex: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Duplex for T {}
 
-type Socket = WebSocketStream<Box<dyn Duplex>>;
+pub(crate) type Socket = WebSocketStream<Box<dyn Duplex>>;
 
 impl EventStream {
     /// `None` when the address or the token cannot be used. The app then only asks more often.
@@ -68,6 +70,7 @@ impl EventStream {
             url: events_url(hub_url)?,
             authorization,
             tls: Arc::new(pq_client_config(roots, strict_pq).ok()?),
+            headers: HeaderMap::new(),
         })
     }
 
@@ -76,7 +79,7 @@ impl EventStream {
     pub(crate) async fn listen(self, events: mpsc::UnboundedSender<HubEvent>) {
         let mut pause = Duration::from_secs(1);
         loop {
-            match tokio::time::timeout(HANDSHAKE_TIMEOUT, self.open()).await {
+            match tokio::time::timeout(HANDSHAKE_TIMEOUT, self.open(&self.url)).await {
                 Ok(Ok(socket)) => {
                     pause = Duration::from_secs(1);
                     if events.send(HubEvent::Connected).is_err()
@@ -94,24 +97,40 @@ impl EventStream {
         }
     }
 
-    async fn open(&self) -> Result<Socket, Refusal> {
-        let host = self.url.host_str().ok_or(Refusal::ForGood)?;
+    /// The same with one more header.
+    pub(crate) fn with_header(mut self, name: &'static str, value: HeaderValue) -> Self {
+        self.headers.insert(name, value);
+        self
+    }
+
+    /// A socket at another path of the same Hub, or `None` when the Hub does not give one.
+    pub(crate) async fn open_at(&self, path: &str) -> Option<Socket> {
+        let mut url = self.url.clone();
+        let base = url.path().strip_suffix(PATH)?;
+        let path = format!("{base}{path}");
+        url.set_path(&path);
+        let opened = tokio::time::timeout(HANDSHAKE_TIMEOUT, self.open(&url)).await;
+        opened.ok()?.ok()
+    }
+
+    async fn open(&self, url: &Url) -> Result<Socket, Refusal> {
+        let host = url.host_str().ok_or(Refusal::ForGood)?;
         let host = host.trim_matches(['[', ']']);
-        let port = self.url.port_or_known_default().ok_or(Refusal::ForGood)?;
+        let port = url.port_or_known_default().ok_or(Refusal::ForGood)?;
         let tcp = TcpStream::connect((host, port)).await?;
         let _ = tcp.set_nodelay(true);
-        let stream: Box<dyn Duplex> = if self.url.scheme() == "wss" {
+        let stream: Box<dyn Duplex> = if url.scheme() == "wss" {
             let name = ServerName::try_from(host.to_owned()).map_err(|_| Refusal::ForGood)?;
             let connector = TlsConnector::from(Arc::clone(&self.tls));
             Box::new(connector.connect(name, tcp).await?)
         } else {
             Box::new(tcp)
         };
-        let mut request = self
-            .url
+        let mut request = url
             .as_str()
             .into_client_request()
             .map_err(|_| Refusal::ForGood)?;
+        request.headers_mut().extend(self.headers.clone());
         if let Some(token) = &self.authorization {
             request.headers_mut().insert(AUTHORIZATION, token.clone());
         }

@@ -3,6 +3,7 @@ resolver = "3"
 members = [
   "crates/protocol",
   "crates/pq-crypto",
+  "crates/rfb",
   "crates/agent/capabilities",
   "crates/agent/config",
   "crates/agent/core",
@@ -36,6 +37,7 @@ members = [
 default-members = [
   "crates/protocol",
   "crates/pq-crypto",
+  "crates/rfb",
   "crates/agent/capabilities",
   "crates/agent/config",
   "crates/agent/core",
@@ -74,6 +76,7 @@ publish = false
 # Internal workspace crates (single source, no cross-repo git-rev pins).
 labtether-protocol = { path = "crates/protocol" }
 labtether-pq-crypto = { path = "crates/pq-crypto" }
+labtether-rfb = { path = "crates/rfb" }
 labtether-agent-capabilities = { path = "crates/agent/capabilities" }
 labtether-agent-config = { path = "crates/agent/config" }
 labtether-agent-core = { path = "crates/agent/core" }
@@ -101,6 +104,8 @@ labtether-ui-desktop = { path = "crates/ui-desktop" }
 aws-lc-rs = { version = "1.20.0", features = ["prebuilt-nasm"] }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
 data-encoding = "2.11"
+# Only for the password question of VNC, which is DES.
+des = "0.9.0"
 ed25519-dalek = "3.0"
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
@@ -115,6 +120,8 @@ http-body-util = "0.1.5"
 hyper = { version = "1.12", default-features = false, features = ["client", "http1", "server"] }
 hyper-rustls = { version = "0.27.11", default-features = false, features = ["aws-lc-rs", "http1", "tls12"] }
 hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
+# Only the type of a picture that GPUI draws.
+image = { version = "0.25.10", default-features = false }
 jiff = "0.2.45"
 libc = "0.2.191"
 log = "0.4.35"

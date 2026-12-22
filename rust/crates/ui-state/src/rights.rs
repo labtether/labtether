@@ -14,6 +14,9 @@ const ADMIN_AREAS: [&str; 6] = [
     "audit",
 ];
 
+/// An area that a viewer cannot open: a screen can show passwords and private work.
+const OPERATOR_AREAS: [&str; 1] = ["remote-view"];
+
 /// How the app signed in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignInKind {
@@ -43,7 +46,7 @@ impl Rights {
         let by_role = match self.role.as_str() {
             "admin" => true,
             "operator" => !ADMIN_AREAS.contains(&area),
-            _ => verb == "read" && !ADMIN_AREAS.contains(&area),
+            _ => verb == "read" && !ADMIN_AREAS.contains(&area) && !OPERATOR_AREAS.contains(&area),
         };
         by_role && (self.kind == SignInKind::Person || self.has_scope(scope, area))
     }
@@ -116,7 +119,7 @@ mod tests {
     fn controls_follow_the_role_and_the_scopes_of_a_key() {
         let viewer = rights(SignInKind::Person, "viewer", &["*"]);
         assert!(viewer.can("docker:read") && !viewer.can("docker:write"));
-        assert!(!viewer.can("users:read"));
+        assert!(!viewer.can("users:read") && !viewer.can("remote-view:read"));
         let operator = rights(SignInKind::Person, "operator", &["*"]);
         assert!(operator.can("docker:write") && operator.can("schedules:run"));
         assert!(!operator.can("credentials:write") && !operator.is_full_admin());
