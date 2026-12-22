@@ -133,7 +133,10 @@ fn toolbar(ui: &Ui, view: &DeviceView, node: &NodeRecord, cx: &Context<DesktopSh
             .child(status_dot(Tone::Bad))
             .child(div().flex_1().min_w(px(0.0)).text_body().child(reason))
     });
+    // The result of an older change says nothing about the one that was asked for now.
     let change = view.package_change.as_ref();
+    let change =
+        change.filter(|change| change.is_running() || !device_packages::was_asked(ui, node));
     div()
         .flex()
         .flex_col()
