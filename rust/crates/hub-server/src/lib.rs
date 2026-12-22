@@ -12,6 +12,7 @@ pub mod healthcheck;
 pub mod http_util;
 pub mod mcp;
 mod not_modified;
+pub mod notifications;
 pub mod pg_backing;
 mod restore_hold;
 pub mod routes_admin;
@@ -92,6 +93,7 @@ pub fn router(state: AppState) -> Router {
     let ws = state.ws().clone();
     let mcp = state.mcp().clone();
     let parity = state.parity().clone();
+    let notifications = state.notifications().clone();
     let gate = AccessGate::new(
         state.api_tokens().clone(),
         state.auth().auth().clone(),
@@ -122,6 +124,7 @@ pub fn router(state: AppState) -> Router {
         .merge(ws_router(ws))
         .merge(mcp_router(mcp))
         .merge(parity_router(parity))
+        .merge(notifications::router(notifications))
         .layer(axum::middleware::from_fn(not_modified::answer));
     gate.protect(routes)
 }

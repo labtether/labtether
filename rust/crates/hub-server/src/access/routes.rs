@@ -75,8 +75,9 @@ fn needed_v2(method: &Method, segments: &[&str]) -> Need {
         }
         [
             area @ ("agents" | "alerts" | "actions" | "api-keys" | "audit" | "connectors"
-            | "events" | "groups" | "logs" | "schedules" | "security" | "services"
-            | "settings" | "terminal" | "updates" | "users" | "web-services" | "webhooks"),
+            | "events" | "groups" | "logs" | "notifications" | "schedules" | "security"
+            | "services" | "settings" | "terminal" | "updates" | "users" | "web-services"
+            | "webhooks"),
             ..,
         ] => read_or_write(area, method),
         _ => Need::Admin,

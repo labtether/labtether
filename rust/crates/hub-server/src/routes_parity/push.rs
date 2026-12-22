@@ -1,4 +1,4 @@
-//! iOS device push registration, Live Activities, and push relay fan-out helpers.
+//! iOS device push registration and Live Activities.
 
 use std::fmt;
 
@@ -8,16 +8,18 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use labtether_hub_db::unix_now;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
+use crate::access::{self, HUB_TOKEN_NAME};
 use crate::http_util::{ApiError, read_json_body, require_bearer};
+use crate::notifications::{SavedPhone, preferences, whole};
 
 use super::push_relay::is_valid_relay_id;
-pub use super::push_relay::{PushRelayForwarder, PushRelayOutcome};
+pub use super::push_relay::{Push, PushRelayForwarder, PushRelayOutcome, PushType};
 use super::{MAX_REQUEST_BYTES, ParityApiState};
 
 const OFFICIAL_IOS_BUNDLE_ID: &str = "com.labtether.mobile";
-const MAX_DEVICES_PER_HUB: usize = 32;
+const MAX_TIME_ZONE_BYTES: usize = 64;
 const LIVE_ACTIVITY_TTL_SECS: i64 = 12 * 60 * 60;
 
 /// Request body for `POST /api/v1/devices/register`.
@@ -36,6 +38,9 @@ pub struct DeviceRegisterRequest {
     pub environment: Option<String>,
     #[serde(default)]
     pub time_zone: Option<String>,
+    /// The notification settings of the app.
+    #[serde(flatten)]
+    pub settings: Map<String, Value>,
 }
 
 /// Response body for `POST /api/v1/devices/register`.
@@ -44,27 +49,6 @@ pub struct DeviceRegisterResponse {
     pub registered: bool,
     pub device_id: String,
     pub push_transport: String,
-}
-
-#[derive(Clone)]
-pub(super) struct StoredDeviceRegistration {
-    pub(super) device_id: String,
-    pub(super) push_transport: String,
-    pub(super) relay_registration_id: Option<String>,
-    pub(super) push_token: Option<String>,
-    pub(super) environment: String,
-    pub(super) updated_unix: i64,
-}
-
-impl fmt::Debug for StoredDeviceRegistration {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("StoredDeviceRegistration")
-            .field("device_id", &self.device_id)
-            .field("push_transport", &self.push_transport)
-            .field("environment", &self.environment)
-            .field("updated_unix", &self.updated_unix)
-            .finish_non_exhaustive()
-    }
 }
 
 /// Request body for `PUT /live-activities/incidents/{id}/activities/{activity_id}`.
@@ -119,41 +103,6 @@ impl fmt::Debug for StoredLiveActivity {
 }
 
 impl ParityApiState {
-    /// Forwards an alert notification to all registered relay devices, pruning `404`/`410` rows.
-    pub async fn forward_alert_push(&self, payload: &Value) -> Vec<PushRelayOutcome> {
-        let Some(relay) = self.push_relay.as_ref() else {
-            return Vec::new();
-        };
-        let targets: Vec<(String, String)> = self.read_records(|r| {
-            r.devices
-                .values()
-                .filter_map(|d| {
-                    let _ = d.push_token.as_deref();
-                    d.relay_registration_id
-                        .as_ref()
-                        .map(|id| (d.device_id.clone(), id.clone()))
-                })
-                .collect()
-        });
-        let mut outcomes = Vec::with_capacity(targets.len());
-        let mut to_prune = Vec::new();
-        for (device_id, relay_id) in targets {
-            let outcome = relay.send_push(&relay_id, payload).await;
-            if outcome.unregistered {
-                to_prune.push(device_id);
-            }
-            outcomes.push(outcome);
-        }
-        if !to_prune.is_empty() {
-            self.write_records(|r| {
-                for id in to_prune {
-                    r.devices.remove(&id);
-                }
-            });
-        }
-        outcomes
-    }
-
     /// Forwards a Live Activity state update to registered relay activities, pruning `404`/`410`.
     pub async fn forward_live_activity_push(
         &self,
@@ -177,7 +126,15 @@ impl ParityApiState {
         let mut outcomes = Vec::with_capacity(targets.len());
         let mut to_prune = Vec::new();
         for (key, relay_id) in targets {
-            let outcome = relay.send_push(&relay_id, payload).await;
+            let outcome = relay
+                .send_push(&Push {
+                    registration_id: &relay_id,
+                    push_type: PushType::LiveActivity,
+                    collapse_id: None,
+                    expires_unix: None,
+                    payload,
+                })
+                .await;
             if outcome.unregistered {
                 to_prune.push(key);
             }
@@ -205,32 +162,32 @@ pub(super) async fn register_device(
     if device_id.is_empty() || device_id.len() > 128 {
         return Err(ApiError::bad_request("device_id is required"));
     }
-    let (push_transport, relay_id, direct_token) = validate_push_target(
+    let (push_transport, relay_id, _) = validate_push_target(
         req.relay_registration_id.as_deref(),
         req.push_token.as_deref(),
         req.bundle_id.as_deref(),
     )?;
-    let environment = normalize_environment(req.environment.as_deref())?;
-
-    state.write_records(|r| {
-        if !r.devices.contains_key(device_id) && r.devices.len() >= MAX_DEVICES_PER_HUB {
-            return Err(ApiError::too_many_requests(
-                "maximum registered device limit reached",
-            ));
-        }
-        r.devices.insert(
-            device_id.to_owned(),
-            StoredDeviceRegistration {
-                device_id: device_id.to_owned(),
-                push_transport: push_transport.to_owned(),
-                relay_registration_id: relay_id,
-                push_token: direct_token,
-                environment,
-                updated_unix: unix_now(),
-            },
-        );
-        Ok(())
+    let relay_id = relay_id.ok_or_else(|| {
+        ApiError::bad_request(
+            "This Hub has no Apple key, so it sends only through the push service of the app.",
+        )
     })?;
+    let time_zone = req.time_zone.as_deref().unwrap_or_default().trim();
+    if time_zone.len() > MAX_TIME_ZONE_BYTES {
+        return Err(ApiError::bad_request("time_zone is too long"));
+    }
+    let phone = SavedPhone {
+        device_id: device_id.to_owned(),
+        user_id: caller_id(),
+        environment: normalize_environment(req.environment.as_deref())?,
+        time_zone: time_zone.to_owned(),
+        preferences: preferences(req.settings)?,
+        relay_id,
+        created_unix: 0,
+    };
+    let notifications = state.notifications.ok_or_else(no_phones)?;
+    let by = access::actor();
+    whole(async move { notifications.sign_up(phone, by).await }).await?;
 
     Ok(Json(DeviceRegisterResponse {
         registered: true,
@@ -239,6 +196,15 @@ pub(super) async fn register_device(
     }))
 }
 
+fn caller_id() -> String {
+    access::current().map_or_else(|| HUB_TOKEN_NAME.to_owned(), |caller| caller.id)
+}
+
+fn no_phones() -> ApiError {
+    ApiError::unavailable("This Hub does not send to iPhones.")
+}
+
+/// Removes a phone. Only an admin removes the phone of somebody else.
 pub(super) async fn deregister_device(
     State(state): State<ParityApiState>,
     headers: HeaderMap,
@@ -247,9 +213,14 @@ pub(super) async fn deregister_device(
     require_bearer(&state.api_tokens, &headers)?;
     let device_id = query_param(uri.query().unwrap_or_default(), "device_id")
         .ok_or_else(|| ApiError::bad_request("device_id query parameter is required"))?;
-    state.write_records(|r| {
-        r.devices.remove(&device_id);
-    });
+    let notifications = state.notifications.ok_or_else(no_phones)?;
+    if let Some(owner) = notifications.owner_of(&device_id) {
+        if owner != caller_id() {
+            access::require("users:write")?;
+        }
+        let by = access::actor();
+        whole(async move { notifications.sign_out(&device_id, &by).await }).await?;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

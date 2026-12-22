@@ -65,7 +65,7 @@ impl DataKey {
             Self::Ready(key) => key,
             Self::Missing => {
                 return Err(format!(
-                    "This Hub has no encryption key, so it cannot keep a client key or a webhook secret. Set {VARIABLE} to the old key, or to the output of \"openssl rand -base64 32\" if there was none, and restart the Hub."
+                    "This Hub has no encryption key, so it cannot keep passwords, tokens and other secrets. Set {VARIABLE} to the old key, or to the output of \"openssl rand -base64 32\" if there was none, and restart the Hub."
                 ));
             }
             Self::Invalid => {

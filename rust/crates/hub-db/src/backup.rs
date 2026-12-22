@@ -50,11 +50,14 @@ pub const ALL_BACKUP_TABLES: &[&str] = &[
     "update_targets",
     "power_requests",
     "runtime_settings",
+    "notification_channels",
+    "notification_deliveries",
+    "push_phones",
 ];
 
 /// Point-in-time JSON backup snapshot of Hub storage.
 ///
-/// Format version `2` carries full row dumps for all 35 PostgreSQL tables in `tables`
+/// Format version `2` carries full row dumps for all PostgreSQL tables in `tables`
 /// alongside the top-level `assets` and `alerts` projections. Format version `1`
 /// snapshots (`assets` and `alerts` only) remain accepted on restore.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

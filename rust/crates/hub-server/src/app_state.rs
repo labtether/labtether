@@ -21,6 +21,7 @@ use crate::audit_log::AuditLog;
 use crate::daemons::collector::CollectorSupervisor;
 use crate::data_key::{KeySlot, is_sealed_text};
 use crate::devices::Devices;
+use crate::notifications::{Notifications, Parts};
 use crate::restore_hold::RestoreHold;
 use crate::sign_in_limit::SignInLimit;
 use crate::topology_edges::TopologyEdges;
@@ -57,6 +58,7 @@ pub struct AppState {
     ws: WsApiState,
     mcp: McpState,
     parity: ParityApiState,
+    notifications: Notifications,
     events: RealtimeEventBus,
     access: AgentAccess,
     accounts: Accounts,
@@ -244,6 +246,18 @@ impl AppState {
             strict_pq,
         )
         .with_audit(audit.clone());
+        let notifications = Notifications::new(Parts {
+            pg: pg.clone(),
+            key: key.clone(),
+            audit: audit.clone(),
+            store: Arc::clone(&store),
+            suppression: AlertSuppression::new(Arc::clone(&groups), Arc::clone(&alerting)),
+            groups: Arc::clone(&groups),
+            accounts: accounts.clone(),
+            hold: restore_hold.clone(),
+            relay: parity.push_relay().cloned(),
+        });
+        let parity = parity.with_notifications(notifications.clone());
 
         Self {
             api_tokens,
@@ -268,6 +282,7 @@ impl AppState {
             ws,
             mcp,
             parity,
+            notifications,
             events,
             access,
             accounts,
@@ -293,6 +308,7 @@ impl AppState {
         self.connectors.hydrate_from_pg().await?;
         self.ops_control.hydrate_from_pg().await?;
         self.v2_compat.hydrate_from_pg().await?;
+        self.notifications.hydrate_from_pg().await?;
         pg.load_domain_summary().await
     }
 
@@ -382,6 +398,10 @@ impl AppState {
 
     pub fn parity(&self) -> &ParityApiState {
         &self.parity
+    }
+
+    pub fn notifications(&self) -> &Notifications {
+        &self.notifications
     }
 
     pub fn events(&self) -> &RealtimeEventBus {

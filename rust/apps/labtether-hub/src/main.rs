@@ -156,6 +156,9 @@ async fn main() {
 
     let ca_pem = first_start::load_ca_pem(&env_get, tls_material.as_ref());
     state.parity().set_ca_pem(ca_pem.clone());
+    if let Some(address) = non_empty_env("LABTETHER_EXTERNAL_URL") {
+        state.notifications().set_link(&address);
+    }
 
     let listener = TcpListener::bind(addr).await.unwrap_or_else(|err| {
         eprintln!("failed to bind {addr}: {err}");
