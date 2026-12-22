@@ -99,6 +99,8 @@ $installer = Invoke-RestMethod https://raw.githubusercontent.com/labtether/labte
 & ([scriptblock]::Create($installer)) -HubUrl https://192.0.2.10:8443 -CaFingerprint "2cf2 4dba ... 938b 9824"
 ```
 
+The token you type at the prompt does not end up in the shell history or in the list of running programs.
+
 The installer checks the SHA-256 of the download, starts the agent and waits for the Hub. It ends with the result:
 
 ```text
@@ -123,6 +125,7 @@ The installer and `labtether-agent-rs status` print the last error. The agent ke
 | The Hub's certificate is not trusted. | Run the installer again with `--ca-fingerprint` from the Hub's log. |
 | The Hub's certificate does not name … | Set `LABTETHER_EXTERNAL_URL` in `.env` to this address and run `docker compose up -d`. |
 | The Hub rejected this device's token. | Run the installer again with the right token. |
+| A group is called … | A device cannot have the name of a group. Change the host name of the device, then run the installer again. |
 | … is already connected to this hub. | Revoke the device's access on the Hub, then run the installer again. |
 
 The agent's log:
