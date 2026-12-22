@@ -141,6 +141,7 @@ fn said(device: &str, answer: Result<StackReply, NoStackAnswer>) -> Result<Stack
     match answer {
         Ok(StackReply::Refused { code, message }) => Err(match code {
             StackRefusal::Exists => ApiError::conflict(message).with_code("stack_exists"),
+            StackRefusal::Changed => ApiError::conflict(message).with_code("changed"),
             StackRefusal::Foreign | StackRefusal::Busy => ApiError::conflict(message),
             StackRefusal::NotFound => ApiError::not_found(message),
             StackRefusal::Invalid => ApiError::bad_request(message),
@@ -191,9 +192,10 @@ async fn text(
     let target = state.target(&headers, named).await?;
     let name = target.name.clone();
     match state.read(&target, StackRequest::Text { name }).await? {
-        StackReply::Text { text } => Ok(Json(StackText {
+        StackReply::Text { text, version } => Ok(Json(StackText {
             text: text.0,
             replace: true,
+            version: Some(version).filter(|version| !version.is_empty()),
         })),
         _ => Err(ApiError::bad_gateway("The device gave another answer.")),
     }
@@ -231,11 +233,16 @@ async fn deploy(
     body: Body,
 ) -> Result<(StatusCode, Json<StackAnswer>), ApiError> {
     let target = state.target(&headers, named).await?;
-    let StackText { text, replace } = posted_text(body).await?;
+    let StackText {
+        text,
+        replace,
+        version,
+    } = posted_text(body).await?;
     let request = StackRequest::Deploy {
         name: target.name.clone(),
         text: ComposeText(text),
         replace,
+        version,
     };
     let action = if replace { "change" } else { "create" };
     state.run(target, action, "", request).await

@@ -83,7 +83,15 @@ async fn the_agent_runs_compose_and_the_hub_keeps_no_text() {
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(refused["code"], "stack_exists");
 
-    let change = json!({"text": text, "replace": true});
+    let change = json!({"text": text, "replace": true, "version": "v1"});
+    let changed = json!({"answer": "refused", "code": "changed",
+        "message": "The Compose file of web has changed since you opened it."});
+    let (status, refused, request) = asked(&hub, &mut agent, put(&change), changed).await;
+    assert_eq!(request["version"], "v1", "the agent compares it");
+    assert_eq!(
+        (status, &refused["code"]),
+        (StatusCode::CONFLICT, &json!("changed"))
+    );
     let failed = ran(false, "line 1: PASS: s3cret is wrong");
     let (status, said, _) = asked(&hub, &mut agent, put(&change), failed).await;
     assert_eq!((status, &said["ok"]), (StatusCode::OK, &json!(false)));
@@ -99,6 +107,7 @@ async fn the_agent_runs_compose_and_the_hub_keeps_no_text() {
     let some = |word: &str| Some(word.to_owned());
     // Asked while no Compose ran, refused as it existed, and the one that worked.
     let mut expected = vec![
+        (some("stack.change"), some("failed")),
         (some("stack.change"), some("failed")),
         (some("stack.create"), some("applied")),
         (some("stack.create"), some("failed")),

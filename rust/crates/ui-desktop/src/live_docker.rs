@@ -39,6 +39,8 @@ pub struct DockerWatch {
     pub is_open: bool,
     /// Docker host and container.
     pub container: Option<(String, String)>,
+    /// This person may see how the container is set up, not only what it uses.
+    pub looks_inside: bool,
     pub stacks: bool,
     pub images: bool,
     /// The stack whose last run is shown, with the start of that run and whether it goes on.
@@ -205,7 +207,11 @@ impl LiveDocker {
             let (asker, asked) = (self.asker.clone(), self.asked.subscribe());
             self.tasks.spawn(asker.keep_asking(asked, part));
         };
-        start(|asked| Some((Question::Container(asked.watch.container.clone()?), USUAL)));
+        start(|asked| {
+            let container = asked.watch.container.clone();
+            let container = container.filter(|_| asked.watch.looks_inside);
+            Some((Question::Container(container?), USUAL))
+        });
         start(|asked| Some((Question::Usage(asked.watch.container.clone()?), USUAL)));
         start(|asked| {
             let pause = if asked.watch.is_busy { OFTEN } else { SELDOM };

@@ -20,8 +20,9 @@ use crate::routes_ops_control::{AGENT_SCOPE, map_operations_error};
 
 const MAX_DEVICES: usize = 1_000;
 const DOING: &str = "update its agent";
-/// A little longer than the agent's own limit for the download.
-const ANSWER_LIMIT: Duration = Duration::from_secs(21 * 60);
+/// A little longer than the agent's own limits: 30 minutes for a run of Compose to end, and 20
+/// for the download.
+const ANSWER_LIMIT: Duration = Duration::from_secs(52 * 60);
 /// The new agent has two minutes to connect. Then the earlier one starts again and reports.
 const BACK_LIMIT: Duration = Duration::from_secs(6 * 60);
 const LOOK_EVERY: Duration = Duration::from_secs(1);

@@ -46,11 +46,15 @@ pub(in crate::views) fn details(ui: &Ui, cx: &Context<DesktopShell>) -> Option<D
         key_value("Image", container.image.clone()),
         key_value("Host", host),
     ];
+    rows.extend(usage(ui, container));
     match detail {
+        // The Hub does not tell this person how the container is set up.
+        _ if !ui.state.can_look_inside("docker:read") => {}
         None => rows.push(key_value("Details", "Loading")),
         Some(Err(reason)) => rows.push(key_value("Details", reason.clone())),
         Some(Ok(detail)) => rows.extend(facts(ui, container, detail, cx)),
     }
+    let known = known.filter(|_| ui.state.can_look_inside("docker:read"));
     let environment = known.map(|detail| environment(ui, detail, cx));
     Some(
         panel
@@ -119,6 +123,18 @@ pub(super) fn row_of_buttons() -> Div {
     div().flex().flex_row().flex_wrap().gap(px(8.0))
 }
 
+fn usage(ui: &Ui, container: &ContainerItem) -> Vec<Div> {
+    let is_running = container.status == ContainerStatus::Running;
+    let usage = ui.state.infra.docker.usage;
+    let Some(usage) = usage.filter(|it| is_running && it.running) else {
+        return Vec::new();
+    };
+    vec![
+        key_value("CPU", cpu_words(usage)),
+        key_value("Memory", memory_words(usage)),
+    ]
+}
+
 fn facts(
     ui: &Ui,
     container: &ContainerItem,
@@ -127,16 +143,6 @@ fn facts(
 ) -> Vec<Div> {
     let mut rows = Vec::new();
     let is_running = container.status == ContainerStatus::Running;
-    if let Some(usage) = ui
-        .state
-        .infra
-        .docker
-        .usage
-        .filter(|it| is_running && it.running)
-    {
-        rows.push(key_value("CPU", cpu_words(usage)));
-        rows.push(key_value("Memory", memory_words(usage)));
-    }
     let health = match detail.health.as_str() {
         "healthy" => Some((Tone::Ok, "Healthy")),
         "unhealthy" => Some((Tone::Bad, "Unhealthy")),

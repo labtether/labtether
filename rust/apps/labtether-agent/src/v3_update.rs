@@ -24,8 +24,10 @@ use tokio::sync::{Notify, watch};
 use crate::{v3_mode, v3_setup};
 
 mod by_hand;
+mod stacks;
 
 pub use by_hand::run as run_by_hand;
+use stacks::{GatedStacks, LONGEST_STACK, StackGate};
 
 const COMMAND: &str = "sysop.agent.update";
 /// The word that lets the Hub offer an update for this device.
@@ -59,6 +61,7 @@ struct Shared {
     last: Mutex<Option<Outcome>>,
     /// Commands of the Hub that are being carried out now.
     working: AtomicUsize,
+    stacks: Arc<StackGate>,
     /// An update is ready, and the agent stops for it.
     restarting: watch::Sender<bool>,
     restart: Notify,
@@ -90,6 +93,7 @@ impl AgentUpdates {
             env: env.clone(),
             last: Mutex::new(None),
             working: AtomicUsize::new(0),
+            stacks: Arc::default(),
             restarting: watch::channel(false).0,
             restart: Notify::new(),
             layout,
@@ -178,10 +182,13 @@ impl Shared {
             "the Hub asked for an update to {}",
             request.wanted.version()
         );
+        let closed = stacks::close(&self.stacks, LONGEST_STACK)?;
         let version = fetch_and_stage(&self.env, &self.version, layout, &request.wanted.0)?;
         let waiting = Arc::clone(self);
         waiting.restarting.send_replace(true);
         thread::spawn(move || {
+            // Stays closed until the agent ends.
+            std::mem::forget(closed);
             let deadline = Instant::now() + LONGEST_COMMAND;
             // This command itself is one of them until its answer is on the way.
             while waiting.working.load(Ordering::SeqCst) > 0 && Instant::now() < deadline {
@@ -340,7 +347,10 @@ impl<E: V3CommandExecutor> V3CommandExecutor for Commands<E> {
     }
 
     fn stacks(&self) -> Option<Arc<dyn V3StackService>> {
-        self.inner.stacks()
+        self.inner.stacks().map(|inner| {
+            let gate = Arc::clone(&self.shared.stacks);
+            Arc::new(GatedStacks { inner, gate }) as Arc<dyn V3StackService>
+        })
     }
 }
 

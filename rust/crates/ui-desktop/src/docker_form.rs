@@ -200,6 +200,8 @@ impl DesktopShell {
             device: 0,
             saved: None,
             is_loading: false,
+            version: None,
+            is_overtaken: false,
         };
         self.open_docker_form(DockerForm::Stack(form), window, cx);
     }
@@ -219,11 +221,48 @@ impl DesktopShell {
             device: 0,
             saved: Some(stack.name.clone()),
             is_loading: true,
+            version: None,
+            is_overtaken: false,
         };
         self.open_docker_form(DockerForm::Stack(form), window, cx);
-        let form = self.docker_form().map_or(0, |open| open.id);
-        let stack = StackKey::of(stack);
+        self.ask_for_stack_text();
+    }
+
+    fn ask_for_stack_text(&mut self) {
+        let Some(open) = self.docker_form() else {
+            return;
+        };
+        let DockerForm::Stack(StackForm {
+            devices,
+            saved: Some(name),
+            ..
+        }) = &open.form
+        else {
+            return;
+        };
+        let Some(device) = devices.first() else {
+            return;
+        };
+        let stack = StackKey {
+            place: device.id.clone(),
+            name: name.clone(),
+        };
+        let form = open.id;
         self.send_docker(DockerCommand::StackText { form, stack });
+    }
+
+    /// Puts the text that the stack has now in the place of what was typed.
+    pub(crate) fn load_newer_text(&mut self, cx: &mut Context<Self>) {
+        let Some(open) = self.docker_form().filter(|open| !open.sending) else {
+            return;
+        };
+        if let DockerForm::Stack(form) = &mut open.form {
+            form.is_loading = true;
+            open.error = None;
+            open.output = None;
+            self.ask_for_stack_text();
+            cx.notify();
+        }
     }
 
     pub(crate) fn stack_text_answered(
@@ -239,6 +278,8 @@ impl DesktopShell {
             Ok(text) => {
                 if let DockerForm::Stack(form) = &mut open.form {
                     form.is_loading = false;
+                    form.is_overtaken = false;
+                    form.version = text.version;
                 }
                 self.fill_compose(text.text, cx);
             }
@@ -364,7 +405,16 @@ impl DesktopShell {
         let Some((_, request)) = self.docker.sent.take_if(|(sent, _)| *sent == id) else {
             return;
         };
-        let answer = answer.map_err(|failure| self.reason(&failure));
+        if let Err(HubFailure::RecordChanged) = answer
+            && let Some(open) = self.docker_form_with(id)
+            && let DockerForm::Stack(form) = &mut open.form
+        {
+            form.is_overtaken = true;
+        }
+        let answer = answer.map_err(|failure| match &failure {
+            HubFailure::RecordChanged => "The Compose file has changed since you opened it.".into(),
+            _ => self.reason(&failure),
+        });
         let is_check = matches!(request, DockerRequest::CheckStack { .. });
         let (ok, message, output) = match answer {
             Err(reason) => (Some(false), reason, None),

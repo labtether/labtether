@@ -57,9 +57,9 @@ fn footer(ui: &Ui, open: &OpenDockerForm, cx: &Context<DesktopShell>) -> Div {
         .on_click(on_click(cx, |shell, window, cx| {
             shell.close_dialog(window, cx)
         }));
-    let (is_stack, is_loading) = match &open.form {
-        DockerForm::Stack(form) => (true, form.is_loading),
-        _ => (false, false),
+    let (is_stack, is_loading, is_overtaken) = match &open.form {
+        DockerForm::Stack(form) => (true, form.is_loading, form.is_overtaken),
+        _ => (false, false, false),
     };
     let is_removal = matches!(open.form, DockerForm::RemoveStack(_));
     let kind = if is_removal {
@@ -76,6 +76,10 @@ fn footer(ui: &Ui, open: &OpenDockerForm, cx: &Context<DesktopShell>) -> Div {
     };
     dialog_footer()
         .child(cancel)
+        .when(is_overtaken && !still, |footer| {
+            let load = secondary_button("form-load", "Load current file");
+            footer.child(load.on_click(on_click(cx, |shell, _, cx| shell.load_newer_text(cx))))
+        })
         .when(is_stack, |footer| {
             let check = secondary_button("form-check", "Check");
             footer.child(if still {
