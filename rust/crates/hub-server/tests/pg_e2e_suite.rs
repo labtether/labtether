@@ -40,6 +40,7 @@ mod pg_last_seen;
 mod pg_group_edit;
 
 #[path = "suite/record_kinds.rs"]
+#[expect(dead_code, reason = "the tests of the API need more of each example")]
 mod record_kinds;
 
 #[path = "suite/pg_record_edit.rs"]

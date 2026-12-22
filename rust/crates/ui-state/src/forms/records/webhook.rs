@@ -72,8 +72,8 @@ impl WebhookForm {
     }
 
     fn event_names(&self) -> Vec<String> {
-        let chosen = EVENTS.iter().zip(self.events);
-        let chosen = chosen.filter_map(|(event, on)| on.then(|| (*event).to_owned()));
+        let chosen = EVENTS.iter().zip(self.events).filter(|(_, on)| *on);
+        let chosen = chosen.map(|(event, _)| (*event).to_owned());
         chosen.chain(self.others.iter().cloned()).collect()
     }
 }
