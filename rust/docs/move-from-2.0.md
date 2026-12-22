@@ -56,7 +56,7 @@ Save its database and its encryption key:
 OLD=labtether
 umask 077
 docker exec "$OLD-postgres-1" sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > labtether-2.0.dump
-docker cp "$OLD-labtether-1:/data/secrets.json" labtether-2.0-secrets.json
+docker cp "$OLD-labtether-1:/data/install/secrets.json" labtether-2.0-secrets.json
 ls -l labtether-2.0*
 ```
 
@@ -134,7 +134,7 @@ Open the new Hub in a browser or in the desktop app as in [Set up LabTether](set
 
 ## 6. Move the devices
 
-The 2.0 agent cannot talk to a v3 Hub. Replace it on one device after the other. Until then the device is listed in v3 with the status Unknown, and goes on working with the old Hub.
+The 2.0 agent cannot talk to a v3 Hub. Replace it on one device after the other. Until then v3 lists the device with the status "No check-in yet", and it goes on working with the old Hub.
 
 A device keeps its name, groups and history when the v3 agent connects with the same ID. The list in step 5 has the ID of each device, for example `Big NAS = nas01`. Nobody can connect under this ID without a token that an admin made for it. The shared `LABTETHER_AGENT_TOKEN` does not work for moved devices.
 
@@ -237,7 +237,7 @@ When the last command ends without an error, put the restored database in the pl
 
 ```bash
 docker exec "$OLD-postgres-1" sh -c 'psql -U "$POSTGRES_USER" -d postgres -c "ALTER DATABASE \"$POSTGRES_DB\" RENAME TO damaged" -c "ALTER DATABASE restored RENAME TO \"$POSTGRES_DB\""'
-docker cp labtether-2.0-secrets.json "$OLD-labtether-1:/data/secrets.json"
+docker cp labtether-2.0-secrets.json "$OLD-labtether-1:/data/install/secrets.json"
 docker compose --env-file .env.deploy -f docker-compose.deploy.yml up -d
 ```
 
@@ -260,7 +260,7 @@ The command only needs these variables. Use them when the old Hub has an externa
 | `DATABASE_URL` | The empty database of the new Hub |
 | `LABTETHER_V2_DATABASE_URL` | The database of the old Hub, `postgres://labtether@192.0.2.10:5432/labtether` |
 | `LABTETHER_V2_DATABASE_PASSWORD_FILE` | A file with its password, when the address has none |
-| `LABTETHER_V2_SECRETS_FILE` | The `secrets.json` of the old Hub, for its encryption key |
+| `LABTETHER_V2_SECRETS_FILE` | The `install/secrets.json` in the data folder of the old Hub, for its encryption key |
 | `LABTETHER_V2_ENCRYPTION_KEY` | The key itself, instead of the file |
 
 ```bash

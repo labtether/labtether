@@ -13,7 +13,7 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER:-labtether}:${POSTGRES_PASSWORD}@${COMPOSE_PROJECT_NAME}-postgres-1:5432/${POSTGRES_DB:-labtether}
       LABTETHER_V2_DATABASE_URL: postgres://${LABTETHER_V2_POSTGRES_USER:-labtether}@${LABTETHER_V2_PROJECT:?set LABTETHER_V2_PROJECT to the name of the old Hub}-postgres-1:5432/${LABTETHER_V2_POSTGRES_DB:-labtether}
       LABTETHER_V2_DATABASE_PASSWORD_FILE: /old/bootstrap/postgres/password
-      LABTETHER_V2_SECRETS_FILE: /old/data/secrets.json
+      LABTETHER_V2_SECRETS_FILE: /old/data/install/secrets.json
       # Only when the old Hub got its key from its settings.
       LABTETHER_V2_ENCRYPTION_KEY: ${LABTETHER_V2_ENCRYPTION_KEY:-}
     volumes:
