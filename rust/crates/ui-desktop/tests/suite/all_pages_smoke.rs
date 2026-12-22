@@ -181,6 +181,7 @@ fn seed_admin(state: &mut DesktopState) {
         event: "alert.ack".to_owned(),
         target: "nas01".to_owned(),
         outcome,
+        summary: String::new(),
     };
     state.admin.set_audit_logs(vec![
         entry("aud-1", Some(AuditOutcome::Denied)),

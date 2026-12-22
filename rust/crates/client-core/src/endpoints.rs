@@ -178,6 +178,9 @@ pub struct AuditEventSummary {
     pub target: Option<String>,
     #[serde(default)]
     pub decision: Option<String>,
+    /// The name of the target, what was asked, or why it failed. That depends on `kind`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
     pub timestamp_unix: i64,
 }
 
@@ -471,7 +474,7 @@ mod tests {
             r#"{"id":"wh-1","name":"Alert hook","url":"https://hooks.example.test/alerts","events":["alert.firing"],"enabled":true,"created_by":"demo-user","last_triggered_unix":null}"#,
         );
         assert_json_round_trip::<AuditEventSummary>(
-            r#"{"id":"aud-1","type":"action.run","actor_id":"demo-user","target":"node-01","decision":"allowed","timestamp_unix":1700000010}"#,
+            r#"{"id":"aud-1","type":"action.run","actor_id":"demo-user","target":"node-01","decision":"allowed","summary":"Check disks","timestamp_unix":1700000010}"#,
         );
         assert_json_round_trip::<HealthCheckSummary>(
             r#"{"id":"chk-1","name":"Hub health","check_type":"http","target":"https://hub.example.test/healthz","interval_seconds":60,"enabled":true,"last_status":"up","last_run_unix":1700000011}"#,

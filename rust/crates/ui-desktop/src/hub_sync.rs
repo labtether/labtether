@@ -61,7 +61,7 @@ pub fn apply_full_sync_snapshot(state: &mut DesktopState, snapshot: FullSyncSnap
         automation.set_health_checks(checks);
     }
     let admin = &mut state.admin;
-    if let Some(audit) = rows(snapshot.audit, |dto| hub_map::audit_entry(dto, &names)) {
+    if let Some(audit) = rows(snapshot.audit, hub_map::audit_entry) {
         admin.set_audit_logs(audit);
     }
     if let Some(keys) = rows(snapshot.api_keys, hub_map::api_key) {

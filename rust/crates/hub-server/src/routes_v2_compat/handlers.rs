@@ -187,6 +187,7 @@ fn audit_summary(entry: AuditEntry) -> AuditEventSummary {
         actor_id: Some(entry.actor),
         target: (!entry.target.is_empty()).then_some(entry.target),
         decision: Some(entry.outcome),
+        summary: (!entry.detail.is_empty()).then_some(entry.detail),
         timestamp_unix: entry.created_unix,
     }
 }

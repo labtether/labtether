@@ -123,8 +123,11 @@ pub struct AuditLogItem {
     pub actor: String,
     /// The Hub's event code, such as "alert.ack". Pages show it as a sentence.
     pub event: String,
+    /// Mostly an ID.
     pub target: String,
     pub outcome: Option<AuditOutcome>,
+    /// The name of the target, what was asked, or why it failed. That depends on the event.
+    pub summary: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

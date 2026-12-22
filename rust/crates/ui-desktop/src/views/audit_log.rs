@@ -7,9 +7,9 @@ use gpui::{
 use labtether_ui_kit::{TextStyles, Tone, empty_state, list_row, segment, segments};
 use labtether_ui_state::{AuditFilter, AuditLogItem, AuditOutcome};
 
+use super::audit_words::sentence;
 use super::long_list::{Row, different_rows};
 use super::parts::{no_rows, on_click, row_dot, state_word};
-use super::words::audit_sentence;
 use super::{PageView, Ui};
 use crate::DesktopShell;
 
@@ -28,6 +28,9 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     } else {
         different_rows(ui, ui.audit_list, &admin.audit_logs, audit_row, cx)
     };
+    if ui.state.closed_pages.contains(&ui.state.active_page) {
+        return page;
+    }
     let choices = AuditFilter::ALL.into_iter().map(|filter| {
         let id = format!("audit-filter-{}", filter.label().to_lowercase());
         segment(id, filter.label(), *admin.audit_logs.filter() == filter).on_click(on_click(
@@ -95,7 +98,7 @@ fn row(ui: &Ui, entry: &AuditLogItem) -> impl IntoElement {
                 .min_w(px(0.0))
                 .text_body()
                 .truncate()
-                .child(audit_sentence(&entry.event, &entry.actor, &entry.target)),
+                .child(sentence(ui.state, entry)),
         )
         .children(refused.map(|word| state_word(Tone::Bad, word)))
 }

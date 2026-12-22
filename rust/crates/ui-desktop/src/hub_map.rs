@@ -64,11 +64,6 @@ impl Names {
         self.devices.get(id).map_or(id, String::as_str).to_owned()
     }
 
-    fn user(&self, id: &str) -> String {
-        let id = id.trim();
-        self.users.get(id).map_or(id, String::as_str).to_owned()
-    }
-
     fn devices(&self, ids: &[String]) -> Vec<String> {
         ids.iter()
             .map(|id| self.device(id))
@@ -284,14 +279,22 @@ pub(crate) fn log_row(dto: LogEntrySummary, names: &Names) -> LogRow {
     }
 }
 
-pub(crate) fn audit_entry(dto: AuditEventSummary, names: &Names) -> AuditLogItem {
+/// The page looks up the names, because they can arrive after the audit log.
+pub(crate) fn audit_entry(dto: AuditEventSummary) -> AuditLogItem {
+    // The Hub writes one entry when it takes a power request and one with the result.
+    let only_asked = dto.kind.starts_with("power.") && dto.decision.as_deref() == Some("allowed");
     AuditLogItem {
-        actor: names.user(dto.actor_id.as_deref().unwrap_or_default()),
-        target: names.device(dto.target.as_deref().unwrap_or_default()),
         outcome: dto.decision.as_deref().and_then(AuditOutcome::parse),
         id: dto.id,
         timestamp_unix: dto.timestamp_unix,
-        event: dto.kind,
+        event: if only_asked {
+            format!("{}.asked", dto.kind)
+        } else {
+            dto.kind
+        },
+        actor: dto.actor_id.unwrap_or_default(),
+        target: dto.target.unwrap_or_default(),
+        summary: dto.summary.unwrap_or_default(),
     }
 }
 
@@ -416,21 +419,15 @@ mod tests {
         let up = check(true, "up");
         assert_eq!((up.last_checked_unix, up.last_error), (None, None));
 
-        let entry = audit_entry(
-            AuditEventSummary {
-                id: "e".into(),
-                kind: "alert.ack".into(),
-                actor_id: Some("usr_1".into()),
-                target: Some("n1".into()),
-                decision: None,
-                timestamp_unix: 1,
-            },
-            &names(),
-        );
-        assert_eq!(
-            (entry.actor.as_str(), entry.target.as_str()),
-            ("demo", "nas01")
-        );
+        let entry = audit_entry(AuditEventSummary {
+            id: "e".into(),
+            kind: "alert.ack".into(),
+            actor_id: None,
+            target: None,
+            decision: None,
+            summary: None,
+            timestamp_unix: 1,
+        });
         assert_eq!(entry.outcome, None);
     }
 

@@ -179,17 +179,16 @@ pub(super) async fn end_group_maintenance(
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
     require_bearer(&state, &headers)?;
-    let known = state.read(|data| {
-        data.groups.get(&group_id).is_some_and(|group| {
-            let mut windows = group.maintenance_windows.iter();
-            windows.any(|window| window.id == window_id)
-        })
+    let name = state.read(|data| {
+        let mut windows = data.groups.get(&group_id)?.maintenance_windows.iter();
+        let window = windows.find(|window| window.id == window_id)?;
+        Some(window.name.clone())
     });
-    if !known {
+    let Some(name) = name else {
         return Err(ApiError::not_found(
             "This maintenance window no longer exists.",
         ));
-    }
+    };
     if let Some(pg) = &state.pg {
         pg.groups
             .cancel_maintenance_window(&window_id)
@@ -209,7 +208,7 @@ pub(super) async fn end_group_maintenance(
     }
     let audit = &state.audit;
     audit
-        .record("maintenance.end", &group_id, "succeeded", &window_id)
+        .record("maintenance.end", &group_id, "succeeded", &name)
         .await;
     Ok(StatusCode::NO_CONTENT)
 }
