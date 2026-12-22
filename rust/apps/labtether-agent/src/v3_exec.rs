@@ -1,10 +1,12 @@
 //! The commands a v3 Hub may run on this device: a read-only diagnostic
 //! allowlist answered in-process, and the fixed `sysop.*` device commands in
-//! [`crate::v3_actions`]. No shell is ever started.
+//! [`crate::v3_actions`]. A command never starts a shell; a terminal is a
+//! separate kind of request, answered by [`HubActions::terminals`].
 
+use std::sync::Arc;
 use std::time::Instant;
 
-use labtether_agent_core::v3_loop::V3CommandExecutor;
+use labtether_agent_core::v3_loop::{V3CommandExecutor, V3Terminals};
 use labtether_agent_core::ws_transport::AgentCommandReply;
 use labtether_protocol::CommandRequestData;
 
@@ -72,6 +74,10 @@ impl V3CommandExecutor for HostCommandExecutor {
             }
             _ => rejected_reply(),
         }
+    }
+
+    fn terminals(&self) -> Option<Arc<dyn V3Terminals>> {
+        self.actions.terminals()
     }
 }
 

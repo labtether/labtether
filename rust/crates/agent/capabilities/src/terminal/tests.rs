@@ -247,7 +247,7 @@ fn tmux_seed_renders_normal_bg_carryover_and_alternate_screen() {
 }
 
 // Fault: input backlog overflow silently drops keystrokes instead of closing
-// the session with Go's exact backlog reason.
+// the session with the reason, or typing into a busy program ends it.
 #[test]
 fn stream_input_overflow_triggers_failure_callback_and_reason() {
     struct BlockingWriter(Arc<(Mutex<bool>, Condvar)>);
@@ -276,9 +276,12 @@ fn stream_input_overflow_triggers_failure_callback_and_reason() {
     );
 
     // First message occupies the writer thread; fill MAX_QUEUED_MESSAGES + 1 to overflow.
+    for _ in 0..1000 {
+        assert!(writer.enqueue(vec![b'x']).is_ok());
+    }
     let mut saw_err = false;
     for _ in 0..=(MAX_QUEUED_MESSAGES + 2) {
-        if writer.enqueue(vec![b'x']).is_err() {
+        if writer.enqueue(vec![b'x'; 4096]).is_err() {
             saw_err = true;
             break;
         }
