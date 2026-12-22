@@ -4,6 +4,8 @@ mod access;
 mod admin_ui;
 mod automation_ui;
 mod connection;
+mod device_action;
+mod device_view;
 pub mod forms;
 mod hub_action;
 mod infra;
@@ -37,6 +39,11 @@ pub use connection::{
     ConnectError, ConnectField, ConnectForm, ConnectionState, HubFailure, complete_hub_address,
     hub_address, hub_name, pem_from_text,
 };
+pub use device_action::{DeviceAction, ServiceVerb};
+pub use device_view::{
+    DevicePart, DeviceQuery, DeviceView, HistoryWindow, PartContent, PartData, PartQuery,
+    ProcessSort, ServiceState, TextFilter, service_state,
+};
 pub use hub_action::{
     Confirmation, ContainerAction, GroupWindowKind, HubAction, PowerAction, Target,
 };
@@ -44,7 +51,8 @@ pub use infra::{
     ContainerHostItem, ContainerItem, GroupItem, GroupWindow, InfraState, ListFilter, ServiceItem,
     SilenceItem,
 };
-pub use labtether_client_core::hub_records::{AlertRecord, NodeRecord};
+pub use labtether_client_core::device_details;
+pub use labtether_client_core::hub_records::{AlertRecord, NodeMetrics, NodeRecord, RuleBreach};
 pub use labtether_client_core::{AlertSummary, NodeSummary};
 pub use logs::{DEFAULT_LOG_MAX_ROWS, LogFilter, LogLevelFilter, LogRow, LogStreamState};
 pub use notifications::{MAX_VISIBLE_TOASTS, NotificationState, ToastItem, ToastLevel};
@@ -215,7 +223,9 @@ pub struct DeviceFilter {
 impl RowFilter<NodeRecord> for DeviceFilter {
     fn shows(&self, node: &NodeRecord) -> bool {
         let query = self.query.trim();
-        (self.list == ListFilter::All || DeviceStatus::parse(&node.status).is_problem())
+        (self.list == ListFilter::All
+            || DeviceStatus::parse(&node.status).is_problem()
+            || !node.breaches.is_empty())
             && (query.is_empty()
                 || [&node.name, &node.asset_id, &node.platform]
                     .into_iter()
@@ -270,6 +280,8 @@ pub struct DesktopState {
     alert_places: HashMap<String, usize>,
     counts: FleetCounts,
     pub selected_asset_id: Option<String>,
+    /// The view of one device, open on the Devices page.
+    pub device_view: Option<DeviceView>,
     pub settings: SettingsDraft,
     pub connect_form: ConnectForm,
     /// Who the app is signed in as, in words such as "alice (Admin)".
@@ -305,6 +317,7 @@ impl Default for DesktopState {
             alert_places: HashMap::new(),
             counts: FleetCounts::default(),
             selected_asset_id: None,
+            device_view: None,
             settings: SettingsDraft::default(),
             connect_form: ConnectForm::default(),
             signed_in_as: None,
@@ -370,6 +383,7 @@ impl DesktopState {
         self.set_nodes(Vec::<NodeRecord>::new());
         self.set_alerts(Vec::<AlertRecord>::new());
         self.selected_asset_id = None;
+        self.device_view = None;
         self.signed_in_as = None;
         self.rights = None;
         self.infra = fresh.infra;

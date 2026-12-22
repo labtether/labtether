@@ -150,6 +150,7 @@ pub fn safe_parent_path(path: &str) -> String {
 
 pub fn format_byte_size(bytes: u64) -> String {
     match bytes {
+        b if b >= 1 << 40 => format!("{:.1} TiB", b as f64 / (1_u64 << 40) as f64),
         b if b >= 1 << 30 => format!("{:.1} GiB", b as f64 / (1_u64 << 30) as f64),
         b if b >= 1 << 20 => format!("{:.1} MiB", b as f64 / (1_u64 << 20) as f64),
         b if b >= 1 << 10 => format!("{:.1} KiB", b as f64 / (1_u64 << 10) as f64),

@@ -5,6 +5,8 @@
 
 use std::fmt;
 
+use crate::device_action::DeviceAction;
+
 /// What a power action does to a device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PowerAction {
@@ -90,6 +92,8 @@ pub enum HubAction {
     RemoveDockerHost(Target),
     /// Ends the session of the person who uses the app.
     SignOut(Target),
+    /// From the view of one device.
+    Device(DeviceAction),
 }
 
 /// The question asked before an action that a stray click must not start.
@@ -134,6 +138,7 @@ impl HubAction {
             Self::TestDockerHost(_) => "Test",
             Self::RemoveDockerHost(_) => "Remove",
             Self::SignOut(_) => "Sign out",
+            Self::Device(action) => action.label(),
         }
     }
 
@@ -158,12 +163,16 @@ impl HubAction {
             | Self::DeleteWebhook(_)
             | Self::DeleteSchedule(_) => "Deleting",
             Self::SignOut(_) => "Signing out",
+            Self::Device(action) => action.busy_label(),
             _ => "Sending",
         }
     }
 
     /// Whether the button gets the red style.
     pub const fn is_danger(&self) -> bool {
+        if let Self::Device(action) = self {
+            return action.is_danger();
+        }
         matches!(
             self,
             Self::Power(_, PowerAction::Restart | PowerAction::ShutDown)
@@ -186,6 +195,9 @@ impl HubAction {
 
     /// The question to ask first, or `None` when a click is enough.
     pub fn confirmation(&self) -> Option<Confirmation> {
+        if let Self::Device(action) = self {
+            return action.confirmation();
+        }
         let body = match self {
             Self::RevokeApiKey(_) => Some("Anything using this key stops working."),
             Self::RevokeEnrollmentToken(_) => Some("New devices cannot use this token."),
@@ -254,6 +266,7 @@ impl HubAction {
                 format!("Deleted {target}.")
             }
             Self::SignOut(_) => "Signed out.".to_owned(),
+            Self::Device(action) => action.done_message(),
         }
     }
 
@@ -275,6 +288,7 @@ impl HubAction {
                 format!("Could not turn {target} {word}.")
             }
             Self::SignOut(_) => "Could not sign out.".to_owned(),
+            Self::Device(action) => action.failed_message(),
             _ => format!("Could not {} {target}.", self.label().to_lowercase()),
         }
     }
@@ -303,6 +317,7 @@ impl HubAction {
             | Self::DeleteWebhook(target)
             | Self::DeleteSchedule(target)
             | Self::SignOut(target) => target,
+            Self::Device(action) => action.device(),
         }
     }
 }

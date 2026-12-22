@@ -93,6 +93,7 @@ impl Rights {
             | HubAction::TestDockerHost(_)
             | HubAction::RemoveDockerHost(_) => self.is_full_admin(),
             HubAction::SignOut(_) => self.kind == SignInKind::Person,
+            HubAction::Device(action) => self.can(action.scope()),
         }
     }
 }
