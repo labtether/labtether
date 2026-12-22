@@ -15,8 +15,8 @@ use labtether_ui_state::{
     HubFailure, NodeSummary, Target,
 };
 
+use super::Ui;
 use super::connected_devices::is_connected;
-use super::{PageView, Ui};
 use crate::{Clock, DesktopShell};
 
 pub(super) const DOT: &str = " \u{b7} ";
@@ -337,10 +337,6 @@ pub(super) fn not_set_up(cx: &Context<DesktopShell>) -> Div {
             },
         )),
     )
-}
-
-pub(super) fn not_in_this_app(words: &'static str) -> PageView {
-    PageView::new(sheet().child(empty_state(words, "")))
 }
 
 /// What helps when the Hub cannot be used: another try, or signing in again.

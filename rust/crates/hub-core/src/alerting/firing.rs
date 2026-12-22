@@ -36,7 +36,7 @@ pub fn measurement_word(metric: &str) -> Option<&'static str> {
 /// The name of a measurement today, for a rule that may use the older one.
 pub(super) fn measurement_name(metric: &str) -> &str {
     let known = MEASUREMENTS.iter().find(|(_, older, _)| metric == *older);
-    known.map_or(metric, |(name, _, _)| name)
+    known.map_or(metric, |(name, _, _)| *name)
 }
 
 /// Whether a stored alert text comes from a rule. Every such text starts with a measurement.
