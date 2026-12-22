@@ -52,7 +52,7 @@ impl AuthState {
         Ok(record)
     }
 
-    fn other_admin_can_sign_in(&self, user_id: &str) -> bool {
+    pub(super) fn other_admin_can_sign_in(&self, user_id: &str) -> bool {
         self.users.values().any(|user| {
             user.record.id != user_id
                 && user.record.role == Role::Admin
@@ -97,14 +97,15 @@ impl AuthService {
         Ok(guard.users.values().any(|u| u.password_hash.is_some()))
     }
 
-    /// Returns whether this account has a password it can sign in with.
+    /// Returns whether this account has a password or belongs to a person at a provider.
     pub fn can_sign_in(&self, user_id: &str) -> bool {
-        self.inner.read().is_ok_and(|guard| {
-            guard
-                .users
-                .get(user_id)
-                .is_some_and(|u| u.password_hash.is_some())
-        })
+        self.uses_sso(user_id)
+            || self.inner.read().is_ok_and(|guard| {
+                guard
+                    .users
+                    .get(user_id)
+                    .is_some_and(|u| u.password_hash.is_some())
+            })
     }
 
     /// Returns the encoded password hash so the account can be saved. Never the password.
@@ -128,6 +129,8 @@ impl AuthService {
         guard.usernames.remove(&removed.record.username);
         guard.sessions.retain(|_, s| s.user_id != user_id);
         guard.api_keys.retain(|_, k| k.user_id != user_id);
+        guard.two_factor.remove(user_id);
+        guard.identities.retain(|_, id| id != user_id);
         Ok(())
     }
 
