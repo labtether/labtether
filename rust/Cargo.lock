@@ -3215,7 +3215,7 @@ dependencies = [
 
 [[package]]
 name = "labtether-agent-capabilities"
-version = "0.1.0"
+version = "3.0.0-alpha.1"
 dependencies = [
  "data-encoding",
  "flate2",
@@ -3243,7 +3243,7 @@ dependencies = [
 
 [[package]]
 name = "labtether-agent-config"
-version = "0.1.0"
+version = "3.0.0-alpha.1"
 dependencies = [
  "http",
  "serde",
@@ -3253,7 +3253,7 @@ dependencies = [
 
 [[package]]
 name = "labtether-agent-core"
-version = "0.1.0"
+version = "3.0.0-alpha.1"
 dependencies = [
  "data-encoding",
  "ed25519-dalek",
@@ -3283,7 +3283,7 @@ dependencies = [
 
 [[package]]
 name = "labtether-agent-local-api"
-version = "0.1.0"
+version = "3.0.0-alpha.1"
 dependencies = [
  "data-encoding",
  "ed25519-dalek",
@@ -3307,14 +3307,14 @@ dependencies = [
 
 [[package]]
 name = "labtether-agent-macos-sys"
-version = "0.1.0"
+version = "3.0.0-alpha.1"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "labtether-agent-platform"
-version = "0.1.0"
+version = "3.0.0-alpha.1"
 dependencies = [
  "labtether-agent-macos-sys",
  "labtether-agent-windows-sys",
@@ -3327,7 +3327,7 @@ dependencies = [
 
 [[package]]
 name = "labtether-agent-rs"
-version = "0.1.0"
+version = "3.0.0-alpha.1"
 dependencies = [
  "labtether-agent-capabilities",
  "labtether-agent-config",
@@ -3344,7 +3344,7 @@ dependencies = [
 
 [[package]]
 name = "labtether-agent-security"
-version = "0.1.0"
+version = "3.0.0-alpha.1"
 dependencies = [
  "labtether-agent-config",
  "labtether-agent-platform",
@@ -3356,14 +3356,14 @@ dependencies = [
 
 [[package]]
 name = "labtether-agent-windows-sys"
-version = "0.1.0"
+version = "3.0.0-alpha.1"
 dependencies = [
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "labtether-cli-client"
-version = "0.1.0"
+version = "3.0.0-alpha.1"
 dependencies = [
  "labtether-client-core",
  "labtether-pq-crypto",
@@ -3380,14 +3380,14 @@ dependencies = [
 
 [[package]]
 name = "labtether-cli-platform"
-version = "0.1.0"
+version = "3.0.0-alpha.1"
 dependencies = [
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "labtether-cli-rs"
-version = "0.1.0"
+version = "3.0.0-alpha.1"
 dependencies = [
  "jiff",
  "labtether-cli-client",
@@ -3401,7 +3401,7 @@ dependencies = [
 
 [[package]]
 name = "labtether-client-core"
-version = "0.1.0"
+version = "3.0.0-alpha.1"
 dependencies = [
  "http",
  "http-body-util",
@@ -3423,7 +3423,7 @@ dependencies = [
 
 [[package]]
 name = "labtether-connector-docker"
-version = "0.1.0"
+version = "3.0.0-alpha.1"
 dependencies = [
  "axum",
  "http",
@@ -3442,7 +3442,7 @@ dependencies = [
 
 [[package]]
 name = "labtether-connector-integrations"
-version = "0.1.0"
+version = "3.0.0-alpha.1"
 dependencies = [
  "axum",
  "http",
@@ -3461,7 +3461,7 @@ dependencies = [
 
 [[package]]
 name = "labtether-connector-proxmox"
-version = "0.1.0"
+version = "3.0.0-alpha.1"
 dependencies = [
  "axum",
  "http",
@@ -3480,7 +3480,7 @@ dependencies = [
 
 [[package]]
 name = "labtether-connector-storage"
-version = "0.1.0"
+version = "3.0.0-alpha.1"
 dependencies = [
  "axum",
  "http",
@@ -3499,7 +3499,7 @@ dependencies = [
 
 [[package]]
 name = "labtether-desktop"
-version = "0.1.0"
+version = "3.0.0-alpha.1"
 dependencies = [
  "gpui",
  "gpui_platform",
@@ -3509,7 +3509,7 @@ dependencies = [
 
 [[package]]
 name = "labtether-hub-core"
-version = "0.1.0"
+version = "3.0.0-alpha.1"
 dependencies = [
  "aws-lc-rs",
  "data-encoding",
@@ -3526,7 +3526,7 @@ dependencies = [
 
 [[package]]
 name = "labtether-hub-db"
-version = "0.1.0"
+version = "3.0.0-alpha.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -3538,7 +3538,7 @@ dependencies = [
 
 [[package]]
 name = "labtether-hub-rs"
-version = "0.1.0"
+version = "3.0.0-alpha.1"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -3556,7 +3556,7 @@ dependencies = [
 
 [[package]]
 name = "labtether-hub-server"
-version = "0.1.0"
+version = "3.0.0-alpha.1"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -3592,7 +3592,7 @@ dependencies = [
 
 [[package]]
 name = "labtether-mobile-ffi"
-version = "0.1.0"
+version = "3.0.0-alpha.1"
 dependencies = [
  "labtether-client-core",
  "thiserror 2.0.21",
@@ -3602,7 +3602,7 @@ dependencies = [
 
 [[package]]
 name = "labtether-pq-crypto"
-version = "0.1.0"
+version = "3.0.0-alpha.1"
 dependencies = [
  "aws-lc-rs",
  "rcgen",
@@ -3624,7 +3624,7 @@ dependencies = [
 
 [[package]]
 name = "labtether-ui-desktop"
-version = "0.1.0"
+version = "3.0.0-alpha.1"
 dependencies = [
  "futures-util",
  "gpui",
@@ -3649,14 +3649,14 @@ dependencies = [
 
 [[package]]
 name = "labtether-ui-kit"
-version = "0.1.0"
+version = "3.0.0-alpha.1"
 dependencies = [
  "gpui",
 ]
 
 [[package]]
 name = "labtether-ui-state"
-version = "0.1.0"
+version = "3.0.0-alpha.1"
 dependencies = [
  "labtether-client-core",
 ]
@@ -8106,7 +8106,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "3.0.0-alpha.1"
 dependencies = [
  "data-encoding",
  "ed25519-dalek",
