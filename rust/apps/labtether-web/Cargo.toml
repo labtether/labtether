@@ -1,0 +1,31 @@
+[package]
+name = "labtether-web"
+description = "LabTether in the browser: the GPUI app as WebAssembly, served by the Hub"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "labtether-web"
+path = "src/main.rs"
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+gpui.workspace = true
+gpui_platform.workspace = true
+js-sys.workspace = true
+labtether-ui-desktop.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys = { workspace = true, features = [
+    "Document",
+    "Element",
+    "HtmlCollection",
+    "HtmlLinkElement",
+    "Response",
+    "Window",
+] }
+
+[lints]
+workspace = true
