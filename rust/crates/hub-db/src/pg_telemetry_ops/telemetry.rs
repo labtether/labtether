@@ -257,6 +257,21 @@ impl PgTelemetryOpsRepo {
         Ok(row)
     }
 
+    /// Returns the newest stored result of every synthetic check.
+    pub async fn list_latest_synthetic_results(
+        &self,
+    ) -> Result<Vec<PgSyntheticResultRow>, PgTelemetryOpsError> {
+        let rows = sqlx::query_as::<Postgres, PgSyntheticResultRow>(
+            "SELECT DISTINCT ON (check_id) \
+                 id, check_id, ok, latency_ms, status_detail, checked_unix \
+             FROM synthetic_results \
+             ORDER BY check_id ASC, checked_unix DESC, id DESC",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
     /// Lists all synthetic probe definitions ordered by `id`.
     pub async fn list_synthetic_checks(
         &self,

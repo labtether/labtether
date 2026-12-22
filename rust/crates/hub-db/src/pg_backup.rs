@@ -1,4 +1,4 @@
-//! Full 33-table PostgreSQL JSON snapshot export and transactional restore.
+//! Full 34-table PostgreSQL JSON snapshot export and transactional restore.
 
 use std::collections::BTreeMap;
 
@@ -14,7 +14,7 @@ struct BackupTableSpec {
     order_by: &'static str,
 }
 
-/// All 33 tables from migrations `0001`–`0008` in FK dependency order (parents first).
+/// All 34 tables from migrations `0001`–`0009` in FK dependency order (parents first).
 const BACKUP_TABLES: &[BackupTableSpec] = &[
     BackupTableSpec {
         name: "assets",
@@ -51,6 +51,10 @@ const BACKUP_TABLES: &[BackupTableSpec] = &[
     BackupTableSpec {
         name: "agent_certificates",
         order_by: "asset_id ASC",
+    },
+    BackupTableSpec {
+        name: "agent_credentials",
+        order_by: "id ASC",
     },
     BackupTableSpec {
         name: "asset_groups",
@@ -252,10 +256,16 @@ pub(crate) async fn restore_snapshot_tx(
                 })
                 .collect();
             let seen: Vec<i64> = snapshot.assets.iter().map(|a| a.last_seen_unix).collect();
+            let types: Vec<_> = snapshot
+                .assets
+                .iter()
+                .map(|a| a.device_type.clone())
+                .collect();
+            let sources: Vec<_> = snapshot.assets.iter().map(|a| a.source.clone()).collect();
 
             sqlx::query::<Postgres>(
-                "INSERT INTO assets (asset_id, name, status, platform, capabilities, last_seen_unix) \
-                 SELECT * FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[], $5::jsonb[], $6::bigint[])",
+                "INSERT INTO assets (asset_id, name, status, platform, capabilities, last_seen_unix, device_type, source) \
+                 SELECT * FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[], $5::jsonb[], $6::bigint[], $7::text[], $8::text[])",
             )
             .bind(&ids)
             .bind(&names)
@@ -263,6 +273,8 @@ pub(crate) async fn restore_snapshot_tx(
             .bind(&platforms)
             .bind(&caps)
             .bind(&seen)
+            .bind(&types)
+            .bind(&sources)
             .execute(&mut *tx)
             .await?;
         }
@@ -301,7 +313,7 @@ mod tests {
     /// Risk: drift between `ALL_BACKUP_TABLES` and `BACKUP_TABLES` would silently skip tables
     /// during export or restore.
     #[test]
-    fn backup_table_specs_match_all_33_registry_tables_in_order() {
+    fn backup_table_specs_match_all_34_registry_tables_in_order() {
         let names: Vec<&str> = BACKUP_TABLES.iter().map(|spec| spec.name).collect();
         assert_eq!(names, ALL_BACKUP_TABLES);
     }

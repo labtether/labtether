@@ -33,6 +33,7 @@ async fn postgres_telemetry_logs_audit_and_ops_round_trip() {
             platform: "linux".to_owned(),
             capabilities: vec!["docker".to_owned()],
             last_seen_unix: 1_700_000_000,
+            ..StoredAsset::default()
         })
         .await
         .expect("seed asset");
