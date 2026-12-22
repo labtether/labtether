@@ -3,6 +3,7 @@
 
 mod agents;
 mod events;
+mod files;
 mod remote_view;
 mod terminal;
 mod websocket;
@@ -11,6 +12,7 @@ use thiserror::Error;
 
 pub use agents::{AgentBroker, AgentSessionInfo, CommandOutcome, CommandReply};
 pub use events::{DEFAULT_EVENT_BUS_CAPACITY, HubEvent, RealtimeEventBus};
+pub use files::{AskedFiles, NoFileAnswer};
 pub use remote_view::{
     DEFAULT_MAX_TICKETS, DEFAULT_TICKET_TTL, IssuedRemoteViewTicket, MAX_TICKET_TTL,
     RemoteViewProtocol, RemoteViewTicket, RemoteViewTicketStore,

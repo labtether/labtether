@@ -6,12 +6,9 @@ use labtether_hub_core::operations::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::routes_realtime::{DEFAULT_COMMAND_TIMEOUT_SECS, MAX_COMMAND_TIMEOUT_SECS};
-
 pub(super) const MAX_REQUEST_BYTES: usize = 64 * 1024;
 pub(super) const MAX_REASON_BYTES: usize = 512;
 pub(super) const MAX_MAC_BYTES: usize = 64;
-pub(super) const MAX_PATH_BYTES: usize = 2_048;
 pub(super) const MAX_SUMMARY_BYTES: usize = 512;
 pub(super) const MAX_ROLLOUT_TARGETS: usize = 1_000;
 pub(super) const MAX_ROLLOUT_SCOPES: usize = 32;
@@ -51,16 +48,6 @@ pub struct PowerActionRequest {
     pub mac_address: Option<String>,
     #[serde(default)]
     pub force: bool,
-}
-
-/// Request body for `POST /api/v2/assets/{asset_id}/files/list`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct FileListRequest {
-    pub path: String,
-    #[serde(default)]
-    pub show_hidden: bool,
-    #[serde(default)]
-    pub timeout_seconds: Option<u64>,
 }
 
 /// Serializable runtime setting returned by `GET /api/v2/settings` and `PATCH /api/v2/settings/{key}`.
@@ -126,35 +113,4 @@ pub struct RolloutTargetOutcome {
 pub struct AdvanceRolloutRequest {
     #[serde(default)]
     pub outcomes: Vec<RolloutTargetOutcome>,
-}
-
-/// Validates a directory path before sending a file-list request to an agent.
-pub(super) fn validate_file_list_path(path: &str) -> Result<(), &'static str> {
-    if path.is_empty() || path.trim().is_empty() {
-        return Err("path must not be empty");
-    }
-    if path.len() > MAX_PATH_BYTES {
-        return Err("path exceeds maximum allowed length");
-    }
-    if path.contains('\0') {
-        return Err("path must not contain NUL bytes");
-    }
-    if path.chars().any(char::is_control) {
-        return Err("path must not contain control characters");
-    }
-    if path.split(['/', '\\']).any(|segment| segment == "..") {
-        return Err("path must not contain '..' traversal components");
-    }
-    Ok(())
-}
-
-/// Validates an optional command timeout in seconds against shared Hub bounds.
-pub(super) fn validate_timeout_secs(timeout_seconds: Option<u64>) -> Result<u64, String> {
-    match timeout_seconds {
-        None => Ok(DEFAULT_COMMAND_TIMEOUT_SECS),
-        Some(secs) if (1..=MAX_COMMAND_TIMEOUT_SECS).contains(&secs) => Ok(secs),
-        Some(_) => Err(format!(
-            "timeout_seconds must be between 1 and {MAX_COMMAND_TIMEOUT_SECS}"
-        )),
-    }
 }

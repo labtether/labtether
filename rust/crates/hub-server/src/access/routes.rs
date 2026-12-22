@@ -85,8 +85,8 @@ fn needed_v2(method: &Method, segments: &[&str]) -> Need {
 
 fn needed_asset(method: &Method, segments: &[&str]) -> Need {
     match segments {
-        // Listing files is a POST because it sends a path.
-        ["files", "list"] => scope("files", "read"),
+        // Reading files is a POST because it sends a path.
+        ["files", "list" | "search" | "read" | "downloads", ..] => scope("files", "read"),
         ["power"] if *method != Method::GET => scope("assets", "run"),
         // `users` here are the accounts of the device, not of the Hub.
         [] | ["power"] | ["users"] => read_or_write("assets", method),

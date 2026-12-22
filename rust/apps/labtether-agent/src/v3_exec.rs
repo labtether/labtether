@@ -2,9 +2,10 @@
 //! allowlist answered in-process, and the fixed `sysop.*` device commands in
 //! [`crate::v3_actions`]. No shell is ever started.
 
+use std::sync::Arc;
 use std::time::Instant;
 
-use labtether_agent_core::v3_loop::V3CommandExecutor;
+use labtether_agent_core::v3_loop::{V3CommandExecutor, V3FileService};
 use labtether_agent_core::ws_transport::AgentCommandReply;
 use labtether_protocol::CommandRequestData;
 
@@ -72,6 +73,10 @@ impl V3CommandExecutor for HostCommandExecutor {
             }
             _ => rejected_reply(),
         }
+    }
+
+    fn files(&self) -> Option<Arc<dyn V3FileService>> {
+        self.actions.files()
     }
 }
 

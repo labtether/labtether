@@ -19,9 +19,12 @@ use crate::ws_transport::{
 };
 
 mod access;
+mod files;
 
 use access::AfterRefusal;
 pub use access::{DeviceAccess, Secret, set_aside, set_aside_path};
+use files::FileSession;
+pub use files::{FileReplies, V3FileService};
 
 /// The wait after the Hub refused everything this device has.
 const REFUSED_WAIT: Duration = Duration::from_secs(60);
@@ -89,6 +92,11 @@ pub struct V3LoopStats {
 /// Executes inbound Hub commands on Tokio's blocking worker pool.
 pub trait V3CommandExecutor: Send + Sync + 'static {
     fn execute(&self, command: CommandRequestData) -> AgentCommandReply;
+
+    /// What reads and changes files for the Hub, on a device that offers them.
+    fn files(&self) -> Option<Arc<dyn V3FileService>> {
+        None
+    }
 }
 
 /// Supplies heartbeat payloads sent on connect and each heartbeat interval.
@@ -223,6 +231,7 @@ async fn run_session(
     let mut ticker = tokio::time::interval_at(Instant::now() + interval, interval);
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut running: JoinSet<Finished> = JoinSet::new();
+    let (files, mut file_answers) = FileSession::new(executor.files());
 
     loop {
         tokio::select! {
@@ -247,6 +256,9 @@ async fn run_session(
             frame = session.recv_frame() => match frame {
                 Ok(Some(AgentWsFrame::Command { request_id, command })) => {
                     start_command(&mut running, executor, request_id, command);
+                }
+                Ok(Some(AgentWsFrame::FileRequest { request_id, request })) => {
+                    files.handle(request_id, request);
                 }
                 Ok(Some(AgentWsFrame::DeviceCredential { asset_id, credential })) => {
                     match access.save(&asset_id, credential) {
@@ -274,6 +286,12 @@ async fn run_session(
                     return SessionOutcome::Disconnected;
                 }
             },
+            Some(answer) = file_answers.recv() => {
+                if let Err(err) = session.send_frame(&answer).await {
+                    log::warn!("v3 file answer send failed: {err}");
+                    return SessionOutcome::Disconnected;
+                }
+            }
         }
     }
 }

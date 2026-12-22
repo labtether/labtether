@@ -228,6 +228,13 @@ async fn handle_client_frame(
                 reply,
             );
         }
+        BrokerFrame::FileReply {
+            request_id,
+            answer,
+            more,
+        } => state
+            .agents
+            .file_answer(session.session_id, &request_id, answer, more),
         BrokerFrame::TerminalChunk { session_id, data } => {
             let bytes = match decode_terminal_chunk(&data) {
                 Ok(bytes) => bytes,
@@ -270,6 +277,7 @@ async fn handle_client_frame(
             send_nonblocking_error(outbound_weak, "session is already registered".to_owned());
         }
         BrokerFrame::Command { .. }
+        | BrokerFrame::FileRequest { .. }
         | BrokerFrame::Registered { .. }
         | BrokerFrame::DeviceCredential { .. } => {
             send_nonblocking_error(outbound_weak, "unexpected client frame".to_owned());

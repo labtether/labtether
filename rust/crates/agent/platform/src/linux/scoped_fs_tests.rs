@@ -73,6 +73,8 @@ fn go_mode_string_matches_go_format() {
         raw_mode,
         file_type,
         mtime_sec: 0,
+        uid: 0,
+        gid: 0,
     };
     assert_eq!(
         mk(0o100644, FileType::RegularFile).go_mode_string(),
