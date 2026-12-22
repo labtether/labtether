@@ -4,6 +4,7 @@ mod capture;
 pub mod clipboard;
 mod input;
 mod keys;
+pub mod monitor;
 mod pointer;
 
 use std::os::fd::AsFd;
