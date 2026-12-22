@@ -9,6 +9,11 @@ use super::old_hub::{OldHub, or_empty, unix};
 use super::report::Section;
 
 const LONGEST_NAME: usize = 128;
+pub(super) const SET_UP_SSO: &str = "Set up single sign-on on the Security page";
+const ADD_ACCOUNT: &str = "Add the account on the Users page";
+const SET_PASSWORD: &str =
+    "Set a password on the Users page, or remove the account when single sign-on makes a new one";
+const NEW_KEY: &str = "Make a new API key on the Security page, if a program still needs it";
 /// Not a hash, so nobody can sign in with it.
 const NO_PASSWORD: &str = "moved:no-password";
 
@@ -75,23 +80,26 @@ async fn add_users(old: &mut OldHub, plan: &mut Plan) -> Result<Vec<Value>, Stri
         let name = user.username.trim().to_ascii_lowercase();
         let bad = |c: char| c.is_whitespace() || c.is_control();
         if name.is_empty() || name.len() > LONGEST_NAME || name.contains(bad) {
-            section.stays(
+            section.again(
                 &user.username,
-                "v3 allows no spaces in a user name. Add the account again under Users.",
+                "v3 allows no spaces in a user name, and 128 letters at most.",
+                ADD_ACCOUNT,
             );
             continue;
         }
         if rows.iter().any(|row| row["username"] == name.as_str()) || name == "system-admin" {
-            section.stays(
+            section.again(
                 &user.username,
-                "Another account has this name in v3, which does not tell capitals apart. Add the account again under Users.",
+                "Another account has this name in v3, which does not tell capitals apart.",
+                ADD_ACCOUNT,
             );
             continue;
         }
         let Some(role) = role(&user.role) else {
-            section.stays(
+            section.again(
                 &user.username,
                 "This account has a role that v3 does not have.",
+                ADD_ACCOUNT,
             );
             continue;
         };
@@ -100,9 +108,15 @@ async fn add_users(old: &mut OldHub, plan: &mut Plan) -> Result<Vec<Value>, Stri
         if usable {
             admin_can_sign_in |= role == "admin";
         } else {
+            section.to_do(SET_UP_SSO, "");
+            section.to_do(SET_PASSWORD, &user.username);
             no_password.push(user.username.clone());
         }
         if user.second_factor {
+            section.to_do(
+                "Turn on two-factor sign-in on the Security page, each for their own account",
+                &user.username,
+            );
             second_factor.push(user.username.clone());
         }
         section.moves(&user.username);
@@ -119,13 +133,13 @@ async fn add_users(old: &mut OldHub, plan: &mut Plan) -> Result<Vec<Value>, Stri
     }
     if !second_factor.is_empty() {
         section.note(format!(
-            "The second factor of {} does not move: these accounts sign in with the password only.",
+            "The second factor of {} does not move. These accounts sign in with the password only until it is on again.",
             names(&second_factor)
         ));
     }
     if !no_password.is_empty() {
         section.note(format!(
-            "{} signed in through single sign-on, which does not move. An admin sets a password for them under Users.",
+            "Signed in through single sign-on: {}. An account without a password cannot sign in, and v3 does not connect it with the provider. With single sign-on in v3 the person gets a new account at the first sign-in.",
             names(&no_password)
         ));
     }
@@ -161,24 +175,27 @@ async fn add_keys(old: &mut OldHub, plan: &mut Plan, users: &mut Vec<Value>) -> 
             continue;
         }
         if !key.allowed_devices.is_empty() {
-            section.stays(
+            section.again(
                 &key.name,
-                "This key was limited to some devices, and v3 cannot do that. Make a new key if it may reach every device.",
+                "This key was limited to some devices. A key of v3 reaches every device.",
+                NEW_KEY,
             );
             continue;
         }
         let (Some(role), Ok(scopes)) = (role(&key.role), validate_scopes(&key.scopes)) else {
-            section.stays(
+            section.again(
                 &key.name,
-                "This key has rights that v3 does not have. Make a new key.",
+                "This key has rights that v3 does not have.",
+                NEW_KEY,
             );
             continue;
         };
         let name = key.name.trim();
         if name.is_empty() || name.len() > LONGEST_NAME {
-            section.stays(
+            section.again(
                 &key.name,
-                "The name of this key is too long for v3. Make a new key.",
+                "The name of this key is empty or too long for v3.",
+                NEW_KEY,
             );
             continue;
         }

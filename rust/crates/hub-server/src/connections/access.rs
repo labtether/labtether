@@ -36,6 +36,16 @@ pub(crate) enum Trust {
     Pinned(CertFingerprint),
 }
 
+impl Trust {
+    /// The CA as PEM text, when one was given.
+    pub(super) fn ca(&self) -> Option<String> {
+        match self {
+            Self::Ca(pem) => Some(pem.clone()),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Access {
     pub kind: ConnectionKind,

@@ -1,22 +1,20 @@
 //! Connections to Proxmox VE, Portainer, TrueNAS and Proxmox Backup Server, with their secrets.
 
 use data_encoding::HEXLOWER;
-use labtether_hub_db::PostgresStore;
+use labtether_client_core::connections::{ConnectionDraft, ConnectionKind};
+use labtether_hub_db::pg_connections::CONNECTION_SCOPE;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::old_hub::{OldHub, or_empty, unix};
-use super::report::Section;
+use super::report::{INSTALL_AGENT, Section, shown};
 use super::{Plan, sealed_row};
+use crate::connections::check_moved;
 use crate::data_key::DataKey;
 
-/// Where the secrets of connections are in `encrypted_secrets`.
-const SCOPE: &str = "connection";
 const MOST: usize = 100;
 const LONGEST_NAME: usize = 64;
-const LONGEST_ADDRESS: usize = 512;
-const LONGEST_TOKEN_ID: usize = 200;
-const LONGEST_SECRET: usize = 1_024;
+const ADD: &str = "Add the connection on the Settings page";
 
 #[derive(Deserialize)]
 struct OldCollector {
@@ -66,29 +64,29 @@ pub(super) async fn add(
          ORDER BY h.created_at, h.id",
         unix("h.created_at")
     );
-    let has_table = PostgresStore::has_table("connections");
     let mut section = Section::new("Connections");
-    let (mut links, mut rows, mut secrets) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut links, mut secrets) = (Vec::new(), Vec::new());
+    let mut rows: Vec<Value> = Vec::new();
     for collector in old.rows::<OldCollector>(&sql).await? {
-        let name = display_name(&collector);
-        if collector.kind == "docker" {
-            section.stays(
-                &name,
-                "2.0 reached this Docker host through the agent on it, so there is no address to move. Add the Docker host in v3.",
-            );
-            continue;
-        }
-        let read = if has_table {
-            read(old, &collector, &name)
-        } else {
-            Err("This version of v3 cannot keep connections. Move with a later version, or connect it again.".to_owned())
-        };
-        let read = match read {
-            Ok(_) if rows.len() >= MOST => Err(format!("v3 keeps up to {MOST} connections.")),
-            read => read,
-        };
+        let given = display_name(&collector);
+        let name = free_name(&given, &rows);
+        let read = read(old, &collector, &name).and_then(|read| {
+            let same = rows.iter().find(|row| row["address"] == read.0["address"]);
+            match same {
+                // Twice the same server would show every device twice.
+                Some(same) => Err(Stays {
+                    why: format!("{} has the same address.", shown(text_of(same, "name"))),
+                    task: "",
+                }),
+                None if rows.len() >= MOST => {
+                    Err(again(&format!("v3 keeps up to {MOST} connections.")))
+                }
+                None => Ok(read),
+            }
+        });
         match read {
-            Err(why) => section.stays(&name, why),
+            Err(Stays { why, task: "" }) => section.stays(&given, why),
+            Err(Stays { why, task }) => section.again(&given, why, task),
             Ok((mut row, secret)) => {
                 let scope = scope(&collector.id);
                 // The same connection always gets the same ID, and its devices are named after it.
@@ -96,21 +94,25 @@ pub(super) async fn add(
                 row["id"] = id.as_str().into();
                 row["created_unix"] = collector.created.unwrap_or(plan.now).into();
                 if let Some(key) = key {
-                    let sealed = key.seal(SCOPE, &id, &secret)?;
-                    secrets.push(sealed_row(SCOPE, &id, &sealed, plan.now));
+                    let sealed = key.seal(CONNECTION_SCOPE, &id, &secret)?;
+                    secrets.push(sealed_row(CONNECTION_SCOPE, &id, &sealed, plan.now));
                 }
                 rows.push(row);
                 section.moves(&name);
                 if flag(&collector.config, "skip_verify") {
                     section.note(format!(
-                        "{} was connected without a check of its certificate. v3 always checks it: open the connection and confirm the certificate.",
-                        super::report::shown(&name)
+                        "{} was connected without a check of its certificate. v3 always checks it, and sends the token only after that.",
+                        shown(&name)
                     ));
+                    section.to_do(
+                        "Edit the connection on the Settings page and confirm its certificate",
+                        &name,
+                    );
                 }
                 if !collector.enabled {
                     section.note(format!(
                         "{} was turned off. v3 has no such switch, so the v3 Hub connects to it.",
-                        super::report::shown(&name)
+                        shown(&name)
                     ));
                 }
                 links.push(Link {
@@ -126,6 +128,35 @@ pub(super) async fn add(
     plan.put("connections", rows);
     plan.put("encrypted_secrets", secrets);
     Ok(links)
+}
+
+/// Why a connection stays, and what to do about it. The task can be empty.
+struct Stays {
+    why: String,
+    task: &'static str,
+}
+
+fn again(why: &str) -> Stays {
+    Stays {
+        why: why.to_owned(),
+        task: ADD,
+    }
+}
+
+fn text_of<'a>(row: &'a Value, field: &str) -> &'a str {
+    row[field].as_str().unwrap_or_default()
+}
+
+/// One line, short enough for v3, and unlike the names before it.
+fn free_name(given: &str, rows: &[Value]) -> String {
+    let cut = |most: usize| given.chars().take(most).collect::<String>();
+    let taken = |name: &str| {
+        let mut others = rows.iter().map(|row| text_of(row, "name"));
+        others.any(|other| other.eq_ignore_ascii_case(name))
+    };
+    let numbered = (2..=MOST + 1).map(|n| format!("{} {n}", cut(LONGEST_NAME - 4).trim_end()));
+    let mut names = std::iter::once(cut(LONGEST_NAME)).chain(numbered);
+    names.find(|name| !taken(name)).unwrap_or_default()
 }
 
 fn text<'a>(config: &'a Map<String, Value>, field: &str) -> &'a str {
@@ -150,77 +181,74 @@ fn display_name(collector: &OldCollector) -> String {
         collector.kind.as_str(),
     ];
     let name = names.into_iter().find(|name| !name.is_empty());
-    name.unwrap_or_default().to_owned()
+    let one_line = |c: char| if c.is_control() { ' ' } else { c };
+    let name: String = name.unwrap_or_default().chars().map(one_line).collect();
+    name.trim().to_owned()
 }
 
 /// Returns the row without its ID, and the secret. `Err` says why it cannot move.
-fn read(old: &OldHub, collector: &OldCollector, name: &str) -> Result<(Value, String), String> {
+fn read(old: &OldHub, collector: &OldCollector, name: &str) -> Result<(Value, String), Stays> {
     let config = &collector.config;
-    let kind = collector.kind.as_str();
-    if !matches!(kind, "proxmox" | "portainer" | "truenas" | "pbs") {
-        return Err(match kind {
-            "homeassistant" => "v3 does not collect from Home Assistant this way. Install the LabTether integration in Home Assistant.",
-            "ssh" | "winrm" => "2.0 read this device without an agent. Install the v3 agent on it.",
-            _ => "v3 has no connection of this kind.",
-        }
-        .to_owned());
-    }
+    let Some(kind) = ConnectionKind::parse(&collector.kind) else {
+        let (why, task) = match collector.kind.as_str() {
+            "docker" => (
+                "2.0 reached this Docker host through the agent on it, so there is no address to move.",
+                "Add the Docker host on the Containers page",
+            ),
+            "homeassistant" => (
+                "v3 does not collect from Home Assistant this way.",
+                "Install the LabTether integration in Home Assistant",
+            ),
+            "ssh" | "winrm" => ("2.0 read this device without an agent.", INSTALL_AGENT),
+            _ => ("v3 has no connection of this kind.", ""),
+        };
+        return Err(Stays {
+            why: why.to_owned(),
+            task,
+        });
+    };
+    let of_credential = collector.credential_kind.as_deref().unwrap_or_default();
     let by_password = text(config, "auth_method").eq_ignore_ascii_case("password")
-        || collector
-            .credential_kind
-            .as_deref()
-            .is_some_and(|kind| kind.contains("password"));
-    if by_password && matches!(kind, "proxmox" | "portainer") {
-        return Err("2.0 signed in with a password. v3 needs an API token: make one there and connect it again.".to_owned());
+        || of_credential.contains("password");
+    if by_password && matches!(kind, ConnectionKind::Proxmox | ConnectionKind::Portainer) {
+        return Err(again(
+            "2.0 signed in with a password. v3 needs an API token.",
+        ));
     }
     let address = text(config, "base_url").trim_end_matches('/');
     let address = address.strip_suffix("/api2/json").unwrap_or(address);
-    if !address.to_ascii_lowercase().starts_with("https://") || address.len() > LONGEST_ADDRESS {
-        return Err(
-            "v3 connects with https only. Connect it again with an https address.".to_owned(),
-        );
-    }
-    let sealed = collector
-        .credential
-        .as_deref()
-        .zip(collector.sealed.as_deref());
-    let Some(secret) = sealed.and_then(|(place, sealed)| old.decrypt(place, sealed)) else {
-        return Err(
-            "Its saved secret is missing or cannot be decrypted. Connect it again.".to_owned(),
-        );
+    let sealed = collector.credential.as_deref();
+    let sealed = sealed.zip(collector.sealed.as_deref());
+    let secret = sealed.and_then(|(place, sealed)| old.decrypt(place, sealed));
+    let secret = secret.map(|secret| secret.trim().to_owned());
+    let Some(secret) = secret.filter(|secret| !secret.is_empty()) else {
+        return Err(again("Its saved secret is missing or cannot be decrypted."));
     };
     let known = [
         text(config, "token_id"),
-        collector
-            .credential_user
-            .as_deref()
-            .unwrap_or_default()
-            .trim(),
-        collector
-            .credential_token_id
-            .as_deref()
-            .unwrap_or_default()
-            .trim(),
+        collector.credential_user.as_deref().unwrap_or_default(),
+        collector.credential_token_id.as_deref().unwrap_or_default(),
     ];
-    let token_id = if matches!(kind, "proxmox" | "pbs") {
-        let id = known.into_iter().find(|id| !id.is_empty());
-        id.ok_or("It has no token ID. Connect it again.")?
-    } else {
-        ""
-    };
-    let name: String = name.trim().chars().take(LONGEST_NAME).collect();
-    let secret = secret.trim().to_owned();
-    if secret.is_empty() || secret.len() > LONGEST_SECRET || token_id.len() > LONGEST_TOKEN_ID {
-        return Err("Its token is empty or too long for v3. Connect it again.".to_owned());
-    }
+    let token_id = known.into_iter().find(|id| !id.trim().is_empty());
     let ca = text(config, "ca_pem");
+    // The rules for a connection that somebody types in v3. Without them the Hub would have
+    // one that it cannot use.
+    let checked = check_moved(&ConnectionDraft {
+        kind: Some(kind),
+        address: Some(address.to_owned()),
+        token_id: token_id.map(str::to_owned),
+        secret: Some(secret.clone()),
+        ca_cert_pem: Some(ca.to_owned()),
+        ..ConnectionDraft::default()
+    });
+    let checked = checked.map_err(|why| again(&why))?;
     let row = json!({
         "id": "",
-        "kind": kind,
+        "kind": kind.slug(),
         "name": name,
-        "address": address,
-        "token_id": token_id,
-        "ca_cert_pem": (!ca.is_empty()).then_some(ca),
+        "address": checked.address,
+        "token_id": checked.token_id,
+        "ca_cert_pem": checked.ca_cert_pem,
         "fingerprint": Value::Null,
         "created_by": "import",
         "created_unix": 0,

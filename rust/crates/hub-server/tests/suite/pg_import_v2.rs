@@ -143,10 +143,21 @@ async fn a_2_0_hub_moves_with_its_people_devices_and_history() {
         "Not moved: 1 (Log errors)",
         "Not moved: 1 (Berlin)",
         "single sign-on",
-        "notification channels: 1 (Family mail)",
+        "notification channels: 2 (Chat hook = webhook, Family mail = email)",
         "saved sign-ins: 1 (ssh login)",
         "something new: 2",
         "asset.created",
+        "Moved: 2 (lab, LAB 2)",
+        "lab has the same address.",
+        "A token ID looks like",
+        // What a person has to do again, with the names.
+        "Add the connection on the Settings page: no token",
+        "Edit the connection on the Settings page and confirm its certificate: LAB 2",
+        "Install the v3 agent, each with its own token: Big NAS, web01",
+        "Turn on two-factor sign-in on the Security page, each for their own account: Owner",
+        "Add the notification channel on the Settings page: Family mail",
+        "Add the webhook on the Webhooks page: Chat hook",
+        "Set up single sign-on on the Security page",
     ] {
         assert!(report.contains(named), "{named} is missing in:\n{report}");
     }
@@ -175,7 +186,7 @@ async fn a_2_0_hub_moves_with_its_people_devices_and_history() {
         ("/api/v2/edges", 1, "depends_on"),
         ("/api/v2/web-services", 1, "Wiki"),
         ("/api/v2/synthetic-checks", 1, "Wiki answers"),
-        ("/api/v2/alerts/rules", 2, "Rack CPU (Big NAS)"),
+        ("/api/v2/alerts/rules", 3, "Rack CPU (Big NAS)"),
         ("/api/v2/alerts/silences", 1, "Rebuild"),
         ("/api/v2/actions", 1, "systemctl restart wiki"),
         ("/api/v2/schedules", 1, "0 3 * * *"),
@@ -183,9 +194,7 @@ async fn a_2_0_hub_moves_with_its_people_devices_and_history() {
     ] {
         let answer = get(&hub, path).await;
         assert!(answer.to_string().contains(text), "{path}: {answer}");
-        // With connections in this version, the machine of the connection moves too.
-        let extra = usize::from(path.ends_with("rules") && PostgresStore::has_table("connections"));
-        assert_eq!(list(&answer).len(), count + extra, "{path}: {answer}");
+        assert_eq!(list(&answer).len(), count, "{path}: {answer}");
     }
     // What the Services page shows and opens.
     let service = &list(&get(&hub, "/api/v2/web-services").await)[0];
@@ -252,16 +261,14 @@ async fn a_2_0_hub_moves_with_its_people_devices_and_history() {
         .expect("counts");
     assert_eq!(counts, (4_500, 1, 1));
     let hooks = &labtether_hub_server::PgHubRepos::from_store(&pg).secrets;
-    if PostgresStore::has_table("connections") {
-        let id = format!("link-{}", &HEXLOWER.encode(&sha256("col-1"))[..16]);
-        let saved = hooks.get_secret("connection", &id).await;
-        let saved = saved.expect("query").expect("saved").ciphertext;
-        let key = DataKey::parse(&BASE64.encode(&NEW_KEY));
-        let opened = key.open("connection", &id, &saved);
-        assert_eq!(opened.as_deref(), Some(LINK_SECRET));
-        let known = format!("proxmox:{id}:qemu:201");
-        assert!(nodes.iter().any(|it| it["asset_id"] == known), "{nodes:?}");
-    }
+    let id = format!("link-{}", &HEXLOWER.encode(&sha256("col-1"))[..16]);
+    let saved = hooks.get_secret("connection", &id).await;
+    let saved = saved.expect("query").expect("saved").ciphertext;
+    let key = DataKey::parse(&BASE64.encode(&NEW_KEY));
+    let opened = key.open("connection", &id, &saved);
+    assert_eq!(opened.as_deref(), Some(LINK_SECRET));
+    let known = format!("proxmox:{id}:qemu:201");
+    assert!(nodes.iter().any(|it| it["asset_id"] == known), "{nodes:?}");
     pg.pool().close().await;
     old.cleanup().await;
     new.cleanup().await;
@@ -290,6 +297,9 @@ async fn an_import_that_cannot_work_changes_nothing() {
     let steps = "DELETE FROM schema_migrations; \
          INSERT INTO schema_migrations VALUES (1, 'core_schema'), (113, 'ssh_host_key_pins')";
     run(&old, steps).await;
+    run(&old, "ALTER TABLE users DROP CONSTRAINT users_pkey").await;
+    let half_restored = import(good.clone()).await;
+    run(&old, "ALTER TABLE users ADD PRIMARY KEY (id)").await;
     // The last thing that is written cannot be saved.
     run(&old, "UPDATE log_events SET source = NULL").await;
     let halfway = import(good.clone()).await;
@@ -299,6 +309,7 @@ async fn an_import_that_cannot_work_changes_nothing() {
         (not_new, "database of an old Hub"),
         (too_old, "older than LabTether 2.0"),
         (unknown, "does not hold a LabTether 2.0 Hub"),
+        (half_restored, "The old database is not complete"),
         (halfway, "old database"),
     ] {
         let answer = answer.expect_err(words);

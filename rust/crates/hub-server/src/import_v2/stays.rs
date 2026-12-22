@@ -7,7 +7,9 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::Plan;
+use super::automation::ADD_WEBHOOK;
 use super::old_hub::OldHub;
+use super::people::SET_UP_SSO;
 use super::report::{Section, shown};
 
 /// Tables that the other parts read.
@@ -35,10 +37,12 @@ const DONE: &[&str] = &[
     "webhooks",
 ];
 
-const NOTIFY: &str = "This version does not move notifications. Set them up again in v3.";
-const INCIDENTS: &str = "This version does not move incidents.";
-const PASSWORDS: &str = "v3 does not use these saved sign-ins. Enter them again where v3 asks.";
-const REMOTE: &str = "v3 does not have these entries. Add them again where you need them.";
+const CHANNELS: &str = "Notification channels do not move, and neither do their passwords.";
+const ROUTES: &str = "In v3 each notification channel says itself which alerts it sends.";
+const PHONES: &str = "Every phone signs in to the v3 Hub again.";
+const INCIDENTS: &str = "Past incidents stay in 2.0. The list of incidents in v3 starts empty.";
+const PASSWORDS: &str = "No connection that moves uses these sign-ins.";
+const REMOTE: &str = "v3 opens terminals, files and screens through the agent on the device, and keeps no addresses or sign-ins for them.";
 const TERMINAL: &str = "v3 does not have these terminal features.";
 const DISCOVERY: &str = "v3 does not have these service settings.";
 const GROUPS: &str = "v3 does not have these group features.";
@@ -59,21 +63,21 @@ const KNOWN: &[Known] = &[
     (
         "notification_channels",
         "notification channels",
-        Some("name"),
-        NOTIFY,
+        Some("name || ' = ' || type"),
+        CHANNELS,
     ),
-    ("alert_routes", "notification routes", Some("name"), NOTIFY),
+    ("alert_routes", "notification routes", Some("name"), ROUTES),
     (
         "push_devices",
         "phones that got notifications",
         None,
-        NOTIFY,
+        PHONES,
     ),
     (
         "live_activity_push_tokens",
         "live activities on phones",
         None,
-        NOTIFY,
+        PHONES,
     ),
     ("incidents", "incidents", Some("title"), INCIDENTS),
     ("incident_events", "incident events", None, INCIDENTS),
@@ -199,7 +203,7 @@ const KNOWN: &[Known] = &[
         "update_plans",
         "update plans",
         Some("name"),
-        "Make the update plan again in v3.",
+        "The v3 app does not have update plans. A schedule can run the command.",
     ),
     (
         "asset_composites",
@@ -309,6 +313,9 @@ pub(super) async fn add(old: &mut OldHub, plan: &mut Plan) -> Result<(), String>
     let tables: Vec<Name> = old.rows(tables).await?;
     let tables: Vec<String> = tables.into_iter().map(|table| table.name).collect();
     // First what people know, in the order of the list, then what only the Hub knew.
+    if tables.iter().any(|table| table == "notification_channels") {
+        ask_for_channels(old, &mut section).await?;
+    }
     for (table, words, name, why) in KNOWN {
         if !tables.iter().any(|known| known == table) {
             continue;
@@ -364,6 +371,26 @@ pub(super) async fn add(old: &mut OldHub, plan: &mut Plan) -> Result<(), String>
     Ok(())
 }
 
+/// Says where each channel of 2.0 belongs in v3.
+async fn ask_for_channels(old: &mut OldHub, section: &mut Section) -> Result<(), String> {
+    #[derive(Deserialize)]
+    struct Channel {
+        name: String,
+        kind: String,
+    }
+    let sql = "SELECT coalesce(name, '') AS name, coalesce(lower(btrim(type)), '') AS kind \
+               FROM notification_channels ORDER BY name, id";
+    for channel in old.rows::<Channel>(sql).await? {
+        let task = match channel.kind.as_str() {
+            "webhook" => ADD_WEBHOOK,
+            "apns" => "Sign in with the iPhone app, and add an iPhone channel on the Settings page",
+            _ => "Add the notification channel on the Settings page",
+        };
+        section.to_do(task, &channel.name);
+    }
+    Ok(())
+}
+
 async fn add_system_settings(old: &mut OldHub, section: &mut Section) -> Result<(), String> {
     let sql =
         "SELECT key AS value FROM system_settings WHERE key <> 'encryption_key_check' ORDER BY 1";
@@ -371,10 +398,13 @@ async fn add_system_settings(old: &mut OldHub, section: &mut Section) -> Result<
     let keys = keys.iter().filter_map(|row| row["value"].as_str());
     for key in keys {
         match key {
-            "oidc" => section.stays(
-                "single sign-on",
-                "This version does not move single sign-on.",
-            ),
+            "oidc" => {
+                section.stays(
+                    "settings of single sign-on",
+                    "The provider needs the redirect addresses of v3.",
+                );
+                section.to_do(SET_UP_SSO, "");
+            }
             key => section.stays(&key.replace('_', " "), "v3 does not have these settings."),
         }
     }

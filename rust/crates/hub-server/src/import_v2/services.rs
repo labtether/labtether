@@ -46,9 +46,10 @@ pub(super) async fn add(old: &mut OldHub, plan: &mut Plan) -> Result<(), String>
     let mut rows = Vec::new();
     for service in old.rows::<OldService>(&sql).await? {
         if !is_web_address(&service.url) {
-            section.stays(
+            section.again(
                 &service.name,
                 "Its address is not a web address that v3 can open.",
+                "Add the service on the Services page",
             );
             continue;
         }
@@ -116,7 +117,11 @@ async fn add_checks(old: &mut OldHub, plan: &mut Plan) -> Result<(), String> {
             }
         };
         if !known {
-            section.stays(&check.name, "v3 cannot check its address.");
+            section.again(
+                &check.name,
+                "v3 cannot check its address.",
+                "Add the check on the Health page",
+            );
             continue;
         }
         let more: Vec<&str> = check
