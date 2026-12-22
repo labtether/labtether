@@ -277,9 +277,24 @@ async fn logout(
     {
         let guard = state
             .auth
+            .read()
+            .map_err(|_| auth_err(ApiError::internal("authentication state unavailable")))?;
+        verify_session_token(&guard, token)?;
+    }
+    // The database first: a session that is only gone from memory works again after a restart.
+    if let Some(pg) = &state.pg {
+        let revoked = pg.auth.revoke_session(&sha256_hex(token)).await;
+        revoked.map_err(|_| {
+            auth_err(ApiError::unavailable(
+                "The Hub could not sign you out. Try again.",
+            ))
+        })?;
+    }
+    {
+        let guard = state
+            .auth
             .write()
             .map_err(|_| auth_err(ApiError::internal("authentication state unavailable")))?;
-        let _principal = verify_session_token(&guard, token)?;
         guard.revoke_session(token).map_err(|err| match err {
             AuthError::LockPoisoned => {
                 auth_err(ApiError::internal("authentication state unavailable"))
@@ -288,9 +303,6 @@ async fn logout(
                 "valid session bearer token required",
             )),
         })?;
-    }
-    if let Some(pg) = &state.pg {
-        let _ = pg.auth.revoke_session(&sha256_hex(token)).await;
     }
     Ok(no_store_json(
         StatusCode::OK,
