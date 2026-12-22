@@ -87,14 +87,18 @@ pub(super) fn update_button(
     );
     let device = Target::new(&*node.asset_id, ui.state.device_name(&node.asset_id));
     let action = HubAction::Device(DeviceAction::UpdatePackages { device, packages });
-    let asked = ui.state.pending.iter().any(|pending| {
-        matches!(pending, HubAction::Device(DeviceAction::UpdatePackages { device, .. })
-            if device.id == node.asset_id)
-    });
-    if (asked || is_changing(view)) && !ui.state.is_pending(&action) {
+    if (was_asked(ui, node) || is_changing(view)) && !ui.state.is_pending(&action) {
         return None;
     }
     hub_button(ui, id, action, ButtonKind::Secondary, cx)
+}
+
+/// Whether an update was sent and the Hub has not answered yet.
+pub(super) fn was_asked(ui: &Ui, node: &NodeRecord) -> bool {
+    ui.state.pending.iter().any(|pending| {
+        matches!(pending, HubAction::Device(DeviceAction::UpdatePackages { device, .. })
+            if device.id == node.asset_id)
+    })
 }
 
 fn is_changing(view: &DeviceView) -> bool {
