@@ -9,7 +9,7 @@ use labtether_hub_db::unix_now;
 use sha2::{Digest, Sha256};
 
 use super::accounts::new_stored_user;
-use super::password::{PasswordHash, verify_dummy_password};
+use super::password::{MAX_PASSWORD_LEN, PasswordHash, verify_dummy_password};
 use super::{
     API_KEY_PREFIX_TAG, ApiKeyRecord, AuthError, AuthMethod, HUB_KEY_OWNER_ID, Principal, Role,
     SessionRecord, UserRecord, validate_scopes,
@@ -74,6 +74,10 @@ impl AuthService {
     ) -> Result<(String, SessionRecord), AuthError> {
         if ttl_secs <= 0 {
             return Err(AuthError::InvalidDuration);
+        }
+        // No password has such a length, so say so before the name can make a difference.
+        if password.is_empty() || password.len() > MAX_PASSWORD_LEN {
+            return Err(AuthError::InvalidCredentials);
         }
         let normalized = username.trim().to_ascii_lowercase();
         if normalized.is_empty() {

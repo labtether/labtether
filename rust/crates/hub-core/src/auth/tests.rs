@@ -373,3 +373,26 @@ fn api_key_role_is_the_lower_of_the_key_and_its_owner() {
         Err(AuthError::UserNotFound(_))
     ));
 }
+
+/// Risk: an empty or oversized password is answered faster for a name that exists, so
+/// anybody can find the names of the accounts.
+#[test]
+fn a_password_that_cannot_exist_takes_as_long_for_every_name() {
+    let svc = AuthService::new();
+    svc.create_user("demo", "Demo", Role::Operator, "correct-horse-battery")
+        .unwrap();
+    let time = |name: &str, password: &str| {
+        let started = std::time::Instant::now();
+        assert!(matches!(
+            svc.authenticate_password(name, password, 60),
+            Err(AuthError::InvalidCredentials)
+        ));
+        started.elapsed()
+    };
+    let hashed = time("nobody", "wrong-password").min(time("demo", "wrong-password"));
+    for password in [String::new(), "x".repeat(1025)] {
+        for name in ["demo", "nobody"] {
+            assert!(time(name, &password) < hashed / 4, "{name} is hashed");
+        }
+    }
+}
