@@ -25,7 +25,8 @@ fi
   "CONTRIBUTING.md" \
   "docs/SECURITY.md" \
   "docs/agent-release-signing.md" \
-  "docs/internal/OPERATIONS.md" \
+  "docs/README.md" \
+  "docs/design.md" \
   "rust/README.md" \
   "rust/docs/**/*.md"
 

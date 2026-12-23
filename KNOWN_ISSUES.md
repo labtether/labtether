@@ -1,89 +1,51 @@
-# Known Issues and Limitations
+# Known issues and limits
 
-This page tracks current public-release caveats and the best known workarounds.
+What LabTether v3 does not do yet, and what to use instead. The limits of 2.0
+are in the tag `v2.0.0` and in the [docs](https://labtether.com/docs).
 
-## 1. Self-signed TLS trust prompts in `auto` mode
+## Hub
 
-**Affected surface**
-- browser access
-- iOS/macOS native clients
-- first-time local/LAN setups
+- **Browsers do not trust the Hub's own certificate.** Download the CA from the
+  Hub and trust it, or use your own certificate:
+  [set up LabTether](rust/docs/set-up-labtether.md#4-open-labtether-in-a-browser),
+  [certificates](rust/docs/v3-cutover-guide.md#certificates).
+- **Older browsers cannot connect.** The Hub takes only TLS 1.3 with
+  `X25519MLKEM768`: Chrome and Edge from version 131, Firefox from 132, Safari
+  on macOS 26 and iOS 26.
+- **Run one Hub for each database.** Device connections and open sessions live
+  in the memory of the Hub. v3 does not stop a second Hub on the same database.
+- **No metrics endpoint.** The Hub has no Prometheus `/metrics` and does not
+  send `remote_write`. `/healthz` says whether it runs.
+- **Behind a reverse proxy, everyone shares one limit for wrong passwords.** The
+  Hub sees only the address of the proxy.
+- **The encryption key cannot be replaced.** No command encrypts the saved
+  secrets again with a new key.
+- **The Hub does not get certificates from Let's Encrypt.** Use your own
+  certificate or a proxy.
 
-**What happens**
-- Browsers and native clients will not trust the generated LabTether CA automatically.
+## Devices and connections
 
-**Workaround**
-- Install or trust the generated CA certificate before broader rollout.
-- Use an external certificate if you want a fully trusted deployment from day one.
-- References:
-  - [Install with Docker Compose](https://labtether.com/docs/wiki/install-upgrade/install-docker-compose)
-  - [Security Hardening Checklist](https://labtether.com/docs/wiki/operations/security-hardening-checklist)
-  - [Security Posture](https://labtether.com/docs/wiki/reference/security-posture)
+- **Connections:** Proxmox VE, Proxmox Backup Server, TrueNAS, Portainer and
+  Docker. There is none for Unraid, UniFi or TP-Link.
+- **TrueNAS:** the Hub uses the REST API v2.0 only.
+- **Stacks:** no sign-in to a private registry, and no `.env` file.
+- **Remote View:** the login screen and a locked screen are not shown, unless
+  the device has its own VNC server. On Linux with Wayland the person at the
+  device allows it each time.
+  [What each system needs](rust/docs/set-up-labtether.md#see-the-screen-of-a-device).
+- **Agents of 2.0 cannot connect to v3.**
+  [Move the devices](rust/docs/move-from-2.0.md#6-move-the-devices).
+- **Agent updates need a signed release.** Until the first one, update an agent
+  with the installer. [How releases are signed](docs/agent-release-signing.md).
 
-## 2. Linux WebRTC desktop depends on host prerequisites
+## Apps
 
-**Affected surface**
-- Linux desktop streaming with WebRTC
+- **iPhone:** Terminal, Remote View, charts, package updates, two-factor setup,
+  downtime of groups, stack actions and container logs still use the calls of a
+  2.x Hub and do not work with v3. Live Activity sign-ups are lost when the Hub
+  restarts.
+- **Home Assistant add-on:** experimental. It lives in
+  [labtether-homeassistant](https://github.com/labtether/labtether-homeassistant).
+  Use Docker Compose for a Hub you depend on.
 
-**What happens**
-- WebRTC desktop support can be unavailable when required capture/encoding dependencies are missing.
-- In that state, operators should expect fallback to other desktop paths such as VNC where applicable.
-
-**Workaround**
-- Install the required desktop prerequisites on the target Linux host and re-run desktop validation.
-- References:
-  - [Desktop Connection Failures](https://labtether.com/docs/wiki/troubleshooting/desktop-connection-failures)
-  - [Protocol Support Matrix](https://labtether.com/docs/wiki/reference/protocol-support-matrix)
-  - [Desktop Workflow](https://labtether.com/docs/wiki/core-workflows/desktop-workflow)
-
-## 3. Home Assistant add-on is still experimental
-
-**Affected surface**
-- `integrations/homeassistant/addon/labtether/`
-- Home Assistant add-on repository packaging path
-
-**What happens**
-- The add-on runtime exists and can run the hub, but it is not yet the default production recommendation for public release.
-
-**Workaround**
-- Prefer the Docker Compose deployment path for production.
-- Use the Home Assistant custom integration for the supported HA-facing integration surface.
-- References:
-  - [Production Deployment Checklist](https://labtether.com/docs/wiki/operations/production-deployment-checklist)
-  - [Supported Release Matrix](https://labtether.com/docs/wiki/reference/supported-release-matrix)
-  - [Home Assistant connector docs](https://labtether.com/docs/wiki/connectors/home-assistant)
-
-## 4. Windows parity still trails Linux and macOS
-
-**Affected surface**
-- deeper node-management workflows on Windows
-
-**What happens**
-- Cross-platform behavior is improving, but the deepest current release validation is on Linux and macOS.
-- Windows remains parity-track.
-
-**Workaround**
-- Validate required workflows on your target platform before depending on them in production.
-- Prefer Linux/macOS for the broadest currently documented and validated depth.
-- References:
-  - [Supported Release Matrix](https://labtether.com/docs/wiki/reference/supported-release-matrix)
-  - [Platform Support](docs/internal/PLATFORM.md)
-
-## 5. UniFi and TP-Link connectors are not in the current release contract
-
-**Affected surface**
-- users expecting first-party UniFi or TP-Link connector setup today
-
-**What happens**
-- Those connectors are still roadmap work and should not be treated as currently shipped functionality.
-
-**Workaround**
-- Use the currently supported connector set instead.
-- References:
-  - [Supported Release Matrix](https://labtether.com/docs/wiki/reference/supported-release-matrix)
-  - [Connector Strategy](https://labtether.com/docs/wiki/connectors/overview)
-
-## Keep This Current
-
-- Add confirmed public-facing limitations here when they materially affect setup, operations, or upgrade decisions.
-- Remove entries when the issue is fully resolved and the workaround is no longer needed.
+Report anything else as described in [SUPPORT.md](SUPPORT.md).

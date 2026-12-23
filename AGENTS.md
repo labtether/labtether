@@ -65,6 +65,14 @@ the workspace "No AI Slop" rules in `../AGENTS.md`; keep the two in sync.
 
 Read user-facing text once against this list before you ship it.
 
+## Notes
+
+- `docs/README.md` lists the pages in this repo. They say how things work now.
+  Change the page in the same commit as the code. When a plan is finished, move
+  what is still true into a page and delete the plan.
+- Open work is in `TODO.md` in the workspace folder above this repo, not here.
+- What changed, why and what was checked goes into the commit message.
+
 ## Boundaries
 
 - Run VMs, Docker stacks, simulator QA, installed-agent tests and long suites

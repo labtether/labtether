@@ -14,7 +14,7 @@ For LabTether's technical security posture, threat model, transport rules, and s
 
 [Report a vulnerability privately](https://github.com/labtether/labtether/security/advisories/new).
 
-Use this private channel for a suspected vulnerability that has not already been publicly disclosed. Reports may cover the Hub, console, agents, CLI, protocol, Home Assistant integration, website, or iOS app; name the affected component and repository.
+Use this private channel for a suspected vulnerability that has not already been publicly disclosed. Reports may cover the Hub, desktop and browser app, agents, CLI, protocol, Home Assistant integration, website, or iOS app; name the affected component and repository.
 
 Include:
 

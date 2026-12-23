@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Effective date: October 26, 2026
+Effective date: December 24, 2026
 
 LabTether is designed first as self-hosted software. In the default deployment model,
 the hub, database, agents, and connected infrastructure run under the control of the
@@ -9,7 +9,7 @@ operator who deploys them rather than under a LabTether-hosted SaaS service.
 This page explains the main categories of data processed by:
 
 - the self-hosted LabTether hub
-- the current native companion surfaces, including the iOS app and macOS menu bar agent
+- the native apps, including the iOS app and the desktop app and agent on macOS, Windows, and Linux
 
 ## 1. Who Controls Data In A LabTether Deployment
 
@@ -53,24 +53,28 @@ This can include:
 - push-registration metadata for the active device and hub association
 
 The iOS app requires origin-only hub URLs and uses `https` for non-loopback hubs.
-An `Allow Untrusted TLS` compatibility toggle exists for self-signed-cert environments,
-but it is disabled by default.
+For private or self-signed hubs, the app shows the SHA-256 fingerprint of the
+certificate's public key and asks you to trust it once. It then pins that key in the
+device Keychain for the exact hub origin and refuses any other certificate. The pin is
+removed when that hub is changed or forgotten.
 
-## 4. Data Stored Locally On macOS
+## 4. Data Stored Locally By The Desktop App And Agent
 
-The macOS menu bar agent stores operator-entered secrets in the macOS Keychain and
-uses local runtime files only as needed to launch the embedded agent process.
+The desktop app and the agent on macOS, Windows, and Linux store configured credentials
+and tokens in platform credential storage or owner-restricted local files and keep
+runtime state local to the host.
 
-Depending on configuration, the macOS surface may locally store:
+Depending on configuration, they may locally store:
 
-- hub URL and local agent settings
-- operator-entered secrets in Keychain-backed storage
-- short-lived runtime files required to start the embedded `labtether-agent`
+- hub URL, connection profiles, and local app or agent settings
+- saved credentials and tokens in the macOS Keychain, Windows Credential Manager (or
+  protected local user storage), or the Linux keyring and owner-only local files
+- local runtime state and short-lived files
 
 ## 5. Optional Mobile Telemetry
 
-The iOS app includes an optional `Share Mobile Telemetry` setting that is enabled by
-default. When enabled, the app sends authenticated mobile observability events to the
+The iOS app includes an optional `Share Mobile Telemetry` setting that is off by
+default. When you turn it on, the app sends authenticated mobile observability events to the
 configured LabTether hub.
 
 These events are intended for product reliability and operator troubleshooting and can
@@ -84,7 +88,7 @@ This telemetry is best-effort, queued, and batched. In the current implementatio
 it is sent to the configured hub's `POST /telemetry/mobile/client` endpoint rather
 than to a separate LabTether-operated analytics service.
 
-You can disable this setting from the iOS app under `Settings -> Behavior -> Share Mobile Telemetry`.
+You can change this setting in the iOS app under `Settings -> Behavior -> Share Mobile Telemetry`.
 
 ## 6. Push Notifications, Live Activities, And Lock-Screen Content
 
@@ -95,7 +99,7 @@ If you enable notifications on iOS:
 - the official app registers its APNs token with the LabTether push relay and
   forwards only the relay registration ID, together with notification-routing
   preferences, to your configured LabTether hub
-- a self-built app used with a hub that has its own Apple key forwards the APNs
+- with a 2.x hub that has its own Apple key, a self-built app forwards the APNs
   device token to the hub directly instead
 
 Those preferences can include severity threshold, quiet hours, digest timing, and
@@ -118,8 +122,8 @@ small service run by LabTether on Cloudflare Workers.
 - The relay does not know which hub, user or alert a push belongs to beyond
   what the notification text itself contains. Rate limits are kept per client
   IP address and per hashed registration ID.
-- Operators can turn the relay off with `LABTETHER_PUSH_RELAY_URL=off`; iOS
-  pushes then require their own Apple key and app build.
+- Operators can turn the relay off with `LABTETHER_PUSH_RELAY_URL=off`. A v3 hub
+  then sends nothing to iPhones.
 
 If you enable Live Activities, LabTether may show incident or remote-session status on
 the lock screen or Dynamic Island. The current default is redacted detail mode rather

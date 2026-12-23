@@ -1,15 +1,14 @@
 # iOS contract: push relay and Hub
 
 What the official iOS app (`com.labtether.mobile`) must call so a self-hosted
-Hub can push to it through the LabTether push relay. Hub support lands with
-the push relay change (branch `claude/release-push-relay-20261026`); the full
-relay API is in `README.md`.
+Hub can push to it through the LabTether push relay. The full relay API is in
+`README.md`.
 
 ## Rules
 
 - Use the relay only when `Bundle.main.bundleIdentifier == "com.labtether.mobile"`.
-  A self-built app with another bundle id keeps sending raw tokens
-  (`push_token`) to a Hub that has its own Apple key.
+  A v3 Hub has no Apple key of its own, so a self-built app with another bundle
+  id gets no pushes from it. A 2.x Hub with its own key takes a raw `push_token`.
 - Relay base URL: `https://push.labtether.com` (Info.plist `LTPushRelayURL`;
   DEBUG builds may use the `workers.dev` URL).
 - Environment: `"sandbox"` for DEBUG builds, `"production"` otherwise. Send
@@ -87,16 +86,14 @@ The Hub base URL and session authentication are the same as today.
 }
 ```
 
-- Same body as today with `relay_registration_id` instead of `push_token`.
-  `bundle_id` may be omitted; if sent it must be `com.labtether.mobile`.
+- `bundle_id` may be omitted; if sent it must be `com.labtether.mobile`.
 - Answer `200 {"registered": true, "device_id": "...", "push_transport": "relay"}`.
-- `400` with a message for invalid input, `429` when the user already has 32
-  registered devices.
-- The first relay registration on a Hub without APNs routing creates the
-  channel "LabTether iOS app" and a catch-all route, so alerts arrive without
-  operator setup. The app needs to do nothing for this.
-- Older Hubs answer `400 "device_id and push_token are required"`. Such a Hub
-  cannot use the relay. Resend once with `push_token` (raw hex token) only if
+- `400` with a message for invalid input, `429` when the Hub already sends to 32
+  iPhones.
+- The first phone on a Hub without a channel for iPhones creates the channel
+  "LabTether iOS app" for all alerts. The app needs to do nothing for this.
+- A v3 Hub answers a raw `push_token` with `400`. Hubs without relay support answer
+  `400 "device_id and push_token are required"` and cannot use the relay. Resend once with `push_token` (raw hex token) only if
   you want to support a Hub that has its own Apple key; remember the result
   for the session.
 
@@ -134,7 +131,8 @@ The Hub base URL and session authentication are the same as today.
 
   Careful: this `registration_id` is the Hub's row id (`lat_...`), not the
   relay id. Keep using it for the Hub `DELETE` below, as today.
-- Hub registrations last 12 hours; the relay keeps the id for 24 hours.
+- Hub registrations last 12 hours; the relay keeps the id for 24 hours. A v3 Hub
+  keeps them in memory, so a restart loses them.
 - Older Hubs answer `400 "push_token must be a bounded hexadecimal ActivityKit token"`.
 
 `DELETE {hub}/live-activities/incidents/{incident_id}/activities/{activity_id}?device_id={device_id}&registration_id={lat_id}`
@@ -177,10 +175,14 @@ answers `204` (unchanged).
 
 ## What the app receives
 
-Unchanged. Alert pushes carry the same `aps` object and custom keys
-(`alert_id`, `incident_id`, `severity`, `status`, `summary`, `event`,
-`rule_id`, `deep_link`, `runbook_id`, `digest_count`) as with a Hub that has
-its own key. Live Activity updates carry the same `content-state`. The relay
+A v3 Hub sends alert pushes with `aps`, `severity` and `event`:
+
+- one alert: `event` is `alert.opened` or `alert.resolved`, and `alert_id`
+  opens the alert after a tap
+- several alerts: `event` is `alert.digest`, and `digest_count` is their number
+
+A 2.x Hub also sends `incident_id`, `status`, `summary`, `rule_id`, `deep_link`
+and `runbook_id`. Live Activity updates carry the `content-state`. The relay
 forwards the payload unchanged to Apple and does not store it.
 
 ## Checks for the iOS change
@@ -192,7 +194,7 @@ forwards the payload unchanged to Apple and does not store it.
   Hub call fails.
 - Live Activity registration sends `relay_registration_id`, never
   `push_token`, when the relay is in use.
-- End to end on the lab (never on the MacBook Pro): alert push arrives;
+- End to end on a lab machine: alert push arrives;
   digest push arrives; Live Activity update and end arrive; after logout the
   next Hub push gets `404` from the relay and the Hub drops the row; after
   deleting the app the next push gets `410` and the Hub drops the row.
