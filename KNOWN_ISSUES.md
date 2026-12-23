@@ -27,6 +27,10 @@ are in the tag `v2.0.0` and in the [docs](https://labtether.com/docs).
 
 - **Connections:** Proxmox VE, Proxmox Backup Server, TrueNAS, Portainer and
   Docker. There is none for Unraid, UniFi or TP-Link.
+- **The agent on Windows and macOS does less than on Linux.** Terminal, files,
+  package updates, restart and shut down, and stacks need Linux. Windows has
+  readings, disks, network, the process list, services and Remote View. macOS
+  has readings, disks, network and Remote View.
 - **TrueNAS:** the Hub uses the REST API v2.0 only.
 - **Stacks:** no sign-in to a private registry, and no `.env` file.
 - **Remote View:** the login screen and a locked screen are not shown, unless
