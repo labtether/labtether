@@ -14,9 +14,9 @@
 
 </div>
 
-LabTether brings Proxmox, TrueNAS, Docker, Home Assistant, and host metrics into
-one self-hosted Rust hub that you use in a browser or in a native GPUI desktop
-app, with a CLI, cross-platform agents, and a companion iOS app. Every connection uses TLS 1.3 with hybrid
+LabTether brings Proxmox, TrueNAS, Docker, and host metrics into one self-hosted
+Rust hub that you use in a browser or in a native GPUI desktop app, with a CLI,
+cross-platform agents, a Home Assistant integration, and a companion iOS app. Every connection uses TLS 1.3 with hybrid
 post-quantum key exchange (`X25519MLKEM768`) and `AES-256-GCM` encryption at rest.
 
 ## What is in this repo
@@ -85,8 +85,8 @@ Each release has them for these platforms, with a `SHA256SUMS` file:
 
 ## Contributing
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md). Architecture
-and operations references live in [docs/internal/](docs/internal/).
+Read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md).
+[docs/README.md](docs/README.md) lists the pages in this repo.
 
 ## License
 

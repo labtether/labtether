@@ -8,7 +8,9 @@ Unified Cargo workspace for LabTether's protocol, agent, CLI, hub, shared client
 |---|---|
 | `crates/protocol` | Wire message types shared by hub and agents (zero async/IO deps) |
 | `crates/pq-crypto` | Post-quantum TLS 1.3 (`X25519MLKEM768` via `aws-lc-rs`) and `AES-256-GCM` at-rest sealing |
-| `crates/agent/*` | Agent config, platform readers, security policy, core WS loop, capabilities, local API |
+| `crates/release-trust` | The keys that agents trust, and the signatures of a release |
+| `crates/rfb` | The VNC protocol for Remote View |
+| `crates/agent/*` | Agent config, platform readers, security policy, core WS loop, capabilities, screen, self-update, local API |
 | `crates/cli/*` | CLI HTTP client and OS config ACL support |
 | `crates/client-core` | Shared typed post-quantum HTTPS Hub API client for CLI, GPUI desktop, and iOS |
 | `crates/mobile-ffi` | UniFFI `0.33` Swift boundary over `client-core` for `LabTetherCore.xcframework` |
@@ -18,8 +20,9 @@ Unified Cargo workspace for LabTether's protocol, agent, CLI, hub, shared client
 | `crates/ui-state` | Pure client state machines with zero `gpui` dependency |
 | `crates/ui-kit` | WCAG AA design tokens and optional GPUI primitives |
 | `crates/ui-desktop` | GPUI desktop views |
-| `apps/*` | Thin binaries: `labtether-hub`, `labtether-agent`, `labtether-cli`, `labtether-desktop` |
-| `xtask` | Workspace automation (`affected`, `build-ios-xcframework`, `check`, `check-latest-gpui`, `check-policy`, `cutover-audit`, `pack-linux`, `pack-macos`, `pack-windows`, `package-release`, `seal-candidate`, `sign-file`, `smoke-desktop`, `smoke-docker`, `verify-seal`, `verify-sig`, `verify-workspace`, `visual-parity`, `workflow-costs`) |
+| `apps/*` | Thin binaries: `labtether-hub`, `labtether-agent`, `labtether-cli`, `labtether-desktop`, `labtether-web` |
+| `crates/vendor` | `alacritty_terminal` with the change for browsers |
+| `xtask` | Workspace automation (`affected`, `build-ios-xcframework`, `build-web`, `check`, `check-latest-gpui`, `check-policy`, `cutover-audit`, `pack-linux`, `pack-macos`, `pack-windows`, `package-release`, `seal-candidate`, `sign-file`, `smoke-desktop`, `smoke-docker`, `verify-seal`, `verify-sig`, `verify-workspace`, `visual-parity`, `workflow-costs`) |
 
 ## Common commands
 

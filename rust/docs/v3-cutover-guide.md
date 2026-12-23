@@ -19,8 +19,8 @@ Rust + GPUI workspace (`rust/Cargo.toml`, edition `2024`, `channel = "stable"`, 
 
 | Layer | Workspace crates |
 | --- | --- |
-| Wire and crypto | `crates/protocol`, `crates/pq-crypto` |
-| Agent | `crates/agent/{capabilities,config,core,local-api,macos-sys,platform,security}` |
+| Wire and crypto | `crates/protocol`, `crates/pq-crypto`, `crates/rfb` |
+| Agent | `crates/agent/{capabilities,config,core,local-api,macos-sys,platform,screen,security,update,windows-sys}`, `crates/release-trust` |
 | CLI and shared client | `crates/cli/{client,platform}`, `crates/client-core`, `crates/mobile-ffi` |
 | Hub backend | `crates/hub-db`, `crates/hub-core`, `crates/hub-server` |
 | Connectors | `crates/connectors/{proxmox,docker,storage,integrations}` |
@@ -50,7 +50,7 @@ cargo xtask cutover-audit
 - `latest_stable_toolchain`: `channel = "stable"` in `rust-toolchain.toml`
 - `pq_tls_everywhere`: `X25519MLKEM768` enforced in `pq-crypto` and wired in `hub-server`, `client-core`, `agent/core`, and `ui-desktop`
 - `all_19_gpui_pages`: all 19 page variants and view files present
-- `postgres_migrations_and_tests`: migrations `0001` through `0008` and consolidated Postgres round-trip test suites (`pg_core.rs`, `pg_domains.rs`) present
+- `postgres_migrations_and_tests`: the base migrations `0001` through `0008` and the consolidated Postgres round-trip test suites (`pg_core.rs`, `pg_domains.rs`) present
 - `connectors_wired`: all 4 connector crates in `[workspace].members` and `hub-server` dependencies
 - `production_deploy_assets`: `deploy/Dockerfile.hub`, `deploy/Dockerfile.agent`, and `deploy/docker-compose.v3.yml` present
 
@@ -70,6 +70,8 @@ cargo run --release -p labtether-hub-rs -- backup --output /var/lib/labtether/ba
 # Restore a JSON snapshot
 cargo run --release -p labtether-hub-rs -- restore --input /var/lib/labtether/backups/hub-snapshot.json
 ```
+
+Run one Hub for each database. Device connections, terminals and screens live in its memory, and v3 does not stop a second Hub on the same database.
 
 In containers, call `/usr/local/bin/labtether-hub-rs` with the same flags (`-o` and `-i` are aliases for `--output` and `--input`).
 
@@ -99,6 +101,17 @@ docker compose up -d
 ```
 
 Without the right key the Hub still starts. Its log, the Docker host, the connection, the webhook and the channel say that the saved secret cannot be read, and the webhook and the channel send nothing. Put the key back, enter the token of the connection or the password of the channel again, or remove the host or webhook and add it again.
+
+No command encrypts the saved secrets again with another key. If somebody else got the key and the database, change the secrets themselves: the tokens of connections, the passwords of channels and the secrets of webhooks.
+
+### Changing passwords and tokens
+
+| Secret | How |
+| --- | --- |
+| `LABTETHER_API_TOKEN` | Change it in `.env`, then `docker compose up -d`. Programs that use it need the new one. |
+| `LABTETHER_AGENT_TOKEN` | Change it in `.env`, then `docker compose up -d`. Devices that joined with it need the new one in their token file. Devices with their own credential go on. |
+| `POSTGRES_PASSWORD` | Change it in the database first: `docker compose exec postgres psql -U labtether -c '\password'`. Then change it in `.env` and run `docker compose up -d`. A change in `.env` alone locks the Hub out, because PostgreSQL reads it only when it makes the database. |
+| Password of a user | In the app. `LABTETHER_ADMIN_PASSWORD` never changes an existing one. |
 
 ### Upgrading from PostgreSQL 18 to PostgreSQL 19
 

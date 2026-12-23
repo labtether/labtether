@@ -18,9 +18,24 @@ dependencies. APNs is reached with plain `fetch` over HTTP/2. Requests from the
 custom domain use a signed HTTP hop to this same Worker's `workers.dev`
 address before contacting Apple.
 
-The calls the iOS app makes (relay and Hub) are in `IOS-CONTRACT.md`; the Hub
-side is described in the Hub's `docs/internal/OPERATIONS.md` ("iOS push
-relay").
+The calls the iOS app makes (relay and Hub) are in `IOS-CONTRACT.md`.
+
+## What the Hub does
+
+- `LABTETHER_PUSH_RELAY_URL` is `https://push.labtether.com` by default. `off`
+  sends nothing to iPhones. Only `https` URLs without credentials, a query or a
+  fragment are accepted.
+- The Hub sends only through the relay. It has no Apple key of its own and
+  refuses a raw APNs token when a phone signs up.
+- The first time an iPhone signs up and the Hub has no channel for iPhones, it
+  adds the channel `LabTether iOS app` for all alerts. Edits stay; after a
+  deletion the channel comes back only when a new iPhone signs up. The settings
+  of each phone still filter what it gets.
+- When the relay answers `410 unregistered` or `404 unknown_registration`, the
+  Hub deletes that registration. Any other error keeps it, also a `404` from
+  something that is not the relay, and the Hub tries again.
+- Phones are saved in the database. Live Activity sign-ups are kept in memory
+  and are lost when the Hub restarts.
 
 ## API v1
 
