@@ -44,9 +44,9 @@ are in the tag `v2.0.0` and in the [docs](https://labtether.com/docs).
 
 ## Apps
 
-- **iPhone:** Terminal, Remote View, charts, package updates, two-factor setup,
-  downtime of groups, stack actions and container logs still use the calls of a
-  2.x Hub and do not work with v3. Live Activity sign-ups are lost when the Hub
+- **iPhone:** Terminal, Remote View, charts, package updates, single sign-on,
+  two-factor setup, downtime of groups, stack actions and container logs still
+  use the calls of a 2.x Hub and do not work with v3. Live Activity sign-ups are lost when the Hub
   restarts.
 - **Home Assistant add-on:** experimental. It lives in
   [labtether-homeassistant](https://github.com/labtether/labtether-homeassistant).
