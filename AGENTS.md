@@ -7,7 +7,7 @@ mobile FFI, and `xtask`) plus the Cloudflare iOS push relay Worker
 
 ## Read first
 
-Claude Code (Opus 5.6) and Gemini both load this file. Do
+Claude Code (Opus 5.6), Gemini and Codex all load this file. Do
 not add a `CLAUDE.md`.
 
 This file covers routine work in this repo. The workspace guide,
