@@ -50,15 +50,15 @@ then sign every release, and losing one of them changes nothing for the devices.
 
 ## In the release workflow
 
-`rc.yml` calls `rc-agent.yml` after the smoke tests:
+`rc.yml` builds the key tool at its start, in a job of its own. After the
+smoke tests it calls `rc-agent.yml` with the SHA-256 of that tool:
 
 1. `agent-programs` copies the agent programs of this run, after Apple and
-   Certum signed theirs, writes the list and builds the key tool. It cannot read
-   a key.
+   Certum signed theirs, and writes the list. It cannot read a key.
 2. `sign-agent` runs only with `sign`, only from `main` and only in the
    environment `agent-release-signing`. It checks the SHA-256 of the list and of
-   the key tool against the first job and gives the tool the keys on stdin. No
-   program of the release runs there.
+   the key tool against the jobs that made them and gives the tool the keys on
+   stdin. No program of the release runs there.
 
 The tool refuses to sign when the list does not match the programs, when a key
 is not in `trusted-keys.txt`, or when a program was built without that key.

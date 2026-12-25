@@ -1,0 +1,90 @@
+name: Release Rehearsal
+
+# Builds the whole release at night without signing, pushing or publishing anything. A fault in
+# the release shows up the night after the change, not on the day of the release, and the compiler
+# caches that a real release reads stay filled. `promote.yml` takes only runs of rc.yml that a
+# person started, so nobody can publish a rehearsal.
+on:
+  schedule:
+    # After the daily cache run of rust-ci.yml.
+    - cron: "10 19 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  look:
+    name: Look for something new to rehearse
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    outputs:
+      needed: ${{ github.event_name == 'workflow_dispatch' || steps.done.outputs.cache-hit != 'true' }}
+      marker: ${{ steps.name.outputs.marker }}
+      version: ${{ steps.name.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # One small cache entry says "this source was rehearsed with this Rust, this week". GitHub
+      # drops a cache that nobody read for 7 days, so once a week it runs in any case.
+      - name: Name this rehearsal
+        id: name
+        env:
+          SOURCE: ${{ hashFiles('rust/**', 'scripts/ci/**', '.github/**') }}
+        run: |
+          set -euo pipefail
+          rust="$(curl --fail --location --silent --show-error --retry 3 \
+            https://static.rust-lang.org/dist/channel-rust-stable.toml \
+            | python3 -c 'import sys, tomllib; print(tomllib.load(sys.stdin.buffer)["pkg"]["rustc"]["version"].split()[0])')"
+          base="$(python3 -c 'import tomllib; print(tomllib.load(open("rust/Cargo.toml", "rb"))["workspace"]["package"]["version"].split("-")[0])')"
+          {
+            echo "marker=rc-rehearsed-${rust}-$(date -u +%G-%V)-${SOURCE}"
+            echo "version=v${base}-ci.$(date -u +%y%j)"
+          } >> "${GITHUB_OUTPUT}"
+      - name: Look for the marker
+        id: done
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .rc-rehearsed
+          key: ${{ steps.name.outputs.marker }}
+          lookup-only: true
+
+  rehearse:
+    name: Rehearse
+    needs: look
+    if: needs.look.outputs.needed == 'true'
+    # The jobs of rc.yml ask for these. With the inputs below none of them writes anything.
+    permissions:
+      actions: read
+      contents: write
+      packages: write
+    uses: ./.github/workflows/rc.yml
+    with:
+      version: ${{ needs.look.outputs.version }}
+      dry_run: true
+      sign: false
+      push_docker: false
+    secrets: inherit
+
+  remember:
+    name: Remember this rehearsal
+    needs: [look, rehearse]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    steps:
+      - run: date -u > .rc-rehearsed
+      - name: Save the marker
+        if: github.event_name != 'pull_request'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .rc-rehearsed
+          key: ${{ needs.look.outputs.marker }}

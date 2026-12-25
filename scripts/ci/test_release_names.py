@@ -5,6 +5,7 @@ name from install-agent.ps1. Risk: a release without the files the installers as
 programs that are not the signed ones.
 """
 
+import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -43,13 +44,16 @@ class ReleaseNames(unittest.TestCase):
             path.chmod(0o755)
 
     def run_script(self, script, *args, **extra):
-        env = os.environ | extra
-        env["PATH"] = f"{self.root / 'bin'}:{env['PATH']}"
-        done = subprocess.run(
-            ["bash", REPO / script, *args], cwd=self.root, env=env, capture_output=True, text=True
-        )
+        done = self.start_script(script, *args, **extra)
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout
+
+    def start_script(self, script, *args, **extra):
+        env = os.environ | extra
+        env["PATH"] = f"{self.root / 'bin'}:{env['PATH']}"
+        return subprocess.run(
+            ["bash", REPO / script, *args], cwd=self.root, env=env, capture_output=True, text=True
+        )
 
     def release(self, sign):
         """Makes a release from build results that say where they come from."""
@@ -71,11 +75,17 @@ class ReleaseNames(unittest.TestCase):
             "VERSION": VERSION,
             "SIGN": str(sign).lower(),
             "KEY_TOOL": str(self.root / "bin/key-tool"),
+            "KEY_TOOL_SHA256": hashlib.sha256(KEY_TOOL.encode()).hexdigest(),
             "GITHUB_OUTPUT": str(self.root / "output"),
             "REPO_LOWER": "labtether/labtether",
             "GIT_SHA": "0" * 40,
             "IMAGE_DIGEST": "sha256:" + "0" * 64,
         }
+        # Risk: another program than the one that the release built gets the private keys.
+        swapped = env | {"KEY_TOOL_SHA256": "0" * 64}
+        refused = self.start_script("scripts/ci/agent-release.sh", "collect", **swapped)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("The key tool is not the one", refused.stderr)
         self.run_script("scripts/ci/agent-release.sh", "collect", **env)
         if sign:
             (self.root / "dist/agent/agent-manifest.json.sig").write_text("signature")

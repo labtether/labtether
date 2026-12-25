@@ -45,11 +45,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Setup Rust build cache and sccache
+      - name: Setup Rust and sccache
         uses: ./.github/actions/setup-rust-build
         with:
-          cache_key: rc-macos-${{ matrix.target }}-stable
-          save_cache: ${{ github.ref == 'refs/heads/main' }}
           targets: ${{ matrix.target }}
           sccache_prefix: macos-universal-v1
           r2_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -88,11 +86,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Setup Rust build cache for xtask
+      - name: Install the newest stable Rust
         uses: ./.github/actions/setup-rust-build
-        with:
-          cache_key: rc-xtask-macos-arm64-stable
-          save_cache: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: macos-bin-aarch64-apple-darwin

@@ -1,10 +1,11 @@
 name: List and Sign Agent Programs
 
 # Called by rc.yml after the smoke tests. Two jobs:
-# - agent-programs takes the agent programs of this run, lists them with size and SHA-256, and
-#   builds the key tool. It cannot read a key.
+# - agent-programs takes the agent programs of this run and lists them with size and SHA-256.
+#   It cannot read a key.
 # - sign-agent signs that list. It checks out one script of this commit, starts nothing but the
 #   key tool, and gives it the keys on stdin.
+# rc.yml built the key tool at its start and hands over the SHA-256. Both jobs check it.
 # The signature becomes part of the sealed candidate. See docs/agent-release-signing.md.
 
 on:
@@ -16,6 +17,9 @@ on:
       sign:
         required: true
         type: boolean
+      key_tool_sha256:
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -34,21 +38,14 @@ jobs:
     timeout-minutes: 10
     outputs:
       manifest_sha256: ${{ steps.collect.outputs.manifest_sha256 }}
-      key_tool_sha256: ${{ steps.collect.outputs.key_tool_sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Setup Rust build cache for the key tool
-        uses: ./.github/actions/setup-rust-build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          cache_key: rc-agent-key-tool-stable
-          save_cache: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build the key tool
-        working-directory: rust
-        run: >-
-          cargo build --locked --release -p labtether-release-trust
-          --features signing --bin labtether-release-key
+          name: key-tool-linux-amd64
+          path: ${{ runner.temp }}/key-tool
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: rust-*
@@ -58,7 +55,8 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           SIGN: ${{ inputs.sign }}
-          KEY_TOOL: rust/target/release/labtether-release-key
+          KEY_TOOL: ${{ runner.temp }}/key-tool/labtether-release-key
+          KEY_TOOL_SHA256: ${{ inputs.key_tool_sha256 }}
         run: ./scripts/ci/agent-release.sh collect
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -67,13 +65,6 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 2
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: key-tool-linux-amd64
-          path: rust/target/release/labtether-release-key
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 1
 
   sign-agent:
     name: Sign the list of agent programs
@@ -107,7 +98,7 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           MANIFEST_SHA256: ${{ needs.agent-programs.outputs.manifest_sha256 }}
-          KEY_TOOL_SHA256: ${{ needs.agent-programs.outputs.key_tool_sha256 }}
+          KEY_TOOL_SHA256: ${{ inputs.key_tool_sha256 }}
           AGENT_RELEASE_KEY_1: ${{ secrets.AGENT_RELEASE_KEY_1 }}
           AGENT_RELEASE_KEY_2: ${{ secrets.AGENT_RELEASE_KEY_2 }}
         run: ./scripts/ci/agent-release.sh sign

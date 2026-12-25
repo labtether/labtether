@@ -22,6 +22,21 @@ on:
         required: false
         default: false
         type: boolean
+  # rc-rehearsal.yml builds a release at night that nobody can publish.
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      dry_run:
+        required: true
+        type: boolean
+      sign:
+        required: true
+        type: boolean
+      push_docker:
+        required: true
+        type: boolean
 
 permissions:
   contents: read
@@ -32,7 +47,6 @@ concurrency:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  XWIN_VERSION: "0.10.0"
 
 jobs:
   preflight:
@@ -54,6 +68,8 @@ jobs:
           echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
           echo "git_sha=${GIT_SHA}" >> "${GITHUB_OUTPUT}"
 
+  # The builds start beside this job, because it takes a minute and nearly always passes. Nothing
+  # is signed, pushed or sealed before it has passed.
   verify-policy:
     name: Verify workspace policy and build shared xtask
     needs: preflight
@@ -77,11 +93,8 @@ jobs:
         run: ./scripts/ci/agent-release.sh require-key
       - name: Install missing mold linker
         run: ../scripts/ci/apt-install-missing.sh mold
-      - name: Setup Rust build cache for xtask
+      - name: Install the newest stable Rust
         uses: ./.github/actions/setup-rust-build
-        with:
-          cache_key: rc-xtask-linux-amd64-stable
-          save_cache: ${{ github.ref == 'refs/heads/main' }}
       - name: Build release xtask and verify workspace policy
         id: xtask
         run: |
@@ -98,16 +111,53 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # rc-agent.yml signs the list of agent programs with it at the end. It has a job of its own, so
+  # no other program can touch it before its checksum is known.
+  build-key-tool:
+    name: Build the key tool
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      sha256: ${{ steps.build.outputs.sha256 }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the newest stable Rust
+        uses: ./.github/actions/setup-rust-build
+      - name: Build the key tool
+        id: build
+        run: |
+          set -euo pipefail
+          cargo build --locked --release -p labtether-release-trust \
+            --features signing --bin labtether-release-key
+          echo "sha256=$(sha256sum target/release/labtether-release-key | awk '{print $1}')" >> "${GITHUB_OUTPUT}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: key-tool-linux-amd64
+          path: rust/target/release/labtether-release-key
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
   build-web:
-    needs: [preflight, verify-policy]
+    needs: preflight
     uses: ./.github/workflows/rc-web.yml
     with:
       version: ${{ needs.preflight.outputs.version }}
 
+  # GitHub keeps 10 GB of caches for the whole repository, and pull requests need them more. Of
+  # the release builds only this one and the app for browsers use them, because the rest of the
+  # release waits for these two. The others read compiled crates from sccache.
   build-linux:
     name: Build Linux (${{ matrix.arch }})
     # Does not wait for build-web here. It compiles first and takes the pages at the end.
-    needs: [preflight, verify-policy]
+    needs: preflight
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     permissions:
@@ -173,67 +223,16 @@ jobs:
           retention-days: 2
 
   build-windows-xwin:
-    name: Build Windows agent + CLI via xwin (Linux)
-    needs: [preflight, verify-policy]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    outputs:
-      agent_sha256: ${{ steps.xwin_build.outputs.agent_sha256 }}
-      cli_sha256: ${{ steps.xwin_build.outputs.cli_sha256 }}
-    env:
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
-    defaults:
-      run:
-        shell: bash
-        working-directory: rust
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install clang, lld, cmake, and pinned xwin
-        run: ../scripts/ci/build-windows-xwin.sh setup
-      - name: Restore xwin MSVC CRT/SDK cache
-        id: xwin_cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/xwin
-          key: xwin-${{ env.XWIN_VERSION }}-crt-sdk-x86_64
-      - name: Splat xwin CRT/SDK
-        if: steps.xwin_cache.outputs.cache-hit != 'true'
-        run: ../scripts/ci/build-windows-xwin.sh splat
-      - name: Save xwin CRT/SDK cache
-        if: github.event_name == 'workflow_dispatch' && steps.xwin_cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/xwin
-          key: xwin-${{ env.XWIN_VERSION }}-crt-sdk-x86_64
-      - name: Setup Rust build cache and sccache
-        uses: ./.github/actions/setup-rust-build
-        with:
-          cache_key: rc-win-xwin-x64-stable
-          save_cache: ${{ github.ref == 'refs/heads/main' }}
-          targets: x86_64-pc-windows-msvc
-          sccache_prefix: win-xwin-x86_64-v1
-          r2_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          r2_bucket: ${{ vars.LABTETHER_SCCACHE_R2_BUCKET }}
-          r2_access_key_id: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
-          r2_secret_access_key: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
-      - name: Cross-compile Windows agent and CLI
-        id: xwin_build
-        env:
-          LABTETHER_AGENT_VERSION: ${{ needs.preflight.outputs.version }}
-        run: ../scripts/ci/build-windows-xwin.sh build
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: rust-windows-xwin-amd64
-          path: dist/windows-xwin-amd64
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 2
+    name: Build Windows agent and CLI
+    needs: preflight
+    uses: ./.github/workflows/rc-windows-agent.yml
+    with:
+      version: ${{ needs.preflight.outputs.version }}
+    secrets: inherit
 
   build-macos:
     name: Build macOS
-    needs: [preflight, verify-policy]
+    needs: preflight
     uses: ./.github/workflows/rc-macos.yml
     with:
       version: ${{ needs.preflight.outputs.version }}
@@ -241,7 +240,7 @@ jobs:
 
   build-ios-xcframework:
     name: Build iOS LabTetherCore.xcframework
-    needs: [preflight, verify-policy]
+    needs: preflight
     uses: ./.github/workflows/rc-ios.yml
     with:
       version: ${{ needs.preflight.outputs.version }}
@@ -249,7 +248,7 @@ jobs:
 
   build-windows-desktop:
     name: Build Windows desktop (amd64)
-    needs: [preflight, verify-policy]
+    needs: preflight
     runs-on: windows-2025
     timeout-minutes: 30
     outputs:
@@ -280,8 +279,6 @@ jobs:
       - name: Setup Rust build cache and sccache
         uses: ./.github/actions/setup-rust-build
         with:
-          cache_key: rc-win-desktop-x64-stable
-          save_cache: ${{ github.ref == 'refs/heads/main' }}
           sccache_prefix: win-desktop-x86_64-v1
           r2_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           r2_bucket: ${{ vars.LABTETHER_SCCACHE_R2_BUCKET }}
@@ -303,7 +300,7 @@ jobs:
 
   sign:
     name: Sign and notarize release artifacts
-    needs: [preflight, build-macos, build-windows-desktop, build-windows-xwin]
+    needs: [preflight, verify-policy, build-macos, build-windows-desktop, build-windows-xwin]
     if: inputs.sign == true
     uses: ./.github/workflows/rc-sign.yml
     with:
@@ -318,7 +315,7 @@ jobs:
 
   docker-build:
     name: Build Hub Docker image (${{ matrix.arch }})
-    needs: [preflight, build-linux]
+    needs: [preflight, verify-policy, build-linux]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     permissions:
@@ -430,12 +427,13 @@ jobs:
 
   agent-release:
     name: List and sign agent programs
-    needs: [preflight, smoke-desktop]
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.smoke-desktop.result == 'success' }}
+    needs: [preflight, build-key-tool, smoke-desktop]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.build-key-tool.result == 'success' && needs.smoke-desktop.result == 'success' }}
     uses: ./.github/workflows/rc-agent.yml
     with:
       version: ${{ needs.preflight.outputs.version }}
       sign: ${{ inputs.sign }}
+      key_tool_sha256: ${{ needs.build-key-tool.outputs.sha256 }}
     secrets: inherit
 
   seal:
