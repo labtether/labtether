@@ -16,10 +16,13 @@ def main() -> int:
     required = {"select"}
     if out.get("run_headless") == "true":
         required.update(("lint", "test"))
+    if out.get("run_mobile_bindings") == "true":
+        required.add("mobile-bindings")
     if event_name != "merge_group":
         for key, name in (
             ("run_gpui", "gpui"),
             ("run_gpui", "gpui-targets"),
+            ("run_gpui", "release-check"),
             ("run_macos", "macos-check"),
             ("run_windows", "windows-check"),
         ):

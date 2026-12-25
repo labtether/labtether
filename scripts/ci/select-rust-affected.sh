@@ -16,12 +16,13 @@ EOF
   exit 0
 fi
 
-cargo xtask check-policy
+xtask="${HOME}/.cache/labtether/xtask/xtask"
+"${xtask}" check-policy
 out_tmp="${RUNNER_TEMP}/affected.out"
 : > "${out_tmp}"
 if [[ "${FULL_MODE:-false}" == "true" || "${CACHE_REFRESH:-false}" == "true" || -z "${BASE_SHA:-}" || "${BASE_SHA}" =~ ^0+$ ]]; then
-  cargo xtask affected --all --github-output "${out_tmp}"
+  "${xtask}" affected --all --github-output "${out_tmp}"
 else
-  cargo xtask affected --base "${BASE_SHA}" --head "${GITHUB_SHA}" --github-output "${out_tmp}"
+  "${xtask}" affected --base "${BASE_SHA}" --head "${GITHUB_SHA}" --github-output "${out_tmp}"
 fi
 cat "${out_tmp}" >> "${GITHUB_OUTPUT}"
