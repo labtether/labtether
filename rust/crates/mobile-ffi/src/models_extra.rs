@@ -1,6 +1,7 @@
 //! Additional UniFFI record types mirroring `labtether_client_core::endpoints` DTOs.
 
 use std::collections::HashMap;
+use std::fmt;
 
 use labtether_client_core::endpoints::{
     AlertRuleSummary, AlertSilenceSummary, TopologyEdgeSummary, WebhookSummary,
@@ -77,7 +78,7 @@ impl From<AlertSilenceSummary> for MobileAlertSilence {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MobileWebhook {
     pub id: String,
     pub name: String,
@@ -86,6 +87,17 @@ pub struct MobileWebhook {
     pub enabled: bool,
     pub created_by: String,
     pub last_triggered_unix: Option<i64>,
+}
+
+/// The address often holds a secret, so logs get only the ID.
+impl fmt::Debug for MobileWebhook {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MobileWebhook")
+            .field("id", &self.id)
+            .field("url", &"[REDACTED]")
+            .field("enabled", &self.enabled)
+            .finish_non_exhaustive()
+    }
 }
 
 impl From<WebhookSummary> for MobileWebhook {

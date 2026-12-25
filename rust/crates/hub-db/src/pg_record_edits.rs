@@ -9,7 +9,7 @@ use crate::pg_telemetry_ops::{PgTelemetryOpsError, PgTelemetryOpsRepo};
 use crate::store::StoreError;
 
 /// What a person can change of a webhook.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PgWebhookEdit<'a> {
     pub id: &'a str,
     pub name: &'a str,
