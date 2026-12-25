@@ -252,6 +252,10 @@ opt-level = 2
 [profile.dev.package.sha2]
 opt-level = 2
 
+# `xtask build-web` compresses the 12 MB app for browsers with it, in one thread.
+[profile.dev.package.brotli]
+opt-level = 3
+
 [profile.dev.build-override]
 opt-level = 0
 debug = false
