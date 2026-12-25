@@ -9,7 +9,8 @@ on:
     paths:
       - rust/Cargo.lock
   # A new stable Rust makes every cache useless, and Cargo.lock does not change with it.
-  # `select` stops this run in seconds when the caches on main are still good.
+  # `select` stops this run in seconds when the caches on main are still good. The run turns
+  # red when a newer stable gpui is out.
   schedule:
     - cron: "40 18 * * *"
 
@@ -391,6 +392,25 @@ jobs:
           fi
           cargo check --locked --keep-going -p labtether-agent-platform -p labtether-agent-rs -p labtether-cli-platform -p labtether-cli-rs -p labtether-desktop
           cargo test --locked -p labtether-cli-rs --lib
+
+  # Pull requests check gpui only when they touch the desktop app. This finds a new release on
+  # the day it is out. It is not needed by the result, so the caches are filled either way.
+  latest-gpui:
+    name: gpui is the latest stable release
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Rust build cache for xtask
+        uses: ./.github/actions/setup-rust-build
+        with:
+          cache_key: ci-xtask-linux-x64-stable
+      - name: Compare gpui with crates.io
+        working-directory: rust
+        run: cargo xtask check-latest-gpui
 
   rust-ci-result:
     name: Rust + GPUI CI result
