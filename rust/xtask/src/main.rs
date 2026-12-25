@@ -7,6 +7,7 @@ mod gpui_version;
 mod graph;
 mod policy;
 mod release;
+mod shards;
 mod smoke_docker;
 mod workflow_costs;
 mod xcframework;
@@ -311,10 +312,12 @@ fn write_github_outputs(path: &Path, plan: &AffectedPlan) -> Result<(), String> 
         .append(true)
         .open(path)
         .map_err(|e| format!("open {}: {e}", path.display()))?;
+    let shards = shards::test_shards(&plan.headless_packages, plan.run_postgres);
+    let shards = serde_json::to_string(&shards).map_err(|e| format!("write test shards: {e}"))?;
     let lines = [
         format!("run_headless={}", !plan.headless_packages.is_empty()),
         format!("run_gpui={}", !plan.gpui_packages.is_empty()),
-        format!("run_postgres={}", plan.run_postgres),
+        format!("test_shards={shards}"),
         format!("run_mobile_bindings={}", plan.run_mobile_bindings),
         format!("run_macos={}", plan.run_macos),
         format!("run_windows={}", plan.run_windows),

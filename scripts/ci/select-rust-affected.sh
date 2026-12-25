@@ -6,7 +6,7 @@ if [[ "${RUST_CHANGED:-false}" != "true" ]]; then
   cat >> "${GITHUB_OUTPUT}" <<'EOF'
 run_headless=false
 run_gpui=false
-run_postgres=false
+test_shards=[]
 run_mobile_bindings=false
 run_macos=false
 run_windows=false
@@ -23,10 +23,5 @@ if [[ "${FULL_MODE:-false}" == "true" || "${CACHE_REFRESH:-false}" == "true" || 
   cargo xtask affected --all --github-output "${out_tmp}"
 else
   cargo xtask affected --base "${BASE_SHA}" --head "${GITHUB_SHA}" --github-output "${out_tmp}"
-fi
-
-if [[ "${CACHE_REFRESH:-false}" == "true" ]]; then
-  # The Postgres job only reads the headless cache. Every other job saves its own.
-  sed -E -i -e 's/^run_postgres=.*/run_postgres=false/' "${out_tmp}"
 fi
 cat "${out_tmp}" >> "${GITHUB_OUTPUT}"

@@ -15,11 +15,11 @@ def main() -> int:
     out = jobs["select"].get("outputs") or {}
     required = {"select"}
     if out.get("run_headless") == "true":
-        required.add("headless")
+        required.update(("lint", "test"))
     if event_name != "merge_group":
         for key, name in (
-            ("run_postgres", "postgres"),
             ("run_gpui", "gpui"),
+            ("run_gpui", "gpui-targets"),
             ("run_macos", "macos-check"),
             ("run_windows", "windows-check"),
         ):
