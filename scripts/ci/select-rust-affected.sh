@@ -26,10 +26,7 @@ else
 fi
 
 if [[ "${CACHE_REFRESH:-false}" == "true" ]]; then
-  sed -E -i \
-    -e 's/^run_macos=.*/run_macos=false/' \
-    -e 's/^run_windows=.*/run_windows=false/' \
-    -e 's/^run_postgres=.*/run_postgres=false/' \
-    "${out_tmp}"
+  # The Postgres job only reads the headless cache. Every other job saves its own.
+  sed -E -i -e 's/^run_postgres=.*/run_postgres=false/' "${out_tmp}"
 fi
 cat "${out_tmp}" >> "${GITHUB_OUTPUT}"

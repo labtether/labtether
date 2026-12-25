@@ -8,6 +8,11 @@ on:
     branches: ["main"]
     paths:
       - rust/Cargo.lock
+  # A new stable Rust makes every cache useless, and Cargo.lock does not change with it.
+  # `select` stops this run in seconds when the caches on main are still good. The run turns
+  # red when a newer stable gpui is out.
+  schedule:
+    - cron: "40 18 * * *"
 
 permissions:
   contents: read
@@ -18,6 +23,9 @@ defaults:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  # Runs on main that only fill the caches that pull requests read.
+  CACHE_REFRESH: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' }}
+  SAVE_CACHE: ${{ ((github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' }}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || (github.event_name == 'push' && github.ref_type == 'branch' && github.ref) || github.run_id }}
@@ -37,20 +45,45 @@ jobs:
       run_windows: ${{ steps.affected.outputs.run_windows }}
       headless_packages: ${{ steps.affected.outputs.headless_packages }}
       gpui_packages: ${{ steps.affected.outputs.gpui_packages }}
+      cache_marker: ${{ steps.marker.outputs.key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 1
+      # One small cache entry says "the caches for this Rust, lockfile and week are saved".
+      - name: Name the marker of the caches
+        id: marker
+        if: env.SAVE_CACHE == 'true'
+        env:
+          LOCK_HASH: ${{ hashFiles('rust/Cargo.lock', '.github/workflows/rust-ci.yml') }}
+        run: |
+          set -euo pipefail
+          ./scripts/ci/ensure-stable-rust.sh
+          rust="$(rustc +stable --version | awk '{print $2}')"
+          echo "key=rust-ci-warm-${rust}-$(date -u +%G-%V)-${LOCK_HASH}" >> "${GITHUB_OUTPUT}"
+      - name: Look for the marker
+        id: warm
+        if: github.event_name == 'schedule'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .rust-ci-warm
+          key: ${{ steps.marker.outputs.key }}
+          lookup-only: true
       - name: Check whether Rust inputs changed
         id: rust-changed
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           FULL_MODE: ${{ github.event_name == 'workflow_dispatch' }}
-          CACHE_REFRESH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           GH_TOKEN: ${{ github.token }}
+          CACHES_WARM: ${{ steps.warm.outputs.cache-hit }}
         run: |
           set -euo pipefail
+          if [[ "${CACHES_WARM}" == "true" ]]; then
+            echo "The caches on main fit this Rust and lockfile."
+            echo "changed=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
           if [[ "${FULL_MODE}" == "true" || "${CACHE_REFRESH}" == "true" || -z "${BASE_SHA}" || "${BASE_SHA}" =~ ^0+$ ]]; then
             echo "changed=true" >> "${GITHUB_OUTPUT}"
             exit 0
@@ -73,14 +106,13 @@ jobs:
         uses: ./.github/actions/setup-rust-build
         with:
           cache_key: ci-xtask-linux-x64-stable
-          save_cache: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') }}
+          save_cache: ${{ env.SAVE_CACHE }}
       - name: Check policy invariants and compute affected crates
         id: affected
         working-directory: rust
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           FULL_MODE: ${{ github.event_name == 'workflow_dispatch' }}
-          CACHE_REFRESH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           RUST_CHANGED: ${{ steps.rust-changed.outputs.changed }}
         run: ../scripts/ci/select-rust-affected.sh
 
@@ -107,7 +139,7 @@ jobs:
         with:
           cache_key: ci-headless-linux-x64-stable
           lint_components: "true"
-          save_cache: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') }}
+          save_cache: ${{ env.SAVE_CACHE }}
       - name: Restore cargo-nextest and cargo-deny archives
         id: tools-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -232,7 +264,7 @@ jobs:
           cache_key: ci-gpui-linux-x64-stable
           lint_components: "true"
           targets: wasm32-unknown-unknown
-          save_cache: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') }}
+          save_cache: ${{ env.SAVE_CACHE }}
       - name: Restore cargo-nextest archive
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -296,7 +328,7 @@ jobs:
         uses: ./.github/actions/setup-rust-build
         with:
           cache_key: ci-macos-arm64-stable
-          save_cache: ${{ github.event_name == 'workflow_dispatch' }}
+          save_cache: ${{ env.SAVE_CACHE }}
       - name: Check macOS crates
         run: cargo check --locked --keep-going -p labtether-agent-macos-sys -p labtether-agent-platform -p labtether-agent-rs -p labtether-mobile-ffi -p labtether-desktop
 
@@ -317,14 +349,19 @@ jobs:
         run: |
           git config --global core.autocrlf false
           Add-MpPreference -ExclusionPath "${{ github.workspace }}", "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup" -ErrorAction SilentlyContinue
+          # aws-lc-sys notes its source files by their short names, such as AWS-LC~2.0. Those
+          # change each time a cache is unpacked, so it was built again in every run, together
+          # with all that needs it. Without short names it notes the full paths.
+          fsutil 8dot3name set C: 1
+          if ($LASTEXITCODE -ne 0) { throw "could not turn off short file names" }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Setup Rust build cache for Windows
         uses: ./.github/actions/setup-rust-build
         with:
-          cache_key: ci-windows-x64-stable
-          save_cache: ${{ github.event_name == 'workflow_dispatch' }}
+          cache_key: ci-windows-x64-long-names-stable
+          save_cache: ${{ env.SAVE_CACHE }}
       - name: Resolve bundled rust-lld.exe and check Windows crates
         run: |
           set -euo pipefail
@@ -337,6 +374,25 @@ jobs:
           fi
           cargo check --locked --keep-going -p labtether-agent-platform -p labtether-agent-rs -p labtether-cli-platform -p labtether-cli-rs -p labtether-desktop
           cargo test --locked -p labtether-cli-rs --lib
+
+  # Pull requests check gpui only when they touch the desktop app. This finds a new release on
+  # the day it is out. It is not needed by the result, so the caches are filled either way.
+  latest-gpui:
+    name: gpui is the latest stable release
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Rust build cache for xtask
+        uses: ./.github/actions/setup-rust-build
+        with:
+          cache_key: ci-xtask-linux-x64-stable
+      - name: Compare gpui with crates.io
+        working-directory: rust
+        run: cargo xtask check-latest-gpui
 
   rust-ci-result:
     name: Rust + GPUI CI result
@@ -355,3 +411,12 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: python3 scripts/ci/check-rust-ci-result.py
+      - name: Mark the caches of main as filled
+        if: github.event_name != 'pull_request' && env.CACHE_REFRESH == 'true' && needs.select.outputs.run_headless == 'true'
+        run: date -u > .rust-ci-warm
+      - name: Save the marker
+        if: github.event_name != 'pull_request' && env.CACHE_REFRESH == 'true' && needs.select.outputs.run_headless == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .rust-ci-warm
+          key: ${{ needs.select.outputs.cache_marker }}
