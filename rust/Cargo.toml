@@ -261,7 +261,10 @@ opt-level = 0
 debug = false
 strip = "none"
 
+# Compiling the tests takes minutes and running them takes seconds, so our own crates are not
+# optimized here. Dependencies keep the levels of `profile.dev.package`.
 [profile.test]
+opt-level = 0
 debug = false
 incremental = false
 strip = "debuginfo"

@@ -1,5 +1,7 @@
 //! People who sign in, and the app with their codes.
 
+use std::time::Duration;
+
 use http::{Method, StatusCode};
 use labtether_hub_core::auth::totp::code_at_time;
 use labtether_hub_db::unix_now;
@@ -54,6 +56,11 @@ pub async fn turn_on(hub: &TestHub, session: &str) -> (String, Vec<String>) {
     let (status, setup) = post(hub, session, "/api/v2/auth/2fa/setup", body).await;
     assert_eq!(status, StatusCode::OK, "{setup}");
     let key = setup["secret"].as_str().expect("key").to_owned();
+    // The Hub takes the code before the current one, not older. Do not send it when the next
+    // 30 seconds are about to start, or it is too old when it arrives.
+    while unix_now() % 30 >= 28 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     let body = json!({"code": app_code(&key, -1)});
     let (status, answer) = post(hub, session, "/api/v2/auth/2fa/verify", body).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
