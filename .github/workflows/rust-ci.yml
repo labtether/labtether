@@ -36,7 +36,11 @@ jobs:
     name: Select affected Rust crates
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
     outputs:
+      tree: ${{ steps.tree.outputs.tree }}
       run_headless: ${{ steps.affected.outputs.run_headless }}
       run_gpui: ${{ steps.affected.outputs.run_gpui }}
       test_shards: ${{ steps.affected.outputs.test_shards }}
@@ -51,6 +55,15 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+      - name: Name the files of this run
+        id: tree
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "${GITHUB_OUTPUT}"
+      - name: Look for a pull request run that tested the same files
+        id: earlier
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/tested-tree.py
       # One small cache entry says "the caches for this Rust, lockfile and week are saved".
       - name: Name the marker of the caches
         id: marker
@@ -77,8 +90,14 @@ jobs:
           FULL_MODE: ${{ github.event_name == 'workflow_dispatch' }}
           GH_TOKEN: ${{ github.token }}
           CACHES_WARM: ${{ steps.warm.outputs.cache-hit }}
+          TESTED: ${{ steps.earlier.outputs.tested }}
         run: |
           set -euo pipefail
+          if [[ "${TESTED}" == "true" ]]; then
+            echo "The pull request tested the same files."
+            echo "changed=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
           if [[ "${CACHES_WARM}" == "true" ]]; then
             echo "The caches on main fit this Rust and lockfile."
             echo "changed=false" >> "${GITHUB_OUTPUT}"
@@ -433,6 +452,20 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: python3 scripts/ci/check-rust-ci-result.py
+      # The merge queue looks for this name, see scripts/ci/tested-tree.py.
+      - name: Note which files passed
+        if: github.event_name == 'pull_request' && needs.select.outputs.run_headless == 'true'
+        run: date -u > tested.txt
+      - name: Keep the note for the merge queue
+        if: github.event_name == 'pull_request' && needs.select.outputs.run_headless == 'true'
+        # Without the note the merge queue runs the tests, so a failed upload is no failed check.
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-ci-tree-${{ needs.select.outputs.tree }}
+          path: tested.txt
+          overwrite: true
+          retention-days: 7
       - name: Mark the caches of main as filled
         if: github.event_name != 'pull_request' && env.CACHE_REFRESH == 'true' && needs.select.outputs.run_headless == 'true'
         run: date -u > .rust-ci-warm
