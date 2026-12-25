@@ -349,13 +349,18 @@ jobs:
         run: |
           git config --global core.autocrlf false
           Add-MpPreference -ExclusionPath "${{ github.workspace }}", "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup" -ErrorAction SilentlyContinue
+          # aws-lc-sys notes its source files by their short names, such as AWS-LC~2.0. Those
+          # change each time a cache is unpacked, so it was built again in every run, together
+          # with all that needs it. Without short names it notes the full paths.
+          fsutil 8dot3name set C: 1
+          if ($LASTEXITCODE -ne 0) { throw "could not turn off short file names" }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Setup Rust build cache for Windows
         uses: ./.github/actions/setup-rust-build
         with:
-          cache_key: ci-windows-x64-stable
+          cache_key: ci-windows-x64-long-names-stable
           save_cache: ${{ env.SAVE_CACHE }}
       - name: Resolve bundled rust-lld.exe and check Windows crates
         run: |
