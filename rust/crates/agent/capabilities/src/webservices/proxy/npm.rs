@@ -53,7 +53,8 @@ pub(crate) fn detect(containers: &[Container], manual: &str, http: bool) -> Opti
     None
 }
 
-#[derive(Debug, Deserialize)]
+/// Has no `Debug`, so that a log line cannot show the token.
+#[derive(Deserialize)]
 struct TokenAnswer {
     #[serde(default, deserialize_with = "nullable")]
     token: String,

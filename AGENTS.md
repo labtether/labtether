@@ -121,7 +121,8 @@ Read user-facing text once against this list before you ship it.
   does not prove a live result, and a backup is not a restore.
 - Run these checks before pushing:
   - `just check` (runs `python3 scripts/ci/check-line-limit.py`,
-    `python3 scripts/ci/check-private-info.py`, `./scripts/check-docs.sh`,
+    `python3 scripts/ci/check-private-info.py`,
+    `python3 scripts/ci/check-debug-secrets.py`, `./scripts/check-docs.sh`,
     and `node --test` in `services/push-relay/`)
   - From `rust/` (or via `just rust-check` / `just check-linux` on the Linux
     QA host): `cargo fmt --all -- --check`, `cargo xtask check-policy`,

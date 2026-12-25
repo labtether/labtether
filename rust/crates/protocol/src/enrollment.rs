@@ -1,5 +1,7 @@
 //! Alert pushes, enrollment approval and the shared asset ID rule.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use crate::wire::is_default;
@@ -19,11 +21,21 @@ pub struct AlertNotifyData {
 }
 
 /// EnrollmentApprovedData is sent from hub to agent when enrollment is approved.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// Its `Debug` output redacts `token`.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EnrollmentApprovedData {
     pub token: String,
     pub asset_id: String,
+}
+
+impl fmt::Debug for EnrollmentApprovedData {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EnrollmentApprovedData")
+            .field("token", &"[REDACTED]")
+            .field("asset_id", &self.asset_id)
+            .finish()
+    }
 }
 
 /// EnrollmentChallengeData is sent from hub to agent while pending enrollment.

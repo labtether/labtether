@@ -141,11 +141,21 @@ pub struct AlertAckResponse {
     pub acknowledged: bool,
 }
 
-#[derive(Debug, Clone)]
+/// Its `Debug` output redacts `token`.
+#[derive(Clone)]
 pub struct HubClient {
     base_url: Url,
     token: Option<String>,
     http: Transport,
+}
+
+impl std::fmt::Debug for HubClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HubClient")
+            .field("base_url", &self.base_url.as_str())
+            .field("token", &self.token.as_ref().map(|_| "[REDACTED]"))
+            .finish_non_exhaustive()
+    }
 }
 
 /// Takes only an `http` or `https` address with a host.

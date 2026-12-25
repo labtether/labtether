@@ -12,6 +12,7 @@ version:
 check:
     python3 scripts/ci/check-line-limit.py
     python3 scripts/ci/check-private-info.py
+    python3 scripts/ci/check-debug-secrets.py
     ./scripts/check-docs.sh
     cd services/push-relay && node --test
     @if command -v actionlint >/dev/null 2>&1; then actionlint; fi
