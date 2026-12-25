@@ -45,9 +45,10 @@ cmd_install_linux_release_deps() {
   echo "APPIMAGETOOL=${tool}" >> "${GITHUB_ENV}"
 }
 
-cmd_build_linux() {
-  local out pkg_stage deb_stage appdir rpm_topdir appimage_arch clean_ver
-  clean_ver="${VERSION#v}"
+# Runs twice in a release: `compile-linux` without the pages for the browser, which another job
+# builds at the same time, then `build-linux` with them. Only the small crate of the Hub program
+# holds the pages, so the second run compiles that one alone.
+cmd_compile_linux() {
   export "${RUSTFLAGS_VAR}=-C link-arg=-fuse-ld=mold"
   export LABTETHER_AGENT_VERSION="${VERSION}" LABTETHER_DESKTOP_VERSION="${VERSION}" \
     LABTETHER_HUB_VERSION="${VERSION}"
@@ -57,6 +58,13 @@ cmd_build_linux() {
     cargo build --locked --release \
       -p labtether-hub-rs -p labtether-agent-rs -p labtether-cli-rs -p labtether-desktop
   )
+}
+
+cmd_build_linux() {
+  local out pkg_stage deb_stage appdir rpm_topdir appimage_arch clean_ver
+  clean_ver="${VERSION#v}"
+  : "${LABTETHER_WEB_DIR:?the folder with the pages for the browser}"
+  cmd_compile_linux
   if [[ -n "${RUSTC_WRAPPER:-}" ]]; then
     "${RUSTC_WRAPPER}" --show-stats || true
   fi
@@ -93,30 +101,41 @@ cmd_build_linux() {
   rm -rf "${pkg_stage}" "${rpm_topdir}"
 }
 
-cmd_build_macos() {
-  local target out bin stage clean_ver tar_tmp agent_sha cli_sha desktop_sha
-  clean_ver="${VERSION#v}"
-  if ! command -v zstd >/dev/null 2>&1; then
-    brew install zstd
-  fi
+# Builds the programs for one processor type. TARGET names it.
+cmd_build_macos_arch() {
+  local bin out
   (
     unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STATE GITHUB_STEP_SUMMARY \
       GITHUB_ARTIFACTS GITHUB_ARTIFACTS_LIST
-    for target in aarch64-apple-darwin x86_64-apple-darwin; do
-      cargo build --locked --release --target "${target}" \
-        -p labtether-agent-rs -p labtether-cli-rs -p labtether-desktop
-    done
+    cargo build --locked --release --target "${TARGET}" \
+      -p labtether-agent-rs -p labtether-cli-rs -p labtether-desktop
   )
   if [[ -n "${RUSTC_WRAPPER:-}" ]]; then
     "${RUSTC_WRAPPER}" --show-stats || true
+  fi
+  out="../dist/macos-${TARGET}"
+  rm -rf "${out}"
+  mkdir -p "${out}"
+  for bin in labtether-agent-rs labtether-cli-rs labtether-desktop; do
+    cp "target/${TARGET}/release/${bin}" "${out}/"
+  done
+}
+
+# Joins the programs of both processor types and packs the app.
+cmd_pack_macos() {
+  local out bin stage clean_ver tar_tmp agent_sha cli_sha desktop_sha
+  clean_ver="${VERSION#v}"
+  if ! command -v zstd >/dev/null 2>&1; then
+    brew install zstd
   fi
   out="../dist/darwin-universal"
   stage="${RUNNER_TEMP}/mac-stage"
   rm -rf "${out}" "${stage}"
   mkdir -p "${out}" "${stage}"
   for bin in labtether-agent-rs labtether-cli-rs labtether-desktop; do
-    lipo -create "target/aarch64-apple-darwin/release/${bin}" \
-      "target/x86_64-apple-darwin/release/${bin}" -output "${out}/${bin}"
+    lipo -create "../dist/macos-aarch64-apple-darwin/${bin}" \
+      "../dist/macos-x86_64-apple-darwin/${bin}" -output "${out}/${bin}"
+    lipo "${out}/${bin}" -verify_arch arm64 x86_64
     chmod 0755 "${out}/${bin}"
   done
   cargo xtask pack-macos --version "${VERSION}" \
@@ -378,8 +397,10 @@ cmd_upsert_draft_release() {
 subcommand="${1:-}"
 case "${subcommand}" in
   install-linux-release-deps) cmd_install_linux_release_deps ;;
+  compile-linux) cmd_compile_linux ;;
   build-linux) cmd_build_linux ;;
-  build-macos) cmd_build_macos ;;
+  build-macos-arch) cmd_build_macos_arch ;;
+  pack-macos) cmd_pack_macos ;;
   build-ios-xcframework) cmd_build_ios_xcframework ;;
   build-windows-desktop) cmd_build_windows_desktop ;;
   clone-ssign) cmd_clone_ssign ;;
@@ -391,7 +412,7 @@ case "${subcommand}" in
   seal-archives) cmd_seal_archives ;;
   upsert-draft-release) cmd_upsert_draft_release ;;
   *)
-    echo "usage: $0 {install-linux-release-deps|build-linux|build-macos|build-ios-xcframework|build-windows-desktop|clone-ssign|build-ssign|docker-build|docker-manifest|smoke-desktop|smoke-docker-prep|seal-archives|upsert-draft-release}" >&2
+    echo "usage: $0 {install-linux-release-deps|compile-linux|build-linux|build-macos-arch|pack-macos|build-ios-xcframework|build-windows-desktop|clone-ssign|build-ssign|docker-build|docker-manifest|smoke-desktop|smoke-docker-prep|seal-archives|upsert-draft-release}" >&2
     exit 2
     ;;
 esac

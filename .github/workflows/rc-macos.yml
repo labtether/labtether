@@ -1,0 +1,115 @@
+name: Build macOS Programs
+
+# Called by rc.yml. Each processor type compiles on its own machine at the same time, then one
+# job joins them into universal programs and packs the app.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+    outputs:
+      agent_sha256:
+        value: ${{ jobs.pack.outputs.agent_sha256 }}
+      cli_sha256:
+        value: ${{ jobs.pack.outputs.cli_sha256 }}
+      desktop_sha256:
+        value: ${{ jobs.pack.outputs.desktop_sha256 }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-macos-${{ inputs.version }}
+  cancel-in-progress: false
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  compile:
+    name: Compile (${{ matrix.target }})
+    runs-on: macos-26
+    timeout-minutes: 25
+    strategy:
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    env:
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Rust build cache and sccache
+        uses: ./.github/actions/setup-rust-build
+        with:
+          cache_key: rc-macos-${{ matrix.target }}-stable
+          save_cache: ${{ github.ref == 'refs/heads/main' }}
+          targets: ${{ matrix.target }}
+          sccache_prefix: macos-universal-v1
+          r2_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          r2_bucket: ${{ vars.LABTETHER_SCCACHE_R2_BUCKET }}
+          r2_access_key_id: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
+          r2_secret_access_key: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
+      - name: Build the agent, the CLI and the desktop app
+        env:
+          TARGET: ${{ matrix.target }}
+          LABTETHER_AGENT_VERSION: ${{ inputs.version }}
+          LABTETHER_DESKTOP_VERSION: ${{ inputs.version }}
+        run: ../scripts/ci/rc-release.sh build-macos-arch
+      # Not named rust-*, because the sealed release takes every artifact with that name.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-bin-${{ matrix.target }}
+          path: dist/macos-${{ matrix.target }}
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  pack:
+    name: Build macOS universal binaries and packages
+    needs: compile
+    runs-on: macos-26
+    timeout-minutes: 15
+    outputs:
+      agent_sha256: ${{ steps.pack.outputs.agent_sha256 }}
+      cli_sha256: ${{ steps.pack.outputs.cli_sha256 }}
+      desktop_sha256: ${{ steps.pack.outputs.desktop_sha256 }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Rust build cache for xtask
+        uses: ./.github/actions/setup-rust-build
+        with:
+          cache_key: rc-xtask-macos-arm64-stable
+          save_cache: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-bin-aarch64-apple-darwin
+          path: dist/macos-aarch64-apple-darwin
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-bin-x86_64-apple-darwin
+          path: dist/macos-x86_64-apple-darwin
+      - name: Join the programs and pack the .app, .dmg and .app.tar.zst
+        id: pack
+        env:
+          VERSION: ${{ inputs.version }}
+        run: ../scripts/ci/rc-release.sh pack-macos
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-darwin-universal
+          path: dist/darwin-universal
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
