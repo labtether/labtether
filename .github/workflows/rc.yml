@@ -93,11 +93,8 @@ jobs:
         run: ./scripts/ci/agent-release.sh require-key
       - name: Install missing mold linker
         run: ../scripts/ci/apt-install-missing.sh mold
-      - name: Setup Rust build cache for xtask
+      - name: Install the newest stable Rust
         uses: ./.github/actions/setup-rust-build
-        with:
-          cache_key: rc-xtask-linux-amd64-stable
-          save_cache: ${{ github.ref == 'refs/heads/main' }}
       - name: Build release xtask and verify workspace policy
         id: xtask
         run: |
@@ -131,11 +128,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Setup Rust build cache for the key tool
+      - name: Install the newest stable Rust
         uses: ./.github/actions/setup-rust-build
-        with:
-          cache_key: rc-agent-key-tool-stable
-          save_cache: ${{ github.ref == 'refs/heads/main' }}
       - name: Build the key tool
         id: build
         run: |
@@ -157,6 +151,9 @@ jobs:
     with:
       version: ${{ needs.preflight.outputs.version }}
 
+  # GitHub keeps 10 GB of caches for the whole repository, and pull requests need them more. Of
+  # the release builds only this one and the app for browsers use them, because the rest of the
+  # release waits for these two. The others read compiled crates from sccache.
   build-linux:
     name: Build Linux (${{ matrix.arch }})
     # Does not wait for build-web here. It compiles first and takes the pages at the end.
@@ -282,8 +279,6 @@ jobs:
       - name: Setup Rust build cache and sccache
         uses: ./.github/actions/setup-rust-build
         with:
-          cache_key: rc-win-desktop-x64-stable
-          save_cache: ${{ github.ref == 'refs/heads/main' }}
           sccache_prefix: win-desktop-x86_64-v1
           r2_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           r2_bucket: ${{ vars.LABTETHER_SCCACHE_R2_BUCKET }}

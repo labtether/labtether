@@ -61,11 +61,9 @@ jobs:
         with:
           path: ${{ runner.temp }}/xwin
           key: xwin-${{ env.XWIN_VERSION }}-crt-sdk-x86_64
-      - name: Setup Rust build cache and sccache
+      - name: Setup Rust and sccache
         uses: ./.github/actions/setup-rust-build
         with:
-          cache_key: rc-win-xwin-x64-stable
-          save_cache: ${{ github.ref == 'refs/heads/main' }}
           targets: x86_64-pc-windows-msvc
           sccache_prefix: win-xwin-x86_64-v1
           r2_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
