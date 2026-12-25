@@ -44,7 +44,7 @@ pub struct PgScheduleRow {
     pub last_run_job_id: Option<String>,
 }
 
-/// Row mapping for the `webhooks` table. `secret_ciphertext` is redacted in `Debug`.
+/// Row mapping for the `webhooks` table. `url` and `secret_ciphertext` are redacted in `Debug`.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, sqlx::FromRow)]
 pub struct PgWebhookRow {
     pub id: String,
@@ -68,7 +68,7 @@ impl fmt::Debug for PgWebhookRow {
         f.debug_struct("PgWebhookRow")
             .field("id", &self.id)
             .field("name", &self.name)
-            .field("url", &self.url)
+            .field("url", &"[REDACTED]")
             .field("secret_ciphertext", &"[REDACTED]")
             .field("events", &self.events)
             .field("allow_private", &self.allow_private)
@@ -507,13 +507,14 @@ impl PgAutomationRepo {
 mod tests {
     use super::PgWebhookRow;
 
-    /// Risk: logging webhook rows could expose encrypted signing secrets in debug output or JSON.
+    /// Risk: logging webhook rows could expose encrypted signing secrets in debug output or JSON,
+    /// or the address, which often has a token in it.
     #[test]
     fn webhook_row_redacts_secret_ciphertext() {
         let row = PgWebhookRow {
             id: "wh-01".to_owned(),
             name: "Alerts".to_owned(),
-            url: "https://hooks.example.com/alerts".to_owned(),
+            url: "https://hooks.example.com/url-token".to_owned(),
             secret_ciphertext: "enc-v1:super-secret-value".to_owned(),
             events: vec!["alert.opened".to_owned()],
             allow_private: false,
@@ -526,6 +527,7 @@ mod tests {
         };
         let debug_text = format!("{row:?}");
         assert!(!debug_text.contains("enc-v1:super-secret-value"));
+        assert!(!debug_text.contains("url-token"));
         assert!(debug_text.contains("[REDACTED]"));
 
         let json_text = serde_json::to_string(&row).expect("serialize webhook row");

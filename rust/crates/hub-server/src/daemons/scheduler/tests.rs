@@ -95,6 +95,22 @@ fn verify_signature(headers: &HeaderMap, body: &[u8], secret: &str, now_unix: i6
         .is_ok()
 }
 
+/// Risk: a queued delivery in a log line gives the webhook's secret or its address away.
+#[test]
+fn a_queued_delivery_in_a_log_line_shows_no_secret() {
+    let shown = format!(
+        "{:?}",
+        WebhookJobPayload {
+            url: "https://chat.example.com/hooks/url-token".to_owned(),
+            secret: "signing-secret".to_owned(),
+            body: json!({ "event": "alert.opened" }),
+        }
+    );
+    assert!(shown.contains("alert.opened"), "{shown}");
+    assert!(!shown.contains("url-token"), "{shown}");
+    assert!(!shown.contains("signing-secret"), "{shown}");
+}
+
 /// Risk: outbound webhook delivery over HTTPS could downgrade from `X25519MLKEM768`
 /// or send an unverifiable HMAC-SHA256 signature.
 #[tokio::test]

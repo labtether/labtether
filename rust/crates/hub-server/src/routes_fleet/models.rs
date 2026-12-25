@@ -1,6 +1,8 @@
 //! Request and response data models for the fleet API sub-router.
 
 use labtether_client_core::hub_records::{RunStep, UpdateTargetResult, WebhookDelivery};
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 pub(crate) const MAX_NAME_LEN: usize = 120;
@@ -214,7 +216,8 @@ pub struct CreateScheduleRequest {
     pub enabled: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Its `Debug` output redacts `url`, which often has a token in it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WebhookRecord {
     pub id: String,
     pub name: String,
@@ -231,7 +234,21 @@ pub struct WebhookRecord {
     pub last_delivery: Option<WebhookDelivery>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+impl fmt::Debug for WebhookRecord {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WebhookRecord")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("url", &"[REDACTED]")
+            .field("events", &self.events)
+            .field("has_secret", &self.has_secret)
+            .field("enabled", &self.enabled)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Its `Debug` output redacts `url` and `secret`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateWebhookRequest {
     pub name: String,
     pub url: String,
@@ -244,6 +261,19 @@ pub struct CreateWebhookRequest {
     pub make_secret: bool,
     #[serde(default = "default_true")]
     pub enabled: bool,
+}
+
+impl fmt::Debug for CreateWebhookRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CreateWebhookRequest")
+            .field("name", &self.name)
+            .field("url", &"[REDACTED]")
+            .field("events", &self.events)
+            .field("secret", &"[REDACTED]")
+            .field("make_secret", &self.make_secret)
+            .field("enabled", &self.enabled)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -275,4 +305,37 @@ pub struct BackupRestoreResponse {
     pub alerts: usize,
     /// The Hub takes no more requests until it is restarted.
     pub restart_required: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// A `{:?}` in a log line must not give the webhook's secret or its address away.
+    #[test]
+    fn a_webhook_in_a_log_line_shows_no_secret() {
+        let request: CreateWebhookRequest = serde_json::from_value(json!({
+            "name": "Chat",
+            "url": "https://chat.example.com/hooks/url-token",
+            "secret": "signing-secret",
+        }))
+        .expect("request");
+        let record: WebhookRecord = serde_json::from_value(json!({
+            "id": "webhook-1",
+            "name": "Chat",
+            "url": "https://chat.example.com/hooks/url-token",
+            "events": [],
+            "has_secret": true,
+            "enabled": true,
+            "created_unix": 1,
+        }))
+        .expect("record");
+
+        let shown = format!("{request:?} {record:?}");
+        assert!(shown.contains("Chat"), "{shown}");
+        assert!(!shown.contains("signing-secret"), "{shown}");
+        assert!(!shown.contains("url-token"), "{shown}");
+    }
 }
