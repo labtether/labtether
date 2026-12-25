@@ -115,7 +115,7 @@ jobs:
               git -c "${hdr}" fetch --no-tags --unshallow origin
           fi
           changed_files="$(git diff --no-renames --name-only "${BASE_SHA}" "${GITHUB_SHA}")"
-          if grep -Eq '^(rust/|\.github/workflows/|scripts/ci/(ensure-stable-rust|install-rust-tools|select-rust-affected)\.sh$)' <<<"${changed_files}"; then
+          if grep -Eq '^(rust/|\.github/(actions|workflows)/|scripts/ci/[a-z-]+\.sh$)' <<<"${changed_files}"; then
             echo "changed=true" >> "${GITHUB_OUTPUT}"
           else
             echo "changed=false" >> "${GITHUB_OUTPUT}"

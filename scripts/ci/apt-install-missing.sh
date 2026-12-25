@@ -21,5 +21,21 @@ if [[ ${#missing[@]} -eq 0 ]]; then
 fi
 
 echo "Installing missing packages: ${missing[*]}"
-sudo -n env DEBIAN_FRONTEND=noninteractive apt-get update -qq -o Acquire::Languages=none
-sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${missing[@]}"
+apt() {
+  sudo -n env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 \
+    timeout "${LIMIT:-600}" apt-get -qq \
+    -o Acquire::Languages=none -o Acquire::Retries=3 \
+    -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 "$@"
+}
+
+# Fetching the lists once held a release for two minutes. Everything here comes from Ubuntu, so
+# leave out the servers of other companies and give up early. Ask all when that is not enough.
+ubuntu_list=/etc/apt/sources.list.d/ubuntu.sources
+if [[ -f "${ubuntu_list}" ]] &&
+  LIMIT=45 apt update -o "Dir::Etc::sourcelist=${ubuntu_list}" -o Dir::Etc::sourceparts=- &&
+  apt install -y --no-install-recommends "${missing[@]}"; then
+  exit 0
+fi
+echo "Ubuntu's own package list was not enough; asking every server."
+apt update
+apt install -y --no-install-recommends "${missing[@]}"
