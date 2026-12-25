@@ -54,6 +54,8 @@ jobs:
           echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
           echo "git_sha=${GIT_SHA}" >> "${GITHUB_OUTPUT}"
 
+  # The builds start beside this job, because it takes a minute and nearly always passes. Nothing
+  # is signed, pushed or sealed before it has passed.
   verify-policy:
     name: Verify workspace policy and build shared xtask
     needs: preflight
@@ -98,8 +100,45 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # rc-agent.yml signs the list of agent programs with it at the end. It has a job of its own, so
+  # no other program can touch it before its checksum is known.
+  build-key-tool:
+    name: Build the key tool
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      sha256: ${{ steps.build.outputs.sha256 }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Rust build cache for the key tool
+        uses: ./.github/actions/setup-rust-build
+        with:
+          cache_key: rc-agent-key-tool-stable
+          save_cache: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build the key tool
+        id: build
+        run: |
+          set -euo pipefail
+          cargo build --locked --release -p labtether-release-trust \
+            --features signing --bin labtether-release-key
+          echo "sha256=$(sha256sum target/release/labtether-release-key | awk '{print $1}')" >> "${GITHUB_OUTPUT}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: key-tool-linux-amd64
+          path: rust/target/release/labtether-release-key
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
   build-web:
-    needs: [preflight, verify-policy]
+    needs: preflight
     uses: ./.github/workflows/rc-web.yml
     with:
       version: ${{ needs.preflight.outputs.version }}
@@ -107,7 +146,7 @@ jobs:
   build-linux:
     name: Build Linux (${{ matrix.arch }})
     # Does not wait for build-web here. It compiles first and takes the pages at the end.
-    needs: [preflight, verify-policy]
+    needs: preflight
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     permissions:
@@ -174,7 +213,7 @@ jobs:
 
   build-windows-xwin:
     name: Build Windows agent + CLI via xwin (Linux)
-    needs: [preflight, verify-policy]
+    needs: preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
@@ -233,7 +272,7 @@ jobs:
 
   build-macos:
     name: Build macOS
-    needs: [preflight, verify-policy]
+    needs: preflight
     uses: ./.github/workflows/rc-macos.yml
     with:
       version: ${{ needs.preflight.outputs.version }}
@@ -241,7 +280,7 @@ jobs:
 
   build-ios-xcframework:
     name: Build iOS LabTetherCore.xcframework
-    needs: [preflight, verify-policy]
+    needs: preflight
     uses: ./.github/workflows/rc-ios.yml
     with:
       version: ${{ needs.preflight.outputs.version }}
@@ -249,7 +288,7 @@ jobs:
 
   build-windows-desktop:
     name: Build Windows desktop (amd64)
-    needs: [preflight, verify-policy]
+    needs: preflight
     runs-on: windows-2025
     timeout-minutes: 30
     outputs:
@@ -303,7 +342,7 @@ jobs:
 
   sign:
     name: Sign and notarize release artifacts
-    needs: [preflight, build-macos, build-windows-desktop, build-windows-xwin]
+    needs: [preflight, verify-policy, build-macos, build-windows-desktop, build-windows-xwin]
     if: inputs.sign == true
     uses: ./.github/workflows/rc-sign.yml
     with:
@@ -318,7 +357,7 @@ jobs:
 
   docker-build:
     name: Build Hub Docker image (${{ matrix.arch }})
-    needs: [preflight, build-linux]
+    needs: [preflight, verify-policy, build-linux]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     permissions:
@@ -430,12 +469,13 @@ jobs:
 
   agent-release:
     name: List and sign agent programs
-    needs: [preflight, smoke-desktop]
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.smoke-desktop.result == 'success' }}
+    needs: [preflight, build-key-tool, smoke-desktop]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.build-key-tool.result == 'success' && needs.smoke-desktop.result == 'success' }}
     uses: ./.github/workflows/rc-agent.yml
     with:
       version: ${{ needs.preflight.outputs.version }}
       sign: ${{ inputs.sign }}
+      key_tool_sha256: ${{ needs.build-key-tool.outputs.sha256 }}
     secrets: inherit
 
   seal:

@@ -16,6 +16,13 @@ sha256_of() {
   sha256sum "$1" | awk '{print $1}'
 }
 
+# The key tool is the one whose checksum the job that built it handed over.
+check_key_tool() {
+  [[ -f "$1" && ! -L "$1" && "$(sha256_of "$1")" == "${KEY_TOOL_SHA256}" ]] \
+    || fail "The key tool is not the one that this run built."
+  chmod 0755 "$1"
+}
+
 # Agents of a release without a public key can never update themselves.
 cmd_require_key() {
   grep -q '^labtether-agent-key-v1 ' "${KEYS_FILE}" \
@@ -36,14 +43,12 @@ cmd_collect() {
   cp dist/rust-linux-arm64/labtether-agent-rs "${start}-linux-arm64"
   cp "${mac}/labtether-agent-rs" "${start}-macos-universal"
   cp "${win}/labtether-agent-rs.exe" "${start}-windows-amd64.exe"
+  check_key_tool "${KEY_TOOL}"
   "${KEY_TOOL}" manifest --folder "${out}" --version "${VERSION}"
   cat "${out}/${MANIFEST}"
   [[ "$(jq '.files | length' "${out}/${MANIFEST}")" == 4 ]] \
     || fail "The list does not have the four agent programs."
-  {
-    echo "manifest_sha256=$(sha256_of "${out}/${MANIFEST}")"
-    echo "key_tool_sha256=$(sha256_of "${KEY_TOOL}")"
-  } >> "${GITHUB_OUTPUT}"
+  echo "manifest_sha256=$(sha256_of "${out}/${MANIFEST}")" >> "${GITHUB_OUTPUT}"
 }
 
 # Runs in the job that can read the private keys. It starts one program, the key tool, whose
@@ -54,11 +59,9 @@ cmd_sign() {
   export -n AGENT_RELEASE_KEY_1 AGENT_RELEASE_KEY_2
   unset AGENT_RELEASE_KEY_1 AGENT_RELEASE_KEY_2
   [[ -n "${first}${second}" ]] || fail "The environment agent-release-signing holds no key."
-  [[ -f "${tool}" && ! -L "${tool}" && "$(sha256_of "${tool}")" == "${KEY_TOOL_SHA256}" ]] \
-    || fail "The key tool is not the one that this run built."
+  check_key_tool "${tool}"
   [[ "$(sha256_of "${dir}/${MANIFEST}")" == "${MANIFEST_SHA256}" ]] \
     || fail "The list of agent programs is not the one that this run made."
-  chmod 0755 "${tool}"
   printf '%s\n%s\n' "${first}" "${second}" \
     | "${tool}" sign --folder "${dir}" --version "${VERSION}"
 }
