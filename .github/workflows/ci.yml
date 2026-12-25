@@ -52,6 +52,7 @@ jobs:
           python3 scripts/ci/test_release_names.py
           python3 scripts/ci/check-private-info.py
           python3 scripts/ci/check-debug-secrets.py
+          python3 scripts/ci/test_debug_secrets.py
       - name: Save cloc 2.10
         if: github.event_name != 'pull_request' && steps.cloc-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

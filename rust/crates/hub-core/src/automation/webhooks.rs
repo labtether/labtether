@@ -1,5 +1,6 @@
 //! SSRF-safe webhook endpoint definitions and URL/IP validation.
 
+use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use serde::{Deserialize, Serialize};
@@ -37,7 +38,7 @@ impl WebhookPolicy {
 }
 
 /// Registered webhook subscription. Encrypted secret material is never serialized.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WebhookEndpoint {
     pub id: String,
     pub name: String,
@@ -52,6 +53,17 @@ pub struct WebhookEndpoint {
     pub created_unix: i64,
     pub updated_unix: i64,
     pub last_triggered_unix: Option<i64>,
+}
+
+/// The address often holds a secret, so logs get only the ID.
+impl fmt::Debug for WebhookEndpoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WebhookEndpoint")
+            .field("id", &self.id)
+            .field("url", &"[REDACTED]")
+            .field("enabled", &self.enabled)
+            .finish_non_exhaustive()
+    }
 }
 
 impl WebhookEndpoint {

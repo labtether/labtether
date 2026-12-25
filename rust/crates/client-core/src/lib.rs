@@ -172,6 +172,11 @@ fn checked_base_url(raw: &str) -> Result<Url, ClientError> {
             "hub url must use http or https with a host".to_owned(),
         ));
     }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(ClientError::InvalidUrl(
+            "hub url must not contain a user name or password".to_owned(),
+        ));
+    }
     Ok(parsed)
 }
 
@@ -360,6 +365,22 @@ mod tests {
             Some("This is the only admin.")
         );
         assert_eq!(refusal("<html>Bad gateway</html>"), None);
+    }
+
+    /// Risk: a password inside the address is kept with it and shown wherever the address is.
+    #[test]
+    fn refuses_an_address_with_a_user_name_or_password() {
+        for address in [
+            "https://admin:fixture-pass@hub.example.test",
+            "https://admin@hub.example.test",
+            "https://:fixture-pass@hub.example.test",
+        ] {
+            let refused = HubClient::new(address, None)
+                .expect_err("refused")
+                .to_string();
+            assert!(refused.contains("must not contain"), "{refused}");
+            assert!(!refused.contains("fixture-pass"));
+        }
     }
 
     /// Risk: accepting non-HTTP schemes like `file://`, hostless URLs, or traversal alert IDs

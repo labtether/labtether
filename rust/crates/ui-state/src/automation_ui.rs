@@ -3,6 +3,7 @@
 //! Times and results are `None` when the Hub does not send them. Pages then leave them out.
 
 use std::collections::HashMap;
+use std::fmt;
 
 use labtether_client_core::record_edits::StepRecord;
 
@@ -118,7 +119,7 @@ pub struct DeliveryItem {
     pub sent_unix: i64,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct WebhookItem {
     pub id: String,
     pub name: String,
@@ -129,6 +130,16 @@ pub struct WebhookItem {
     pub last_delivery: Option<DeliveryItem>,
     /// Goes back to the Hub with a change.
     pub version: String,
+}
+
+impl fmt::Debug for WebhookItem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WebhookItem")
+            .field("id", &self.id)
+            .field("url", &"[REDACTED]")
+            .field("enabled", &self.enabled)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
