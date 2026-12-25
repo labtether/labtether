@@ -183,7 +183,7 @@ impl WorkspaceGraph {
 
         for raw in repo_changed_paths {
             let path = normalize_path(raw);
-            if path == ".github/workflows/rust-ci.yml" {
+            if is_check_setup(&path) {
                 full_workspace = true;
                 continue;
             }
@@ -335,6 +335,22 @@ fn is_ui_kit(name: &str) -> bool {
     name == "labtether-ui-kit"
 }
 
+/// The checks run through these files, so a change to one of them needs every check.
+fn is_check_setup(path: &str) -> bool {
+    path == ".github/workflows/rust-ci.yml"
+        || path.starts_with(".github/actions/setup-rust-build/")
+        || path.starts_with(".github/actions/setup-gpui-build/")
+        || matches!(
+            path,
+            "scripts/ci/apt-install-missing.sh"
+                | "scripts/ci/ensure-stable-rust.sh"
+                | "scripts/ci/in-background.sh"
+                | "scripts/ci/install-rust-tools.sh"
+                | "scripts/ci/select-rust-affected.sh"
+                | "scripts/ci/start-test-postgres.sh"
+        )
+}
+
 fn is_workspace_global(rel: &str) -> bool {
     matches!(
         rel,
@@ -438,6 +454,22 @@ mod tests {
 
     /// Risk: editing a shared core crate skips downstream crates, or editing a leaf CLI crate
     /// skips Windows CLI checks or unnecessarily triggers GPUI/macOS jobs.
+    /// Risk: a broken setup script reaches main, because the pull request that broke it ran no check.
+    #[test]
+    fn a_change_to_the_check_setup_runs_every_check() {
+        let graph = sample_graph();
+        let all = graph.select_all(true);
+        for path in [
+            ".github/actions/setup-rust-build/action.yml",
+            ".github/workflows/rust-ci.yml",
+            "scripts/ci/apt-install-missing.sh",
+        ] {
+            assert_eq!(graph.select_affected(&[path.to_owned()]), all, "{path}");
+        }
+        let release = graph.select_affected(&["scripts/ci/rc-release.sh".to_owned()]);
+        assert!(release.headless_packages.is_empty() && release.gpui_packages.is_empty());
+    }
+
     #[test]
     fn affected_selection_propagates_reverse_deps_and_isolates_leaf_edits() {
         let graph = sample_graph();
