@@ -256,7 +256,6 @@ jobs:
         uses: ./.github/actions/setup-rust-build
         with:
           cache_key: ci-gpui-linux-x64-stable
-          lint_components: "true"
           save_cache: ${{ env.SAVE_CACHE }}
       - name: Restore cargo-nextest archive
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -267,32 +266,21 @@ jobs:
         run: ../scripts/ci/install-rust-tools.sh nextest
       - name: Verify gpui matches latest stable release
         run: cargo xtask check-latest-gpui
-      - name: Clippy and nextest GPUI crates
+      - name: Test GPUI crates
         env:
           PACKAGES: ${{ needs.select.outputs.gpui_packages }}
         run: |
           set -euo pipefail
-          pkg_args=()
-          has_ui_desktop=false
+          # Always with the desktop screens, whichever crate changed.
+          pkg_args=(-p labtether-ui-desktop)
           for pkg in ${PACKAGES}; do
-            pkg_args+=(-p "${pkg}")
-            if [[ "${pkg}" == "labtether-ui-desktop" ]]; then
-              has_ui_desktop=true
-            fi
+            [[ "${pkg}" == "labtether-ui-desktop" ]] || pkg_args+=(-p "${pkg}")
           done
-          # One run names every fault: the tests run after a clippy finding, too.
-          lint=0
-          cargo clippy --locked --keep-going --no-deps --all-targets "${pkg_args[@]}" -- -D warnings || lint=1
-          test_args=("${pkg_args[@]}")
-          if [[ "${has_ui_desktop}" != "true" ]]; then
-            test_args+=(-p labtether-ui-desktop)
-          fi
-          cargo nextest run --locked --profile gate --no-fail-fast --no-tests=pass "${test_args[@]}"
-          exit "${lint}"
+          cargo nextest run --locked --profile gate --no-fail-fast --no-tests=pass "${pkg_args[@]}"
 
-  # Its own job, because it shares almost nothing with the desktop tests.
+  # Everything that only checks and makes no program. It shares nothing with the desktop tests.
   gpui-targets:
-    name: GPUI release and browser check
+    name: GPUI lint, release and browser check
     needs: select
     if: needs.select.outputs.run_gpui == 'true' && github.event_name != 'merge_group'
     runs-on: ubuntu-24.04
@@ -319,9 +307,20 @@ jobs:
           lint_components: "true"
           targets: wasm32-unknown-unknown
           save_cache: ${{ env.SAVE_CACHE }}
+      - name: Clippy GPUI crates
+        env:
+          PACKAGES: ${{ needs.select.outputs.gpui_packages }}
+        run: |
+          set -euo pipefail
+          pkg_args=()
+          for pkg in ${PACKAGES}; do
+            pkg_args+=(-p "${pkg}")
+          done
+          cargo clippy --locked --keep-going --no-deps --all-targets "${pkg_args[@]}" -- -D warnings
       # A release builds them in one go, so their dependencies share features. Alone, each one
       # can compile while the release does not.
       - name: Check the programs of a Linux release together
+        if: ${{ !cancelled() }}
         run: >-
           cargo check --locked -p labtether-hub-rs -p labtether-agent-rs
           -p labtether-cli-rs -p labtether-desktop
