@@ -39,7 +39,7 @@ jobs:
     outputs:
       run_headless: ${{ steps.affected.outputs.run_headless }}
       run_gpui: ${{ steps.affected.outputs.run_gpui }}
-      run_postgres: ${{ steps.affected.outputs.run_postgres }}
+      test_shards: ${{ steps.affected.outputs.test_shards }}
       run_mobile_bindings: ${{ steps.affected.outputs.run_mobile_bindings }}
       run_macos: ${{ steps.affected.outputs.run_macos }}
       run_windows: ${{ steps.affected.outputs.run_windows }}
@@ -116,14 +116,12 @@ jobs:
           RUST_CHANGED: ${{ steps.rust-changed.outputs.changed }}
         run: ../scripts/ci/select-rust-affected.sh
 
-  headless:
-    name: Rust headless (fmt, clippy, deny, nextest)
+  lint:
+    name: Rust lint (fmt, clippy, deny)
     needs: select
     if: needs.select.outputs.run_headless == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    env:
-      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold
+    timeout-minutes: 15
     defaults:
       run:
         shell: bash
@@ -132,12 +130,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install missing mold linker
-        run: ../scripts/ci/apt-install-missing.sh mold
       - name: Setup Rust build cache
         uses: ./.github/actions/setup-rust-build
         with:
-          cache_key: ci-headless-linux-x64-stable
+          cache_key: ci-lint-linux-x64-stable
           lint_components: "true"
           save_cache: ${{ env.SAVE_CACHE }}
       - name: Restore cargo-nextest and cargo-deny archives
@@ -154,7 +150,7 @@ jobs:
         with:
           path: ~/.cache/labtether/rust-tools
           key: rust-tools-${{ runner.os }}-${{ runner.arch }}-nextest-0.9.140-deny-0.22.3
-      - name: Format, deny, lint, and test affected headless crates
+      - name: Format, deny, and lint affected headless crates
         env:
           PACKAGES: ${{ needs.select.outputs.headless_packages }}
         run: |
@@ -165,30 +161,30 @@ jobs:
           for pkg in ${PACKAGES}; do
             pkg_args+=(-p "${pkg}")
           done
-          # One run names every fault: the tests run after a clippy finding, too.
-          lint=0
-          cargo clippy --locked --keep-going --no-deps --all-targets "${pkg_args[@]}" -- -D warnings || lint=1
-          cargo nextest run --locked --profile gate --no-fail-fast --no-tests=pass "${pkg_args[@]}"
-          exit "${lint}"
+          cargo clippy --locked --keep-going --no-deps --all-targets "${pkg_args[@]}" -- -D warnings
       - name: Verify UniFFI Swift binding generation
-        if: needs.select.outputs.run_mobile_bindings == 'true'
+        if: ${{ !cancelled() && needs.select.outputs.run_mobile_bindings == 'true' }}
         run: |
           set -euo pipefail
           cargo xtask build-ios-xcframework --bindings-only --out-dir "${RUNNER_TEMP}/lt-ios-bindings"
           test -f "${RUNNER_TEMP}/lt-ios-bindings/swift/labtether_mobile_ffi.swift"
           test -f "${RUNNER_TEMP}/lt-ios-bindings/headers/module.modulemap"
 
-  postgres:
-    name: Postgres migrations and backup/restore round-trip
+  # `cargo xtask affected` sorts the crates into these jobs, see rust/xtask/src/shards.rs.
+  test:
+    name: Rust tests (${{ matrix.shard }})
     needs: select
-    if: needs.select.outputs.run_postgres == 'true' && github.event_name != 'merge_group'
+    if: needs.select.outputs.run_headless == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    env:
-      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.select.outputs.test_shards) }}
     services:
       postgres:
-        image: postgres:19-alpine
+        # GitHub starts no container for an empty image.
+        image: ${{ matrix.postgres && 'postgres:19-alpine' || '' }}
         env:
           POSTGRES_USER: labtether
           POSTGRES_PASSWORD: labtether_ci_password
@@ -209,17 +205,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install missing mold linker
-        run: ../scripts/ci/apt-install-missing.sh mold
-      - name: Ensure latest stable Rust
-        run: ../scripts/ci/ensure-stable-rust.sh
-      - name: Restore headless Rust dependency cache (read-only)
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Setup Rust build cache
+        uses: ./.github/actions/setup-rust-build
         with:
-          workspaces: "rust -> target"
-          shared-key: ci-headless-linux-x64-stable
-          cache-workspace-crates: false
-          save-if: false
+          cache_key: ci-test-${{ matrix.shard }}-linux-x64-stable
+          save_cache: ${{ env.SAVE_CACHE }}
       - name: Restore cargo-nextest archive
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -227,14 +217,19 @@ jobs:
           key: rust-tools-${{ runner.os }}-${{ runner.arch }}-nextest-0.9.140-deny-0.22.3
       - name: Install verified cargo-nextest
         run: ../scripts/ci/install-rust-tools.sh nextest
-      - name: Run live Postgres suites in parallel via cargo-nextest
+      - name: Test affected crates
         env:
-          LABTETHER_TEST_DATABASE_URL: postgres://labtether:labtether_ci_password@127.0.0.1:5432/labtether_test
+          PACKAGES: ${{ matrix.packages }}
+          LABTETHER_TEST_DATABASE_URL: ${{ matrix.postgres && 'postgres://labtether:labtether_ci_password@127.0.0.1:5432/labtether_test' || '' }}
         run: |
           set -euo pipefail
-          cargo nextest run --locked --profile gate \
-            -p labtether-hub-db -p labtether-hub-server \
-            -E '(package(labtether-hub-db) & (binary(pg_core) | binary(pg_domains))) | (package(labtether-hub-server) & binary(pg_e2e_suite))'
+          # The tests skip the database only when this name is missing, not when it is empty.
+          [[ -n "${LABTETHER_TEST_DATABASE_URL}" ]] || unset LABTETHER_TEST_DATABASE_URL
+          pkg_args=()
+          for pkg in ${PACKAGES}; do
+            pkg_args+=(-p "${pkg}")
+          done
+          cargo nextest run --locked --profile gate --no-fail-fast --no-tests=pass "${pkg_args[@]}"
 
   gpui:
     name: GPUI desktop check (Linux)
@@ -243,7 +238,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold
       RUST_FONTCONFIG_DLOPEN: "1"
     defaults:
       run:
@@ -253,17 +247,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install missing Linux GPUI build headers and mold
+      - name: Install missing Linux GPUI build headers
         run: >-
           ../scripts/ci/apt-install-missing.sh
-          mold pkg-config libxkbcommon-dev libxkbcommon-x11-dev
+          pkg-config libxkbcommon-dev libxkbcommon-x11-dev
           libwayland-dev libxcb1-dev libfontconfig1-dev libvulkan-dev
       - name: Setup Rust build cache for GPUI
         uses: ./.github/actions/setup-rust-build
         with:
           cache_key: ci-gpui-linux-x64-stable
-          lint_components: "true"
-          targets: wasm32-unknown-unknown
           save_cache: ${{ env.SAVE_CACHE }}
       - name: Restore cargo-nextest archive
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -274,31 +266,61 @@ jobs:
         run: ../scripts/ci/install-rust-tools.sh nextest
       - name: Verify gpui matches latest stable release
         run: cargo xtask check-latest-gpui
-      - name: Clippy and nextest GPUI crates
+      - name: Test GPUI crates
+        env:
+          PACKAGES: ${{ needs.select.outputs.gpui_packages }}
+        run: |
+          set -euo pipefail
+          # Always with the desktop screens, whichever crate changed.
+          pkg_args=(-p labtether-ui-desktop)
+          for pkg in ${PACKAGES}; do
+            [[ "${pkg}" == "labtether-ui-desktop" ]] || pkg_args+=(-p "${pkg}")
+          done
+          cargo nextest run --locked --profile gate --no-fail-fast --no-tests=pass "${pkg_args[@]}"
+
+  # Everything that only checks and makes no program. It shares nothing with the desktop tests.
+  gpui-targets:
+    name: GPUI lint, release and browser check
+    needs: select
+    if: needs.select.outputs.run_gpui == 'true' && github.event_name != 'merge_group'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      RUST_FONTCONFIG_DLOPEN: "1"
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install missing Linux GPUI build headers
+        run: >-
+          ../scripts/ci/apt-install-missing.sh
+          pkg-config libxkbcommon-dev libxkbcommon-x11-dev
+          libwayland-dev libxcb1-dev libfontconfig1-dev libvulkan-dev
+      - name: Setup Rust build cache
+        uses: ./.github/actions/setup-rust-build
+        with:
+          cache_key: ci-gpui-targets-linux-x64-stable
+          lint_components: "true"
+          targets: wasm32-unknown-unknown
+          save_cache: ${{ env.SAVE_CACHE }}
+      - name: Clippy GPUI crates
         env:
           PACKAGES: ${{ needs.select.outputs.gpui_packages }}
         run: |
           set -euo pipefail
           pkg_args=()
-          has_ui_desktop=false
           for pkg in ${PACKAGES}; do
             pkg_args+=(-p "${pkg}")
-            if [[ "${pkg}" == "labtether-ui-desktop" ]]; then
-              has_ui_desktop=true
-            fi
           done
-          # One run names every fault: the tests run after a clippy finding, too.
-          lint=0
-          cargo clippy --locked --keep-going --no-deps --all-targets "${pkg_args[@]}" -- -D warnings || lint=1
-          test_args=("${pkg_args[@]}")
-          if [[ "${has_ui_desktop}" != "true" ]]; then
-            test_args+=(-p labtether-ui-desktop)
-          fi
-          cargo nextest run --locked --profile gate --no-fail-fast --no-tests=pass "${test_args[@]}"
-          exit "${lint}"
+          cargo clippy --locked --keep-going --no-deps --all-targets "${pkg_args[@]}" -- -D warnings
       # A release builds them in one go, so their dependencies share features. Alone, each one
       # can compile while the release does not.
       - name: Check the programs of a Linux release together
+        if: ${{ !cancelled() }}
         run: >-
           cargo check --locked -p labtether-hub-rs -p labtether-agent-rs
           -p labtether-cli-rs -p labtether-desktop
@@ -396,7 +418,7 @@ jobs:
 
   rust-ci-result:
     name: Rust + GPUI CI result
-    needs: [select, headless, postgres, gpui, macos-check, windows-check]
+    needs: [select, lint, test, gpui, gpui-targets, macos-check, windows-check]
     if: always()
     runs-on: ubuntu-slim
     timeout-minutes: 2
