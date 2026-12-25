@@ -34,11 +34,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Setup Rust build cache and sccache
+      - name: Setup Rust and sccache
         uses: ./.github/actions/setup-rust-build
         with:
-          cache_key: rc-ios-xcframework-stable
-          save_cache: ${{ github.ref == 'refs/heads/main' }}
           targets: aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
           sccache_prefix: ios-xcframework-v1
           r2_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

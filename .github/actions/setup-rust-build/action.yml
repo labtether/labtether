@@ -2,8 +2,9 @@ name: "Setup Rust build environment"
 description: "Ensures latest stable Rust, optional targets/components, optional sccache (R2/local), and Swatinem/rust-cache with cache-workspace-crates disabled."
 inputs:
   cache_key:
-    description: "Shared key prefix for Swatinem/rust-cache"
-    required: true
+    description: "Shared key prefix for Swatinem/rust-cache; omit it to keep no such cache"
+    required: false
+    default: ""
   save_cache:
     description: "Whether to save the Cargo dependency cache ('true' or 'false')"
     required: false
@@ -61,6 +62,7 @@ runs:
         r2_access_key_id: ${{ inputs.r2_access_key_id }}
         r2_secret_access_key: ${{ inputs.r2_secret_access_key }}
     - name: Cache Rust dependency artifacts
+      if: inputs.cache_key != ''
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: "rust -> target"
