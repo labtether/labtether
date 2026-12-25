@@ -1,0 +1,37 @@
+name: "Setup Linux GPUI build"
+description: "Installs the Linux headers for GPUI while Rust and its cache arrive, and returns when both are there."
+inputs:
+  cache_key:
+    description: "Shared key prefix for Swatinem/rust-cache"
+    required: true
+  save_cache:
+    description: "Whether to save the Cargo dependency cache ('true' or 'false')"
+    required: false
+    default: "false"
+  targets:
+    description: "Optional space-separated rustup targets to add"
+    required: false
+    default: ""
+  lint_components:
+    description: "Include clippy and rustfmt ('true' or 'false')"
+    required: false
+    default: "false"
+runs:
+  using: "composite"
+  steps:
+    - name: Install missing Linux GPUI build headers beside the next step
+      shell: bash
+      run: >-
+        scripts/ci/in-background.sh start headers scripts/ci/apt-install-missing.sh
+        pkg-config libxkbcommon-dev libxkbcommon-x11-dev
+        libwayland-dev libxcb1-dev libfontconfig1-dev libvulkan-dev
+    - name: Setup Rust build cache
+      uses: ./.github/actions/setup-rust-build
+      with:
+        cache_key: ${{ inputs.cache_key }}
+        save_cache: ${{ inputs.save_cache }}
+        targets: ${{ inputs.targets }}
+        lint_components: ${{ inputs.lint_components }}
+    - name: Wait for the Linux GPUI build headers
+      shell: bash
+      run: scripts/ci/in-background.sh wait headers

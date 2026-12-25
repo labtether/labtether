@@ -120,12 +120,34 @@ jobs:
           else
             echo "changed=false" >> "${GITHUB_OUTPUT}"
           fi
+      # The finished program, not only its libraries. A run on main builds it when it is missing.
+      - name: Restore the finished xtask
+        id: xtask
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/labtether/xtask
+          key: xtask-linux-x64-${{ hashFiles('rust/xtask/**', 'rust/Cargo.toml', 'rust/Cargo.lock') }}
       - name: Setup Rust build cache for xtask
-        if: steps.rust-changed.outputs.changed == 'true'
+        id: setup-xtask
+        if: steps.xtask.outputs.cache-hit != 'true' && (steps.rust-changed.outputs.changed == 'true' || env.SAVE_CACHE == 'true')
         uses: ./.github/actions/setup-rust-build
         with:
           cache_key: ci-xtask-linux-x64-stable
           save_cache: ${{ env.SAVE_CACHE }}
+      - name: Build xtask
+        id: build-xtask
+        if: steps.setup-xtask.outcome == 'success'
+        working-directory: rust
+        run: |
+          set -euo pipefail
+          cargo build --locked -p xtask
+          install -D target/debug/xtask ~/.cache/labtether/xtask/xtask
+      - name: Save the finished xtask
+        if: github.event_name != 'pull_request' && env.SAVE_CACHE == 'true' && steps.build-xtask.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/labtether/xtask
+          key: ${{ steps.xtask.outputs.cache-primary-key }}
       - name: Check policy invariants and compute affected crates
         id: affected
         working-directory: rust
@@ -175,14 +197,39 @@ jobs:
         run: |
           set -euo pipefail
           cargo fmt --all -- --check
-          cargo deny check
+          # It only reads the lockfile and the network, so Clippy does not wait for it.
+          cargo deny check > "${RUNNER_TEMP}/deny.log" 2>&1 &
+          deny=$!
           pkg_args=()
           for pkg in ${PACKAGES}; do
             pkg_args+=(-p "${pkg}")
           done
-          cargo clippy --locked --keep-going --no-deps --all-targets "${pkg_args[@]}" -- -D warnings
+          failed=0
+          cargo clippy --locked --keep-going --no-deps --all-targets "${pkg_args[@]}" -- -D warnings || failed=1
+          wait "${deny}" || failed=1
+          cat "${RUNNER_TEMP}/deny.log"
+          exit "${failed}"
+
+  mobile-bindings:
+    name: Swift bindings for iOS
+    needs: select
+    if: needs.select.outputs.run_mobile_bindings == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Rust build cache
+        uses: ./.github/actions/setup-rust-build
+        with:
+          cache_key: ci-mobile-bindings-linux-x64-stable
+          save_cache: ${{ env.SAVE_CACHE }}
       - name: Verify UniFFI Swift binding generation
-        if: ${{ !cancelled() && needs.select.outputs.run_mobile_bindings == 'true' }}
         run: |
           set -euo pipefail
           cargo xtask build-ios-xcframework --bindings-only --out-dir "${RUNNER_TEMP}/lt-ios-bindings"
@@ -200,22 +247,6 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.select.outputs.test_shards) }}
-    services:
-      postgres:
-        # GitHub starts no container for an empty image.
-        image: ${{ matrix.postgres && 'postgres:19-alpine' || '' }}
-        env:
-          POSTGRES_USER: labtether
-          POSTGRES_PASSWORD: labtether_ci_password
-          POSTGRES_DB: labtether_test
-        ports:
-          - 5432:5432
-        options: >-
-          --mount type=tmpfs,destination=/var/lib/postgresql
-          --health-cmd "pg_isready -h 127.0.0.1 -p 5432 -U labtether -d labtether_test"
-          --health-interval 2s
-          --health-timeout 2s
-          --health-retries 20
     defaults:
       run:
         shell: bash
@@ -224,6 +255,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Start PostgreSQL beside the next steps
+        if: matrix.postgres
+        run: ../scripts/ci/in-background.sh start postgres ../scripts/ci/start-test-postgres.sh
       - name: Setup Rust build cache
         uses: ./.github/actions/setup-rust-build
         with:
@@ -248,6 +282,9 @@ jobs:
           for pkg in ${PACKAGES}; do
             pkg_args+=(-p "${pkg}")
           done
+          if [[ -n "${LABTETHER_TEST_DATABASE_URL:-}" ]]; then
+            ../scripts/ci/in-background.sh wait postgres
+          fi
           cargo nextest run --locked --profile gate --no-fail-fast --no-tests=pass "${pkg_args[@]}"
 
   gpui:
@@ -266,13 +303,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install missing Linux GPUI build headers
-        run: >-
-          ../scripts/ci/apt-install-missing.sh
-          pkg-config libxkbcommon-dev libxkbcommon-x11-dev
-          libwayland-dev libxcb1-dev libfontconfig1-dev libvulkan-dev
-      - name: Setup Rust build cache for GPUI
-        uses: ./.github/actions/setup-rust-build
+      - name: Setup GPUI build
+        uses: ./.github/actions/setup-gpui-build
         with:
           cache_key: ci-gpui-linux-x64-stable
           save_cache: ${{ env.SAVE_CACHE }}
@@ -299,7 +331,7 @@ jobs:
 
   # Everything that only checks and makes no program. It shares nothing with the desktop tests.
   gpui-targets:
-    name: GPUI lint, release and browser check
+    name: GPUI lint and browser check
     needs: select
     if: needs.select.outputs.run_gpui == 'true' && github.event_name != 'merge_group'
     runs-on: ubuntu-24.04
@@ -314,13 +346,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install missing Linux GPUI build headers
-        run: >-
-          ../scripts/ci/apt-install-missing.sh
-          pkg-config libxkbcommon-dev libxkbcommon-x11-dev
-          libwayland-dev libxcb1-dev libfontconfig1-dev libvulkan-dev
-      - name: Setup Rust build cache
-        uses: ./.github/actions/setup-rust-build
+      - name: Setup GPUI build
+        uses: ./.github/actions/setup-gpui-build
         with:
           cache_key: ci-gpui-targets-linux-x64-stable
           lint_components: "true"
@@ -336,13 +363,6 @@ jobs:
             pkg_args+=(-p "${pkg}")
           done
           cargo clippy --locked --keep-going --no-deps --all-targets "${pkg_args[@]}" -- -D warnings
-      # A release builds them in one go, so their dependencies share features. Alone, each one
-      # can compile while the release does not.
-      - name: Check the programs of a Linux release together
-        if: ${{ !cancelled() }}
-        run: >-
-          cargo check --locked -p labtether-hub-rs -p labtether-agent-rs
-          -p labtether-cli-rs -p labtether-desktop
       # A thread, a file or a socket in the app compiles on Linux and breaks it in the browser.
       - name: Clippy the app for browsers (WebAssembly)
         if: ${{ !cancelled() && contains(needs.select.outputs.gpui_packages, 'labtether-web') }}
@@ -350,6 +370,34 @@ jobs:
           cargo clippy --locked --no-deps --target wasm32-unknown-unknown
           -p labtether-client-core -p labtether-ui-kit -p labtether-ui-state
           -p labtether-ui-desktop -p labtether-web -- -D warnings
+
+  release-check:
+    name: Linux release check
+    needs: select
+    if: needs.select.outputs.run_gpui == 'true' && github.event_name != 'merge_group'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      RUST_FONTCONFIG_DLOPEN: "1"
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup GPUI build
+        uses: ./.github/actions/setup-gpui-build
+        with:
+          cache_key: ci-release-check-linux-x64-stable
+          save_cache: ${{ env.SAVE_CACHE }}
+      # A release builds them in one go, so their dependencies share features. Alone, each one
+      # can compile while the release does not.
+      - name: Check the programs of a Linux release together
+        run: >-
+          cargo check --locked -p labtether-hub-rs -p labtether-agent-rs
+          -p labtether-cli-rs -p labtether-desktop
 
   macos-check:
     name: macOS platform check
@@ -379,6 +427,9 @@ jobs:
     if: needs.select.outputs.run_windows == 'true' && github.event_name != 'merge_group'
     runs-on: windows-2025
     timeout-minutes: 25
+    env:
+      # Cargo unpacks thousands of small files here, and the second disk is the faster one.
+      CARGO_HOME: D:\cargo
     defaults:
       run:
         shell: bash
@@ -389,12 +440,14 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           git config --global core.autocrlf false
-          Add-MpPreference -ExclusionPath "${{ github.workspace }}", "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup" -ErrorAction SilentlyContinue
+          Add-MpPreference -ExclusionPath "${{ github.workspace }}", "$env:CARGO_HOME", "$env:USERPROFILE\.rustup" -ErrorAction SilentlyContinue
           # aws-lc-sys notes its source files by their short names, such as AWS-LC~2.0. Those
           # change each time a cache is unpacked, so it was built again in every run, together
           # with all that needs it. Without short names it notes the full paths.
-          fsutil 8dot3name set C: 1
-          if ($LASTEXITCODE -ne 0) { throw "could not turn off short file names" }
+          foreach ($disk in "C:", "D:") {
+            fsutil 8dot3name set $disk 1
+            if ($LASTEXITCODE -ne 0) { throw "could not turn off short file names on $disk" }
+          }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -437,7 +490,7 @@ jobs:
 
   rust-ci-result:
     name: Rust + GPUI CI result
-    needs: [select, lint, test, gpui, gpui-targets, macos-check, windows-check]
+    needs: [select, lint, mobile-bindings, test, gpui, gpui-targets, release-check, macos-check, windows-check]
     if: always()
     runs-on: ubuntu-slim
     timeout-minutes: 2

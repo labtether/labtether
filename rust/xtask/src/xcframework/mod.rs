@@ -232,7 +232,10 @@ pub fn plan_xcframework_build(
     // Use the unstripped dev cdylib for metadata inspection because `[profile.release]`
     // strips symbols needed by `uniffi-bindgen generate --library`.
     let host_cdylib = target_dir.join("debug").join(host_os.cdylib_filename());
-    let host_build_cmd = PlannedCommand::new("cargo", &["build", "-p", PACKAGE_NAME, "--lib"]);
+    // The features and targets of `bindgen_cmd`, so that nothing is compiled a second time for it.
+    let host_build_cmd = PlannedCommand::new("cargo", &["build", "-p", PACKAGE_NAME, "--lib"])
+        .flag("--features", "bindgen-cli")
+        .flag("--bin", "uniffi-bindgen");
     let bindgen_cmd = PlannedCommand::new("cargo", &["run", "-p", PACKAGE_NAME])
         .flag("--features", "bindgen-cli")
         .flag("--bin", "uniffi-bindgen")
