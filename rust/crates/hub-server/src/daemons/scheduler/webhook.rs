@@ -64,7 +64,7 @@ pub struct WebhookJobPayload {
 impl fmt::Debug for WebhookJobPayload {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("WebhookJobPayload")
-            .field("url", &self.url)
+            .field("url", &"[REDACTED]")
             .field("secret", &"[REDACTED]")
             .field("body", &self.body)
             .finish()

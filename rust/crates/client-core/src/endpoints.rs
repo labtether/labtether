@@ -1,6 +1,7 @@
 //! Typed v2 Hub API DTOs and endpoint methods for [`HubClient`].
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use http::Method;
 #[cfg(not(target_family = "wasm"))]
@@ -157,7 +158,8 @@ pub struct ScheduleSummary {
     pub last_run_status: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Its `Debug` output redacts `url`, which often has a token in it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WebhookSummary {
     pub id: String,
     pub name: String,
@@ -169,6 +171,20 @@ pub struct WebhookSummary {
     pub created_by: String,
     #[serde(default)]
     pub last_triggered_unix: Option<i64>,
+}
+
+impl fmt::Debug for WebhookSummary {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WebhookSummary")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("url", &"[REDACTED]")
+            .field("events", &self.events)
+            .field("enabled", &self.enabled)
+            .field("created_by", &self.created_by)
+            .field("last_triggered_unix", &self.last_triggered_unix)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

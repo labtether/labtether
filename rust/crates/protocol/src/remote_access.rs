@@ -1,5 +1,7 @@
 //! Terminal, SSH key, desktop, WebRTC, clipboard and audio sessions.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use crate::wire::{is_default, null_default};
@@ -110,7 +112,8 @@ pub struct SSHKeyInstalledData {
 }
 
 /// DesktopStartData is sent from hub to agent to start a VNC session.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// Its `Debug` output redacts `vnc_password`.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DesktopStartData {
     pub session_id: String,
@@ -126,6 +129,19 @@ pub struct DesktopStartData {
     pub display: String,
     #[serde(skip_serializing_if = "is_default")]
     pub vnc_password: String,
+}
+
+impl fmt::Debug for DesktopStartData {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DesktopStartData")
+            .field("session_id", &self.session_id)
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("quality", &self.quality)
+            .field("display", &self.display)
+            .field("vnc_password", &"[REDACTED]")
+            .finish()
+    }
 }
 
 /// DesktopStartedData is sent from agent to hub when VNC is ready.
@@ -447,4 +463,22 @@ pub struct DesktopDiagnosticData {
     pub framebuffer_has_content: bool,
     #[serde(skip_serializing_if = "is_default")]
     pub framebuffer_error: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DesktopStartData;
+
+    /// Risk: a screen session in a log line gives the VNC password away.
+    #[test]
+    fn a_desktop_start_in_a_log_line_shows_no_password() {
+        let start = DesktopStartData {
+            session_id: "session-1".to_owned(),
+            vnc_password: "vnc-secret".to_owned(),
+            ..DesktopStartData::default()
+        };
+        let shown = format!("{start:?}");
+        assert!(shown.contains("session-1"), "{shown}");
+        assert!(!shown.contains("vnc-secret"), "{shown}");
+    }
 }

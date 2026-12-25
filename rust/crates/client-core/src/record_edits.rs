@@ -54,7 +54,8 @@ pub struct ScheduleDraft {
     pub targets: Option<Vec<String>>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+/// Its `Debug` output redacts `url`, which often has a token in it.
+#[derive(Clone, Default, PartialEq, Eq, Serialize)]
 pub struct WebhookDraft {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
@@ -66,6 +67,18 @@ pub struct WebhookDraft {
     pub events: Option<Vec<String>>,
     /// Asks the Hub for a new secret. The answer holds it this once.
     pub make_secret: bool,
+}
+
+impl fmt::Debug for WebhookDraft {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WebhookDraft")
+            .field("version", &self.version)
+            .field("name", &self.name)
+            .field("url", &self.url.as_ref().map(|_| "[REDACTED]"))
+            .field("events", &self.events)
+            .field("make_secret", &self.make_secret)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -288,7 +301,27 @@ impl HubClient {
 
 #[cfg(test)]
 mod tests {
-    use super::Percent;
+    use super::{Percent, WebhookDraft};
+    use crate::endpoints::WebhookSummary;
+
+    /// Risk: a webhook in a log line gives its address away, which often has a token in it.
+    #[test]
+    fn a_webhook_in_a_log_line_shows_no_address() {
+        let address = "https://chat.example.com/hooks/url-token";
+        let draft = WebhookDraft {
+            name: Some("Chat".to_owned()),
+            url: Some(address.to_owned()),
+            ..WebhookDraft::default()
+        };
+        let summary: WebhookSummary = serde_json::from_value(serde_json::json!({
+            "id": "webhook-1", "name": "Chat", "url": address, "enabled": true,
+        }))
+        .expect("summary");
+        for shown in [format!("{draft:?}"), format!("{summary:?}")] {
+            assert!(shown.contains("Chat"), "{shown}");
+            assert!(!shown.contains("url-token"), "{shown}");
+        }
+    }
 
     /// Risk: a limit typed as "90%" is refused, or one that is no percentage reaches the Hub.
     #[test]
