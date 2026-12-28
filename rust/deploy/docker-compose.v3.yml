@@ -9,6 +9,7 @@
 #     Only this machine can reach the Hub until you set LABTETHER_BIND_HOST=0.0.0.0.
 # Optional:
 #   LABTETHER_ADMIN_PASSWORD=  creates the account "admin" when the Hub has none
+#   LABTETHER_ENCRYPTION_KEY=  32-byte base64 key for saved secrets; overrides hub-data/encryption.key
 #   LABTETHER_PORT=8443
 #   TZ=Europe/Berlin           the time zone of the times in notifications
 #   LABTETHER_PUSH_RELAY_URL=off  sends nothing to iPhones
@@ -99,6 +100,7 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER:-labtether}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-labtether}
       LABTETHER_API_TOKEN: ${LABTETHER_API_TOKEN:?set LABTETHER_API_TOKEN in .env}
       LABTETHER_AGENT_TOKEN: ${LABTETHER_AGENT_TOKEN:?set LABTETHER_AGENT_TOKEN in .env}
+      LABTETHER_ENCRYPTION_KEY: ${LABTETHER_ENCRYPTION_KEY:-}
       LABTETHER_PUSH_RELAY_URL: ${LABTETHER_PUSH_RELAY_URL:-https://push.labtether.com}
       TZ: ${TZ:-UTC}
       LABTETHER_ADMIN_USERNAME: ${LABTETHER_ADMIN_USERNAME:-admin}
