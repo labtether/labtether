@@ -23,8 +23,8 @@ line here.
   yourself. Stop to ask only for a decision that is the owner's or a boundary
   below, and keep doing independent work while you wait.
 - Check the branch and dirty files before editing; leave unrelated work alone.
-  Reuse this checkout. Worktrees go under
-  `$HOME/.codex/worktrees/LabTether/`; throwaway files go in the
+  Reuse this checkout. Make worktrees the way the workspace guide says;
+  throwaway files go in the
   task's `work/` folder or `mktemp -d`, never directly in `$HOME` or
   `$HOME/Development`. Clean up only what you created.
 - Run one broad build or suite at a time and reuse existing caches.
