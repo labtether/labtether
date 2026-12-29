@@ -1,6 +1,8 @@
 //! Workspace task runner (`cargo xtask`) replacing bash/Python CI glue for Rust + GPUI.
 
 #[cfg(feature = "web")]
+mod build_push_relay;
+#[cfg(feature = "web")]
 mod build_web;
 mod cutover_audit;
 mod gpui_version;
@@ -51,6 +53,12 @@ fn run() -> Result<(), String> {
         "build-web" => build_web::cmd_build_web(&rust_root(), rest),
         #[cfg(not(feature = "web"))]
         "build-web" => Err("run: cargo run -p xtask --features web -- build-web ...".to_owned()),
+        #[cfg(feature = "web")]
+        "build-push-relay" => build_push_relay::cmd_build_push_relay(&rust_root(), rest),
+        #[cfg(not(feature = "web"))]
+        "build-push-relay" => {
+            Err("run: cargo run -p xtask --features web -- build-push-relay ...".to_owned())
+        }
         "package-release" => cmd_package_release(rest),
         "seal-candidate" => release::seal::cmd_seal_candidate(&rust_root(), rest),
         "verify-seal" => release::promote::cmd_verify_seal(rest),
@@ -85,6 +93,7 @@ fn print_usage() {
          cargo xtask check-latest-gpui\n  \
          cargo xtask build-ios-xcframework [--out-dir <path>] [--dry-run] [--bindings-only]\n  \
          cargo run -p xtask --features web -- build-web --out-dir <path>\n  \
+         cargo run -p xtask --features web -- build-push-relay --out-dir <path>\n  \
          cargo xtask package-release --version <semver> --target <triple> --bin-dir <dir> --out-dir <dir> [--binary <name>] [--git-sha <sha>] [--dry-run]\n  \
          cargo xtask seal-candidate --artifacts-dir <dir> --version <semver> --git-sha <sha> [--out <path>] [--docker-image <repo@sha256:...>] [--verify-only]\n  \
          cargo xtask verify-seal --candidate-dir <dir> --version <semver> --git-sha <sha> [--ref main] [--rc-conclusion success] [--docker-digest sha256:...]\n  \

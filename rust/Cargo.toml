@@ -18,6 +18,7 @@ members = [
   "crates/cli/platform",
   "crates/client-core",
   "crates/mobile-ffi",
+  "crates/push-relay",
   "crates/hub-db",
   "crates/hub-core",
   "crates/hub-server",
@@ -33,6 +34,7 @@ members = [
   "apps/labtether-hub",
   "apps/labtether-desktop",
   "apps/labtether-web",
+  "apps/labtether-push-relay-worker",
   "xtask",
 ]
 exclude = ["crates/vendor"]
@@ -56,6 +58,7 @@ default-members = [
   "crates/cli/platform",
   "crates/client-core",
   "crates/mobile-ffi",
+  "crates/push-relay",
   "crates/hub-db",
   "crates/hub-core",
   "crates/hub-server",
@@ -68,6 +71,7 @@ default-members = [
   "apps/labtether-agent",
   "apps/labtether-cli",
   "apps/labtether-hub",
+  "apps/labtether-push-relay-worker",
   "xtask",
 ]
 
@@ -98,6 +102,7 @@ labtether-cli-client = { path = "crates/cli/client" }
 labtether-cli-platform = { path = "crates/cli/platform" }
 labtether-client-core = { path = "crates/client-core" }
 labtether-mobile-ffi = { path = "crates/mobile-ffi" }
+labtether-push-relay = { path = "crates/push-relay" }
 labtether-hub-db = { path = "crates/hub-db" }
 labtether-hub-core = { path = "crates/hub-core" }
 labtether-hub-server = { path = "crates/hub-server" }
@@ -129,6 +134,7 @@ gpui = "0.3.0"
 # Its only default feature is threads in the browser, which needs nightly Rust. LabTether's web
 # app draws on one thread and builds on stable.
 gpui_platform = { version = "0.3.0", default-features = false, features = ["font-kit", "wayland", "x11"] }
+hmac = "0.13.0"
 http = "1.5"
 http-body-util = "0.1.5"
 hyper = { version = "1.12", default-features = false, features = ["client", "http1"] }

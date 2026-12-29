@@ -84,7 +84,16 @@ fn optimize_wasm(raw: Vec<u8>) -> Result<Vec<u8>, String> {
     fs::write(&input, &raw).map_err(|e| format!("write wasm-opt input: {e}"))?;
 
     let ran = Command::new("wasm-opt")
-        .args(["-Oz", "--all-features"])
+        .args([
+            "-Oz",
+            "--enable-bulk-memory",
+            "--enable-nontrapping-float-to-int",
+            "--enable-sign-ext",
+            "--enable-mutable-globals",
+            "--enable-reference-types",
+            "--enable-multivalue",
+            "--enable-simd",
+        ])
         .arg(&input)
         .arg("-o")
         .arg(&output)

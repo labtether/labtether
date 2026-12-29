@@ -4222,6 +4222,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "labtether-push-relay"
+version = "3.0.0-rc.1"
+dependencies = [
+ "aws-lc-rs",
+ "data-encoding",
+ "hmac",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "labtether-push-relay-worker"
+version = "3.0.0-rc.1"
+dependencies = [
+ "js-sys",
+ "labtether-push-relay",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "labtether-release-trust"
 version = "3.0.0-rc.1"
 dependencies = [

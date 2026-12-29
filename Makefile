@@ -41,7 +41,7 @@ hub-down:
 	@cd rust/deploy && docker compose -f docker-compose.v3.yml down
 
 push-relay-test:
-	@cd services/push-relay && node --test
+	@cd rust && cargo test --locked -p labtether-push-relay
 
 check-docs:
 	@./scripts/check-docs.sh

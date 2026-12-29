@@ -1,5 +1,6 @@
-# Wrangler local state and local secrets; never commit them.
+# Wrangler local state, generated WASM bundle, and local secrets; never commit them.
 .wrangler/
+build/
 .dev.vars
 .dev.vars.*
 *.p8
