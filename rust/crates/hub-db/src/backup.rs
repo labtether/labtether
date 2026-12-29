@@ -183,28 +183,34 @@ mod tests {
         ALL_BACKUP_TABLES, HubSnapshot, SNAPSHOT_FORMAT_VERSION, SNAPSHOT_FORMAT_VERSION_V1,
     };
     use crate::postgres::MIGRATOR;
+    use crate::sqlite::SQLITE_MIGRATOR;
     use crate::store::StoreError;
 
-    /// Risk: a migration adds a table that nobody adds to the backup, so its rows are
-    /// missing after a restore.
+    /// Risk: a migration adds a table that nobody adds to the backup, or SQLite and PostgreSQL
+    /// schemas diverge so cross-backend backup/restore breaks silently.
     #[test]
     fn backup_holds_every_table_the_migrations_create() {
         const CREATE: &str = "CREATE TABLE IF NOT EXISTS ";
         // Recordings can be larger than everything else, so a backup leaves them out.
         const LEFT_OUT: [&str; 2] = ["session_recordings", "session_recording_parts"];
-        let created: BTreeSet<&str> = MIGRATOR
-            .iter()
-            .flat_map(|migration| migration.sql.as_str().lines())
-            .filter_map(|line| line.strip_prefix(CREATE)?.split([' ', '(']).next())
-            .filter(|table| !LEFT_OUT.contains(table))
-            .collect();
         let saved: BTreeSet<&str> = ALL_BACKUP_TABLES.iter().copied().collect();
-        assert_eq!(created, saved);
         assert_eq!(
             saved.len(),
             ALL_BACKUP_TABLES.len(),
             "a table is listed twice"
         );
+        for (label, migrator) in [("postgres", &MIGRATOR), ("sqlite", &SQLITE_MIGRATOR)] {
+            let created: BTreeSet<&str> = migrator
+                .iter()
+                .flat_map(|migration| migration.sql.as_str().lines())
+                .filter_map(|line| line.strip_prefix(CREATE)?.split([' ', '(']).next())
+                .filter(|table| !LEFT_OUT.contains(table))
+                .collect();
+            assert_eq!(
+                created, saved,
+                "{label} schema tables diverged from backup list"
+            );
+        }
     }
 
     /// Risk: breaking v1 restore compatibility would cause silent data loss on disaster

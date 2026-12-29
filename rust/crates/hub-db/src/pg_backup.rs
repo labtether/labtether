@@ -9,13 +9,13 @@ use sqlx::{AssertSqlSafe, PgPool, Postgres};
 use crate::backup::{HubSnapshot, SNAPSHOT_FORMAT_VERSION};
 use crate::store::{StoreError, StoredAlert, StoredAsset};
 
-struct BackupTableSpec {
-    name: &'static str,
-    order_by: &'static str,
+pub(crate) struct BackupTableSpec {
+    pub(crate) name: &'static str,
+    pub(crate) order_by: &'static str,
 }
 
 /// The tables of a backup in FK dependency order (parents first).
-const BACKUP_TABLES: &[BackupTableSpec] = &[
+pub(crate) const BACKUP_TABLES: &[BackupTableSpec] = &[
     BackupTableSpec {
         name: "assets",
         order_by: "asset_id ASC",
@@ -194,8 +194,8 @@ const BACKUP_TABLES: &[BackupTableSpec] = &[
     },
 ];
 
-/// Tables with `BIGSERIAL` primary keys whose sequences must be realigned after restore.
-const SERIAL_SEQUENCES: &[(&str, &str)] = &[
+/// Tables with `BIGSERIAL` / `AUTOINCREMENT` primary keys whose sequences must be realigned.
+pub(crate) const SERIAL_SEQUENCES: &[(&str, &str)] = &[
     ("audit_events", "id"),
     ("incident_notes", "id"),
     ("metric_points", "id"),
