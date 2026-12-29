@@ -15,6 +15,7 @@ pub mod input;
 mod network;
 mod processes;
 pub mod screen;
+pub mod service_host;
 mod services;
 pub mod session;
 mod system;
@@ -27,8 +28,8 @@ pub use processes::{
     ProcessEntry, WindowsProcessHandle, list_processes, probe_parent_pid, process_name_for_pid,
 };
 pub use services::{
-    ServiceEntry, ServiceState, list_services, query_service_state, restart_service, start_service,
-    stop_service,
+    ServiceEntry, ServiceState, list_services, query_service_bin_path, query_service_state,
+    restart_service, start_service, stop_service,
 };
 pub use system::{
     CpuTimes, LocalDateTime, LogicalDriveInfo, MemoryInfo, OsVersionInfo, computer_name,
@@ -85,6 +86,8 @@ mod tests {
         assert!(!services.is_empty(), "expected Windows services");
         let dnscache = query_service_state("Dnscache").expect("query Dnscache");
         assert_ne!(dnscache, ServiceState::Unknown);
+        let dnscache_bin = query_service_bin_path("Dnscache").expect("query Dnscache binPath");
+        assert!(!dnscache_bin.is_empty());
 
         let ifaces = list_interfaces().expect("list_interfaces");
         assert!(!ifaces.is_empty(), "expected non-loopback interface");

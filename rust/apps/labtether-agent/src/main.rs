@@ -18,6 +18,7 @@ mod v3_status;
 mod v3_update;
 mod v3_url;
 mod windows_host;
+mod windows_service;
 
 use std::process::ExitCode;
 
@@ -169,6 +170,9 @@ fn main() -> ExitCode {
     }
     #[cfg(target_os = "windows")]
     match windows_host::parse_windows_service_args(&cli_args) {
+        Ok(Some(windows_host::WindowsServiceCommand::Run { service_name })) => {
+            return windows_service::run_windows_service(&service_name);
+        }
         Ok(Some(windows_host::WindowsServiceCommand::Status { service_name })) => {
             match labtether_agent_platform::windows::query_windows_service_state(&service_name) {
                 Ok(state) => {
@@ -243,6 +247,13 @@ fn build_runtime() -> std::io::Result<tokio::runtime::Runtime> {
         .build()
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) enum V3StopReason {
+    Stopped,
+    RestartForUpdate,
+    Failed,
+}
+
 fn start_v3_runtime(
     cfg: v3_mode::V3RuntimeConfig,
     updates: v3_update::AgentUpdates,
@@ -250,6 +261,22 @@ fn start_v3_runtime(
     host_name: &str,
 ) -> ExitCode {
     logger::init(cfg.log_level);
+    match start_v3_runtime_with_stop(cfg, updates, env, host_name, wait_for_signal()) {
+        V3StopReason::Stopped | V3StopReason::RestartForUpdate => ExitCode::SUCCESS,
+        V3StopReason::Failed => ExitCode::FAILURE,
+    }
+}
+
+pub(crate) fn start_v3_runtime_with_stop<F>(
+    cfg: v3_mode::V3RuntimeConfig,
+    updates: v3_update::AgentUpdates,
+    env: &Environment,
+    host_name: &str,
+    stop_future: F,
+) -> V3StopReason
+where
+    F: std::future::Future<Output = ()>,
+{
     let host = HostFacts {
         hostname: host_name.to_owned(),
         version: VERSION.to_owned(),
@@ -257,8 +284,9 @@ fn start_v3_runtime(
     let settings = match labtether_agent_config::load(env, &host) {
         Ok(loaded) => loaded.settings,
         Err(error) => {
+            log::error!("{error}");
             eprintln!("labtether-agent-rs: {error}");
-            return ExitCode::FAILURE;
+            return V3StopReason::Failed;
         }
     };
     let transport = &cfg.transport;
@@ -272,19 +300,30 @@ fn start_v3_runtime(
     let runtime = match build_runtime() {
         Ok(rt) => rt,
         Err(error) => {
+            log::error!("failed to start runtime: {error}");
             eprintln!("labtether-agent-rs: failed to start runtime: {error}");
-            return ExitCode::FAILURE;
+            return V3StopReason::Failed;
         }
     };
-    runtime.block_on(run_v3_daemon(cfg, actions, status, updates))
+    runtime.block_on(run_v3_daemon_with_stop(
+        cfg,
+        actions,
+        status,
+        updates,
+        stop_future,
+    ))
 }
 
-async fn run_v3_daemon(
+async fn run_v3_daemon_with_stop<F>(
     cfg: v3_mode::V3RuntimeConfig,
     actions: v3_actions::HubActions,
     status: v3_status::StatusFile,
     updates: v3_update::AgentUpdates,
-) -> ExitCode {
+    stop_future: F,
+) -> V3StopReason
+where
+    F: std::future::Future<Output = ()>,
+{
     let (shutdown, receiver) = watch::channel(false);
     let mut task = tokio::spawn(v3_mode::run_v3(
         cfg,
@@ -295,18 +334,24 @@ async fn run_v3_daemon(
     ));
     tokio::select! {
         result = &mut task => {
-            return result.unwrap_or(ExitCode::FAILURE);
+            match result {
+                Ok(code) if code == ExitCode::SUCCESS => V3StopReason::Stopped,
+                _ => V3StopReason::Failed,
+            }
         }
-        () = wait_for_signal() => {
+        () = stop_future => {
             log::info!("stopping v3 agent");
             updates.stop_waiting();
             let _ = shutdown.send(true);
+            let _ = task.await;
+            V3StopReason::Stopped
         }
         () = updates.restart_wanted() => {
             let _ = shutdown.send(true);
+            let _ = task.await;
+            V3StopReason::RestartForUpdate
         }
     }
-    task.await.unwrap_or(ExitCode::FAILURE)
 }
 
 async fn run_daemon(loaded: labtether_agent_config::Loaded, env: Environment) -> ExitCode {

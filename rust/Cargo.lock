@@ -3922,6 +3922,7 @@ version = "3.0.0-rc.1"
 dependencies = [
  "data-encoding",
  "labtether-agent-core",
+ "labtether-agent-windows-sys",
  "labtether-release-trust",
  "log",
  "rustix 1.1.6",

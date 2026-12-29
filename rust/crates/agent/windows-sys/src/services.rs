@@ -4,14 +4,18 @@ use std::io;
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SERVICE_NOT_ACTIVE, GetLastError};
+use windows_sys::Win32::Foundation::{
+    ERROR_INSUFFICIENT_BUFFER, ERROR_MORE_DATA, ERROR_SERVICE_CANNOT_ACCEPT_CTRL,
+    ERROR_SERVICE_NOT_ACTIVE, GetLastError,
+};
 use windows_sys::Win32::System::Services::{
     CloseServiceHandle, ControlService, ENUM_SERVICE_STATUS_PROCESSW, EnumServicesStatusExW,
-    OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, SC_ENUM_PROCESS_INFO, SC_HANDLE,
-    SC_MANAGER_CONNECT, SC_MANAGER_ENUMERATE_SERVICE, SC_STATUS_PROCESS_INFO, SERVICE_CONTROL_STOP,
-    SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START, SERVICE_START_PENDING, SERVICE_STATE_ALL,
-    SERVICE_STATUS, SERVICE_STATUS_PROCESS, SERVICE_STOP, SERVICE_STOP_PENDING, SERVICE_STOPPED,
-    SERVICE_WIN32, StartServiceW,
+    OpenSCManagerW, OpenServiceW, QUERY_SERVICE_CONFIGW, QueryServiceConfigW, QueryServiceStatusEx,
+    SC_ENUM_PROCESS_INFO, SC_HANDLE, SC_MANAGER_CONNECT, SC_MANAGER_ENUMERATE_SERVICE,
+    SC_STATUS_PROCESS_INFO, SERVICE_CONTROL_STOP, SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS,
+    SERVICE_RUNNING, SERVICE_START, SERVICE_START_PENDING, SERVICE_STATE_ALL, SERVICE_STATUS,
+    SERVICE_STATUS_PROCESS, SERVICE_STOP, SERVICE_STOP_PENDING, SERVICE_STOPPED, SERVICE_WIN32,
+    StartServiceW,
 };
 
 use crate::to_wide;
@@ -126,6 +130,42 @@ pub fn query_service_state(name: &str) -> io::Result<ServiceState> {
         return Err(io::Error::last_os_error());
     }
     Ok(map_state(info.dwCurrentState))
+}
+
+/// Queries the configured `lpBinaryPathName` of one Windows service via `QueryServiceConfigW`.
+pub fn query_service_bin_path(name: &str) -> io::Result<String> {
+    let scm = open_scm(SC_MANAGER_CONNECT)?;
+    let svc = open_service(&scm, name, SERVICE_QUERY_CONFIG)?;
+    let mut needed = 0u32;
+    // SAFETY: passing null/0 queries the required byte size for the config struct and strings.
+    let first_ok = unsafe { QueryServiceConfigW(svc.0, null_mut(), 0, &mut needed) };
+    if first_ok == 0 {
+        // SAFETY: reads the last Win32 error for the sizing `QueryServiceConfigW` call.
+        let err = unsafe { GetLastError() };
+        if err != ERROR_INSUFFICIENT_BUFFER && needed == 0 {
+            return Err(io::Error::from_raw_os_error(err as i32));
+        }
+    }
+    let align = align_of::<QUERY_SERVICE_CONFIGW>();
+    let mut buf = vec![0u64; (needed as usize).saturating_add(align).div_ceil(8).max(1)];
+    let byte_len = (buf.len() * 8) as u32;
+    let mut returned_bytes = 0u32;
+    // SAFETY: `buf` is 8-byte aligned with `byte_len` writable bytes; `QueryServiceConfigW`
+    // fills `QUERY_SERVICE_CONFIGW` and its trailing UTF-16 strings into `buf`.
+    let ok = unsafe {
+        QueryServiceConfigW(
+            svc.0,
+            buf.as_mut_ptr().cast(),
+            byte_len,
+            &mut returned_bytes,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `QueryServiceConfigW` initialized a `QUERY_SERVICE_CONFIGW` at the start of `buf`.
+    let cfg = unsafe { &*buf.as_ptr().cast::<QUERY_SERVICE_CONFIGW>() };
+    Ok(wide_ptr_to_string(cfg.lpBinaryPathName.cast_const()))
 }
 
 /// Lists all Win32 services from the local SCM, sorted by `(name, display_name)`.
@@ -272,7 +312,12 @@ pub fn restart_service(name: &str) -> io::Result<()> {
     // SAFETY: `svc.0` is open for `SERVICE_STOP` and `status` is a valid out pointer.
     if unsafe { ControlService(svc.0, SERVICE_CONTROL_STOP, &mut status) } == 0 {
         let err = io::Error::last_os_error();
-        if err.raw_os_error() != Some(ERROR_SERVICE_NOT_ACTIVE as i32) {
+        if !matches!(
+            err.raw_os_error(),
+            Some(code)
+                if code == ERROR_SERVICE_NOT_ACTIVE as i32
+                    || code == ERROR_SERVICE_CANNOT_ACCEPT_CTRL as i32
+        ) {
             return Err(err);
         }
     }

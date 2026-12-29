@@ -13,11 +13,13 @@ use labtether_agent_platform::windows::{
 
 const MAX_BINARY_PATH_LEN: usize = 4096;
 const SERVICE_USAGE: &str =
-    "usage: labtether-agent-rs service <status|install-hint> [--name <service>] [--bin <path>]";
+    "usage: labtether-agent-rs service <run|status|install-hint> [--name <service>] [--bin <path>]";
 
 /// Parsed `labtether-agent-rs service ...` CLI subcommand.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WindowsServiceCommand {
+    /// Run as a native Windows Service under SCM (`StartServiceCtrlDispatcherW`).
+    Run { service_name: String },
     /// Query the configured Windows service state.
     Status { service_name: String },
     /// Print the `sc.exe create` command hint without modifying SCM.
@@ -48,14 +50,51 @@ fn clean_hostname(raw: Option<&str>) -> String {
         .to_owned()
 }
 
-/// Waits for Ctrl-C shutdown without relying on `tokio::signal::unix`.
+/// Waits for Ctrl-C shutdown, or stdin EOF when supervised by `service run`.
 pub async fn wait_for_windows_shutdown() {
-    if let Err(error) = tokio::signal::ctrl_c().await {
-        log::warn!("failed to wait for Ctrl-C shutdown signal: {error}");
+    let watch_stdin = std::env::var_os(crate::windows_service::STOP_ON_STDIN_EOF_VAR).as_deref()
+        == Some(std::ffi::OsStr::new("1"));
+    if watch_stdin {
+        tokio::select! {
+            () = wait_ctrl_c(true) => {}
+            () = wait_stdin_eof() => {}
+        }
+    } else {
+        wait_ctrl_c(false).await;
     }
 }
 
-/// Parses `service status` and `service install-hint` arguments.
+async fn wait_ctrl_c(park_on_error: bool) {
+    if let Err(error) = tokio::signal::ctrl_c().await {
+        log::warn!("failed to wait for Ctrl-C shutdown signal: {error}");
+        if park_on_error {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+async fn wait_stdin_eof() {
+    // Detached OS thread instead of `spawn_blocking` so Tokio `Runtime::drop`
+    // never deadlocks on a blocked `stdin.read()` when the agent exits for an update.
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let _ = std::thread::Builder::new()
+        .name("stdin-eof".to_owned())
+        .spawn(move || {
+            use std::io::Read;
+            let mut stdin = std::io::stdin().lock();
+            let mut buf = [0u8; 64];
+            loop {
+                match stdin.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+            }
+            let _ = tx.send(());
+        });
+    let _ = rx.await;
+}
+
+/// Parses `service run`, `service status`, and `service install-hint` arguments.
 ///
 /// Returns `Ok(None)` when `args` is empty or does not start with `service`.
 /// Service names are validated with [`validate_windows_service_name`].
@@ -73,13 +112,16 @@ pub fn parse_windows_service_args(
     };
     let sub = raw_sub.trim().to_ascii_lowercase();
     let allow_bin = match sub.as_str() {
-        "status" => false,
+        "run" | "status" => false,
         "install-hint" => true,
         _ => return Err(format!("unknown service command: {raw_sub}")),
     };
 
-    let (service_name, binary_opt) = parse_service_flags(&args[2..], allow_bin)?;
+    let (service_name, binary_opt) = parse_service_flags(&args[2..], &sub, allow_bin)?;
     validate_windows_service_name(&service_name)?;
+    if sub == "run" {
+        return Ok(Some(WindowsServiceCommand::Run { service_name }));
+    }
     if !allow_bin {
         return Ok(Some(WindowsServiceCommand::Status { service_name }));
     }
@@ -100,6 +142,7 @@ pub fn parse_windows_service_args(
 
 fn parse_service_flags(
     args: &[String],
+    sub: &str,
     allow_bin: bool,
 ) -> Result<(String, Option<String>), String> {
     let mut service_name: Option<String> = None;
@@ -125,7 +168,7 @@ fn parse_service_flags(
             index += 1;
         } else if arg == "--bin" || arg == "--binary" {
             if !allow_bin {
-                return Err(format!("unexpected option for status: {arg}"));
+                return Err(format!("unexpected option for {sub}: {arg}"));
             }
             if binary_path.is_some() {
                 return Err(format!("duplicate {arg} option"));
@@ -140,7 +183,7 @@ fn parse_service_flags(
             .or_else(|| arg.strip_prefix("--binary="))
         {
             if !allow_bin {
-                return Err(format!("unexpected option for status: {arg}"));
+                return Err(format!("unexpected option for {sub}: {arg}"));
             }
             if binary_path.is_some() {
                 return Err("duplicate --bin option".to_owned());
@@ -177,7 +220,7 @@ pub fn format_sc_create_command(
         "create".to_owned(),
         service_name.to_owned(),
         "binPath=".to_owned(),
-        binary_path,
+        format!("\"{binary_path}\" service run"),
         "start=".to_owned(),
         "auto".to_owned(),
         "DisplayName=".to_owned(),
@@ -237,6 +280,18 @@ mod tests {
             Ok(None)
         );
 
+        assert_eq!(
+            parse_windows_service_args(&args(&["service", "run"])),
+            Ok(Some(WindowsServiceCommand::Run {
+                service_name: DEFAULT_WINDOWS_SERVICE_NAME.to_owned(),
+            }))
+        );
+        assert_eq!(
+            parse_windows_service_args(&args(&["service", "run", "--name", "CustomAgent_01"])),
+            Ok(Some(WindowsServiceCommand::Run {
+                service_name: "CustomAgent_01".to_owned(),
+            }))
+        );
         assert_eq!(
             parse_windows_service_args(&args(&["service", "status"])),
             Ok(Some(WindowsServiceCommand::Status {
@@ -321,7 +376,7 @@ mod tests {
                 "create".to_owned(),
                 "LabTetherAgent".to_owned(),
                 "binPath=".to_owned(),
-                bin.to_owned(),
+                format!("\"{bin}\" service run"),
                 "start=".to_owned(),
                 "auto".to_owned(),
                 "DisplayName=".to_owned(),

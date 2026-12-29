@@ -154,7 +154,7 @@ With `ask`, the person at the device allows it each time. With `on`, the screen 
 
 - Linux: `/etc/labtether/agent.env`, then `sudo systemctl restart labtether-agent-rs`
 - macOS: `/etc/labtether/agent.env`, then `sudo launchctl kickstart -k system/com.labtether.agent`
-- Windows: `C:\ProgramData\LabTether\agent.env`, then restart the device
+- Windows: `C:\ProgramData\LabTether\agent.env`, then `Restart-Service LabTetherAgent`
 
 The device then has a Remote View button, for the roles operator and admin.
 
