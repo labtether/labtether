@@ -67,6 +67,9 @@ mod fake_engine;
 #[path = "suite/docker_containers.rs"]
 mod docker_containers;
 
+#[path = "suite/docker_swap_recovery.rs"]
+mod docker_swap_recovery;
+
 #[path = "suite/stacks.rs"]
 mod stacks;
 

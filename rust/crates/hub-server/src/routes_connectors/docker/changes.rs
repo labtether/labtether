@@ -72,6 +72,12 @@ impl ContainerChanges {
         })
     }
 
+    pub(super) fn is_active(&self, connector_id: &str, name: &str) -> bool {
+        self.lock().all.iter().any(|change| {
+            change.ok.is_none() && change.connector_id == connector_id && change.name == name
+        })
+    }
+
     fn list(&self) -> Vec<ContainerChange> {
         let mut known = self.lock();
         let oldest = unix_now() - KEPT_SECS;
