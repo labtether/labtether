@@ -9,21 +9,22 @@ mod connection;
 pub(crate) mod offer;
 pub(crate) mod picture;
 mod pointer;
+mod shell;
 mod view;
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext, Bounds, ClipboardItem, Context, Entity, EventEmitter,
+    AnyWindowHandle, AppContext, Bounds, ClipboardItem, Context, Entity, EventEmitter,
     FocusHandle, Modifiers, Pixels, Point, Subscription, Task, Window,
 };
 use labtether_rfb::{KeyPress, Keyboard, Mode, PointerKind, Rect, TextProblem};
 use labtether_ui_kit::{TextInput, TextInputEvent};
-use labtether_ui_state::{Page, Target, ToastLevel};
+use labtether_ui_state::{Target, ToastLevel};
 
+use crate::LiveHubConfig;
 use crate::keybindings::IN_BROWSER;
-use crate::{DesktopShell, LiveHubConfig};
 use connection::{Command, Connection, End, Update, Wanted};
 use picture::{Picture, Place};
 use pointer::Pointer;
@@ -470,85 +471,5 @@ impl Live {
             platform: modifiers.platform && !self.on_mac,
         });
         self.send_keys(presses);
-    }
-}
-
-impl DesktopShell {
-    pub(crate) fn new_remote_screen(
-        subscriptions: &mut Vec<Subscription>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<RemoteScreen> {
-        let screen = cx.new(|cx| RemoteScreen::new(window, cx));
-        subscriptions.push(cx.observe(&screen, |_, _, cx| cx.notify()));
-        subscriptions.push(cx.subscribe_in(&screen, window, Self::on_screen_event));
-        screen
-    }
-
-    fn on_screen_event(
-        &mut self,
-        screen: &Entity<RemoteScreen>,
-        event: &ScreenEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let on_page = self.state.active_page == Page::RemoteView;
-        match event {
-            ScreenEvent::Opened => {
-                if on_page && self.state.dialog.is_none() && !self.state.palette.open {
-                    let focus = screen.read(cx).focus.clone();
-                    window.focus(&focus, cx);
-                }
-            }
-            // The page itself says why.
-            ScreenEvent::Ended(_) if on_page => {}
-            ScreenEvent::Ended(reason) => {
-                let device = screen.read(cx).device_name().to_owned();
-                let words = format!("Remote View of {device} closed. {reason}");
-                self.notify_person(ToastLevel::Error, words, cx);
-            }
-            ScreenEvent::KeyboardFree => window.focus(&self.focus, cx),
-            ScreenEvent::Say(level, words) => self.notify_person(*level, words.clone(), cx),
-        }
-    }
-
-    /// Opens the Remote View page with this device chosen.
-    pub(crate) fn choose_screen(
-        &mut self,
-        device: Target,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let node = self.state.node(&device.id);
-        let asks_password = node.is_some_and(offer::may_have_password);
-        self.remote.update(cx, |screen, cx| {
-            screen.choose(device, asks_password, window, cx);
-        });
-        self.select_page(Page::RemoteView, cx);
-    }
-
-    pub(crate) fn connect_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(hub) = self.session_config.clone() else {
-            return;
-        };
-        let can_control = self.state.can("remote-view:write");
-        self.remote.update(cx, |screen, cx| {
-            screen.connect(hub, can_control, window, cx);
-        });
-    }
-
-    /// For when the app leaves the Hub that the screen came from.
-    pub(crate) fn leave_screen(&mut self, cx: &mut Context<Self>) {
-        let screen = self.remote.clone();
-        let window = screen.read(cx).window;
-        cx.defer(move |cx| {
-            let _ = window.update(cx, |_, window, cx| {
-                screen.update(cx, |screen, cx| screen.forget_device(window, cx));
-            });
-        });
-    }
-
-    pub(crate) fn has_full_screen(&self, cx: &App) -> bool {
-        self.state.active_page == Page::RemoteView && self.remote.read(cx).is_full_screen()
     }
 }
