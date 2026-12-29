@@ -8,6 +8,11 @@ mod stacks;
 mod terminal;
 mod websocket;
 
+#[cfg(test)]
+mod accept_test;
+#[cfg(test)]
+mod roundtrip_tests;
+
 use thiserror::Error;
 
 pub use agents::{AgentBroker, AgentSessionInfo, CommandOutcome, CommandReply};
@@ -21,7 +26,7 @@ pub use terminal::{
 };
 pub use websocket::{
     BrokerFrame, DEFAULT_OUTBOUND_CAPACITY, DeviceSecret, MAX_WS_FRAME_BYTES, REGISTER_TIMEOUT,
-    WRITE_TIMEOUT, accept_agent_websocket,
+    WRITE_TIMEOUT,
 };
 
 /// Errors returned by broker operations and WebSocket session handling.

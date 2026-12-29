@@ -4,9 +4,11 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use aws_lc_rs::rand;
+use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 use data_encoding::{BASE32_NOPAD, BASE64, HEXLOWER};
-use ed25519_dalek::{Signer, SigningKey};
 use labtether_agent_config::Settings;
 use labtether_agent_config::files::{self, MAX_DEVICE_KEY_FILE_BYTES};
 use sha2::{Digest, Sha256};
@@ -38,7 +40,7 @@ pub enum IdentityError {
 /// The agent's ed25519 device key and the values derived from it.
 #[derive(Clone)]
 pub struct DeviceIdentity {
-    key: SigningKey,
+    key: Arc<Ed25519KeyPair>,
     pub public_key_base64: String,
     pub fingerprint: String,
 }
@@ -53,12 +55,12 @@ impl std::fmt::Debug for DeviceIdentity {
 }
 
 impl DeviceIdentity {
-    fn from_key(key: SigningKey) -> Self {
-        let public = key.verifying_key().to_bytes();
+    fn from_key(key: Ed25519KeyPair) -> Self {
+        let public = key.public_key().as_ref();
         Self {
-            public_key_base64: BASE64.encode(&public),
-            fingerprint: fingerprint(&public),
-            key,
+            public_key_base64: BASE64.encode(public),
+            fingerprint: fingerprint(public),
+            key: Arc::new(key),
         }
     }
 
@@ -68,12 +70,16 @@ impl DeviceIdentity {
 
     /// Signs `payload` and returns standard base64, as the Hub expects.
     pub fn sign_base64(&self, payload: &[u8]) -> String {
-        BASE64.encode(&self.key.sign(payload).to_bytes())
+        BASE64.encode(self.key.sign(payload).as_ref())
     }
 
     /// The raw public key, for tests that verify signatures.
     pub fn public_key_bytes(&self) -> [u8; 32] {
-        self.key.verifying_key().to_bytes()
+        self.key
+            .public_key()
+            .as_ref()
+            .try_into()
+            .expect("ed25519 public key is 32 bytes")
     }
 }
 
@@ -147,12 +153,23 @@ fn load(path: &Path) -> Result<DeviceIdentity, IdentityError> {
         .decode(raw.as_bytes())
         .map_err(|_| IdentityError::Encoding(path.to_owned()))?;
     let key = match decoded.len() {
-        32 => SigningKey::from_bytes(decoded.as_slice().try_into().unwrap_or(&[0; 32])),
-        64 => {
-            let bytes: &[u8; 64] = decoded.as_slice().try_into().unwrap_or(&[0; 64]);
-            SigningKey::from_keypair_bytes(bytes).map_err(|_| IdentityError::Mismatch {
+        32 => {
+            Ed25519KeyPair::from_seed_unchecked(&decoded).map_err(|_| IdentityError::Mismatch {
                 path: path.to_owned(),
             })?
+        }
+        64 => {
+            let key = Ed25519KeyPair::from_seed_unchecked(&decoded[..32]).map_err(|_| {
+                IdentityError::Mismatch {
+                    path: path.to_owned(),
+                }
+            })?;
+            if key.public_key().as_ref() != &decoded[32..64] {
+                return Err(IdentityError::Mismatch {
+                    path: path.to_owned(),
+                });
+            }
+            key
         }
         size => {
             return Err(IdentityError::Size {
@@ -194,9 +211,16 @@ pub fn ensure(settings: &Settings) -> Result<DeviceIdentity, IdentityError> {
         }
         Err(IdentityError::Read { source, .. }) if source.is_not_found() => {
             let mut seed = [0u8; 32];
-            getrandom::fill(&mut seed).map_err(|_| IdentityError::Random)?;
-            let identity = DeviceIdentity::from_key(SigningKey::from_bytes(&seed));
-            let private = format!("{}\n", BASE64.encode(&identity.key.to_keypair_bytes()));
+            rand::fill(&mut seed).map_err(|_| IdentityError::Random)?;
+            let key =
+                Ed25519KeyPair::from_seed_unchecked(&seed).map_err(|_| IdentityError::Random)?;
+            let mut keypair_bytes = [0u8; 64];
+            keypair_bytes[..32].copy_from_slice(&seed);
+            keypair_bytes[32..].copy_from_slice(key.public_key().as_ref());
+            seed.fill(0);
+            let private = format!("{}\n", BASE64.encode(&keypair_bytes));
+            keypair_bytes.fill(0);
+            let identity = DeviceIdentity::from_key(key);
             write(&settings.device_key_file, private.as_bytes(), PRIVATE)?;
             write_public_files(settings, &identity)?;
             Ok(identity)

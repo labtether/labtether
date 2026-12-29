@@ -19,10 +19,9 @@ labtether-agent-security.workspace = true
 labtether-pq-crypto.workspace = true
 labtether-protocol.workspace = true
 
+aws-lc-rs.workspace = true
 data-encoding.workspace = true
-ed25519-dalek.workspace = true
 futures-util.workspace = true
-getrandom.workspace = true
 http.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true

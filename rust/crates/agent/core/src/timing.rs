@@ -67,7 +67,7 @@ pub fn jitter(max: Duration) -> Duration {
         return Duration::ZERO;
     }
     let mut bytes = [0u8; 8];
-    if getrandom::fill(&mut bytes).is_err() {
+    if aws_lc_rs::rand::fill(&mut bytes).is_err() {
         return Duration::ZERO;
     }
     let value = u128::from(u64::from_le_bytes(bytes)) % nanos;

@@ -1,6 +1,6 @@
 //! Trusted roots: the system roots plus an optional private CA file.
-//! TLS uses ureq's rustls transport backed by `aws-lc-rs`, which speaks
-//! TLS 1.2 and 1.3 only.
+//! TLS uses `rustls` backed by `aws-lc-rs`, speaking TLS 1.3 (preferring
+//! `X25519MLKEM768`) and TLS 1.2 for compatibility with older hubs.
 
 use std::io::Read;
 use std::sync::Arc;
@@ -8,7 +8,6 @@ use std::sync::Arc;
 use rustls::RootCertStore;
 use rustls_pki_types::CertificateDer;
 use rustls_pki_types::pem::PemObject;
-use ureq::tls::{Certificate, RootCerts};
 
 use crate::error::{ClientError, path_error};
 
@@ -75,10 +74,9 @@ pub fn validate_ca_file(path: &str) -> Result<(), ClientError> {
     Ok(())
 }
 
-/// The trusted roots for one CLI run: the system roots, then the CA
-/// file's certificates. ureq takes one root list, so both are combined
-/// here. A CA file with no usable certificate is refused.
-pub fn root_certs(ca_file: Option<&str>) -> Result<RootCerts, ClientError> {
+/// The trusted roots for one CLI run: the system roots plus any CA file.
+/// A CA file with no usable certificate is refused.
+pub fn root_certs(ca_file: Option<&str>) -> Result<Arc<RootCertStore>, ClientError> {
     let extra = match ca_file {
         Some(path) => {
             let certs = usable(&read_ca_file(path)?);
@@ -91,11 +89,12 @@ pub fn root_certs(ca_file: Option<&str>) -> Result<RootCerts, ClientError> {
         }
         None => Vec::new(),
     };
-    let system = usable(&rustls_native_certs::load_native_certs().certs);
-    let all: Vec<Certificate<'static>> = system
-        .iter()
-        .chain(extra.iter())
-        .map(|der| Certificate::from_der(der.as_ref()).to_owned())
-        .collect();
-    Ok(RootCerts::Specific(Arc::new(all)))
+    let mut store = RootCertStore::empty();
+    for cert in rustls_native_certs::load_native_certs().certs {
+        let _ = store.add(cert);
+    }
+    for cert in extra {
+        let _ = store.add(cert);
+    }
+    Ok(Arc::new(store))
 }

@@ -34,8 +34,6 @@ jobs:
     outputs:
       agent_sha256: ${{ steps.xwin_build.outputs.agent_sha256 }}
       cli_sha256: ${{ steps.xwin_build.outputs.cli_sha256 }}
-    env:
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     defaults:
       run:
         shell: bash

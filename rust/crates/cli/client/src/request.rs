@@ -1,10 +1,9 @@
 //! One Hub request with the Go client's redirect rules: same-origin only,
 //! at most 10, and Go's method and body changes on each kind of redirect.
 
-use std::time::Instant;
-
-use ureq::Body;
-use ureq::http::Response;
+use http::Response;
+use hyper::body::Incoming;
+use tokio::time::Instant;
 use url::Url;
 
 use crate::error::ClientError;
@@ -52,12 +51,13 @@ impl Client {
     /// Go's rules: 301, 302 and 303 turn a POST or PATCH into a GET and drop
     /// the body and its `Content-Type`, for this hop and every later one;
     /// 307 and 308 send the same method and body again.
-    pub(crate) fn open(
+    pub(crate) async fn open_async(
         &self,
         method: Method,
         path: &str,
         body: Option<&[u8]>,
-    ) -> Result<Response<Body>, ClientError> {
+        deadline: Instant,
+    ) -> Result<Response<Incoming>, ClientError> {
         validate_base_url(&self.base_url).map_err(ClientError::Failed)?;
         let origin = Url::parse(&self.base_url)
             .map_err(|_| ClientError::Failed("invalid hub URL".into()))?;
@@ -70,7 +70,6 @@ impl Client {
             body,
             content_type: body.is_some(),
         };
-        let deadline = Instant::now() + self.timeout;
         let mut previous: Option<Url> = None;
         for sent in 0..=MAX_REDIRECTS + 1 {
             let failed = |message: String| {
@@ -79,38 +78,25 @@ impl Client {
                     shown(&current)
                 ))
             };
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(failed("timed out".into()));
-            }
-            let agent = transport::agent(
-                &self.roots,
-                &self.proxy,
-                &current,
-                left,
-                self.connect_timeout,
-            )
-            .map_err(failed)?;
-            let mut builder = ureq::http::Request::builder()
-                .method(hop.method.as_str())
-                .uri(current.as_str())
-                .header("Authorization", format!("Bearer {}", self.api_key.expose()));
-            if hop.content_type {
-                builder = builder.header("Content-Type", "application/json");
-            }
-            if let Some(referer) = previous
+            let referer = previous
                 .as_ref()
                 .filter(|last| !(last.scheme() == "https" && current.scheme() == "http"))
-            {
-                builder = builder.header("Referer", shown(referer));
-            }
-            let response = match (hop.method, hop.body) {
-                (Method::Get, _) => builder.body(()).map(|r| agent.run(r)),
-                (_, Some(bytes)) => builder.body(bytes).map(|r| agent.run(r)),
-                (_, None) => builder.body(&[][..]).map(|r| agent.run(r)),
-            }
-            .map_err(|_| failed("the request could not be built".into()))?
-            .map_err(|e| failed(transport::plain(&e)))?;
+                .map(shown);
+            let response = transport::send_once(
+                &current,
+                hop.method.as_str(),
+                self.api_key.expose(),
+                hop.content_type,
+                referer.as_deref(),
+                hop.body,
+                &self.tls,
+                &self.proxy,
+                deadline,
+                self.connect_timeout,
+            )
+            .await
+            .map_err(failed)?;
+
             let status = response.status().as_u16();
             let location = response
                 .headers()

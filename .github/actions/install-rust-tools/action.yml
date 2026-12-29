@@ -1,0 +1,33 @@
+name: "Install verified Rust CI tools"
+description: "Restores cached cargo-nextest / cargo-deny archives, installs the requested tools, and optionally saves the cache outside pull requests."
+inputs:
+  tools:
+    description: "Space-separated tool names to pass to install-rust-tools.sh (for example: nextest deny)"
+    required: true
+  save_cache:
+    description: "Save the tool archive cache on miss outside pull_request runs ('true' or 'false')"
+    required: false
+    default: "false"
+runs:
+  using: "composite"
+  steps:
+    - name: Restore cargo-nextest and cargo-deny archives
+      id: tools-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/labtether/rust-tools
+        key: rust-tools-${{ runner.os }}-${{ runner.arch }}-nextest-0.9.140-deny-0.22.3
+    - name: Install verified Rust CI tools
+      shell: bash
+      env:
+        TOOLS: ${{ inputs.tools }}
+      run: |
+        set -euo pipefail
+        read -r -a tool_arr <<< "${TOOLS}"
+        "${GITHUB_WORKSPACE}/scripts/ci/install-rust-tools.sh" "${tool_arr[@]}"
+    - name: Save cargo-nextest and cargo-deny archives
+      if: inputs.save_cache == 'true' && github.event_name != 'pull_request' && steps.tools-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/labtether/rust-tools
+        key: rust-tools-${{ runner.os }}-${{ runner.arch }}-nextest-0.9.140-deny-0.22.3

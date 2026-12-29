@@ -63,13 +63,16 @@ pub struct DependencyInfo {
     pub source: Option<String>,
     pub path: Option<String>,
     #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
     pub features: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
 pub struct WorkspaceGraph {
     packages: BTreeMap<String, PackageNode>,
-    reverse_deps: BTreeMap<String, BTreeSet<String>>,
+    normal_reverse_deps: BTreeMap<String, BTreeSet<String>>,
+    dev_reverse_deps: BTreeMap<String, BTreeSet<String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -99,7 +102,8 @@ impl WorkspaceGraph {
         let names: BTreeSet<String> = meta.packages.iter().map(|p| p.name.clone()).collect();
 
         let mut packages = BTreeMap::new();
-        let mut reverse_deps: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut normal_reverse_deps: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut dev_reverse_deps: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
 
         for pkg in meta.packages {
             let manifest = normalize_path(&pkg.manifest_path);
@@ -117,7 +121,12 @@ impl WorkspaceGraph {
 
             for dep in &pkg.dependencies {
                 if names.contains(&dep.name) {
-                    reverse_deps
+                    let target = if dep.kind.as_deref() == Some("dev") {
+                        &mut dev_reverse_deps
+                    } else {
+                        &mut normal_reverse_deps
+                    };
+                    target
                         .entry(dep.name.clone())
                         .or_default()
                         .insert(pkg.name.clone());
@@ -145,7 +154,8 @@ impl WorkspaceGraph {
 
         Self {
             packages,
-            reverse_deps,
+            normal_reverse_deps,
+            dev_reverse_deps,
         }
     }
 
@@ -203,18 +213,27 @@ impl WorkspaceGraph {
             return self.select_all(true);
         }
 
-        let mut affected = BTreeSet::new();
+        // Propagate only normal/build dependencies transitively; a dev-dependency means the
+        // dependent's tests must re-run, not that its library output changed for downstream crates.
+        let mut runtime_affected = BTreeSet::new();
         let mut queue: VecDeque<String> = direct.into_iter().collect();
         while let Some(pkg) = queue.pop_front() {
-            if !affected.insert(pkg.clone()) {
+            if !runtime_affected.insert(pkg.clone()) {
                 continue;
             }
-            if let Some(dependents) = self.reverse_deps.get(&pkg) {
+            if let Some(dependents) = self.normal_reverse_deps.get(&pkg) {
                 for dep in dependents {
-                    if !affected.contains(dep) {
+                    if !runtime_affected.contains(dep) {
                         queue.push_back(dep.clone());
                     }
                 }
+            }
+        }
+
+        let mut affected = runtime_affected.clone();
+        for pkg in &runtime_affected {
+            if let Some(dev_dependents) = self.dev_reverse_deps.get(pkg) {
+                affected.extend(dev_dependents.iter().cloned());
             }
         }
 
@@ -233,13 +252,13 @@ impl WorkspaceGraph {
         let run_postgres = affected
             .iter()
             .any(|p| POSTGRES_CHECK_CRATES.contains(&p.as_str()));
-        let run_mobile_bindings = affected
+        let run_mobile_bindings = runtime_affected
             .iter()
             .any(|p| MOBILE_FFI_CRATES.contains(&p.as_str()));
-        let run_macos = affected
+        let run_macos = runtime_affected
             .iter()
             .any(|p| MACOS_CHECK_CRATES.contains(&p.as_str()));
-        let run_windows = affected
+        let run_windows = runtime_affected
             .iter()
             .any(|p| WINDOWS_CHECK_CRATES.contains(&p.as_str()));
 
@@ -338,8 +357,11 @@ fn is_ui_kit(name: &str) -> bool {
 /// The checks run through these files, so a change to one of them needs every check.
 fn is_check_setup(path: &str) -> bool {
     path == ".github/workflows/rust-ci.yml"
+        || path == ".github/workflows/rust-ci-platform.yml"
         || path.starts_with(".github/actions/setup-rust-build/")
         || path.starts_with(".github/actions/setup-gpui-build/")
+        || path.starts_with(".github/actions/setup-sccache/")
+        || path.starts_with(".github/actions/install-rust-tools/")
         || matches!(
             path,
             "scripts/ci/apt-install-missing.sh"
@@ -374,157 +396,4 @@ fn normalize_path(raw: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{
-        CargoMetadata, DESKTOP_PLATFORM_FEATURES, DependencyInfo, PackageInfo, TargetInfo,
-        WorkspaceGraph,
-    };
-
-    fn dep(name: &str, path: Option<&str>) -> DependencyInfo {
-        DependencyInfo {
-            name: name.to_owned(),
-            source: path.is_none().then(|| "registry".to_owned()),
-            path: path.map(str::to_owned),
-            features: vec![],
-        }
-    }
-
-    fn test_target(_name: &str) -> TargetInfo {
-        TargetInfo {
-            kind: vec!["test".to_owned()],
-        }
-    }
-
-    fn sample_graph() -> WorkspaceGraph {
-        WorkspaceGraph::from_metadata(CargoMetadata {
-            workspace_root: "/repo/rust".to_owned(),
-            packages: vec![
-                PackageInfo {
-                    name: "labtether-protocol".to_owned(),
-                    edition: "2024".to_owned(),
-                    manifest_path: "/repo/rust/crates/protocol/Cargo.toml".to_owned(),
-                    publish: Some(vec![]),
-                    dependencies: vec![],
-                    targets: vec![test_target("conformance"), test_target("validation")],
-                },
-                PackageInfo {
-                    name: "labtether-client-core".to_owned(),
-                    edition: "2024".to_owned(),
-                    manifest_path: "/repo/rust/crates/client-core/Cargo.toml".to_owned(),
-                    publish: Some(vec![]),
-                    dependencies: vec![dep(
-                        "labtether-protocol",
-                        Some("/repo/rust/crates/protocol"),
-                    )],
-                    targets: vec![],
-                },
-                PackageInfo {
-                    name: "labtether-ui-state".to_owned(),
-                    edition: "2024".to_owned(),
-                    manifest_path: "/repo/rust/crates/ui-state/Cargo.toml".to_owned(),
-                    publish: Some(vec![]),
-                    dependencies: vec![dep(
-                        "labtether-client-core",
-                        Some("/repo/rust/crates/client-core"),
-                    )],
-                    targets: vec![],
-                },
-                PackageInfo {
-                    name: "labtether-ui-desktop".to_owned(),
-                    edition: "2024".to_owned(),
-                    manifest_path: "/repo/rust/crates/ui-desktop/Cargo.toml".to_owned(),
-                    publish: Some(vec![]),
-                    dependencies: vec![
-                        dep("labtether-ui-state", Some("/repo/rust/crates/ui-state")),
-                        dep("gpui", None),
-                    ],
-                    targets: vec![test_target("desktop_suite")],
-                },
-                PackageInfo {
-                    name: "labtether-cli-rs".to_owned(),
-                    edition: "2024".to_owned(),
-                    manifest_path: "/repo/rust/apps/labtether-cli/Cargo.toml".to_owned(),
-                    publish: Some(vec![]),
-                    dependencies: vec![],
-                    targets: vec![test_target("integration")],
-                },
-            ],
-        })
-    }
-
-    /// Risk: editing a shared core crate skips downstream crates, or editing a leaf CLI crate
-    /// skips Windows CLI checks or unnecessarily triggers GPUI/macOS jobs.
-    /// Risk: a broken setup script reaches main, because the pull request that broke it ran no check.
-    #[test]
-    fn a_change_to_the_check_setup_runs_every_check() {
-        let graph = sample_graph();
-        let all = graph.select_all(true);
-        for path in [
-            ".github/actions/setup-rust-build/action.yml",
-            ".github/workflows/rust-ci.yml",
-            "scripts/ci/apt-install-missing.sh",
-        ] {
-            assert_eq!(graph.select_affected(&[path.to_owned()]), all, "{path}");
-        }
-        let release = graph.select_affected(&["scripts/ci/rc-release.sh".to_owned()]);
-        assert!(release.headless_packages.is_empty() && release.gpui_packages.is_empty());
-    }
-
-    #[test]
-    fn affected_selection_propagates_reverse_deps_and_isolates_leaf_edits() {
-        let graph = sample_graph();
-
-        let leaf = graph.select_affected(&["rust/apps/labtether-cli/src/main.rs".to_owned()]);
-        assert_eq!(leaf.headless_packages, vec!["labtether-cli-rs"]);
-        assert!(leaf.gpui_packages.is_empty());
-        assert!(!leaf.run_macos);
-        assert!(leaf.run_windows);
-
-        let core = graph.select_affected(&["rust/crates/protocol/src/wire.rs".to_owned()]);
-        assert_eq!(
-            core.headless_packages,
-            vec![
-                "labtether-client-core",
-                "labtether-protocol",
-                "labtether-ui-state",
-            ]
-        );
-        assert_eq!(core.gpui_packages, vec!["labtether-ui-desktop"]);
-        assert!(core.run_macos);
-        assert!(core.run_windows);
-    }
-
-    /// Risk: accidental `gpui` import in `ui-state`, IO deps in `protocol`, or proliferating
-    /// integration test binaries break build isolation and link speed. A dropped
-    /// `gpui_platform` feature ships a desktop app with no window or no text.
-    #[test]
-    fn invariants_catch_forbidden_dependencies_and_excess_test_binaries() {
-        let graph = sample_graph();
-        assert!(graph.verify_invariants().is_empty());
-
-        let bad = WorkspaceGraph::from_metadata(CargoMetadata {
-            workspace_root: "/repo/rust".to_owned(),
-            packages: vec![
-                PackageInfo {
-                    name: "labtether-protocol".to_owned(),
-                    edition: "2024".to_owned(),
-                    manifest_path: "/repo/rust/crates/protocol/Cargo.toml".to_owned(),
-                    publish: Some(vec![]),
-                    dependencies: vec![dep("tokio", None)],
-                    targets: vec![test_target("a"), test_target("b"), test_target("c")],
-                },
-                PackageInfo {
-                    name: "labtether-ui-state".to_owned(),
-                    edition: "2024".to_owned(),
-                    manifest_path: "/repo/rust/crates/ui-state/Cargo.toml".to_owned(),
-                    publish: Some(vec![]),
-                    dependencies: vec![dep("gpui", None), dep("gpui_platform", None)],
-                    targets: vec![],
-                },
-            ],
-        });
-        let errs = bad.verify_invariants();
-        assert_eq!(errs.len(), 3 + DESKTOP_PLATFORM_FEATURES.len());
-        assert!(errs.iter().any(|e| e.contains("integration test binaries")));
-    }
-}
+mod tests;

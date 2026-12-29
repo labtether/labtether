@@ -177,20 +177,16 @@ jobs:
           cache_key: ci-lint-linux-x64-stable
           lint_components: "true"
           save_cache: ${{ env.SAVE_CACHE }}
-      - name: Restore cargo-nextest and cargo-deny archives
-        id: tools-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/labtether/rust-tools
-          key: rust-tools-${{ runner.os }}-${{ runner.arch }}-nextest-0.9.140-deny-0.22.3
+          sccache_prefix: ci-linux-x64-v1
+          r2_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          r2_bucket: ${{ vars.LABTETHER_SCCACHE_R2_BUCKET }}
+          r2_access_key_id: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
+          r2_secret_access_key: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
       - name: Install verified cargo-nextest and cargo-deny
-        run: ../scripts/ci/install-rust-tools.sh nextest deny
-      - name: Save cargo-nextest and cargo-deny archives
-        if: github.event_name != 'pull_request' && steps.tools-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/install-rust-tools
         with:
-          path: ~/.cache/labtether/rust-tools
-          key: rust-tools-${{ runner.os }}-${{ runner.arch }}-nextest-0.9.140-deny-0.22.3
+          tools: nextest deny
+          save_cache: "true"
       - name: Format, deny, and lint affected headless crates
         env:
           PACKAGES: ${{ needs.select.outputs.headless_packages }}
@@ -229,10 +225,24 @@ jobs:
         with:
           cache_key: ci-mobile-bindings-linux-x64-stable
           save_cache: ${{ env.SAVE_CACHE }}
+          sccache_prefix: ci-linux-x64-v1
+          r2_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          r2_bucket: ${{ vars.LABTETHER_SCCACHE_R2_BUCKET }}
+          r2_access_key_id: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
+          r2_secret_access_key: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
+      - name: Restore cached xtask
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/labtether/xtask
+          key: xtask-linux-x64-${{ hashFiles('rust/xtask/**', 'rust/Cargo.toml', 'rust/Cargo.lock') }}
       - name: Verify UniFFI Swift binding generation
         run: |
           set -euo pipefail
-          cargo xtask build-ios-xcframework --bindings-only --out-dir "${RUNNER_TEMP}/lt-ios-bindings"
+          if [[ -x "${HOME}/.cache/labtether/xtask/xtask" ]]; then
+            "${HOME}/.cache/labtether/xtask/xtask" build-ios-xcframework --bindings-only --out-dir "${RUNNER_TEMP}/lt-ios-bindings"
+          else
+            cargo xtask build-ios-xcframework --bindings-only --out-dir "${RUNNER_TEMP}/lt-ios-bindings"
+          fi
           test -f "${RUNNER_TEMP}/lt-ios-bindings/swift/labtether_mobile_ffi.swift"
           test -f "${RUNNER_TEMP}/lt-ios-bindings/headers/module.modulemap"
 
@@ -263,13 +273,15 @@ jobs:
         with:
           cache_key: ci-test-${{ matrix.shard }}-linux-x64-stable
           save_cache: ${{ env.SAVE_CACHE }}
-      - name: Restore cargo-nextest archive
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/labtether/rust-tools
-          key: rust-tools-${{ runner.os }}-${{ runner.arch }}-nextest-0.9.140-deny-0.22.3
+          sccache_prefix: ci-linux-x64-v1
+          r2_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          r2_bucket: ${{ vars.LABTETHER_SCCACHE_R2_BUCKET }}
+          r2_access_key_id: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
+          r2_secret_access_key: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
       - name: Install verified cargo-nextest
-        run: ../scripts/ci/install-rust-tools.sh nextest
+        uses: ./.github/actions/install-rust-tools
+        with:
+          tools: nextest
       - name: Test affected crates
         env:
           PACKAGES: ${{ matrix.packages }}
@@ -308,15 +320,27 @@ jobs:
         with:
           cache_key: ci-gpui-linux-x64-stable
           save_cache: ${{ env.SAVE_CACHE }}
-      - name: Restore cargo-nextest archive
+          sccache_prefix: ci-linux-x64-v1
+          r2_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          r2_bucket: ${{ vars.LABTETHER_SCCACHE_R2_BUCKET }}
+          r2_access_key_id: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
+          r2_secret_access_key: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
+      - name: Install verified cargo-nextest
+        uses: ./.github/actions/install-rust-tools
+        with:
+          tools: nextest
+      - name: Restore cached xtask
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/labtether/rust-tools
-          key: rust-tools-${{ runner.os }}-${{ runner.arch }}-nextest-0.9.140-deny-0.22.3
-      - name: Install verified cargo-nextest
-        run: ../scripts/ci/install-rust-tools.sh nextest
+          path: ~/.cache/labtether/xtask
+          key: xtask-linux-x64-${{ hashFiles('rust/xtask/**', 'rust/Cargo.toml', 'rust/Cargo.lock') }}
       - name: Verify gpui matches latest stable release
-        run: cargo xtask check-latest-gpui
+        run: |
+          if [[ -x "${HOME}/.cache/labtether/xtask/xtask" ]]; then
+            "${HOME}/.cache/labtether/xtask/xtask" check-latest-gpui
+          else
+            cargo xtask check-latest-gpui
+          fi
       - name: Test GPUI crates
         env:
           PACKAGES: ${{ needs.select.outputs.gpui_packages }}
@@ -353,6 +377,11 @@ jobs:
           lint_components: "true"
           targets: wasm32-unknown-unknown
           save_cache: ${{ env.SAVE_CACHE }}
+          sccache_prefix: ci-linux-x64-v1
+          r2_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          r2_bucket: ${{ vars.LABTETHER_SCCACHE_R2_BUCKET }}
+          r2_access_key_id: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
+          r2_secret_access_key: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
       - name: Clippy GPUI crates
         env:
           PACKAGES: ${{ needs.select.outputs.gpui_packages }}
@@ -392,6 +421,11 @@ jobs:
         with:
           cache_key: ci-release-check-linux-x64-stable
           save_cache: ${{ env.SAVE_CACHE }}
+          sccache_prefix: ci-linux-x64-v1
+          r2_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          r2_bucket: ${{ vars.LABTETHER_SCCACHE_R2_BUCKET }}
+          r2_access_key_id: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
+          r2_secret_access_key: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
       # A release builds them in one go, so their dependencies share features. Alone, each one
       # can compile while the release does not.
       - name: Check the programs of a Linux release together
@@ -403,71 +437,21 @@ jobs:
     name: macOS platform check
     needs: select
     if: needs.select.outputs.run_macos == 'true' && github.event_name != 'merge_group'
-    runs-on: macos-26
-    timeout-minutes: 25
-    defaults:
-      run:
-        shell: bash
-        working-directory: rust
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Setup Rust build cache for macOS
-        uses: ./.github/actions/setup-rust-build
-        with:
-          cache_key: ci-macos-arm64-stable
-          save_cache: ${{ env.SAVE_CACHE }}
-      - name: Check macOS crates
-        run: cargo check --locked --keep-going -p labtether-agent-macos-sys -p labtether-agent-platform -p labtether-agent-rs -p labtether-mobile-ffi -p labtether-desktop
+    uses: ./.github/workflows/rust-ci-platform.yml
+    with:
+      platform: macos
+      save_cache: ${{ ((github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' }}
+    secrets: inherit
 
   windows-check:
     name: Windows platform check
     needs: select
     if: needs.select.outputs.run_windows == 'true' && github.event_name != 'merge_group'
-    runs-on: windows-2025
-    timeout-minutes: 25
-    env:
-      # Cargo unpacks thousands of small files here, and the second disk is the faster one.
-      CARGO_HOME: D:\cargo
-    defaults:
-      run:
-        shell: bash
-        working-directory: rust
-    steps:
-      - name: Configure git line endings and Defender exclusions
-        shell: pwsh
-        working-directory: ${{ github.workspace }}
-        run: |
-          git config --global core.autocrlf false
-          Add-MpPreference -ExclusionPath "${{ github.workspace }}", "$env:CARGO_HOME", "$env:USERPROFILE\.rustup" -ErrorAction SilentlyContinue
-          # aws-lc-sys notes its source files by their short names, such as AWS-LC~2.0. Those
-          # change each time a cache is unpacked, so it was built again in every run, together
-          # with all that needs it. Without short names it notes the full paths.
-          foreach ($disk in "C:", "D:") {
-            fsutil 8dot3name set $disk 1
-            if ($LASTEXITCODE -ne 0) { throw "could not turn off short file names on $disk" }
-          }
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Setup Rust build cache for Windows
-        uses: ./.github/actions/setup-rust-build
-        with:
-          cache_key: ci-windows-x64-long-names-stable
-          save_cache: ${{ env.SAVE_CACHE }}
-      - name: Resolve bundled rust-lld.exe and check Windows crates
-        run: |
-          set -euo pipefail
-          sysroot="$(rustc --print sysroot | tr -d '\r')"
-          host_triple="$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')"
-          rust_lld="${sysroot}/lib/rustlib/${host_triple}/bin/rust-lld.exe"
-          if [[ -f "${rust_lld}" ]]; then
-            command -v cygpath >/dev/null 2>&1 && rust_lld="$(cygpath -w "${rust_lld}")"
-            export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="${rust_lld}"
-          fi
-          cargo check --locked --keep-going -p labtether-agent-platform -p labtether-agent-rs -p labtether-cli-platform -p labtether-cli-rs -p labtether-desktop
-          cargo test --locked -p labtether-cli-rs -p labtether-agent-update -p labtether-agent-windows-sys --lib
+    uses: ./.github/workflows/rust-ci-platform.yml
+    with:
+      platform: windows
+      save_cache: ${{ ((github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' }}
+    secrets: inherit
 
   # Pull requests check gpui only when they touch the desktop app. This finds a new release on
   # the day it is out. It is not needed by the result, so the caches are filled either way.
@@ -480,13 +464,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Restore cached xtask
+        id: xtask
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/labtether/xtask
+          key: xtask-linux-x64-${{ hashFiles('rust/xtask/**', 'rust/Cargo.toml', 'rust/Cargo.lock') }}
       - name: Setup Rust build cache for xtask
+        if: steps.xtask.outputs.cache-hit != 'true'
         uses: ./.github/actions/setup-rust-build
         with:
           cache_key: ci-xtask-linux-x64-stable
       - name: Compare gpui with crates.io
         working-directory: rust
-        run: cargo xtask check-latest-gpui
+        run: |
+          if [[ -x "${HOME}/.cache/labtether/xtask/xtask" ]]; then
+            "${HOME}/.cache/labtether/xtask/xtask" check-latest-gpui
+          else
+            cargo xtask check-latest-gpui
+          fi
 
   rust-ci-result:
     name: Rust + GPUI CI result

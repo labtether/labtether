@@ -52,7 +52,7 @@ pub fn write_atomic(path: &Path, data: &[u8], mode: u32) -> io::Result<()> {
 pub fn create_temp_file(dir: &Path, prefix: &str, mode: u32) -> io::Result<(PathBuf, fs::File)> {
     for _ in 0..16 {
         let mut suffix = [0u8; 8];
-        getrandom::fill(&mut suffix).map_err(|_| io::Error::other("no system randomness"))?;
+        aws_lc_rs::rand::fill(&mut suffix).map_err(|_| io::Error::other("no system randomness"))?;
         let name = format!("{prefix}{}", data_encoding::HEXLOWER.encode(&suffix));
         let tmp_path = dir.join(name);
         // Windows has no mode: a private file gets an ACL for this account,
@@ -88,7 +88,7 @@ pub fn create_temp_file(dir: &Path, prefix: &str, mode: u32) -> io::Result<(Path
 pub fn create_temp_dir(parent: &Path, prefix: &str) -> io::Result<PathBuf> {
     for _ in 0..16 {
         let mut suffix = [0u8; 8];
-        getrandom::fill(&mut suffix).map_err(|_| io::Error::other("no system randomness"))?;
+        aws_lc_rs::rand::fill(&mut suffix).map_err(|_| io::Error::other("no system randomness"))?;
         let name = format!("{prefix}{}", data_encoding::HEXLOWER.encode(&suffix));
         let path = parent.join(name);
         #[cfg_attr(not(unix), allow(unused_mut))]
@@ -110,7 +110,7 @@ pub fn create_temp_dir(parent: &Path, prefix: &str) -> io::Result<PathBuf> {
 /// Generates 16 cryptographically random bytes encoded as 32 lowercase hex digits.
 pub fn random_hex_16() -> io::Result<String> {
     let mut bytes = [0u8; 16];
-    getrandom::fill(&mut bytes).map_err(|_| io::Error::other("no system randomness"))?;
+    aws_lc_rs::rand::fill(&mut bytes).map_err(|_| io::Error::other("no system randomness"))?;
     Ok(data_encoding::HEXLOWER.encode(&bytes))
 }
 
