@@ -2,14 +2,17 @@
 //! for `labtether-hub-rs`.
 //!
 //! Supports `LABTETHER_API_TOKEN` -> `LABTETHER_OWNER_TOKEN` ->
-//! `LABTETHER_API_TOKEN_FILE` and `LABTETHER_TLS_MODE=auto|disabled`. The automatic
-//! certificates are made in `auto_certs`.
+//! `LABTETHER_API_TOKEN_FILE` and `LABTETHER_TLS_MODE=auto|acme|disabled`. The automatic
+//! local certificates are made in `auto_certs`; ACME (Let's Encrypt) runs in `hub-server`.
 
 use std::fs;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use labtether_hub_server::TrustedProxies;
+use labtether_hub_server::acme::{
+    AcmeConfig, DEFAULT_ACME_HTTP_BIND, parse_acme_domains, resolve_directory_url,
+};
 use labtether_pq_crypto::{load_pem_certs, load_pem_private_key};
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 
@@ -21,6 +24,8 @@ pub struct TlsMaterial {
     pub strict_pq: bool,
     /// The CA the Hub made for itself, in automatic mode only.
     pub auto_ca_path: Option<PathBuf>,
+    /// Live Let's Encrypt / ACME v2 configuration when `LABTETHER_TLS_MODE=acme`.
+    pub acme: Option<AcmeConfig>,
 }
 
 pub fn non_empty_env_with(get: &impl Fn(&str) -> Option<String>, name: &str) -> Option<String> {
@@ -108,6 +113,7 @@ pub fn resolve_tls_material_with(
                 key,
                 strict_pq,
                 auto_ca_path: None,
+                acme: None,
             }));
         }
         (Some(_), None) | (None, Some(_)) => {
@@ -125,15 +131,49 @@ pub fn resolve_tls_material_with(
     if mode.is_empty() || mode == "disabled" || mode == "off" {
         return Ok(None);
     }
-    if mode != "auto" {
-        return Err(format!(
-            "invalid LABTETHER_TLS_MODE '{mode}': expected auto or disabled"
-        ));
-    }
-
     let certs_dir = auto_certs_dir(get);
     let external_url = non_empty_env_with(get, "LABTETHER_EXTERNAL_URL");
     let ca_share_dir = non_empty_env_with(get, "LABTETHER_CA_SHARE_DIR").map(PathBuf::from);
+    if mode == "acme" || mode == "letsencrypt" {
+        let domains = parse_acme_domains(
+            non_empty_env_with(get, "LABTETHER_ACME_DOMAINS").as_deref(),
+            external_url.as_deref(),
+        )?;
+        let http_raw = non_empty_env_with(get, "LABTETHER_ACME_HTTP_BIND")
+            .unwrap_or_else(|| DEFAULT_ACME_HTTP_BIND.to_owned());
+        let http_bind = http_raw
+            .parse::<SocketAddr>()
+            .map_err(|err| format!("invalid LABTETHER_ACME_HTTP_BIND '{http_raw}': {err}"))?;
+        let directory_url = resolve_directory_url(
+            non_empty_env_with(get, "LABTETHER_ACME_DIRECTORY_URL").as_deref(),
+        );
+        let acme = AcmeConfig {
+            domains,
+            email: non_empty_env_with(get, "LABTETHER_ACME_EMAIL"),
+            directory_url,
+            http_bind,
+            cache_dir: certs_dir.join("acme"),
+            strict_pq,
+            allow_insecure_http: false,
+            ca_pem: None,
+        };
+        acme.validate()?;
+        // Local loopback fallback cert keeps `healthcheck` working before and after ACME issuance.
+        let (certs, key) = ensure_auto_certs(&certs_dir, None, ca_share_dir.as_deref())?;
+        return Ok(Some(TlsMaterial {
+            certs,
+            key,
+            strict_pq,
+            auto_ca_path: None,
+            acme: Some(acme),
+        }));
+    }
+    if mode != "auto" {
+        return Err(format!(
+            "invalid LABTETHER_TLS_MODE '{mode}': expected auto, acme, or disabled"
+        ));
+    }
+
     let (certs, key) =
         ensure_auto_certs(&certs_dir, external_url.as_deref(), ca_share_dir.as_deref())?;
     Ok(Some(TlsMaterial {
@@ -141,6 +181,7 @@ pub fn resolve_tls_material_with(
         key,
         strict_pq,
         auto_ca_path: Some(certs_dir.join("ca.crt")),
+        acme: None,
     }))
 }
 
@@ -150,17 +191,20 @@ fn auto_certs_dir(get: &impl Fn(&str) -> Option<String>) -> PathBuf {
 }
 
 /// Points `healthcheck` at the CA the Hub made for itself, so the container's
-/// health check trusts an automatic certificate without extra settings.
+/// health check trusts an automatic or ACME loopback certificate without extra settings.
 pub fn healthcheck_args_with_auto_ca(
     get: &impl Fn(&str) -> Option<String>,
     mut args: Vec<String>,
 ) -> Vec<String> {
     let is_set = |name: &str| non_empty_env_with(get, name).is_some();
-    let auto_mode = non_empty_env_with(get, "LABTETHER_TLS_MODE")
-        .is_some_and(|mode| mode.eq_ignore_ascii_case("auto"))
-        && !is_set("LABTETHER_TLS_CERT");
+    let uses_local_loopback_ca =
+        non_empty_env_with(get, "LABTETHER_TLS_MODE").is_some_and(|mode| {
+            mode.eq_ignore_ascii_case("auto")
+                || mode.eq_ignore_ascii_case("acme")
+                || mode.eq_ignore_ascii_case("letsencrypt")
+        }) && !is_set("LABTETHER_TLS_CERT");
     if args.first().map(String::as_str) != Some("healthcheck")
-        || !auto_mode
+        || !uses_local_loopback_ca
         || is_set("LABTETHER_HEALTHCHECK_CA")
         || args
             .iter()
@@ -300,6 +344,45 @@ mod tests {
                 .contains("hub-b.invalid")
         );
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Risk: ACME mode fails to parse domains/staging/http-bind or breaks container healthcheck.
+    #[test]
+    fn acme_mode_bootstraps_config_and_loopback_healthcheck_ca() {
+        let dir = temp_dir("acme-tls");
+        let data_dir = dir.join("data");
+        let env = HashMap::from([
+            ("LABTETHER_TLS_MODE", "acme".to_owned()),
+            ("LABTETHER_DATA_DIR", data_dir.display().to_string()),
+            (
+                "LABTETHER_EXTERNAL_URL",
+                "https://hub.example.test:8443".to_owned(),
+            ),
+            ("LABTETHER_ACME_EMAIL", "admin@example.test".to_owned()),
+            ("LABTETHER_ACME_DIRECTORY_URL", "staging".to_owned()),
+            ("LABTETHER_ACME_HTTP_BIND", "127.0.0.1:8081".to_owned()),
+        ]);
+        let mat = resolve_tls_material_with(&|k| env.get(k).cloned())
+            .expect("resolve acme")
+            .expect("tls material");
+        assert!(mat.strict_pq);
+        assert!(mat.auto_ca_path.is_none());
+        let acme = mat.acme.expect("acme config");
+        assert_eq!(acme.domains, vec!["hub.example.test"]);
+        assert_eq!(acme.email.as_deref(), Some("admin@example.test"));
+        assert!(acme.directory_url.contains("staging"));
+        assert_eq!(acme.http_bind.to_string(), "127.0.0.1:8081");
+        assert_eq!(acme.cache_dir, data_dir.join("certs/acme"));
+        let ca_path = data_dir.join("certs/ca.crt");
+        assert_eq!(
+            healthcheck_args_with_auto_ca(&|k| env.get(k).cloned(), vec!["healthcheck".to_owned()]),
+            [
+                "healthcheck".to_owned(),
+                "--ca-cert".to_owned(),
+                ca_path.display().to_string(),
+            ]
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

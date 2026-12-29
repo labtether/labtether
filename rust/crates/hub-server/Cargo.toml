@@ -30,6 +30,7 @@ labtether-pq-crypto.workspace = true
 labtether-protocol.workspace = true
 labtether-release-trust.workspace = true
 labtether-rfb.workspace = true
+rcgen = { workspace = true, features = ["x509-parser"] }
 rustls.workspace = true
 rustls-pki-types.workspace = true
 serde.workspace = true
@@ -40,12 +41,12 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-rustls.workspace = true
 url.workspace = true
+x509-parser.workspace = true
 
 [dev-dependencies]
 labtether-cli-client.workspace = true
 labtether-mobile-ffi.workspace = true
 labtether-release-trust = { workspace = true, features = ["signing"] }
-rcgen.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tokio-tungstenite.workspace = true
 

@@ -3,6 +3,8 @@
 use std::sync::Arc;
 
 use rustls::crypto::{CryptoProvider, aws_lc_rs};
+use rustls::server::ResolvesServerCert;
+use rustls::sign::CertifiedKey;
 use rustls::{ClientConfig, NamedGroup, RootCertStore, ServerConfig};
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
@@ -143,4 +145,40 @@ pub fn pq_server_config(
         .with_no_client_auth()
         .with_single_cert(certs, key)?;
     Ok(config)
+}
+
+/// Builds a TLS 1.3 [`ServerConfig`] with a dynamic [`ResolvesServerCert`]
+/// (for example, live ACME certificate hot-reload without restarting the Hub).
+pub fn pq_server_config_with_resolver(
+    resolver: Arc<dyn ResolvesServerCert>,
+    strict_pq: bool,
+) -> Result<ServerConfig, PqError> {
+    let provider = if strict_pq {
+        pq_strict_crypto_provider()
+    } else {
+        pq_crypto_provider()
+    };
+    let config = ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])?
+        .with_no_client_auth()
+        .with_cert_resolver(resolver);
+    Ok(config)
+}
+
+/// Builds and validates a [`CertifiedKey`] from DER certificate chain + private key
+/// using the active `aws-lc-rs` crypto provider.
+pub fn certified_key_from_der(
+    certs: Vec<CertificateDer<'static>>,
+    key: PrivateKeyDer<'static>,
+    strict_pq: bool,
+) -> Result<Arc<CertifiedKey>, PqError> {
+    let provider = if strict_pq {
+        pq_strict_crypto_provider()
+    } else {
+        pq_crypto_provider()
+    };
+    let signing_key = provider.key_provider.load_private_key(key)?;
+    let certified = CertifiedKey::new(certs, signing_key);
+    certified.keys_match()?;
+    Ok(Arc::new(certified))
 }

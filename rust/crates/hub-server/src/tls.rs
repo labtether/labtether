@@ -12,7 +12,8 @@ use hyper::server::conn::http1;
 use hyper::service::{Service, service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
-use labtether_pq_crypto::pq_server_config;
+use labtether_pq_crypto::{pq_server_config, pq_server_config_with_resolver};
+use rustls::server::ResolvesServerCert;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, watch};
@@ -101,6 +102,49 @@ where
     F: Future<Output = ()> + Send + 'static,
 {
     let server_config = pq_server_config(certs, key, strict_pq)
+        .map_err(|err| format!("failed to build post-quantum TLS server config: {err}"))?;
+    let acceptor = TlsAcceptor::from(Arc::new(server_config));
+    serve_pq_tls_with_acceptor_and_limits(listener, app, acceptor, limits, shutdown).await;
+    Ok(())
+}
+
+/// Serves an Axum [`Router`] over post-quantum TLS 1.3 with a dynamic certificate resolver
+/// (used for zero-downtime ACME certificate issuance and renewal).
+pub async fn serve_pq_tls_with_resolver<F>(
+    listener: TcpListener,
+    app: Router,
+    resolver: Arc<dyn ResolvesServerCert>,
+    strict_pq: bool,
+    shutdown: F,
+) -> Result<(), String>
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    serve_pq_tls_with_resolver_and_limits(
+        listener,
+        app,
+        resolver,
+        strict_pq,
+        TlsServeLimits::default(),
+        shutdown,
+    )
+    .await
+}
+
+/// Serves an Axum [`Router`] over post-quantum TLS 1.3 with a dynamic certificate resolver
+/// and explicit connection/HTTP limits.
+pub async fn serve_pq_tls_with_resolver_and_limits<F>(
+    listener: TcpListener,
+    app: Router,
+    resolver: Arc<dyn ResolvesServerCert>,
+    strict_pq: bool,
+    limits: TlsServeLimits,
+    shutdown: F,
+) -> Result<(), String>
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    let server_config = pq_server_config_with_resolver(resolver, strict_pq)
         .map_err(|err| format!("failed to build post-quantum TLS server config: {err}"))?;
     let acceptor = TlsAcceptor::from(Arc::new(server_config));
     serve_pq_tls_with_acceptor_and_limits(listener, app, acceptor, limits, shutdown).await;

@@ -20,8 +20,6 @@ are in the tag `v2.0.0` and in the [docs](https://labtether.com/docs).
   liveness, but it does not push metrics via `remote_write`.
 - **The encryption key cannot be replaced.** No command encrypts the saved
   secrets again with a new key.
-- **The Hub does not get certificates from Let's Encrypt.** Use your own
-  certificate or a proxy.
 
 ## Devices and connections
 
