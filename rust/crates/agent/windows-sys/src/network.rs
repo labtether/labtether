@@ -61,6 +61,11 @@ fn format_mac(bytes: &[u8], len: u32) -> String {
     )
 }
 
+/// Converts a Win32 `IN_ADDR` (`S_un.S_addr`, stored in network byte order) into an `Ipv4Addr`.
+fn ipv4_from_s_addr(raw: u32) -> Ipv4Addr {
+    Ipv4Addr::from(raw.to_ne_bytes())
+}
+
 fn read_unicast_ips(adapter: &IP_ADAPTER_ADDRESSES_LH) -> Vec<String> {
     let mut ips = Vec::new();
     let mut cursor = adapter.FirstUnicastAddress;
@@ -78,7 +83,7 @@ fn read_unicast_ips(adapter: &IP_ADAPTER_ADDRESSES_LH) -> Vec<String> {
                 let addr_in = unsafe { &*(sock as *const SOCKADDR_IN) };
                 // SAFETY: reading `S_un.S_addr` from a valid `IN_ADDR` union.
                 let raw = unsafe { addr_in.sin_addr.S_un.S_addr };
-                let ip = IpAddr::V4(Ipv4Addr::from(u32::from_ne_bytes(raw.to_ne_bytes())));
+                let ip = IpAddr::V4(ipv4_from_s_addr(raw));
                 ips.push(format!("{ip}/{prefix}"));
             } else if family == AF_INET6 && prefix <= 128 {
                 // SAFETY: `family == AF_INET6` confirms `sock` holds a `SOCKADDR_IN6`.
@@ -167,4 +172,17 @@ pub fn list_interfaces() -> io::Result<Vec<InterfaceInfo>> {
         cursor = adapter.Next;
     }
     Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Risk: `IN_ADDR.S_un.S_addr` is stored in network byte order; converting it through
+    /// `Ipv4Addr::from(u32)` reverses every Windows IPv4 address on little-endian hosts.
+    #[test]
+    fn ipv4_from_s_addr_preserves_network_byte_order() {
+        let raw = u32::from_ne_bytes([192, 0, 2, 10]);
+        assert_eq!(ipv4_from_s_addr(raw), Ipv4Addr::new(192, 0, 2, 10));
+    }
 }
