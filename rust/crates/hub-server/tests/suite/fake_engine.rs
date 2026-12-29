@@ -95,6 +95,15 @@ impl Engine {
 
     /// A container that runs an image which the registry has a newer version of.
     pub fn add_running(&self, name: &str, image: &str, labels: Value) -> String {
+        self.add_with_state(name, image, labels, true)
+    }
+
+    /// A stopped container, used to seed interrupted-swap crash states.
+    pub fn add_stopped(&self, name: &str, image: &str, labels: Value) -> String {
+        self.add_with_state(name, image, labels, false)
+    }
+
+    fn add_with_state(&self, name: &str, image: &str, labels: Value, running: bool) -> String {
         let mut world = self.world();
         let (id, image_id) = (world.next(), format!("sha256:{}", world.next()));
         world.images.insert(image.to_owned(), image_id.clone());
@@ -103,7 +112,7 @@ impl Engine {
             name: name.to_owned(),
             body: json!({"Image": image, "Env": ["TOKEN=s3cret"], "Labels": labels}),
             image_id,
-            running: true,
+            running,
         });
         id
     }

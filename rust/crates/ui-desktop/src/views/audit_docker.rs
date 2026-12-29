@@ -6,6 +6,14 @@ pub(super) fn words(event: &str) -> Option<Words> {
     Some(match event {
         "container.create" => say("created {}", "create {}", "a container"),
         "container.update" => say("updated {}", "update {}", "a container"),
+        "container.update.started" => {
+            say("started updating {}", "start updating {}", "a container")
+        }
+        "container.update.recovered" => say(
+            "recovered an interrupted update of {}",
+            "recover {}",
+            "a container",
+        ),
         "container.remove" => say("removed {}", "remove {}", "a container"),
         "container.environment" => say(
             "read the environment of {}",

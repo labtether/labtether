@@ -83,6 +83,9 @@ impl ConnectorsApiState {
         if let Some(demo) = self.demo_data() {
             return Ok(demo.live_containers.clone());
         }
+        if self.has_pending_swaps() {
+            self.try_recover_pending_swaps();
+        }
         let mut asked = JoinSet::new();
         for (id, name, client) in self.docker_hosts()? {
             asked.spawn(async move { (client.list_containers(true).await, id, name) });

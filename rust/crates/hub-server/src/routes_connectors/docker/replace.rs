@@ -11,6 +11,8 @@ use labtether_connector_docker::{
     ConnectorError, ContainerAction, ContainerDetails, DockerClient, Recreation,
     RegistryCredentials, plain_reason,
 };
+use labtether_hub_db::pg_container_swaps::PgPendingSwapRow;
+use labtether_hub_db::unix_now;
 use tokio::time::sleep;
 
 use super::super::{ConnectorsApiState, require_bearer};
@@ -19,7 +21,6 @@ use super::create::pull;
 use super::detail::{inspect, newer_image};
 use super::{ApiError, refusal};
 use crate::access;
-use crate::audit_log::AuditLog;
 use crate::http_util::{finish_or_continue, random_id};
 
 /// A container can take minutes to stop when it was made so.
@@ -36,12 +37,15 @@ enum Outcome {
 }
 
 struct Swap<'a> {
+    state: &'a ConnectorsApiState,
+    connector_id: &'a str,
     client: &'a DockerClient,
     host: &'a str,
     old: &'a ContainerDetails,
     /// Name of the old container while the new one has its name.
     aside: String,
     was_running: bool,
+    actor: &'a str,
 }
 
 impl Swap<'_> {
@@ -51,11 +55,32 @@ impl Swap<'_> {
         } = self;
         let name = &old.name;
         change.step(format!("Replacing {name}"));
+        self.state
+            .record_pending_swap(PgPendingSwapRow {
+                id: self.aside.clone(),
+                connector_id: self.connector_id.to_owned(),
+                host_name: (*host).to_owned(),
+                container_name: name.clone(),
+                old_id: old.id.clone(),
+                new_id: None,
+                aside_name: self.aside.clone(),
+                was_running: self.was_running,
+                actor: self.actor.to_owned(),
+                started_unix: unix_now(),
+            })
+            .await;
         // Made under another name first, so a refusal costs no downtime.
         let new_name = format!("{}-new", self.aside);
-        let new_id = client.create_again(&new_name, again).await;
-        let new_id =
-            new_id.map_err(|err| refusal(host, &format!("create the new {name}"), &err))?;
+        let new_id = match client.create_again(&new_name, again).await {
+            Ok(id) => id,
+            Err(err) => {
+                self.state.clear_pending_swap(&self.aside).await;
+                return Err(refusal(host, &format!("create the new {name}"), &err));
+            }
+        };
+        self.state
+            .set_pending_swap_new_id(&self.aside, &new_id)
+            .await;
         let result = async {
             self.stop_old().await?;
             self.rename(&old.id, &self.aside).await?;
@@ -66,17 +91,27 @@ impl Swap<'_> {
             Ok::<(), String>(())
         };
         if let Err(problem) = result.await {
-            return Err(self.go_back(&new_id, problem).await);
+            let (err, restored) = self.go_back(&new_id, problem).await;
+            if restored {
+                self.state.clear_pending_swap(&self.aside).await;
+            }
+            return Err(err);
         }
         let removed = client.remove_container(&old.id, true).await;
-        removed.map_err(|err| {
-            let reason = refusal(host, &format!("remove the old {name}"), &err);
-            let reason = reason.message();
-            let aside = &self.aside;
-            ApiError::bad_gateway(format!(
-                "{name} runs on the new image. {reason} It is stopped and called {aside}."
-            ))
-        })
+        match removed {
+            Ok(()) | Err(ConnectorError::HttpStatus { status: 404, .. }) => {
+                self.state.clear_pending_swap(&self.aside).await;
+                Ok(())
+            }
+            Err(err) => {
+                let reason = refusal(host, &format!("remove the old {name}"), &err);
+                let reason = reason.message();
+                let aside = &self.aside;
+                Err(ApiError::bad_gateway(format!(
+                    "{name} runs on the new image. {reason} It is stopped and called {aside}."
+                )))
+            }
+        }
     }
 
     async fn stop_old(&self) -> Result<(), String> {
@@ -128,7 +163,8 @@ impl Swap<'_> {
     }
 
     /// Removes the new container and gives the old one its name and its state back.
-    async fn go_back(&self, new_id: &str, problem: String) -> ApiError {
+    /// Returns `(error, restored_cleanly)`.
+    async fn go_back(&self, new_id: &str, problem: String) -> (ApiError, bool) {
         let name = &self.old.name;
         let removed = self.client.remove_container(new_id, true).await;
         let back = async {
@@ -150,11 +186,20 @@ impl Swap<'_> {
                 Err(err) => Err(self.refused(&format!("start the old {name}"), &err)),
             }
         };
-        ApiError::bad_gateway(match back.await {
-            Ok(()) if self.was_running => format!("{problem} {name} runs on the old image again."),
-            Ok(()) => format!("{problem} {name} is still on the old image."),
-            Err(second) => format!("{problem} {second} The old {name} is stopped."),
-        })
+        match back.await {
+            Ok(()) if self.was_running => (
+                ApiError::bad_gateway(format!("{problem} {name} runs on the old image again.")),
+                true,
+            ),
+            Ok(()) => (
+                ApiError::bad_gateway(format!("{problem} {name} is still on the old image.")),
+                true,
+            ),
+            Err(second) => (
+                ApiError::bad_gateway(format!("{problem} {second} The old {name} is stopped.")),
+                false,
+            ),
+        }
     }
 
     fn refused(&self, what: &str, err: &ConnectorError) -> String {
@@ -163,12 +208,12 @@ impl Swap<'_> {
 }
 
 async fn replace(
+    state: &ConnectorsApiState,
+    (connector_id, host): (&str, &str),
     client: &DockerClient,
-    host: &str,
     old: &ContainerDetails,
     auth: Option<&RegistryCredentials>,
     change: &Change,
-    audit: &AuditLog,
     actor: &str,
 ) -> Result<Outcome, ApiError> {
     let image = newer_image(old).map_err(ApiError::conflict)?;
@@ -191,17 +236,21 @@ async fn replace(
     if newest.id == old.image_id {
         return Ok(Outcome::AlreadyNewest);
     }
-    let state = &old.state;
+    let state_of = &old.state;
     let swap = Swap {
+        state,
+        connector_id,
         client,
         host,
         old,
         aside: random_id(&format!("{}-old", old.name)),
-        was_running: state.running || state.restarting || state.paused,
+        was_running: state_of.running || state_of.restarting || state_of.paused,
+        actor,
     };
     let again = old.on_new_image(&old.image, &before.config);
     let target = format!("{} on {host}", old.name);
-    audit
+    state
+        .audit
         .record_for(
             actor,
             "container.update.started",
@@ -220,6 +269,7 @@ pub(super) async fn update(
     headers: HeaderMap,
 ) -> Result<(StatusCode, Json<ContainerChange>), ApiError> {
     require_bearer(&state, &headers)?;
+    state.recover_pending_swaps().await;
     let (host, client) = state.docker_host(&id)?;
     let old = inspect(&client, &host, &container_id).await?;
     let image = newer_image(&old).map_err(ApiError::conflict)?;
@@ -229,9 +279,20 @@ pub(super) async fn update(
     let running = change.record();
     let actor = access::actor();
     let audit = state.audit.clone();
+    let swap_state = state.clone();
+    let connector_id = id.clone();
     let work = async move {
         let (name, image) = (&old.name, &old.image);
-        let result = replace(&client, &host, &old, auth.as_ref(), &change, &audit, &actor).await;
+        let result = replace(
+            &swap_state,
+            (&connector_id, &host),
+            &client,
+            &old,
+            auth.as_ref(),
+            &change,
+            &actor,
+        )
+        .await;
         let target = format!("{name} on {host}");
         let (outcome, detail, message) = match &result {
             Ok(Outcome::Updated) => (

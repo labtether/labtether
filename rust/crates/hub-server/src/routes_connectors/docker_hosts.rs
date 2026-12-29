@@ -247,6 +247,7 @@ impl ConnectorsApiState {
                 .unwrap_or_else(PoisonError::into_inner);
             saved.remove(id);
         }
+        self.clear_pending_swaps_for_host(id).await;
         if let Some(collector) = &self.hosts.collector {
             let removed = collector.remove_docker_target(id).await;
             removed.map_err(|err| not_saved(id, err))?;

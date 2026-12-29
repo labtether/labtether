@@ -421,6 +421,7 @@ impl AppState {
         self.auth.hydrate_from_pg().await?;
         self.connectors.hydrate_from_pg().await?;
         self.connections.hydrate_from_pg().await?;
+        self.connectors.recover_pending_swaps().await;
         self.ops_control.hydrate_from_pg().await?;
         self.v2_compat.hydrate_from_pg().await?;
         self.notifications.hydrate_from_pg().await?;

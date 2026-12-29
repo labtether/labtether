@@ -91,6 +91,7 @@ pub struct ConnectorsApiState {
     registries: DockerRegistries,
     connections: Option<Connections>,
     changes: docker::ContainerChanges,
+    swaps: docker::PendingSwaps,
     demo: Arc<RwLock<Option<Arc<DemoConnectorsData>>>>,
 }
 
@@ -125,6 +126,7 @@ impl ConnectorsApiState {
             registries: DockerRegistries::default(),
             connections: None,
             changes: docker::ContainerChanges::default(),
+            swaps: docker::PendingSwaps::default(),
             demo: Arc::default(),
         }
     }
@@ -175,7 +177,8 @@ impl ConnectorsApiState {
             .await
             .map_err(|e| format!("hydrate connectors metadata: {e}"))?;
         self.load_docker_hosts().await?;
-        self.load_docker_registries().await
+        self.load_docker_registries().await?;
+        self.load_pending_swaps().await
     }
 
     pub fn allow_token(&self, token: &str) {

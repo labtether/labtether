@@ -7,6 +7,7 @@ mod create;
 mod detail;
 mod images;
 mod logs;
+mod recovery;
 mod replace;
 
 use axum::Router;
@@ -18,6 +19,7 @@ use super::errors::ApiError;
 
 pub(super) use changes::ContainerChanges;
 pub(super) use create::create;
+pub(super) use recovery::PendingSwaps;
 
 pub(super) fn routes() -> Router<ConnectorsApiState> {
     const CONTAINER: &str = "/api/v2/connectors/docker/{id}/containers/{container_id}";
