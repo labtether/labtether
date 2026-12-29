@@ -7,8 +7,9 @@ mod telemetry;
 
 use std::fmt;
 
-use sqlx::PgPool;
 use thiserror::Error;
+
+use crate::db_pool::DbPool;
 
 pub use device_history::PgMetricAverage;
 pub use ops::{
@@ -28,26 +29,26 @@ pub enum PgTelemetryOpsError {
     Database(#[from] sqlx::Error),
 }
 
-/// PostgreSQL repository for tables defined in migrations 0007 and 0008.
+/// Persistence repository for tables defined in migrations 0007 and 0008 (PG or SQLite).
 #[derive(Clone)]
 pub struct PgTelemetryOpsRepo {
-    pool: PgPool,
+    pool: DbPool,
 }
 
 impl fmt::Debug for PgTelemetryOpsRepo {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PgTelemetryOpsRepo")
-            .field("pool_size", &self.pool.size())
+            .field("pool", &self.pool)
             .finish()
     }
 }
 
 impl PgTelemetryOpsRepo {
-    pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub fn new(pool: impl Into<DbPool>) -> Self {
+        Self { pool: pool.into() }
     }
 
-    pub fn pool(&self) -> &PgPool {
+    pub fn pool(&self) -> &DbPool {
         &self.pool
     }
 }

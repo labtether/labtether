@@ -5,8 +5,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::backup::HubSnapshot;
-use crate::postgres::PostgresStore;
-use crate::store::{HubStore, StoreError, unix_now};
+use crate::db_pool::PersistentStore;
+use crate::store::{StoreError, unix_now};
 
 /// Database administration subcommand accepted by `labtether-hub-rs`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,7 +43,7 @@ pub fn parse_db_cli_command(args: &[String]) -> Result<Option<DbCliCommand>, Str
     }
 }
 
-/// Connects to PostgreSQL, applies migrations, and runs a database subcommand.
+/// Connects to SQLite or PostgreSQL, applies migrations, and runs a database subcommand.
 pub async fn run_db_cli_command(
     database_url: &str,
     cmd: DbCliCommand,
@@ -53,7 +53,9 @@ pub async fn run_db_cli_command(
             "DATABASE_URL must not be empty".into(),
         )));
     }
-    let store = PostgresStore::connect_and_migrate(database_url).await?;
+    let store = PersistentStore::connect_and_migrate(database_url)
+        .await?
+        .into_hub_store();
     match cmd {
         DbCliCommand::Migrate => Ok("migrations applied".to_owned()),
         DbCliCommand::Backup { output_path } => {
