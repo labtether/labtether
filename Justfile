@@ -15,7 +15,7 @@ check:
     python3 scripts/ci/check-debug-secrets.py
     python3 scripts/ci/test_debug_secrets.py
     ./scripts/check-docs.sh
-    cd services/push-relay && node --test
+    cd rust && cargo test --locked -p labtether-push-relay
     @if command -v actionlint >/dev/null 2>&1; then actionlint; fi
 
 # Loop 2: Rust workspace format, policy, deny, clippy, and nextest (run on QA host).

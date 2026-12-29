@@ -5,12 +5,13 @@
   "description": "APNs push relay that lets self-hosted LabTether Hubs reach the official iOS app.",
   "license": "Apache-2.0",
   "type": "module",
-  "main": "src/index.js",
+  "main": "build/worker.mjs",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test",
+    "build": "cargo run --manifest-path ../../rust/Cargo.toml --locked -p xtask --features web -- build-push-relay --out-dir build",
+    "test": "cargo test --manifest-path ../../rust/Cargo.toml --locked -p labtether-push-relay",
     "deploy": "wrangler deploy"
   },
   "devDependencies": {

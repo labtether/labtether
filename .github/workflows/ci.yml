@@ -106,18 +106,37 @@ jobs:
   push-relay-checks:
     name: Push relay Worker tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     defaults:
       run:
-        working-directory: services/push-relay
+        working-directory: rust
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - name: Setup Rust build cache
+        uses: ./.github/actions/setup-rust-build
         with:
-          node-version: "26.15.1"
-      - run: node --test
+          cache_key: ci-push-relay-linux-x64-stable
+          lint_components: "true"
+          targets: wasm32-unknown-unknown
+          save_cache: "false"
+          sccache_prefix: ci-linux-x64-v1
+          r2_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          r2_bucket: ${{ vars.LABTETHER_SCCACHE_R2_BUCKET }}
+          r2_access_key_id: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
+          r2_secret_access_key: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
+      - name: Run push relay tests, WASM lint, and Worker bundle build
+        run: |
+          set -euo pipefail
+          cargo test --locked -p labtether-push-relay
+          cargo clippy --locked --no-deps --target wasm32-unknown-unknown \
+            -p labtether-push-relay -p labtether-push-relay-worker -- -D warnings
+          out_dir="${RUNNER_TEMP}/push-relay-build"
+          cargo run --locked -p xtask --features web -- build-push-relay --out-dir "${out_dir}"
+          test -f "${out_dir}/worker.mjs"
+          test -f "${out_dir}/relay.js"
+          test -f "${out_dir}/relay.wasm"
 
   docs-checks:
     name: docs-checks

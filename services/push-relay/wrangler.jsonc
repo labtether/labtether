@@ -2,7 +2,10 @@
   // LabTether push relay. Deploy steps and the API are in README.md.
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "labtether-push-relay",
-  "main": "src/worker.js",
+  "main": "build/worker.mjs",
+  "build": {
+    "command": "cargo run --manifest-path ../../rust/Cargo.toml --locked -p xtask --features web -- build-push-relay --out-dir build"
+  },
   // The Watari business Cloudflare account.
   "account_id": "62f3a7e24e93220b32c39058daf55cbf",
   // Not newer than the workerd (1.20261019.1) bundled with the pinned wrangler 4.151.2.

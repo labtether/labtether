@@ -2,8 +2,8 @@
 
 Unified LabTether v3 monorepo: Rust + GPUI workspace (`rust/` — hub server,
 agents, CLI, protocol, post-quantum cryptography, connectors, desktop app,
-mobile FFI, and `xtask`) plus the Cloudflare iOS push relay Worker
-(`services/push-relay/`).
+mobile FFI, pure-Rust Cloudflare push relay Worker, and `xtask`) plus Wrangler
+deployment config (`services/push-relay/`).
 
 ## Read first
 
@@ -123,12 +123,13 @@ Read user-facing text once against this list before you ship it.
   - `just check` (runs `python3 scripts/ci/check-line-limit.py`,
     `python3 scripts/ci/check-private-info.py`,
     `python3 scripts/ci/check-debug-secrets.py` and its test, `./scripts/check-docs.sh`,
-    and `node --test` in `services/push-relay/`)
+    and `cargo test --locked -p labtether-push-relay`)
   - From `rust/` (or via `just rust-check` / `just check-linux` on the Linux
     QA host): `cargo fmt --all -- --check`, `cargo xtask check-policy`,
     `cargo deny check`, `cargo clippy --locked --no-deps --all-targets -p <pkg> -- -D warnings`,
     and `cargo nextest run --locked --profile gate -p <pkg>`
-  - From `services/push-relay/`: `node --test` when changing the push relay
+  - When changing the push relay: `cargo test --locked -p labtether-push-relay`
+    and `cargo clippy --locked --no-deps --target wasm32-unknown-unknown -p labtether-push-relay-worker -- -D warnings`
   - `./scripts/check-docs.sh` when changing docs
 - Merge with `gh pr merge <number> --auto`. This repo uses a merge queue: when
   the pull request's checks pass it joins the queue, which tests it on the
@@ -143,14 +144,14 @@ Read user-facing text once against this list before you ship it.
 - `rust/crates/protocol`, `rust/crates/pq-crypto` — wire types and post-quantum TLS/AEAD
 - `rust/crates/hub-db`, `rust/crates/hub-core`, `rust/crates/hub-server` — SQLite (default, WAL mode) and PostgreSQL 19 hub backend, HTTP/WS/MCP server
 - `rust/crates/agent/*` — cross-platform host agent (Linux, macOS, Windows)
-- `rust/crates/cli/*`, `rust/crates/client-core`, `rust/crates/mobile-ffi` — CLI, shared PQ HTTP client, UniFFI iOS core
+- `rust/crates/cli/*`, `rust/crates/client-core`, `rust/crates/mobile-ffi`, `rust/crates/push-relay` — CLI, shared PQ HTTP client, UniFFI iOS core, pure-Rust APNs push relay core
 - `rust/crates/connectors/*` — Proxmox, Docker, storage, and integration connectors
 - `rust/crates/ui-state`, `rust/crates/ui-kit`, `rust/crates/ui-desktop` — GPUI desktop UI (all 19 pages)
-- `rust/apps/*` — `labtether-hub-rs`, `labtether-agent-rs`, `labtether-cli-rs`, `labtether-desktop`, and `labtether-web`: the desktop app as WebAssembly, which the Hub serves to browsers
+- `rust/apps/*` — `labtether-hub-rs`, `labtether-agent-rs`, `labtether-cli-rs`, `labtether-desktop`, `labtether-web` (GPUI browser WASM), and `labtether-push-relay-worker` (Cloudflare Workers WASM push relay)
 - Code in `client-core`, `ui-state`, `ui-kit` and `ui-desktop` also runs in a browser: no threads, files, sockets or clocks of `std` or `tokio`. In `ui-desktop` take `spawn`, `sleep` and `timeout` from `crate::tasks`; what only one side has goes behind `cfg(target_family = "wasm")`
 - `rust/deploy/` — hardened Dockerfiles, `docker-compose.v3.yml` (`docker-compose.build.yml` builds its image from source), and agent installers; the setup guide is `rust/docs/set-up-labtether.md`
 - `rust/xtask/` — workspace verification, affected-crate selector, cutover audit, iOS XCFramework builder
-- `services/push-relay/` — Cloudflare Worker push relay for the iOS app
+- `services/push-relay/` — Wrangler config and docs for deploying the pure-Rust WASM push relay Worker
 
 ## Sibling repos
 

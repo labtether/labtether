@@ -13,10 +13,11 @@ notifications and Live Activity updates to the official iOS app
   one app install, nothing more. The app and its Hub(s) hold it; the relay
   stores only its SHA-256.
 
-Plain JavaScript ES modules with JSDoc types, no build step, no runtime
-dependencies. APNs is reached with plain `fetch` over HTTP/2. Requests from the
-custom domain use a signed HTTP hop to this same Worker's `workers.dev`
-address before contacting Apple.
+Pure-Rust core (`rust/crates/push-relay`) compiled to WebAssembly for Cloudflare
+Workers (`rust/apps/labtether-push-relay-worker`) via
+`cargo run --manifest-path ../../rust/Cargo.toml --locked -p xtask --features web -- build-push-relay --out-dir build`.
+APNs is reached with `fetch` over HTTP/2. Requests from the custom domain use a
+signed HTTP hop to this same Worker's `workers.dev` address before contacting Apple.
 
 The calls the iOS app makes (relay and Hub) are in `IOS-CONTRACT.md`.
 
@@ -207,7 +208,7 @@ connection returned Cloudflare `520` from the custom domain while the same
 code and key succeeded through `workers.dev`. Loopback and private service
 bindings also kept the failing connection context.
 
-`src/worker.js` keeps registration lookup, payload validation, caller limits,
+`rust/crates/push-relay` keeps registration lookup, payload validation, caller limits,
 per-registration limits and dead-token cleanup in the normal API handler.
 Only the resulting Apple request crosses the signed HTTP hop. The internal
 `/_internal/apns` handler is accepted only on `APNS_EGRESS_ORIGIN`; unsigned,
@@ -252,10 +253,16 @@ global Authenticated Origin Pulls to fix relay delivery.
 ## Tests
 
 ```sh
-npm test   # node --test, no install needed
+cd ../../rust
+cargo test --locked -p labtether-push-relay
+cargo clippy --locked --no-deps --target wasm32-unknown-unknown \
+  -p labtether-push-relay -p labtether-push-relay-worker -- -D warnings
+cargo run --locked -p xtask --features web -- build-push-relay \
+  --out-dir ../services/push-relay/build
 ```
 
-Tests use Node's built-in runner with fakes for KV, the rate-limiting
-binding and APNs (`test-support/fakes.js`). They never contact Apple.
+Native tests run in milliseconds with in-memory fakes for KV, rate limiters,
+APNs fetch, and P-256 ES256 signing (`rust/crates/push-relay/tests/`). They
+never contact Apple.
 
 License: Apache-2.0, see `LICENSE`.

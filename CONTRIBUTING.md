@@ -25,7 +25,7 @@ labeled as a feature request.
 |---|---|
 | Rust | Latest stable (`rustup update stable`; tracked by `rust/rust-toolchain.toml`) |
 | Docker + Compose | Recent stable (for PostgreSQL 19 and v3 Hub container builds) |
-| Node.js | 26.x (for `services/push-relay` tests and markdown lint) |
+| Node.js | 26.x (only for markdown lint and `wrangler deploy` of the Rust WASM push relay) |
 | Python | 3.11+ (for `scripts/ci/check-line-limit.py` and `check-private-info.py`) |
 | macOS MetalToolchain | Required on macOS to compile GPUI shaders (`xcodebuild -downloadComponent MetalToolchain`) |
 

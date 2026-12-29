@@ -168,7 +168,7 @@ change does not authorize native signing, publication or production operations:
 
 | Repository | Required proof |
 |---|---|
-| Hub (`labtether/labtether`) | `cargo fmt`, `cargo clippy -D warnings`, `cargo deny check`, `cargo xtask check-policy`, `cargo nextest` (headless + GPUI + SQLite + live Postgres 19), push-relay `node --test`, CodeQL, `smoke-docker` |
+| Hub (`labtether/labtether`) | `cargo fmt`, `cargo clippy -D warnings`, `cargo deny check`, `cargo xtask check-policy`, `cargo nextest` (headless + GPUI + SQLite + live Postgres 19), push-relay Rust tests + `wasm32` Worker build, `smoke-docker` |
 | iOS (`labtether/labtether-ios`) | `LabTetherCore.xcframework` PQ TLS 1.3 handshake checks, Xcode build/test, entitlement review, archive/signature inspection |
 | Home Assistant (`labtether/labtether-homeassistant`) | supported Python matrix, component tests, dependency audit, packaging validation |
 | Website (`labtether/labtether-website`) | supported Node/npm install, dependency policy, test/lint/build, Cloudflare worker runtime smoke |
