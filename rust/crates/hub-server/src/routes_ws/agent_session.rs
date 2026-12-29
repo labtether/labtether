@@ -258,6 +258,7 @@ async fn handle_client_frame(
         | BrokerFrame::DeviceCredential { .. }
         | BrokerFrame::TerminalStart { .. }
         | BrokerFrame::TerminalResize { .. }
+        | BrokerFrame::TerminalBreak { .. }
         | BrokerFrame::TerminalAck { .. } => {
             send_nonblocking_error(outbound_weak, "unexpected client frame".to_owned());
         }

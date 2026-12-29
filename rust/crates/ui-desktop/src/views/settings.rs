@@ -29,6 +29,7 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
             .gap(px(28.0))
             .child(section(section_title("Hub connection"), hub(ui, cx)))
             .children(super::connections::list(ui, cx))
+            .children(super::consoles::list(ui, cx))
             .children(channels::sections(ui, cx))
             .children(agent_updates::settings_section(ui, cx))
             .child(section(section_title("Keyboard shortcuts"), shortcuts(cx)))

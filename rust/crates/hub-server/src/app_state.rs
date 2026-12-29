@@ -33,9 +33,10 @@ use crate::sign_in_limit::{SignInLimit, TrustedProxies};
 use crate::topology_edges::TopologyEdges;
 use crate::ws_broker::{AgentBroker, RealtimeEventBus, TerminalSessionBroker};
 use crate::{
-    AdminApiState, AuthApiState, Connections, ConnectorsApiState, FilesApiState, FleetApiState,
-    McpState, OpsControlState, ParityApiState, PgDomainSummary, PgHubRepos, RealtimeApiState,
-    RemoteViewState, StacksApiState, V2CompatState, WsApiState, apply_builtin_migrations,
+    AdminApiState, AuthApiState, Connections, ConnectorsApiState, Consoles, FilesApiState,
+    FleetApiState, McpState, OpsControlState, ParityApiState, PgDomainSummary, PgHubRepos,
+    RealtimeApiState, RemoteViewState, StacksApiState, V2CompatState, WsApiState,
+    apply_builtin_migrations,
 };
 
 mod parts;
@@ -59,6 +60,7 @@ pub struct AppState {
     auth: AuthApiState,
     connectors: ConnectorsApiState,
     connections: Connections,
+    consoles: Consoles,
     realtime: RealtimeApiState,
     remote_view: RemoteViewState,
     ops_control: OpsControlState,
@@ -241,6 +243,7 @@ impl AppState {
         .with_audit(audit.clone())
         .with_devices(devices.clone())
         .with_recordings(recordings.clone());
+        let consoles = Consoles::new(pg.clone(), key.clone(), realtime.clone());
         let remote_view =
             RemoteViewState::new(Arc::clone(&api_tokens), Arc::clone(&agents), audit.clone())
                 .with_recordings(recordings.clone());
@@ -364,6 +367,7 @@ impl AppState {
             auth,
             connectors,
             connections,
+            consoles,
             realtime,
             remote_view,
             ops_control,
@@ -423,6 +427,7 @@ impl AppState {
         self.auth.hydrate_from_pg().await?;
         self.connectors.hydrate_from_pg().await?;
         self.connections.hydrate_from_pg().await?;
+        self.consoles.hydrate_from_pg().await?;
         self.connectors.recover_pending_swaps().await;
         self.ops_control.hydrate_from_pg().await?;
         self.v2_compat.hydrate_from_pg().await?;

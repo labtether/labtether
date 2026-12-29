@@ -111,6 +111,10 @@ impl AppState {
         &self.connections
     }
 
+    pub fn consoles(&self) -> &Consoles {
+        &self.consoles
+    }
+
     pub fn realtime(&self) -> &RealtimeApiState {
         &self.realtime
     }

@@ -91,15 +91,18 @@ impl Shared {
 pub(crate) struct Line {
     pub input: mpsc::Sender<Vec<u8>>,
     pub size: watch::Sender<GridSize>,
+    pub send_break: mpsc::Sender<()>,
 }
 
-/// A terminal that a person opened. Dropping it ends the terminal.
+/// A terminal or console that a person opened. Dropping it ends the session.
 pub struct TerminalRequest {
     pub(super) asset_id: String,
+    pub(super) is_console: bool,
     pub(super) shared: Arc<Shared>,
     /// What is typed. It closes with the tab.
     pub(super) input: mpsc::Receiver<Vec<u8>>,
     pub(super) size: watch::Receiver<GridSize>,
+    pub(super) breaks: mpsc::Receiver<()>,
 }
 
 #[derive(Serialize)]
@@ -119,18 +122,43 @@ enum News {
 }
 
 impl TerminalRequest {
+    /// Exposes the target ID and console flag to unit tests.
+    #[cfg(test)]
+    pub(crate) fn test_target(&self) -> (String, bool) {
+        (self.asset_id.clone(), self.is_console)
+    }
+
     /// A terminal on a device, and the line that keeps it open.
     pub(super) fn new(asset_id: String) -> (Self, Arc<Line>) {
+        Self::build(asset_id, false)
+    }
+
+    /// An IPMI SOL or hardware serial console, and the line that keeps it open.
+    pub(super) fn new_console(console_id: String) -> (Self, Arc<Line>) {
+        Self::build(console_id, true)
+    }
+
+    fn build(asset_id: String, is_console: bool) -> (Self, Arc<Line>) {
         let (input, typed) = mpsc::channel(INPUT_PIECES);
         let (size, sizes) = watch::channel(FIRST_SIZE);
+        let (send_break, breaks) = mpsc::channel(8);
         let screen = Screen::new(FIRST_SIZE, input.downgrade());
         let request = Self {
             asset_id,
+            is_console,
             shared: Arc::new(Shared::new(screen)),
             input: typed,
             size: sizes,
+            breaks,
         };
-        (request, Arc::new(Line { input, size }))
+        (
+            request,
+            Arc::new(Line {
+                input,
+                size,
+                send_break,
+            }),
+        )
     }
 
     /// Says why the terminal ended. Only the first reason counts.
@@ -153,7 +181,7 @@ impl TerminalRequest {
             () = async { while closed.changed().await.is_ok() {} } => return,
         };
         let reason = match opened {
-            Ok(socket) => {
+            Ok((socket, session_id)) => {
                 self.shared.enter(Phase::Open);
                 let (sender, receiver) = socket.split();
                 let shared = Arc::clone(&self.shared);
@@ -161,7 +189,7 @@ impl TerminalRequest {
                 // Hub could wait for each other for ever.
                 tokio::select! {
                     reason = read(receiver, &shared) => reason,
-                    () = self.write(sender) => LOST.to_owned(),
+                    () = self.write(sender, &hub, &session_id) => LOST.to_owned(),
                 }
             }
             Err(failure) => failure.message(hub.client.base_url().as_str()),
@@ -169,23 +197,44 @@ impl TerminalRequest {
         self.end(&reason);
     }
 
-    async fn open(&self, hub: &Hub) -> Result<Socket, HubFailure> {
+    async fn open(&self, hub: &Hub) -> Result<(Socket, String), HubFailure> {
         let GridSize { columns, rows } = *self.size.borrow();
-        let call = hub.client.open_terminal(&self.asset_id, columns, rows);
-        let session = match timeout(OPEN_TIMEOUT, call).await {
-            Ok(Ok(session)) => session,
-            Ok(Err(error)) => return Err(hub.explain(&error).await),
-            Err(_) => return Err(HubFailure::NoAnswer),
+        let session = if self.is_console {
+            match timeout(
+                OPEN_TIMEOUT,
+                hub.client
+                    .open_console_terminal(&self.asset_id, columns, rows),
+            )
+            .await
+            {
+                Ok(Ok(session)) => session,
+                Ok(Err(error)) => return Err(hub.explain(&error).await),
+                Err(_) => return Err(HubFailure::NoAnswer),
+            }
+        } else {
+            match timeout(
+                OPEN_TIMEOUT,
+                hub.client.open_terminal(&self.asset_id, columns, rows),
+            )
+            .await
+            {
+                Ok(Ok(session)) => session,
+                Ok(Err(error)) => return Err(hub.explain(&error).await),
+                Err(_) => return Err(HubFailure::NoAnswer),
+            }
         };
         let is_recorded = &self.shared.is_recorded;
         is_recorded.store(session.recorded, Ordering::Release);
+        let session_id = session.session_id().to_owned();
         let sockets = hub.events.as_ref().ok_or(HubFailure::NoAnswer)?;
         let socket = sockets.open_at(&session.socket_path()).await;
-        socket.ok_or(HubFailure::NoAnswer)
+        socket
+            .map(|sock| (sock, session_id))
+            .ok_or(HubFailure::NoAnswer)
     }
 
     /// Sends what a person types until the tab closes or the connection breaks.
-    async fn write(&mut self, mut socket: SplitSink<Socket, Message>) {
+    async fn write(&mut self, mut socket: SplitSink<Socket, Message>, hub: &Hub, session_id: &str) {
         let mut resize_at: Option<Instant> = Some(Instant::now());
         let mut sent_size = None;
         loop {
@@ -203,6 +252,10 @@ impl TerminalRequest {
                         return;
                     }
                 },
+                Some(()) = self.breaks.recv() => {
+                    let _ = timeout(OPEN_TIMEOUT, hub.client.send_terminal_break(session_id)).await;
+                    continue;
+                }
                 Ok(()) = self.size.changed() => {
                     resize_at.get_or_insert_with(|| Instant::now() + RESIZE_PAUSE);
                     continue;

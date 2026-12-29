@@ -81,6 +81,8 @@ impl DesktopShell {
                 .map(|it| RecordKind::Link(it.into())),
             Kind::Connection => find(&self.state.admin.connections, id, |it| &it.id)
                 .map(|it| RecordKind::Connection(it.into())),
+            Kind::Console => find(&self.state.admin.consoles, id, |it| &it.id)
+                .map(|it| RecordKind::Console(it.into())),
         };
         if let Some(form) = form {
             self.open_record(form, window, cx);

@@ -185,11 +185,15 @@ pub enum AgentWsFrame {
         request_id: String,
         reply: AgentCommandReply,
     },
-    /// Opens a shell. Sent only to a device that offers a terminal.
+    /// Opens a shell or local serial console. Sent only to a device that offers a terminal.
     TerminalStart {
         session_id: String,
         cols: i64,
         rows: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        serial_device: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        baud_rate: Option<u32>,
     },
     TerminalStarted {
         session_id: String,
@@ -207,6 +211,10 @@ pub enum AgentWsFrame {
         session_id: String,
         cols: i64,
         rows: i64,
+    },
+    /// Sends a serial line BREAK to an active hardware serial session.
+    TerminalBreak {
+        session_id: String,
     },
     TerminalClose {
         session_id: String,

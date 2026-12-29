@@ -50,11 +50,15 @@ pub enum BrokerFrame {
         request_id: String,
         reply: CommandReply,
     },
-    /// Opens a shell. Sent only to an agent that offers a terminal.
+    /// Opens a shell or local serial console. Sent only to an agent that offers a terminal.
     TerminalStart {
         session_id: String,
         cols: i64,
         rows: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        serial_device: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        baud_rate: Option<u32>,
     },
     TerminalStarted {
         session_id: String,
@@ -73,6 +77,10 @@ pub enum BrokerFrame {
         session_id: String,
         cols: i64,
         rows: i64,
+    },
+    /// Sends a serial BREAK signal to a hardware serial console session on the agent.
+    TerminalBreak {
+        session_id: String,
     },
     TerminalClose {
         session_id: String,

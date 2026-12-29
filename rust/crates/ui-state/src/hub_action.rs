@@ -107,6 +107,8 @@ pub enum HubAction {
     RemoveDockerHost(Target),
     TestConnection(Target),
     RemoveConnection(Target),
+    TestConsole(Target),
+    RemoveConsole(Target),
     /// The target is one device, or called "3 agents".
     UpdateAgents {
         target: Target,
@@ -188,8 +190,10 @@ impl HubAction {
             Self::SetUserEnabled(_, false) => "Disable",
             Self::RevokeApiKey(_) | Self::RevokeEnrollmentToken(_) => "Revoke",
             Self::RevokeDeviceAccess(_) => "Revoke access",
-            Self::TestDockerHost(_) | Self::TestConnection(_) => "Test",
-            Self::RemoveDockerHost(_) | Self::RemoveConnection(_) => "Remove",
+            Self::TestDockerHost(_) | Self::TestConnection(_) | Self::TestConsole(_) => "Test",
+            Self::RemoveDockerHost(_) | Self::RemoveConnection(_) | Self::RemoveConsole(_) => {
+                "Remove"
+            }
             Self::SignOut(_) => "Sign out",
             Self::Device(action) => action.label(),
             Self::SignIn(action) => action.label(),
@@ -216,8 +220,10 @@ impl HubAction {
                 ContainerAction::Restart => "Restarting",
             },
             Self::RunAction(_) | Self::RunSchedule(_) => "Running",
-            Self::TestDockerHost(_) | Self::TestConnection(_) => "Testing",
-            Self::RemoveDockerHost(_) | Self::RemoveConnection(_) => "Removing",
+            Self::TestDockerHost(_) | Self::TestConnection(_) | Self::TestConsole(_) => "Testing",
+            Self::RemoveDockerHost(_) | Self::RemoveConnection(_) | Self::RemoveConsole(_) => {
+                "Removing"
+            }
             Self::DeleteGroup(_)
             | Self::DeleteLink(_)
             | Self::DeleteAction(_)
@@ -258,6 +264,7 @@ impl HubAction {
                 | Self::RevokeDeviceAccess(_)
                 | Self::RemoveDockerHost(_)
                 | Self::RemoveConnection(_)
+                | Self::RemoveConsole(_)
                 | Self::Guest(
                     _,
                     GuestAction::Restart | GuestAction::ShutDown | GuestAction::Stop
@@ -296,6 +303,9 @@ impl HubAction {
             }
             Self::RemoveConnection(_) => {
                 Some("Its devices and containers leave the lists. Nothing changes on the server.")
+            }
+            Self::RemoveConsole(_) => {
+                Some("Its saved address and password are removed from the Hub.")
             }
             Self::Guest(_, GuestAction::Stop) => {
                 Some("Its power is cut at once. What it has not written to disk is lost.")
@@ -375,8 +385,12 @@ impl HubAction {
                 let word = if *on { "enabled" } else { "disabled" };
                 format!("{target} is {word}.")
             }
-            Self::TestDockerHost(_) | Self::TestConnection(_) => format!("{target} answered."),
-            Self::RemoveDockerHost(_) | Self::RemoveConnection(_) => format!("Removed {target}."),
+            Self::TestDockerHost(_) | Self::TestConnection(_) | Self::TestConsole(_) => {
+                format!("{target} answered.")
+            }
+            Self::RemoveDockerHost(_) | Self::RemoveConnection(_) | Self::RemoveConsole(_) => {
+                format!("Removed {target}.")
+            }
             Self::DeleteGroup(_)
             | Self::DeleteLink(_)
             | Self::DeleteAction(_)
@@ -452,6 +466,8 @@ impl HubAction {
             | Self::RemoveDockerHost(target)
             | Self::TestConnection(target)
             | Self::RemoveConnection(target)
+            | Self::TestConsole(target)
+            | Self::RemoveConsole(target)
             | Self::Guest(target, _)
             | Self::DeleteGroup(target)
             | Self::DeleteLink(target)

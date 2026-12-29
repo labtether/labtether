@@ -1,22 +1,19 @@
-//! The open shells: who opened each one, on which agent connection it runs,
-//! and the bytes on their way between the two.
-//!
-//! A shell belongs to one person, one agent connection and one socket. It ends
-//! when any of them does. Output is never dropped, because a missing byte
-//! garbles the screen; the agent waits instead, until the person's app has
-//! taken what was sent before.
+//! The open shells and hardware consoles: who opened each one, which agent or IPMI SOL session
+//! backs it, and the bytes on their way between the two.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use data_encoding::BASE64;
 use labtether_protocol::canonical_enrollment_asset_id;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::sync::{mpsc, oneshot};
 
-use super::{AgentSessionInfo, BrokerError, BrokerFrame, WRITE_TIMEOUT};
+use super::terminal_direct::{TerminalSink, decode_chunk, plain_reason};
+use super::{AgentSessionInfo, BrokerError, BrokerFrame};
 use crate::http_util::random_id;
+
+pub use super::terminal_direct::{AttachedTerminal, DirectTerminalSink};
 
 /// Smallest permitted PTY width or height in cells.
 pub const MIN_TERMINAL_DIMENSION: i64 = 1;
@@ -35,15 +32,15 @@ pub const TERMINAL_CAPABILITY: &str = "terminal";
 /// number, so more than this means a broken agent.
 const WINDOW_BYTES: usize = 256 * 1024;
 /// Tells the agent about taken output in steps of this size.
-const ACK_BYTES: usize = 32 * 1024;
+pub(super) const ACK_BYTES: usize = 32 * 1024;
 
-const SHELL_ENDED: &str = "The shell ended.";
+pub(super) const SHELL_ENDED: &str = "The shell ended.";
 const AGENT_GONE: &str = "The device disconnected.";
 const TOO_MUCH_OUTPUT: &str = "The device sent more output than allowed.";
 /// What the agent says when the shell itself ended.
-const AGENT_SHELL_EXITED: &str = "shell exited";
+pub(super) const AGENT_SHELL_EXITED: &str = "shell exited";
 /// Longest reason copied from a device.
-const MAX_REASON_CHARS: usize = 200;
+pub(super) const MAX_REASON_CHARS: usize = 200;
 
 /// PTY window dimensions in character cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,12 +107,12 @@ pub struct OpeningTerminal {
 struct Entry {
     owner: String,
     asset_id: String,
+    /// `0` for Hub-direct sessions (such as IPMI SOL); non-zero for agent connections.
     agent_session: u64,
     size: TerminalSize,
     /// What the person was told, so that nobody is recorded without knowing.
     is_recorded: bool,
-    /// Weak, so an open shell never holds a replaced agent connection.
-    to_agent: mpsc::WeakSender<BrokerFrame>,
+    sink: TerminalSink,
     /// Its length is bounded by [`WINDOW_BYTES`], counted in `on_the_way`.
     to_person: mpsc::UnboundedSender<TerminalEvent>,
     /// Taken by the one socket that shows this shell.
@@ -125,7 +122,7 @@ struct Entry {
     ended: oneshot::Sender<String>,
 }
 
-/// The open shells of this Hub.
+/// The open shells and consoles of this Hub.
 #[derive(Default)]
 pub struct TerminalSessionBroker {
     sessions: Mutex<HashMap<String, Entry>>,
@@ -140,6 +137,38 @@ impl TerminalSessionBroker {
         size: TerminalSize,
         is_recorded: bool,
     ) -> Result<OpeningTerminal, TerminalRefusal> {
+        self.open_agent(owner, connection, size, is_recorded, None, None)
+    }
+
+    /// Asks the agent behind `connection` to open a local hardware serial port console.
+    pub fn open_serial(
+        &self,
+        owner: &str,
+        connection: Option<(AgentSessionInfo, mpsc::WeakSender<BrokerFrame>)>,
+        size: TerminalSize,
+        is_recorded: bool,
+        serial_device: String,
+        baud_rate: u32,
+    ) -> Result<OpeningTerminal, TerminalRefusal> {
+        self.open_agent(
+            owner,
+            connection,
+            size,
+            is_recorded,
+            Some(serial_device),
+            Some(baud_rate),
+        )
+    }
+
+    fn open_agent(
+        &self,
+        owner: &str,
+        connection: Option<(AgentSessionInfo, mpsc::WeakSender<BrokerFrame>)>,
+        size: TerminalSize,
+        is_recorded: bool,
+        serial_device: Option<String>,
+        baud_rate: Option<u32>,
+    ) -> Result<OpeningTerminal, TerminalRefusal> {
         let (agent, to_agent) = connection.ok_or(TerminalRefusal::NotConnected)?;
         if !agent.capabilities.iter().any(|c| c == TERMINAL_CAPABILITY) {
             return Err(TerminalRefusal::NotOffered);
@@ -149,18 +178,14 @@ impl TerminalSessionBroker {
         let (started_tx, started) = oneshot::channel();
         let (ended_tx, ended) = oneshot::channel();
         let mut sessions = self.lock();
-        if sessions.len() >= MAX_TERMINALS {
-            return Err(TerminalRefusal::HubFull);
-        }
-        let own = sessions.values().filter(|entry| entry.owner == owner);
-        if own.count() >= MAX_TERMINALS_PER_PERSON {
-            return Err(TerminalRefusal::PersonFull);
-        }
+        self.check_capacity(&sessions, owner)?;
         let sent = to_agent.upgrade().is_some_and(|sender| {
             let start = BrokerFrame::TerminalStart {
                 session_id: session_id.clone(),
                 cols: size.cols,
                 rows: size.rows,
+                serial_device,
+                baud_rate,
             };
             sender.try_send(start).is_ok()
         });
@@ -175,7 +200,7 @@ impl TerminalSessionBroker {
                 agent_session: agent.session_id,
                 size,
                 is_recorded,
-                to_agent,
+                sink: TerminalSink::Agent(to_agent),
                 to_person,
                 output: Some(output),
                 on_the_way: 0,
@@ -188,6 +213,78 @@ impl TerminalSessionBroker {
             started,
             ended,
         })
+    }
+
+    /// Registers an already-running Hub-direct stream (such as IPMI 2.0 SOL) under `owner`.
+    pub fn open_direct(
+        &self,
+        owner: &str,
+        asset_id: String,
+        size: TerminalSize,
+        is_recorded: bool,
+        sink: DirectTerminalSink,
+    ) -> Result<OpeningTerminal, TerminalRefusal> {
+        let session_id = random_id("term");
+        let (to_person, output) = mpsc::unbounded_channel();
+        let (started_tx, started) = oneshot::channel();
+        let (ended_tx, ended) = oneshot::channel();
+        let mut sessions = self.lock();
+        self.check_capacity(&sessions, owner)?;
+        let _ = started_tx.send(());
+        sessions.insert(
+            session_id.clone(),
+            Entry {
+                owner: owner.to_owned(),
+                asset_id,
+                agent_session: 0,
+                size,
+                is_recorded,
+                sink: TerminalSink::Direct(sink),
+                to_person,
+                output: Some(output),
+                on_the_way: 0,
+                started: None,
+                ended: ended_tx,
+            },
+        );
+        Ok(OpeningTerminal {
+            session_id,
+            started,
+            ended,
+        })
+    }
+
+    /// Delivers output bytes from a Hub-direct console (IPMI SOL) to the attached WebSocket.
+    pub fn push_direct_output(&self, session_id: &str, bytes: Vec<u8>) -> bool {
+        let mut sessions = self.lock();
+        let Some(entry) = sessions
+            .get_mut(session_id)
+            .filter(|entry| entry.agent_session == 0)
+        else {
+            return false;
+        };
+        if entry.on_the_way + bytes.len() > WINDOW_BYTES {
+            return true;
+        }
+        entry.on_the_way += bytes.len();
+        entry.to_person.send(TerminalEvent::Output(bytes)).is_ok()
+    }
+
+    /// Sends a serial BREAK to an active session owned by `owner`.
+    pub fn send_break(&self, session_id: &str, owner: &str) -> Result<(), TerminalRefusal> {
+        let sink = {
+            let sessions = self.lock();
+            sessions
+                .get(session_id)
+                .filter(|entry| entry.owner == owner)
+                .map(|entry| entry.sink.clone())
+                .ok_or(TerminalRefusal::Unknown)?
+        };
+        if sink.send_break(session_id) {
+            Ok(())
+        } else {
+            Err(TerminalRefusal::NotConnected)
+        }
     }
 
     /// Puts a shell on the screen of the person who opened it. The shell ends
@@ -209,7 +306,7 @@ impl TerminalSessionBroker {
             to_record: entry
                 .is_recorded
                 .then(|| (entry.asset_id.clone(), entry.size)),
-            to_agent: entry.to_agent.clone(),
+            sink: entry.sink.clone(),
             output,
             waiting: None,
             taken: 0,
@@ -228,18 +325,21 @@ impl TerminalSessionBroker {
         }
     }
 
-    /// Ends a shell and tells its agent. Nothing happens when it ended before.
+    /// Ends a shell and tells its backend. Nothing happens when it ended before.
     pub fn close(&self, session_id: &str, reason: &str) -> bool {
         let Some(entry) = self.lock().remove(session_id) else {
             return false;
         };
-        tell_agent_closed(&entry.to_agent, session_id, reason);
+        entry.sink.tell_closed(session_id, reason);
         entry.finish(reason);
         true
     }
 
     /// Ends every shell of an agent connection that is gone.
     pub(crate) fn close_for_agent(&self, agent_session: u64) {
+        if agent_session == 0 {
+            return;
+        }
         let ended: Vec<Entry> = {
             let mut sessions = self.lock();
             let gone: Vec<String> = sessions
@@ -254,8 +354,7 @@ impl TerminalSessionBroker {
         }
     }
 
-    /// Takes a terminal frame from an agent. Frames for a shell of another
-    /// connection count as frames for a shell that is not open.
+    /// Takes a terminal frame from an agent.
     pub(crate) fn receive(
         &self,
         agent: &AgentSessionInfo,
@@ -281,7 +380,6 @@ impl TerminalSessionBroker {
                         .get_mut(&session_id)
                         .filter(|entry| entry.agent_session == agent.session_id)
                     else {
-                        // The last output of a shell that was closed here.
                         return Ok(());
                     };
                     entry.on_the_way += bytes.len();
@@ -330,6 +428,33 @@ impl TerminalSessionBroker {
         sessions
     }
 
+    pub(super) fn release_window(&self, session_id: &str, bytes: usize) {
+        if let Some(entry) = self.lock().get_mut(session_id) {
+            entry.on_the_way = entry.on_the_way.saturating_sub(bytes);
+        }
+    }
+
+    pub(super) fn set_size(&self, session_id: &str, size: TerminalSize) {
+        if let Some(entry) = self.lock().get_mut(session_id) {
+            entry.size = size;
+        }
+    }
+
+    fn check_capacity(
+        &self,
+        sessions: &HashMap<String, Entry>,
+        owner: &str,
+    ) -> Result<(), TerminalRefusal> {
+        if sessions.len() >= MAX_TERMINALS {
+            return Err(TerminalRefusal::HubFull);
+        }
+        let own = sessions.values().filter(|entry| entry.owner == owner);
+        if own.count() >= MAX_TERMINALS_PER_PERSON {
+            return Err(TerminalRefusal::PersonFull);
+        }
+        Ok(())
+    }
+
     fn lock(&self) -> MutexGuard<'_, HashMap<String, Entry>> {
         self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -343,151 +468,4 @@ impl Entry {
         });
         let _ = self.ended.send(reason);
     }
-}
-
-/// A shell on one socket.
-pub struct AttachedTerminal {
-    broker: Arc<TerminalSessionBroker>,
-    session_id: String,
-    /// The device and the size of the window, when this shell is recorded.
-    pub to_record: Option<(String, TerminalSize)>,
-    to_agent: mpsc::WeakSender<BrokerFrame>,
-    output: mpsc::UnboundedReceiver<TerminalEvent>,
-    /// Read ahead while joining output, given out next.
-    waiting: Option<TerminalEvent>,
-    taken: usize,
-    end_reason: &'static str,
-}
-
-impl AttachedTerminal {
-    /// The next event. Output that has piled up comes as one piece.
-    pub async fn next(&mut self) -> Option<TerminalEvent> {
-        let first = match self.waiting.take() {
-            Some(event) => event,
-            None => self.output.recv().await?,
-        };
-        let TerminalEvent::Output(mut bytes) = first else {
-            return Some(first);
-        };
-        while let Ok(event) = self.output.try_recv() {
-            match event {
-                TerminalEvent::Output(more)
-                    if bytes.len() + more.len() <= MAX_TERMINAL_CHUNK_BYTES =>
-                {
-                    bytes.extend_from_slice(&more);
-                }
-                other => {
-                    self.waiting = Some(other);
-                    break;
-                }
-            }
-        }
-        Some(TerminalEvent::Output(bytes))
-    }
-
-    /// The person's app has these bytes; the agent may send as many more.
-    pub async fn took(&mut self, bytes: usize) -> bool {
-        self.taken += bytes;
-        if self.taken < ACK_BYTES {
-            return true;
-        }
-        let taken = std::mem::take(&mut self.taken);
-        if let Some(entry) = self.broker.lock().get_mut(&self.session_id) {
-            entry.on_the_way = entry.on_the_way.saturating_sub(taken);
-        }
-        self.send(BrokerFrame::TerminalAck {
-            session_id: self.session_id.clone(),
-            bytes: taken as u64,
-        })
-        .await
-    }
-
-    /// Types `data`. It waits while the agent's queue is full; false when the
-    /// agent is gone.
-    pub async fn input(&self, data: &[u8]) -> bool {
-        self.send(BrokerFrame::TerminalChunk {
-            session_id: self.session_id.clone(),
-            data: BASE64.encode(data),
-        })
-        .await
-    }
-
-    pub async fn resize(&self, size: TerminalSize) -> bool {
-        if let Some(entry) = self.broker.lock().get_mut(&self.session_id) {
-            entry.size = size;
-        }
-        self.send(BrokerFrame::TerminalResize {
-            session_id: self.session_id.clone(),
-            cols: size.cols,
-            rows: size.rows,
-        })
-        .await
-    }
-
-    /// Ends the shell for `reason`, which goes in the audit log.
-    pub fn end(mut self, reason: &'static str) {
-        self.end_reason = reason;
-    }
-
-    async fn send(&self, frame: BrokerFrame) -> bool {
-        let Some(sender) = self.to_agent.upgrade() else {
-            return false;
-        };
-        sender.send_timeout(frame, WRITE_TIMEOUT).await.is_ok()
-    }
-}
-
-impl Drop for AttachedTerminal {
-    fn drop(&mut self) {
-        let reason = match self.end_reason {
-            "" => "The app disconnected.",
-            reason => reason,
-        };
-        self.broker.close(&self.session_id, reason);
-    }
-}
-
-/// Queues the close even when the agent's queue is full right now.
-fn tell_agent_closed(to_agent: &mpsc::WeakSender<BrokerFrame>, session_id: &str, reason: &str) {
-    let Some(sender) = to_agent.upgrade() else {
-        return;
-    };
-    let frame = BrokerFrame::TerminalClose {
-        session_id: session_id.to_owned(),
-        reason: reason.to_owned(),
-    };
-    if let Err(mpsc::error::TrySendError::Full(frame)) = sender.try_send(frame)
-        && let Ok(runtime) = tokio::runtime::Handle::try_current()
-    {
-        runtime.spawn(async move {
-            let _ = sender.send_timeout(frame, WRITE_TIMEOUT).await;
-        });
-    }
-}
-
-fn decode_chunk(encoded: &str) -> Result<Vec<u8>, BrokerError> {
-    // Reject oversized encoded chunks before allocating the decoded buffer.
-    if encoded.len() > MAX_TERMINAL_CHUNK_BYTES.div_ceil(3) * 4 {
-        return Err(BrokerError::PayloadTooLarge);
-    }
-    let decoded = BASE64
-        .decode(encoded.as_bytes())
-        .map_err(|_| BrokerError::InvalidPayloadEncoding)?;
-    if decoded.len() > MAX_TERMINAL_CHUNK_BYTES {
-        return Err(BrokerError::PayloadTooLarge);
-    }
-    Ok(decoded)
-}
-
-/// The agent's reason as a sentence.
-fn plain_reason(reason: &str) -> String {
-    if reason == AGENT_SHELL_EXITED || reason.trim().is_empty() {
-        return SHELL_ENDED.to_owned();
-    }
-    let text: String = reason
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .take(MAX_REASON_CHARS)
-        .collect();
-    format!("The shell ended: {}.", text.trim().trim_end_matches('.'))
 }

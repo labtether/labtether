@@ -10,6 +10,7 @@ use http::Method;
 use serde::{Deserialize, Serialize};
 
 use crate::connections::ConnectionDraft;
+use crate::consoles::ConsoleDraft;
 use crate::endpoints::validate_path_segment;
 use crate::{ClientError, HubClient};
 
@@ -212,6 +213,7 @@ pub enum RecordKind {
     AlertRule,
     Link,
     Connection,
+    Console,
 }
 
 impl RecordKind {
@@ -225,6 +227,7 @@ impl RecordKind {
             Self::AlertRule => "alerts/rules",
             Self::Link => "topology/edges",
             Self::Connection => "connections",
+            Self::Console => "consoles",
         }
     }
 }
@@ -241,6 +244,7 @@ pub enum RecordDraft {
     AlertRule(AlertRuleDraft),
     Link(LinkDraft),
     Connection(ConnectionDraft),
+    Console(ConsoleDraft),
 }
 
 impl RecordDraft {
@@ -254,6 +258,7 @@ impl RecordDraft {
             Self::AlertRule(_) => RecordKind::AlertRule,
             Self::Link(_) => RecordKind::Link,
             Self::Connection(_) => RecordKind::Connection,
+            Self::Console(_) => RecordKind::Console,
         }
     }
 }

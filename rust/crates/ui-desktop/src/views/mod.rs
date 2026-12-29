@@ -20,6 +20,7 @@ mod channels;
 mod connect_form;
 mod connected_devices;
 mod connections;
+mod consoles;
 mod containers;
 mod dashboard;
 mod device_charts;

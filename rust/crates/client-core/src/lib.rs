@@ -5,6 +5,7 @@ pub mod agent_updates;
 #[cfg(target_family = "wasm")]
 mod browser;
 pub mod connections;
+pub mod consoles;
 pub mod container_spec;
 pub mod containers;
 pub mod device_details;

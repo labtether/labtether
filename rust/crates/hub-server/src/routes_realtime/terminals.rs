@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use axum::Json;
 use axum::body::Body;
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde::Deserialize;
@@ -158,6 +158,19 @@ async fn watch(state: RealtimeApiState, opening: OpeningTerminal, actor: String,
         .audit
         .record_for(&actor, "terminal.close", &asset_id, "succeeded", &reason)
         .await;
+}
+
+pub(super) async fn send_break(
+    State(state): State<RealtimeApiState>,
+    Path(session_id): Path<String>,
+    headers: HeaderMap,
+) -> Result<StatusCode, ApiError> {
+    require_bearer(&state, &headers)?;
+    state
+        .terminals
+        .send_break(&session_id, &access::owner_key())
+        .map_err(|refusal| refused(refusal, "This console"))?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 fn refused(refusal: TerminalRefusal, name: &str) -> ApiError {

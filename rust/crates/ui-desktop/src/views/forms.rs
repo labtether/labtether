@@ -19,7 +19,8 @@ use labtether_ui_state::forms::{
 
 use super::parts::on_click;
 use super::{
-    Ui, add_device, channel_form, connections, dialogs, record_forms, recordings, sign_in_forms,
+    Ui, add_device, channel_form, connections, consoles, dialogs, record_forms, recordings,
+    sign_in_forms,
 };
 use crate::DesktopShell;
 use crate::answers::host_test_words;
@@ -97,6 +98,7 @@ pub(super) fn render(ui: &Ui, open: &OpenForm, cx: &Context<DesktopShell>) -> Di
     panel
         .children(whole_form.map(|error| problem(error.message.clone())))
         .children(connections::test_result(form, cx))
+        .children(consoles::test_result(form))
         .child(footer(ui, open, cx))
 }
 

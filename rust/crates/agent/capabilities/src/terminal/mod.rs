@@ -8,6 +8,7 @@
 //! `terminal_reports_tmux_detach=true`.
 
 mod hub_link;
+mod serial;
 mod session;
 mod shell_end;
 mod stream_input;
@@ -348,6 +349,21 @@ impl TerminalManager {
         if let Some(sess) = sess {
             sess.backend
                 .resize(clamp_u16(req.cols), clamp_u16(req.rows));
+        }
+    }
+
+    /// Sends a serial BREAK signal to an active serial console session.
+    pub fn handle_break(&self, session_id: &str) {
+        let sess = {
+            let st = self
+                .inner
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            st.sessions.get(session_id).cloned()
+        };
+        if let Some(sess) = sess {
+            sess.backend.send_break();
         }
     }
 

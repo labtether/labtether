@@ -31,6 +31,12 @@ pub struct TerminalStartData {
     /// tmux session name to create/attach
     #[serde(skip_serializing_if = "is_default")]
     pub tmux_session: String,
+    /// Optional local hardware serial port path (e.g. `/dev/ttyUSB0`, `/dev/cu.usbserial-*`, `COM3`).
+    #[serde(skip_serializing_if = "is_default")]
+    pub serial_device: String,
+    /// Optional baud rate when `serial_device` is set (0 defaults to 115200).
+    #[serde(skip_serializing_if = "is_default")]
+    pub baud_rate: u32,
 }
 
 /// TerminalStartedData is sent from agent to hub when the PTY shell is ready.

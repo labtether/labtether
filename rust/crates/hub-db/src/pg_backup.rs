@@ -73,6 +73,10 @@ pub(crate) const BACKUP_TABLES: &[BackupTableSpec] = &[
         order_by: "id ASC",
     },
     BackupTableSpec {
+        name: "consoles",
+        order_by: "id ASC",
+    },
+    BackupTableSpec {
         name: "user_two_factor",
         order_by: "user_id ASC",
     },

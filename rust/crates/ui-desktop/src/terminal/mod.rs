@@ -105,11 +105,12 @@ pub(crate) fn offers_terminal(node: &NodeRecord) -> bool {
 pub(crate) struct TerminalTab {
     pub id: u64,
     pub device: Target,
+    pub is_console: bool,
     /// Tells two terminals on one device apart: 1, 2 and so on.
     number: usize,
     pub view: Entity<TerminalView>,
     /// The shell ends when this is dropped.
-    _line: Arc<Line>,
+    line: Arc<Line>,
     _news: Subscription,
 }
 
@@ -119,6 +120,10 @@ impl TerminalTab {
             1 => self.device.name.clone(),
             number => format!("{} {number}", self.device.name),
         }
+    }
+
+    pub fn send_break(&self) {
+        let _ = self.line.send_break.try_send(());
     }
 }
 
@@ -165,13 +170,35 @@ impl DesktopShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_terminal_target(device, false, window, cx);
+    }
+
+    /// Opens an IPMI SOL or hardware serial console in a tab of its own.
+    pub(crate) fn open_console(
+        &mut self,
+        console: Target,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_terminal_target(console, true, window, cx);
+    }
+
+    fn open_terminal_target(
+        &mut self,
+        device: Target,
+        is_console: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let taken = |number: usize| {
             let mut tabs = self.terminals.tabs.iter();
-            tabs.any(|tab| tab.device.id == device.id && tab.number == number)
+            tabs.any(|tab| {
+                tab.device.id == device.id && tab.is_console == is_console && tab.number == number
+            })
         };
         let number = (1..).find(|&number| !taken(number)).unwrap_or(1);
         self.terminals.opened += 1;
-        let tab = self.start_terminal(self.terminals.opened, device, number, cx);
+        let tab = self.start_terminal(self.terminals.opened, device, is_console, number, cx);
         let id = tab.id;
         self.terminals.tabs.push(tab);
         self.select_page(Page::Terminal, cx);
@@ -182,11 +209,20 @@ impl DesktopShell {
         &mut self,
         id: u64,
         device: Target,
+        is_console: bool,
         number: usize,
         cx: &mut Context<Self>,
     ) -> TerminalTab {
-        let label = format!("Terminal on {}", device.name);
-        let (request, line) = TerminalRequest::new(device.id.clone());
+        let label = if is_console {
+            format!("Console {}", device.name)
+        } else {
+            format!("Terminal on {}", device.name)
+        };
+        let (request, line) = if is_console {
+            TerminalRequest::new_console(device.id.clone())
+        } else {
+            TerminalRequest::new(device.id.clone())
+        };
         let (to_shell, shared) = (Arc::downgrade(&line), Arc::clone(&request.shared));
         let view =
             cx.new(|cx| TerminalView::new(format!("terminal-{id}"), label, to_shell, shared, cx));
@@ -202,10 +238,23 @@ impl DesktopShell {
         TerminalTab {
             id,
             device,
+            is_console,
             number,
             view,
-            _line: line,
+            line,
             _news: news,
+        }
+    }
+
+    /// Sends a serial BREAK signal to the active console session.
+    pub(crate) fn send_terminal_break(&mut self, id: u64, cx: &mut Context<Self>) {
+        if let Some(tab) = self.terminals.tabs.iter().find(|tab| tab.id == id) {
+            tab.send_break();
+            self.notify_person(
+                ToastLevel::Info,
+                format!("Sent BREAK to {}.", tab.device.name),
+                cx,
+            );
         }
     }
 
@@ -248,8 +297,12 @@ impl DesktopShell {
         let Some(at) = tabs.iter().position(|tab| tab.id == id) else {
             return;
         };
-        let (device, number) = (tabs[at].device.clone(), tabs[at].number);
-        self.terminals.tabs[at] = self.start_terminal(id, device, number, cx);
+        let (device, is_console, number) = (
+            tabs[at].device.clone(),
+            tabs[at].is_console,
+            tabs[at].number,
+        );
+        self.terminals.tabs[at] = self.start_terminal(id, device, is_console, number, cx);
         self.show_terminal(Some(id), window, cx);
     }
 

@@ -20,7 +20,7 @@ impl DesktopShell {
         }
     }
 
-    /// Asks the server whether it answers, without saving anything.
+    /// Asks the server or console whether it answers, without saving anything.
     pub(crate) fn test_connection(&mut self, cx: &mut Context<Self>) {
         let test = |request| match request {
             FormRequest::SaveRecord {
@@ -28,6 +28,11 @@ impl DesktopShell {
                 draft: RecordDraft::Connection(draft),
                 ..
             } => FormRequest::TestConnection { id, draft },
+            FormRequest::SaveRecord {
+                id,
+                draft: RecordDraft::Console(draft),
+                ..
+            } => FormRequest::TestConsole { id, draft },
             other => other,
         };
         self.send_form(test, cx);

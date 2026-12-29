@@ -6,6 +6,7 @@ mod events;
 mod files;
 mod stacks;
 mod terminal;
+mod terminal_direct;
 mod websocket;
 
 #[cfg(test)]
@@ -20,9 +21,10 @@ pub use events::{DEFAULT_EVENT_BUS_CAPACITY, HubEvent, RealtimeEventBus};
 pub use files::{AskedFiles, NoFileAnswer};
 pub use stacks::NoStackAnswer;
 pub use terminal::{
-    AttachedTerminal, MAX_TERMINAL_CHUNK_BYTES, MAX_TERMINAL_DIMENSION, MAX_TERMINALS,
-    MAX_TERMINALS_PER_PERSON, MIN_TERMINAL_DIMENSION, OpeningTerminal, TERMINAL_CAPABILITY,
-    TerminalEvent, TerminalRefusal, TerminalSessionBroker, TerminalSessionInfo, TerminalSize,
+    AttachedTerminal, DirectTerminalSink, MAX_TERMINAL_CHUNK_BYTES, MAX_TERMINAL_DIMENSION,
+    MAX_TERMINALS, MAX_TERMINALS_PER_PERSON, MIN_TERMINAL_DIMENSION, OpeningTerminal,
+    TERMINAL_CAPABILITY, TerminalEvent, TerminalRefusal, TerminalSessionBroker,
+    TerminalSessionInfo, TerminalSize,
 };
 pub use websocket::{
     BrokerFrame, DEFAULT_OUTBOUND_CAPACITY, DeviceSecret, MAX_WS_FRAME_BYTES, REGISTER_TIMEOUT,

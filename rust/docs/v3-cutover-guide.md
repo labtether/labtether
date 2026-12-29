@@ -82,7 +82,7 @@ An admin can also do this over the API, without stopping the Hub first: `GET /ap
 
 ### The encryption key
 
-The database holds the client keys of Docker hosts, the tokens of connections (Proxmox VE, Portainer, TrueNAS, Proxmox Backup Server), the secrets of webhooks, the passwords and tokens of notification channels, the keys of two-factor sign-in and the client secret of single sign-on only in encrypted form. The key for them is not in the database, so a backup needs both. The Hub makes the key on its first start and keeps it in `encryption.key` in its data folder. It never replaces that file. `LABTETHER_ENCRYPTION_KEY` (32 random bytes in base64) is used instead when the Hub gets it.
+The database holds the client keys of Docker hosts, the tokens of connections (Proxmox VE, Portainer, TrueNAS, Unraid, Proxmox Backup Server), the BMC passwords of IPMI consoles, the secrets of webhooks, the passwords and tokens of notification channels, the keys of two-factor sign-in and the client secret of single sign-on only in encrypted form. The key for them is not in the database, so a backup needs both. The Hub makes the key on its first start and keeps it in `encryption.key` in its data folder. It never replaces that file. `LABTETHER_ENCRYPTION_KEY` (32 random bytes in base64) is used instead when the Hub gets it.
 
 With Docker Compose, save both:
 
@@ -345,6 +345,14 @@ cargo run --release -p labtether-desktop
 ```
 
 Pages included: Dashboard, Devices, Topology, Services, Containers, Terminal, Files, Remote View, Logs, Alerts, Actions, Webhooks, Schedules, Groups, Health, Users, Security, Audit Log, Settings.
+
+### IPMI 2.0 SOL and Hardware Serial Consoles
+
+Admins can add out-of-band consoles under **Settings -> Consoles** and open them from **Terminal**:
+
+- **IPMI 2.0 Serial over LAN (SOL):** Pure-Rust RMCP+ over UDP (default port `623`) using `aws-lc-rs`. Automatically negotiates Cipher Suite 17 (`RAKP-HMAC-SHA256` / `HMAC-SHA256-128` / `AES-CBC-128`) with fallback to Cipher Suite 3 (`RAKP-HMAC-SHA1` / `HMAC-SHA1-96` / `AES-CBC-128`), or pins either suite explicitly. BMC passwords are stored AES-256-GCM encrypted in `encrypted_secrets`.
+- **Agent Hardware Serial Port:** Safe pure-Rust `serial2` backend on Linux, macOS, and Windows agents for USB-to-serial adapters and motherboard COM ports (`/dev/ttyUSB*`, `/dev/ttyS*`, `/dev/ttyACM*`, `/dev/ttyAMA*`, `/dev/serial/by-id/*`, `/dev/cu.*`, `COM*`) at standard baud rates (`1200`–`921600`).
+- Both console types bridge directly into the existing Terminal WebSocket broker (`/api/v2/consoles/{id}/open` -> `/api/v2/terminal/{session_id}/ws`), inherit session recording, RBAC (`terminal:write`), revocation, and audit logging, and support hardware `BREAK` (`POST /api/v2/terminal/{session_id}/break` or the **Send Break** button).
 
 ## iOS `LabTetherCore.xcframework` Rebuild
 

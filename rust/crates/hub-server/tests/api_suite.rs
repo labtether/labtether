@@ -42,6 +42,12 @@ mod access_removal;
 #[path = "suite/terminal.rs"]
 mod terminal;
 
+#[path = "suite/mock_bmc.rs"]
+mod mock_bmc;
+
+#[path = "suite/ipmi_sol.rs"]
+mod ipmi_sol;
+
 #[path = "suite/run_scopes.rs"]
 mod run_scopes;
 
