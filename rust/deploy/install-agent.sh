@@ -2,7 +2,7 @@
 # Installs the LabTether agent on Linux (systemd) or macOS and connects it to a Hub.
 set -euo pipefail
 
-DEFAULT_VERSION="v3.0.0-alpha.1"
+DEFAULT_VERSION="v3.0.0-rc.1"
 RELEASE_BASE="https://github.com/labtether/labtether/releases/download"
 CONFIG_DIR="/etc/labtether"
 STATE_DIR="/var/lib/labtether"

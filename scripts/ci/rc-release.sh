@@ -366,6 +366,7 @@ cmd_seal_archives() {
   if [[ "${SIGN:-false}" == "true" ]]; then
     cp dist/agent/agent-manifest.json.sig sealed-candidate/
   fi
+  "${SCRIPT_DIR}/seal-v3-compose.sh"
   repo="$(echo "${REPO_LOWER}" | tr '[:upper:]' '[:lower:]')"
   LABTETHER_RUST_ROOT="${PWD}/rust" xtask seal-candidate \
     --artifacts-dir sealed-candidate \
