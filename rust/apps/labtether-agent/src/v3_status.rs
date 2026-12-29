@@ -1,6 +1,7 @@
 //! `labtether-agent-rs status`: is this device connected to its Hub? The
 //! running agent keeps a small file with the answer; it holds no secrets.
 
+use std::fs::{File, OpenOptions, TryLockError};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -17,11 +18,13 @@ const FILE_NAME: &str = "agent-status.json";
 const CREDENTIAL_FILE_NAME: &str = "device-credential.json";
 /// `status --wait` when the Hub does not let this device in.
 const EXIT_REFUSED: u8 = 3;
-/// How often a running agent confirms the file, and when it counts as gone.
+/// Fallback refresh interval only when the OS/filesystem cannot hold a lock.
 const REFRESH: Duration = Duration::from_secs(30);
 const STALE_SECONDS: i64 = 90;
 const POLL: Duration = Duration::from_millis(500);
 const MAX_WAIT_SECONDS: u64 = 600;
+const LOCK_ATTEMPTS: usize = 10;
+const LOCK_RETRY_DELAY: Duration = Duration::from_millis(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -30,6 +33,17 @@ enum State {
     Connected,
     Disconnected,
     Stopped,
+}
+
+/// Whether the agent's status lock file proves the daemon is live or gone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Liveness {
+    /// Exclusive lock is held by a live agent process.
+    Locked,
+    /// Lock file exists and is unlocked: the agent is gone (including SIGKILL).
+    Unlocked,
+    /// Lock file is absent or unreadable: fall back to `STALE_SECONDS`.
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,7 +64,15 @@ struct Status {
 }
 
 impl Status {
-    fn apply(&mut self, event: V3LinkEvent, now: i64) {
+    /// Applies one link event and returns `true` when any persisted field changed.
+    fn apply(&mut self, event: V3LinkEvent, now: i64) -> bool {
+        let before = (
+            self.state,
+            self.since_unix,
+            self.error.clone(),
+            self.refused,
+            self.known_device,
+        );
         (self.refused, self.known_device) = match event {
             V3LinkEvent::Refused { known_device, .. } => (true, known_device),
             _ => (false, false),
@@ -73,14 +95,29 @@ impl Status {
                 self.error = Some(message);
             }
         }
+        before
+            != (
+                self.state,
+                self.since_unix,
+                self.error.clone(),
+                self.refused,
+                self.known_device,
+            )
     }
 
-    fn is_running(&self, now: i64) -> bool {
-        self.state != State::Stopped && now - self.updated_unix <= STALE_SECONDS
+    fn is_running(&self, now: i64, liveness: Liveness) -> bool {
+        if self.state == State::Stopped {
+            return false;
+        }
+        match liveness {
+            Liveness::Locked => true,
+            Liveness::Unlocked => false,
+            Liveness::Unknown => now - self.updated_unix <= STALE_SECONDS,
+        }
     }
 
-    fn is_connected(&self, now: i64) -> bool {
-        self.state == State::Connected && self.is_running(now)
+    fn is_connected(&self, now: i64, liveness: Liveness) -> bool {
+        self.state == State::Connected && self.is_running(now, liveness)
     }
 
     fn refusal(&self) -> String {
@@ -95,10 +132,14 @@ impl Status {
         )
     }
 
-    fn describe(&self, now: &LocalClock) -> String {
+    fn describe(&self, now: &LocalClock, liveness: Liveness) -> String {
         let seconds = now.unix;
         let at = |unix: i64| now.format_time(unix);
-        let state = match (self.is_running(seconds), self.state, self.since_unix) {
+        let state = match (
+            self.is_running(seconds, liveness),
+            self.state,
+            self.since_unix,
+        ) {
             (false, ..) => format!("The agent stopped at {}", at(self.updated_unix)),
             (_, State::Connected, Some(since)) => format!("Connected since {}", at(since)),
             (_, State::Disconnected, Some(since)) => format!("Offline since {}", at(since)),
@@ -221,6 +262,57 @@ fn now_unix() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
+fn lock_path(path: &Path) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(".lock");
+    PathBuf::from(os)
+}
+
+/// Acquires an exclusive OS lock on `<status>.lock` so readers can prove the
+/// daemon is alive without periodic disk writes or fsync wear.
+async fn acquire_lock(path: &Path) -> Option<File> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let lock = lock_path(path);
+    let file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(&lock)
+        .ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(fsutil::PUBLIC));
+    }
+    for attempt in 0..LOCK_ATTEMPTS {
+        match file.try_lock() {
+            Ok(()) => return Some(file),
+            Err(TryLockError::WouldBlock) if attempt + 1 < LOCK_ATTEMPTS => {
+                tokio::time::sleep(LOCK_RETRY_DELAY).await;
+            }
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+/// Checks whether a live agent holds `<status>.lock`.
+fn probe_liveness(path: &Path) -> Liveness {
+    let Ok(file) = File::open(lock_path(path)) else {
+        return Liveness::Unknown;
+    };
+    match file.try_lock_shared() {
+        Err(TryLockError::WouldBlock) => Liveness::Locked,
+        Ok(()) => Liveness::Unlocked,
+        Err(TryLockError::Error(_)) => Liveness::Unknown,
+    }
+}
+
 /// Keeps the status file while the agent runs.
 pub struct StatusFile {
     path: PathBuf,
@@ -246,19 +338,32 @@ impl StatusFile {
         }
     }
 
-    /// Writes each change until the agent loop ends.
+    /// Writes each state change until the agent loop ends. Holds an OS lock
+    /// file while running so idle periods need zero disk writes.
     pub async fn follow(mut self, mut events: UnboundedReceiver<V3LinkEvent>) {
+        let lock = acquire_lock(&self.path).await;
         self.write();
-        loop {
-            match tokio::time::timeout(REFRESH, events.recv()).await {
-                Ok(Some(event)) => self.status.apply(event, now_unix()),
-                Ok(None) => break,
-                Err(_) => {}
+        if lock.is_some() {
+            while let Some(event) = events.recv().await {
+                if self.status.apply(event, now_unix()) {
+                    self.write();
+                }
             }
-            self.write();
+        } else {
+            loop {
+                match tokio::time::timeout(REFRESH, events.recv()).await {
+                    Ok(Some(event)) => {
+                        self.status.apply(event, now_unix());
+                    }
+                    Ok(None) => break,
+                    Err(_) => {}
+                }
+                self.write();
+            }
         }
         self.status.state = State::Stopped;
         self.write();
+        drop(lock);
     }
 
     fn write(&mut self) {
@@ -283,10 +388,10 @@ fn hub_address(ws_url: &str) -> String {
     format!("{scheme}://{host}")
 }
 
-fn read(path: &Path) -> Result<Option<Status>, String> {
+fn read(path: &Path) -> Result<Option<(Status, Liveness)>, String> {
     match std::fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes)
-            .map(Some)
+            .map(|status| Some((status, probe_liveness(path))))
             .map_err(|_| format!("{} is damaged. Restart the agent.", path.display())),
         Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
         Err(err) if err.kind() == ErrorKind::PermissionDenied => {
@@ -299,8 +404,8 @@ fn read(path: &Path) -> Result<Option<Status>, String> {
 /// True when the running agent is connected now; for container health checks.
 pub fn is_connected(path: &Path) -> Result<(), String> {
     match read(path)? {
-        Some(status) if status.is_connected(now_unix()) => Ok(()),
-        Some(status) => Err(status.error.unwrap_or_else(|| "Not connected.".to_owned())),
+        Some((status, liveness)) if status.is_connected(now_unix(), liveness) => Ok(()),
+        Some((status, _)) => Err(status.error.unwrap_or_else(|| "Not connected.".to_owned())),
         None => Err("The agent has not started.".to_owned()),
     }
 }
@@ -340,35 +445,35 @@ pub fn run(args: &[String], path: &Path) -> ExitCode {
 }
 
 fn show(path: &Path) -> Result<(String, u8), String> {
-    let status = read(path)?.ok_or(
+    let (status, liveness) = read(path)?.ok_or(
         "This device has not connected to a v3 Hub. Run: labtether-agent-rs settings wizard",
     )?;
     let now = LocalClock::system();
-    let connected = status.is_connected(now.unix);
-    Ok((status.describe(&now), u8::from(!connected)))
+    let connected = status.is_connected(now.unix, liveness);
+    Ok((status.describe(&now, liveness), u8::from(!connected)))
 }
 
 /// Used by the installers: waits for the connection and says how it ended.
 fn wait_connected(path: &Path, limit: Duration) -> Result<(String, u8), String> {
     let deadline = Instant::now() + limit;
     loop {
-        let status = read(path)?;
-        if let Some(status) = &status
-            && status.is_connected(now_unix())
+        let entry = read(path)?;
+        if let Some((status, liveness)) = &entry
+            && status.is_connected(now_unix(), *liveness)
         {
             return Ok((
                 format!("{} connected to {}\n", status.device, status.hub),
                 0,
             ));
         }
-        if let Some(status) = &status
+        if let Some((status, liveness)) = &entry
             && status.refused
-            && status.is_running(now_unix())
+            && status.is_running(now_unix(), *liveness)
         {
             return Ok((status.refusal(), EXIT_REFUSED));
         }
         if Instant::now() >= deadline {
-            let status = status.ok_or("The agent did not start.")?;
+            let (status, _) = entry.ok_or("The agent did not start.")?;
             let error = status
                 .error
                 .unwrap_or_else(|| "The agent is still connecting.".to_owned());
@@ -385,71 +490,5 @@ fn wait_connected(path: &Path, limit: Duration) -> Result<(String, u8), String> 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn status() -> Status {
-        StatusFile::new(
-            PathBuf::new(),
-            "nas01",
-            "wss://hub.example.test:8443/api/v2/agents/ws",
-        )
-        .status
-    }
-
-    fn at(unix: i64) -> LocalClock {
-        LocalClock::utc(unix)
-    }
-
-    /// Risk: `status` and the installer say "connected" for an agent that
-    /// lost its Hub, was killed, or never got through.
-    #[test]
-    fn only_a_live_connection_counts_as_connected() {
-        let start = 1_797_948_300; // 14:05 UTC
-        let mut status = status();
-        status.updated_unix = start;
-        status.apply(
-            V3LinkEvent::Failed("No answer from hub.example.test:8443.".to_owned()),
-            start,
-        );
-        assert!(!status.is_connected(start));
-        assert_eq!(
-            status.describe(&at(start)),
-            "Device  nas01\nHub     https://hub.example.test:8443\nStatus  Not connected\n\
-             Error   No answer from hub.example.test:8443.\n"
-        );
-
-        status.apply(V3LinkEvent::Connected, start);
-        assert!(status.is_connected(start + 30));
-        assert!(
-            status
-                .describe(&at(start + 30))
-                .ends_with("Status  Connected since 14:05\n")
-        );
-        // Killed: nothing refreshed the file.
-        assert!(!status.is_connected(start + STALE_SECONDS + 1));
-        assert!(
-            status
-                .describe(&at(start + 86_400))
-                .contains("The agent stopped at 2026-12-22 14:05")
-        );
-
-        let refused = V3LinkEvent::Refused {
-            message: "nas01 is already connected to this hub. Revoke it there first.".to_owned(),
-            known_device: true,
-        };
-        status.apply(refused, start + 30);
-        assert_eq!(
-            status.refusal(),
-            "nas01 is already connected to this hub. Revoke it there first, then run this again.\n"
-        );
-
-        status.apply(V3LinkEvent::Disconnected, start + 60);
-        assert!(!status.is_connected(start + 60));
-        assert!(
-            status
-                .describe(&at(start + 60))
-                .contains("Offline since 14:06")
-        );
-    }
-}
+#[path = "v3_status_tests.rs"]
+mod tests;

@@ -11,13 +11,16 @@ publish.workspace = true
 name = "labtether-agent-rs"
 path = "src/main.rs"
 
+[features]
+default = ["screen"]
+screen = ["dep:labtether-agent-screen"]
+
 [dependencies]
 labtether-agent-capabilities.workspace = true
 labtether-agent-config.workspace = true
 labtether-agent-core.workspace = true
-labtether-agent-local-api.workspace = true
 labtether-agent-platform.workspace = true
-labtether-agent-screen.workspace = true
+labtether-agent-screen = { workspace = true, optional = true }
 labtether-agent-update.workspace = true
 labtether-protocol.workspace = true
 labtether-release-trust.workspace = true

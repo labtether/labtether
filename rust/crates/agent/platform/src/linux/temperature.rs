@@ -16,11 +16,19 @@
 //!    Values above 1000 in size are millidegrees.
 //!
 //! When neither step finds a value, no temperature is sent.
+//!
+//! [`TemperatureProbe`] caches discovered sensor paths (or their absence on
+//! sensorless VMs and containers) for 15 minutes so periodic heartbeats read
+//! only the known sensor files instead of re-walking sysfs every 30 seconds.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use super::read_into;
 
 const MIN_PLAUSIBLE: f64 = -40.0;
 const MAX_PLAUSIBLE: f64 = 150.0;
+pub(crate) const RESCAN_EVERY: Duration = Duration::from_secs(15 * 60);
 
 /// Both steps failed; the text follows Go's error.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -37,18 +45,156 @@ pub struct SensorReading {
     pub celsius: f64,
 }
 
+#[derive(Debug, Clone)]
+struct CachedHwmonSensor {
+    path: PathBuf,
+    priority: i32,
+}
+
+#[derive(Debug, Clone)]
+enum Discovered {
+    Hwmon(Vec<CachedHwmonSensor>),
+    Fallback(Vec<PathBuf>),
+    None,
+}
+
+/// Stateful Linux sysfs temperature probe that caches discovered sensor paths.
+#[derive(Debug, Default)]
+pub struct TemperatureProbe {
+    discovered: Option<(Discovered, Instant)>,
+}
+
+impl TemperatureProbe {
+    /// Reads the preferred temperature under `sys`, reusing cached sensor paths
+    /// for up to [`RESCAN_EVERY`]. Re-scans immediately if a cached sensor set
+    /// stops yielding plausible readings.
+    pub fn read_celsius(
+        &mut self,
+        sys: &Path,
+        now: Instant,
+        buf: &mut String,
+    ) -> Result<f64, TemperatureError> {
+        if let Some((discovered, at)) = &self.discovered
+            && now.duration_since(*at) < RESCAN_EVERY
+        {
+            match discovered {
+                Discovered::None => {
+                    return Err(TemperatureError {
+                        sensors: "no usable temperature samples returned".to_owned(),
+                        fallback: "no linux temperature sensor files discovered".to_owned(),
+                    });
+                }
+                Discovered::Hwmon(sensors) => {
+                    if let Some(celsius) = read_cached_hwmon(sensors, buf) {
+                        return Ok(celsius);
+                    }
+                }
+                Discovered::Fallback(paths) => {
+                    if let Some(celsius) = read_cached_fallback(paths, buf) {
+                        return Ok(celsius);
+                    }
+                }
+            }
+        }
+        self.discover_and_read(sys, now, buf)
+    }
+
+    fn discover_and_read(
+        &mut self,
+        sys: &Path,
+        now: Instant,
+        buf: &mut String,
+    ) -> Result<f64, TemperatureError> {
+        let direct = hwmon_inputs(sys, false);
+        let (hwmon_files, device_files) = if direct.is_empty() {
+            let dev = hwmon_inputs(sys, true);
+            (dev.clone(), dev)
+        } else {
+            (direct, Vec::new())
+        };
+
+        let mut cached = Vec::with_capacity(hwmon_files.len());
+        let mut best_hwmon: Option<(i32, f64)> = None;
+        let mut warnings = 0usize;
+        for file in &hwmon_files {
+            let dir = file.parent().unwrap_or(Path::new("/"));
+            let base = file
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.split('_').next())
+                .unwrap_or_default();
+            let label = match read_into(&dir.join(format!("{base}_label")), buf) {
+                Ok(()) => buf.trim().to_lowercase().replace(' ', "_"),
+                Err(_) => String::new(),
+            };
+            if read_into(&dir.join("name"), buf).is_err() {
+                warnings += 1;
+                continue;
+            }
+            let name = buf.trim();
+            let priority = if label.is_empty() {
+                sensor_priority(name)
+            } else {
+                sensor_priority(&format!("{name}_{label}"))
+            };
+            cached.push(CachedHwmonSensor {
+                path: file.clone(),
+                priority,
+            });
+            match read_millidegrees(file, buf) {
+                Some(celsius) if celsius.is_finite() && is_plausible(celsius) => {
+                    best_hwmon = pick_better(best_hwmon, priority, celsius);
+                }
+                Some(_) => {}
+                None => warnings += 1,
+            }
+        }
+
+        if let Some((_, celsius)) = best_hwmon {
+            self.discovered = Some((Discovered::Hwmon(cached), now));
+            return Ok(celsius);
+        }
+
+        let sensors = if warnings > 0 {
+            format!("Number of warnings: {warnings}")
+        } else {
+            "no usable temperature samples returned".to_owned()
+        };
+
+        let mut fallback_paths: Vec<PathBuf> = glob(&sys.join("class/thermal"), "thermal_zone", "")
+            .into_iter()
+            .map(|dir| dir.join("temp"))
+            .filter(|path| path.exists())
+            .collect();
+        if !hwmon_files.is_empty() && device_files.is_empty() {
+            fallback_paths.extend(hwmon_files);
+            fallback_paths.extend(hwmon_inputs(sys, true));
+        } else {
+            fallback_paths.extend(device_files);
+        }
+
+        if fallback_paths.is_empty() {
+            self.discovered = Some((Discovered::None, now));
+            return Err(TemperatureError {
+                sensors,
+                fallback: "no linux temperature sensor files discovered".to_owned(),
+            });
+        }
+
+        let hottest = read_cached_fallback(&fallback_paths, buf);
+        self.discovered = Some((Discovered::Fallback(fallback_paths), now));
+        hottest.ok_or_else(|| TemperatureError {
+            sensors,
+            fallback: "linux temperature sensors discovered but no valid readings".to_owned(),
+        })
+    }
+}
+
 /// Reads the temperature under `sys` (`/sys` on a real host).
 pub fn read_celsius(sys: &Path) -> Result<f64, TemperatureError> {
-    let (readings, warnings) = sensor_readings(sys);
-    if let Some((celsius, _)) = select_preferred(&readings) {
-        return Ok(celsius);
-    }
-    let sensors = if warnings > 0 {
-        format!("Number of warnings: {warnings}")
-    } else {
-        "no usable temperature samples returned".to_owned()
-    };
-    sysfs_fallback(sys).map_err(|fallback| TemperatureError { sensors, fallback })
+    let mut probe = TemperatureProbe::default();
+    let mut buf = String::new();
+    probe.read_celsius(sys, Instant::now(), &mut buf)
 }
 
 /// Go's `isPlausibleTemperature`.
@@ -106,6 +252,51 @@ pub fn parse_sysfs_value(raw: &str) -> Option<f64> {
     })
 }
 
+fn pick_better(best: Option<(i32, f64)>, priority: i32, celsius: f64) -> Option<(i32, f64)> {
+    match best {
+        None => Some((priority, celsius)),
+        Some((best_priority, best_celsius))
+            if priority > best_priority
+                || (priority == best_priority && celsius > best_celsius) =>
+        {
+            Some((priority, celsius))
+        }
+        other => other,
+    }
+}
+
+fn read_millidegrees(path: &Path, buf: &mut String) -> Option<f64> {
+    read_into(path, buf).ok()?;
+    buf.trim().parse::<f64>().ok().map(|v| v / 1000.0)
+}
+
+fn read_cached_hwmon(sensors: &[CachedHwmonSensor], buf: &mut String) -> Option<f64> {
+    let mut best: Option<(i32, f64)> = None;
+    for sensor in sensors {
+        if let Some(celsius) = read_millidegrees(&sensor.path, buf)
+            && celsius.is_finite()
+            && is_plausible(celsius)
+        {
+            best = pick_better(best, sensor.priority, celsius);
+        }
+    }
+    best.map(|(_, celsius)| celsius)
+}
+
+fn read_cached_fallback(paths: &[PathBuf], buf: &mut String) -> Option<f64> {
+    let mut best: Option<f64> = None;
+    for path in paths {
+        if read_into(path, buf).is_ok()
+            && let Some(celsius) = parse_sysfs_value(buf)
+            && celsius.is_finite()
+            && is_plausible(celsius)
+        {
+            best = Some(best.map_or(celsius, |prev| prev.max(celsius)));
+        }
+    }
+    best
+}
+
 /// Entries of `dir` whose names start with `prefix` and end with `suffix`,
 /// sorted, as Go's `filepath.Glob` lists them.
 fn glob(dir: &Path, prefix: &str, suffix: &str) -> Vec<PathBuf> {
@@ -135,68 +326,4 @@ fn glob_two(sys: &Path, class: &str, prefix: &str, sub: &str, file: (&str, &str)
 fn hwmon_inputs(sys: &Path, device: bool) -> Vec<PathBuf> {
     let sub = if device { "device" } else { "" };
     glob_two(sys, "hwmon", "hwmon", sub, ("temp", "_input"))
-}
-
-/// gopsutil's `TemperaturesWithContext` on Linux: the readings it got and
-/// the number of sensors it could not read (its warnings).
-fn sensor_readings(sys: &Path) -> (Vec<SensorReading>, usize) {
-    let mut files = hwmon_inputs(sys, false);
-    if files.is_empty() {
-        files = hwmon_inputs(sys, true);
-    }
-    let mut readings = Vec::with_capacity(files.len());
-    let mut warnings = 0usize;
-    for file in files {
-        let dir = file.parent().unwrap_or(Path::new("/"));
-        let base = file
-            .file_name()
-            .and_then(|name| name.to_str())
-            .and_then(|name| name.split('_').next())
-            .unwrap_or_default();
-        let label = std::fs::read_to_string(dir.join(format!("{base}_label")))
-            .map(|raw| raw.trim().to_lowercase().replace(' ', "_"))
-            .unwrap_or_default();
-        let Ok(name) = std::fs::read_to_string(dir.join("name")) else {
-            warnings += 1;
-            continue;
-        };
-        let mut key = name.trim().to_owned();
-        if !label.is_empty() {
-            key = format!("{key}_{label}");
-        }
-        let value = std::fs::read_to_string(&file)
-            .ok()
-            .and_then(|raw| raw.trim().parse::<f64>().ok());
-        match value {
-            Some(value) => readings.push(SensorReading {
-                key,
-                celsius: value / 1000.0,
-            }),
-            None => warnings += 1,
-        }
-    }
-    (readings, warnings)
-}
-
-/// Go's `readTemperatureFromLinuxSysfs`.
-fn sysfs_fallback(sys: &Path) -> Result<f64, String> {
-    let mut paths: Vec<PathBuf> = glob(&sys.join("class/thermal"), "thermal_zone", "")
-        .into_iter()
-        .map(|dir| dir.join("temp"))
-        .filter(|path| path.exists())
-        .collect();
-    paths.extend(hwmon_inputs(sys, false));
-    paths.extend(hwmon_inputs(sys, true));
-    if paths.is_empty() {
-        return Err("no linux temperature sensor files discovered".to_owned());
-    }
-    paths
-        .iter()
-        .filter_map(|path| std::fs::read_to_string(path).ok())
-        .filter_map(|raw| parse_sysfs_value(&raw))
-        .filter(|celsius| is_plausible(*celsius))
-        .fold(None, |best: Option<f64>, celsius| {
-            Some(best.map_or(celsius, |best| best.max(celsius)))
-        })
-        .ok_or_else(|| "linux temperature sensors discovered but no valid readings".to_owned())
 }

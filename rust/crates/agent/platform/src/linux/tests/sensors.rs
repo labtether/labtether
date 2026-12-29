@@ -11,7 +11,10 @@ use crate::linux::command_exists;
 use crate::linux::netid::{Nic, choose_host_ip, primary_mac};
 use crate::linux::netlink::{RTM_NEWADDR, RTM_NEWLINK, interfaces_from, messages};
 use crate::linux::sampler::{Sampler, SysPaths};
-use crate::linux::temperature::{SensorReading, parse_sysfs_value, read_celsius, select_preferred};
+use crate::linux::temperature::{
+    RESCAN_EVERY, SensorReading, TemperatureProbe, parse_sysfs_value, read_celsius,
+    select_preferred,
+};
 
 fn reading(key: &str, celsius: f64) -> SensorReading {
     SensorReading {
@@ -139,6 +142,44 @@ fn sampler_keeps_the_last_temperature_and_reports_a_failure_once() {
     assert!(warning.is_some(), "the first failure is reported");
     let (_, warning) = sampler.collect(start + Duration::from_secs(62));
     assert!(warning.is_none(), "the same failure is not reported again");
+}
+
+// Fault: a sensorless VM re-walks /sys every 30s forever, or a physical host
+// re-reads hwmon directory/label metadata on every heartbeat instead of reading
+// its cached sensor paths directly.
+#[test]
+fn temperature_probe_caches_sensors_and_skips_sensorless_vm_rescans() {
+    let dir = TempDir::new("temp-probe-cache");
+    let sys = dir.0.join("sys");
+    let mut probe = TemperatureProbe::default();
+    let mut buf = String::new();
+    let t0 = Instant::now();
+
+    assert!(probe.read_celsius(&sys, t0, &mut buf).is_err());
+    // Add a sensor before RESCAN_EVERY: cached sensorless state avoids sysfs I/O.
+    hwmon(
+        &dir,
+        0,
+        "coretemp",
+        &[("temp1_input", "51000\n", Some("Package id 0\n"))],
+    );
+    assert!(
+        probe
+            .read_celsius(&sys, t0 + Duration::from_secs(60), &mut buf)
+            .is_err()
+    );
+    // After RESCAN_EVERY, discovery runs again and finds the new sensor.
+    let t1 = t0 + RESCAN_EVERY + Duration::from_secs(1);
+    assert_eq!(probe.read_celsius(&sys, t1, &mut buf), Ok(51.0));
+
+    // Removing the `name` file proves cached reads touch only `temp1_input`
+    // directly without re-walking sysfs or re-reading labels.
+    fs::remove_file(sys.join("class/hwmon/hwmon0/name")).unwrap();
+    dir.write("sys/class/hwmon/hwmon0/temp1_input", "53500\n");
+    assert_eq!(
+        probe.read_celsius(&sys, t1 + Duration::from_secs(30), &mut buf),
+        Ok(53.5)
+    );
 }
 
 fn ip(text: &str) -> IpAddr {

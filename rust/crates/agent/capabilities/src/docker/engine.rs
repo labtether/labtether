@@ -1,6 +1,7 @@
 //! Read-only Docker Engine API helpers, event streaming, blocking collector
 //! wrapper, and endpoint reachability probes.
 
+use std::cell::RefCell;
 use std::future::Future;
 use std::time::Duration;
 
@@ -225,13 +226,36 @@ impl EngineApi for Blocking {
     }
 }
 
-/// Runs a single-shot async future on a fresh current-thread runtime.
+std::thread_local! {
+    static BLOCKING_RUNTIME: RefCell<Option<tokio::runtime::Runtime>> = const { RefCell::new(None) };
+}
+
+/// Runs `future` synchronously without creating a fresh Tokio runtime per call:
+/// reuses the ambient runtime when called from a blocking pool thread
+/// (`spawn_blocking`), or a thread-local current-thread runtime on plain OS
+/// threads.
+fn run_blocking<T>(future: impl Future<Output = T>) -> std::io::Result<T> {
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        return Ok(handle.block_on(future));
+    }
+    BLOCKING_RUNTIME.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let runtime = match slot.as_mut() {
+            Some(runtime) => runtime,
+            None => {
+                let built = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()?;
+                slot.insert(built)
+            }
+        };
+        Ok(runtime.block_on(future))
+    })
+}
+
+/// Runs a single-shot async future using the shared blocking runtime helper.
 pub(crate) fn block_on_once<T>(future: impl Future<Output = T>) -> Result<T, String> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| format!("failed to create runtime: {e}"))?;
-    Ok(runtime.block_on(future))
+    run_blocking(future).map_err(|e| format!("failed to create runtime: {e}"))
 }
 
 /// Go's `PingDockerEndpoint`: `GET /_ping` within `limit`.
@@ -244,17 +268,14 @@ pub(crate) fn check_endpoint_with(
     endpoint: &EngineEndpoint,
     limit: Duration,
 ) -> Result<(), EngineError> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(EngineError::Io)?;
-    runtime.block_on(async {
+    run_blocking(async {
         match tokio::time::timeout(limit, endpoint.get("/_ping")).await {
             Ok(Ok(_)) => Ok(()),
             Ok(Err(err)) => Err(err),
             Err(_) => Err(EngineError::Timeout),
         }
     })
+    .map_err(EngineError::Io)?
 }
 
 /// Parses and probes a raw Docker endpoint string using `outbound` policy.

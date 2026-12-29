@@ -27,7 +27,6 @@ const HUB_WORDS: &[(&str, &str, &str)] = &[
     ("cron.list", "cap_schedules", "list"),
     ("users.list", "cap_users", "list"),
     ("journal.query", "cap_logs", "query"),
-    ("webservice.sync", "cap_web_services", "sync"),
     ("wol.send", "cap_wol", "send"),
     ("ssh_key.install", "cap_ssh_keys", "manage"),
     ("ssh_key.remove", "cap_ssh_keys", "manage"),
@@ -260,7 +259,6 @@ fn assert_linux_host(tools: &Tools, words_too: &[(&str, &str)], handled_too: &[&
         ("cap_settings", "apply"),
         ("cap_ssh_keys", "manage"),
         ("cap_users", "list"),
-        ("cap_web_services", "sync"),
         ("cap_wol", "send"),
         ("network_backend", "ifconfig"),
         ("terminal_reports_tmux_detach", "true"),
@@ -311,7 +309,6 @@ fn assert_linux_host(tools: &Tools, words_too: &[(&str, &str)], handled_too: &[&
         "terminal.start",
         "terminal.tmux.kill",
         "users.list",
-        "webservice.sync",
         "wol.send",
     ];
     if has_power {
@@ -411,11 +408,7 @@ fn logs_advertise_as_go() {
         some("stored,query,stream", "journalctl")
     );
     assert_eq!(meta(&without.path()), some("stored", "none"));
-    // The web service report runs on every Linux build, as Go's.
-    assert_eq!(
-        features(&with.path()).producer_names(),
-        ["web-services", "log-stream"]
-    );
+    assert_eq!(features(&with.path()).producer_names(), ["log-stream"]);
     let off = features_with(&with.path(), &[("LABTETHER_LOG_STREAM_ENABLED", "false")]);
-    assert_eq!(off.producer_names(), ["web-services"]);
+    assert!(off.producer_names().is_empty());
 }

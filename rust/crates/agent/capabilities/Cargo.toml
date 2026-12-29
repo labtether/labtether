@@ -22,15 +22,11 @@ labtether-protocol.workspace = true
 log.workspace = true
 serde_json.workspace = true
 
-# Linux only: the Docker page reads the engine over its Unix socket with
-# hyper's HTTP/1 client on a tokio Unix stream; the web service page probes
-# services with the same client over TCP and rustls (core's TLS settings),
-# reads gzip pages as Go's transport does, names them with SHA-256 IDs, as
-# Go, and logs in to Traefik with basic auth (base64).
+# Linux only: the Docker page reads the engine over its Unix socket or TCP/TLS
+# endpoint with hyper's HTTP/1 client, and Files/Stacks hash payloads with
+# SHA-256 and encode bytes with base64/hex.
 [target.'cfg(target_os = "linux")'.dependencies]
 data-encoding.workspace = true
-flate2.workspace = true
-futures-util.workspace = true
 http.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
@@ -40,11 +36,6 @@ serde.workspace = true
 sha2.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-rustls.workspace = true
-
-# Test-only: certificates for the stand-in HTTPS services.
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-labtether-pq-crypto.workspace = true
-rcgen.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 labtether-agent-windows-sys.workspace = true

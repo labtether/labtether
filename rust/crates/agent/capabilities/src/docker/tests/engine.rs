@@ -288,3 +288,26 @@ fn a_stop_ends_a_request_the_engine_never_answers() {
         started.elapsed()
     );
 }
+
+// Fault: reusing a runtime inside `block_on_once` / `ping` fails either on
+// repeated calls on a plain OS thread or inside `spawn_blocking` on the agent's
+// current-thread Tokio runtime (as `watch_stacks` runs it).
+#[test]
+fn shared_blocking_runtime_works_on_plain_threads_and_spawn_blocking() {
+    let stand_in = StandIn::start("reuse", vec![("/_ping".into(), Reply::ok(b"OK"))]);
+    let endpoint = EngineEndpoint::unix(stand_in.socket.clone());
+
+    assert!(engine::ping(&endpoint, Duration::from_secs(2)));
+    assert!(engine::ping(&endpoint, Duration::from_secs(2)));
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let ok = rt.block_on(async move {
+        tokio::task::spawn_blocking(move || engine::ping(&endpoint, Duration::from_secs(2)))
+            .await
+            .unwrap()
+    });
+    assert!(ok);
+}

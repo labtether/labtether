@@ -79,3 +79,25 @@ fn sample_clamps_and_rates_safely() {
     assert_eq!(s.apply(None, None, None, None, t1).net_rx_bytes, 0.0);
     assert!(!cmd_exists("dir/cmd", r"C:\Tools"));
 }
+
+/// Risk: Windows sampler queries fixed drives on every 15s heartbeat instead of
+/// reusing the 60s disk cache like Linux and macOS.
+#[test]
+fn disk_cache_reuses_value_within_interval_and_refreshes_after() {
+    let mut sampler = Sampler::new(SysPaths::new(r"C:\"));
+    let t0 = Instant::now();
+    let mut calls = 0;
+    let first = sampler.cached_disk_percent(t0, || {
+        calls += 1;
+        42.0
+    });
+    let cached = sampler.cached_disk_percent(t0 + Duration::from_secs(30), || {
+        calls += 1;
+        99.0
+    });
+    let refreshed = sampler.cached_disk_percent(t0 + DISK_EVERY + Duration::from_secs(1), || {
+        calls += 1;
+        55.0
+    });
+    assert_eq!((first, cached, refreshed, calls), (42.0, 42.0, 55.0, 2));
+}
