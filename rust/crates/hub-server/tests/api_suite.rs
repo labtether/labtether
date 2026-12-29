@@ -117,5 +117,8 @@ mod health_check_alerts;
 #[path = "suite/demo_mode.rs"]
 mod demo_mode;
 
+#[path = "suite/prometheus_metrics.rs"]
+mod prometheus_metrics;
+
 #[path = "suite/account_deletion.rs"]
 mod account_deletion;

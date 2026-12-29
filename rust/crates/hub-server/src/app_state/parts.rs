@@ -190,6 +190,11 @@ impl AppState {
         &self.key
     }
 
+    /// Unix timestamp when this Hub state started.
+    pub(crate) fn started_unix(&self) -> i64 {
+        self.started_unix
+    }
+
     /// Builds a [`PgDomainSummary`] from already-hydrated in-memory managers without
     /// running redundant full-table queries at startup.
     pub(super) fn hydrated_domain_summary(&self) -> PgDomainSummary {

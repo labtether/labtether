@@ -83,6 +83,7 @@ pub struct AppState {
     instance_lock: Arc<AsyncMutex<Option<InstanceLock>>>,
     trusted_proxies: TrustedProxies,
     demo: DemoControl,
+    started_unix: i64,
     applied_migrations: Arc<BTreeMap<u32, String>>,
 }
 
@@ -387,6 +388,7 @@ impl AppState {
             instance_lock,
             trusted_proxies: TrustedProxies::default(),
             demo,
+            started_unix: labtether_hub_db::unix_now(),
             applied_migrations: Arc::new(applied_migrations),
         }
     }
