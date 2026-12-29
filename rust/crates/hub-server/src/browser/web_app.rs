@@ -8,7 +8,7 @@ use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use flate2::read::GzDecoder;
+use brotli_decompressor::Decompressor;
 
 const INDEX: &str = "/index.html";
 const ASSETS: &str = "/assets/";
@@ -30,13 +30,12 @@ const NOT_BUILT_IN: &str = "<!doctype html><html lang=\"en\"><title>LabTether</t
      <p>This Hub was built without the pages for the browser. Use the LabTether app on your \
      computer.</p></html>";
 
-/// One file of the pages, compressed when the Hub was built.
+/// One file of the pages, compressed with Brotli when the Hub was built.
 #[derive(Debug, Clone, Copy)]
 pub struct WebFile {
     /// Such as `/assets/app-0123456789abcdef.js`.
     pub path: &'static str,
     pub brotli: &'static [u8],
-    pub gzip: &'static [u8],
 }
 
 /// The files of the pages. Every file but `/index.html` has a hash of its content in its name.
@@ -131,11 +130,12 @@ fn protect(headers: &mut HeaderMap) {
 fn send(file: &'static WebFile, headers: &HeaderMap, keep: &'static str) -> Response {
     let (encoding, body) = if accepts(headers, "br") {
         (Some("br"), Body::from(file.brotli))
-    } else if accepts(headers, "gzip") {
-        (Some("gzip"), Body::from(file.gzip))
     } else {
         let mut plain = Vec::new();
-        if GzDecoder::new(file.gzip).read_to_end(&mut plain).is_err() {
+        if Decompressor::new(file.brotli, 4096)
+            .read_to_end(&mut plain)
+            .is_err()
+        {
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
         (None, Body::from(plain))

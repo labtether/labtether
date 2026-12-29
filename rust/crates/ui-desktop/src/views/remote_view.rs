@@ -123,6 +123,7 @@ fn connect_panel(
                     screen.view_only = view_only;
                     cx.notify();
                 });
+                cx.notify();
             },
         ))
     };

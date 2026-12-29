@@ -32,11 +32,11 @@ pub(super) fn equal_rows(
     row: impl Fn(&Ui, usize, &Context<DesktopShell>) -> Option<AnyElement> + 'static,
     cx: &Context<DesktopShell>,
 ) -> PageView {
+    let clock = Clock::system();
     let build = move |shell: &mut DesktopShell,
                       range: Range<usize>,
                       _: &mut gpui::Window,
                       cx: &mut Context<DesktopShell>| {
-        let clock = Clock::system();
         let ui = shell.ui(&clock);
         range
             .map(|index| div().w_full().children(row(&ui, index, cx)))
@@ -76,7 +76,8 @@ impl LongList {
     fn follow<T, F>(&self, rows: &Rows<T, F>) {
         if self.revision.replace(rows.revision()) != rows.revision() {
             let top = self.state.logical_scroll_top();
-            self.state.reset(rows.shown_count());
+            let old = self.state.item_count();
+            self.state.splice(0..old, rows.shown_count());
             self.state.scroll_to(top);
         }
     }
@@ -95,11 +96,11 @@ pub(super) fn different_rows<T, F>(
         let rows = (0..rows.shown_count()).filter_map(|index| row(ui, index, cx));
         return PageView::new(sheet().children(rows));
     }
+    let clock = ui.clock.clone();
     let build = move |shell: &mut DesktopShell,
                       index: usize,
                       _: &mut gpui::Window,
                       cx: &mut Context<DesktopShell>| {
-        let clock = Clock::system();
         let ui = shell.ui(&clock);
         div()
             .w_full()

@@ -9,13 +9,12 @@ publish.workspace = true
 
 [features]
 # `build-web`. Off by default, because the WebAssembly tools take a while to compile.
-web = ["dep:brotli", "dep:flate2", "dep:wasm-bindgen-cli-support"]
+web = ["dep:brotli", "dep:wasm-bindgen-cli-support"]
 
 [dependencies]
 brotli = { workspace = true, optional = true }
 data-encoding.workspace = true
 ed25519-dalek.workspace = true
-flate2 = { workspace = true, optional = true }
 png.workspace = true
 serde.workspace = true
 serde_json.workspace = true

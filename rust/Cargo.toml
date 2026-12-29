@@ -115,6 +115,7 @@ axum = { version = "0.8.9", default-features = false, features = ["http1", "json
 # Checks the passwords of accounts that were moved from LabTether 2.x.
 bcrypt = { version = "0.19.3", default-features = false, features = ["std"] }
 brotli = "9.1.2"
+brotli-decompressor = "6.4.2"
 data-encoding = "2.11"
 # Only for the password question of VNC, which is DES.
 des = "0.9.0"

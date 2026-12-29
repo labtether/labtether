@@ -34,6 +34,21 @@ jobs:
           persist-credentials: false
       - name: Install missing mold linker
         run: ../scripts/ci/apt-install-missing.sh mold
+      - name: Install verified Binaryen wasm-opt
+        run: |
+          set -euo pipefail
+          tag="version_134.a"
+          sha="1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd"
+          archive="${RUNNER_TEMP}/binaryen-${tag}.tar.gz"
+          bin_dir="${RUNNER_TEMP}/wasm-opt-bin"
+          mkdir -p "${bin_dir}"
+          curl --fail --location --silent --show-error --retry 3 \
+            "https://github.com/WebAssembly/binaryen/releases/download/${tag}/binaryen-${tag}-x86_64-linux.tar.gz" \
+            --output "${archive}"
+          echo "${sha}  ${archive}" | sha256sum --check --quiet
+          tar -xzf "${archive}" -C "${bin_dir}" --strip-components=2 "binaryen-${tag}/bin/wasm-opt"
+          rm -f "${archive}"
+          echo "${bin_dir}" >> "${GITHUB_PATH}"
       - name: Setup Rust build cache
         uses: ./.github/actions/setup-rust-build
         with:

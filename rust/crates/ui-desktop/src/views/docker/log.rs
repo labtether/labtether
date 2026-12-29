@@ -24,15 +24,16 @@ pub(super) fn render(ui: &Ui, log: &LogView, cx: &Context<DesktopShell>) -> Page
         };
         PageView::new(sheet().child(note(words)))
     } else {
-        let row = |shell: &mut DesktopShell,
-                   index: usize,
-                   _: &mut Window,
-                   _: &mut Context<DesktopShell>| {
+        let clock = ui.clock.clone();
+        let row = move |shell: &mut DesktopShell,
+                        index: usize,
+                        _: &mut Window,
+                        _: &mut Context<DesktopShell>| {
             let log = shell.state().infra.docker.log.as_ref();
             let line = log.and_then(|log| Some((log.shown_at(index)?, log.times)));
             line.map_or_else(
                 || div().into_any_element(),
-                |(line, times)| row(line, times),
+                |(line, times)| row(line, times, &clock),
             )
         };
         let rows = list(ui.docker.log_list.clone(), cx.processor(row));
@@ -46,7 +47,7 @@ pub(super) fn render(ui: &Ui, log: &LogView, cx: &Context<DesktopShell>) -> Page
     body.toolbar(toolbar(ui, log, cx))
 }
 
-fn row(line: &LogLine, times: bool) -> AnyElement {
+fn row(line: &LogLine, times: bool, clock: &Clock) -> AnyElement {
     // A line without a time comes from the app, such as "120 lines left out".
     let color = if line.time.is_empty() {
         theme().text3
@@ -54,8 +55,7 @@ fn row(line: &LogLine, times: bool) -> AnyElement {
         theme().text
     };
     let time = (times && !line.time.is_empty()).then(|| {
-        let time = line.time.parse::<jiff::Timestamp>().ok();
-        let time = time.map(|time| Clock::system().log(time.as_second()));
+        let time = line.unix.map(|secs| clock.log(secs));
         div()
             .flex_none()
             .w(px(108.0))

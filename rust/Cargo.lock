@@ -4151,8 +4151,8 @@ version = "3.0.0-rc.1"
 dependencies = [
  "aws-lc-rs",
  "axum",
+ "brotli-decompressor",
  "data-encoding",
- "flate2",
  "futures-util",
  "http",
  "http-body-util",
@@ -9543,7 +9543,6 @@ dependencies = [
  "brotli",
  "data-encoding",
  "ed25519-dalek",
- "flate2",
  "png",
  "serde",
  "serde_json",

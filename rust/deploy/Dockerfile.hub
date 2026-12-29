@@ -13,6 +13,7 @@ ARG TARGETARCH
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
+        binaryen \
         build-essential \
         ca-certificates \
         cmake \

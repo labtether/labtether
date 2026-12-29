@@ -267,16 +267,21 @@ async fn serve(app: Router) -> SocketAddr {
 /// a reload on a page gives an error, or the page may run foreign scripts or sit in a frame.
 #[tokio::test]
 async fn a_browser_gets_the_pages_and_a_program_the_api() {
+    // Pre-compressed Brotli payloads for `"small page"` and `"small script"`.
+    const BR_PAGE: &[u8] = &[
+        0x1f, 0x09, 0x00, 0xf8, 0x25, 0x40, 0x6a, 0x10, 0x45, 0x2a, 0x83, 0x1c, 0x18,
+    ];
+    const BR_SCRIPT: &[u8] = &[
+        0x1f, 0x0b, 0x00, 0xf8, 0x25, 0x40, 0x6a, 0x90, 0x46, 0x2a, 0x03, 0x91, 0x18, 0x09,
+    ];
     static FILES: [WebFile; 2] = [
         WebFile {
             path: "/index.html",
-            brotli: b"small page",
-            gzip: b"",
+            brotli: BR_PAGE,
         },
         WebFile {
             path: "/assets/app-0123456789abcdef.js",
-            brotli: b"small script",
-            gzip: b"",
+            brotli: BR_SCRIPT,
         },
     ];
     let hub = TestHub::start(HUB_TOKEN, "agent-token").await;
@@ -289,14 +294,19 @@ async fn a_browser_gets_the_pages_and_a_program_the_api() {
     ];
     for path in ["/", "/devices", "/devices/nas01"] {
         let page = send(address, "GET", path, &browser, None).await;
-        assert_eq!(
-            (page.status, page.body.as_slice()),
-            (200, &b"small page"[..])
-        );
+        assert_eq!((page.status, page.body.as_slice()), (200, BR_PAGE));
         assert_eq!(header(&page, "cache-control"), "no-cache");
         let policy = header(&page, "content-security-policy");
         assert!(policy.contains("frame-ancestors 'none'") && !policy.contains("unsafe-inline"));
     }
+    // A client without Brotli receives the decompressed plain body on the fly.
+    let plain_client = [("accept", "text/html"), ("accept-encoding", "gzip")];
+    let plain = send(address, "GET", "/", &plain_client, None).await;
+    assert_eq!(
+        (plain.status, plain.body.as_slice()),
+        (200, &b"small page"[..])
+    );
+    assert_eq!(header(&plain, "content-encoding"), "");
     let script = "/assets/app-0123456789abcdef.js";
     let script = send(address, "GET", script, &browser, None).await;
     assert_eq!(header(&script, "content-encoding"), "br");
