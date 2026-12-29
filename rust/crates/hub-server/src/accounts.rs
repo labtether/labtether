@@ -193,6 +193,34 @@ impl Accounts {
         Ok(user)
     }
 
+    /// Permanently deletes `user_id` together with all sessions, API keys, two-factor
+    /// settings, and SSO identities. Refuses with `409 Conflict` when `user_id` is the
+    /// sole remaining active admin. Returns `(deleted_user, revoked_api_key_ids)`.
+    pub async fn delete_own_account(
+        &self,
+        user_id: &str,
+    ) -> Result<(UserRecord, Vec<String>), AccountError> {
+        let (user, key_ids) = {
+            let service = self.service();
+            service.ensure_not_last_admin(user_id)?;
+            let user = service.user(user_id)?;
+            let key_ids = service
+                .list_api_keys(Some(user_id))?
+                .into_iter()
+                .map(|key| key.id)
+                .collect();
+            (user, key_ids)
+        };
+        if let Some(pg) = &self.pg {
+            pg.auth
+                .delete_user(user_id)
+                .await
+                .map_err(|err| not_saved("account deletion", err))?;
+        }
+        self.service().remove_user(user_id)?;
+        Ok((user, key_ids))
+    }
+
     /// Creates an API key and returns its secret, which is not stored anywhere.
     pub async fn create_key(&self, new: NewKey) -> Result<(String, ApiKeyRecord), AccountError> {
         let owner = access::current()

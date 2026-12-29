@@ -268,6 +268,36 @@ impl FleetApiState {
         self.write(|data| *data = loaded);
         Ok(())
     }
+
+    pub(crate) fn seed_demo_data(
+        &self,
+        groups: Vec<GroupRecord>,
+        services: Vec<ServiceRecord>,
+        actions: Vec<SavedActionRecord>,
+        schedules: Vec<ScheduleRecord>,
+        webhooks: Vec<WebhookRecord>,
+        update_plans: Vec<UpdatePlanRecord>,
+    ) {
+        let mut loaded = FleetData {
+            groups: groups.into_iter().map(|g| (g.id.clone(), g)).collect(),
+            services,
+            actions: actions.into_iter().map(|a| (a.id.clone(), a)).collect(),
+            schedules,
+            webhooks,
+            webhook_secrets: BTreeMap::new(),
+            update_plans,
+            next_id: 0,
+        };
+        loaded.advance_id_past_existing();
+        if let Some(live) = &self.live_groups {
+            pg_sync::fill_live_groups(live, &loaded);
+        }
+        self.write(|data| *data = loaded);
+    }
+
+    pub(crate) fn seed_demo_edges(&self, edges: Vec<crate::topology_edges::Edge>) {
+        self.edges.replace(edges);
+    }
 }
 
 /// Returns an authenticated Axum [`Router`] for `/api/v2` fleet management endpoints.

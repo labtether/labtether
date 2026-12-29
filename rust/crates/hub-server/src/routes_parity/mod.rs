@@ -5,6 +5,7 @@
 mod assets_v2;
 mod device_page;
 mod docker;
+mod live_activities_pg;
 pub mod push;
 mod push_relay;
 mod web_services;
@@ -27,6 +28,7 @@ use crate::audit_log::AuditLog;
 use crate::devices::Devices;
 use crate::http_util::{ApiError, read_json_body, require_bearer};
 use crate::notifications::Notifications;
+use crate::pg_backing::PgHubRepos;
 use crate::routes_connectors::ConnectorsApiState;
 use crate::routes_v2_compat::V2CompatState;
 use crate::ws_broker::AgentBroker;
@@ -87,6 +89,8 @@ struct DiscoverResponse {
     tls_enabled: bool,
     strict_pq: bool,
     hub_candidates: Vec<DiscoverCandidate>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    demo_mode: bool,
 }
 
 #[derive(Debug, Default)]
@@ -95,6 +99,8 @@ struct ParityRecords {
     ca_pem: Option<String>,
     tls_enabled: bool,
     strict_pq: bool,
+    demo_mode: bool,
+    live_activity_relay_override: Option<Arc<PushRelayForwarder>>,
     pending_agents: BTreeMap<String, PendingAgentRecord>,
     live_activities: BTreeMap<(String, String), push::StoredLiveActivity>,
     web_overrides: BTreeMap<(String, String), web_services::WebServiceOverride>,
@@ -113,6 +119,7 @@ impl ParityRecords {
 pub struct ParityApiState {
     api_tokens: Arc<TokenRegistry>,
     store: Arc<dyn HubStore>,
+    pg: Option<Arc<PgHubRepos>>,
     connectors: ConnectorsApiState,
     v2_compat: V2CompatState,
     devices: Devices,
@@ -145,6 +152,7 @@ impl ParityApiState {
             audit: AuditLog::default(),
             package_changes: device_page::PackageChanges::default(),
             store,
+            pg: None,
             connectors,
             v2_compat,
             push_relay,
@@ -153,10 +161,32 @@ impl ParityApiState {
         }
     }
 
+    /// Shares the Hub's PostgreSQL repositories for persisting Live Activities.
+    pub fn with_pg(mut self, pg: Option<Arc<PgHubRepos>>) -> Self {
+        self.pg = pg;
+        self
+    }
+
+    /// Shares the Hub's device dispatcher (including demo fixtures when enabled).
+    pub fn with_devices(mut self, devices: Devices) -> Self {
+        self.devices = devices;
+        self
+    }
+
     /// Writes device commands to the Hub's shared audit log.
     pub fn with_audit(mut self, audit: AuditLog) -> Self {
         self.audit = audit;
         self
+    }
+
+    /// Marks this Hub as running in read-only demo mode for `/api/v1/discover`.
+    pub fn set_demo_mode(&self, enabled: bool) {
+        self.write_records(|r| r.demo_mode = enabled);
+    }
+
+    /// Overrides the Live Activity push relay forwarder (used by integration tests).
+    pub fn set_live_activity_relay(&self, relay: Option<Arc<PushRelayForwarder>>) {
+        self.write_records(|r| r.live_activity_relay_override = relay);
     }
 
     /// Where phones sign up for push messages.
@@ -319,7 +349,8 @@ pub fn parity_router(state: ParityApiState) -> Router {
 }
 
 async fn discover(State(state): State<ParityApiState>) -> Json<DiscoverResponse> {
-    let (tls_enabled, strict_pq) = state.read_records(|r| (r.tls_enabled, r.strict_pq));
+    let (tls_enabled, strict_pq, demo_mode) =
+        state.read_records(|r| (r.tls_enabled, r.strict_pq, r.demo_mode));
     Json(DiscoverResponse {
         name: "LabTether Hub".to_owned(),
         version: crate::VERSION.to_owned(),
@@ -327,6 +358,7 @@ async fn discover(State(state): State<ParityApiState>) -> Json<DiscoverResponse>
         tls_enabled,
         strict_pq,
         hub_candidates: Vec::new(),
+        demo_mode,
     })
 }
 

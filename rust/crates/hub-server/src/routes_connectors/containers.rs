@@ -80,6 +80,9 @@ impl ConnectorsApiState {
 
     /// Asks every Docker host for its containers at the same time.
     pub(crate) async fn live_containers(&self) -> Result<LiveContainers, ApiError> {
+        if let Some(demo) = self.demo_data() {
+            return Ok(demo.live_containers.clone());
+        }
         let mut asked = JoinSet::new();
         for (id, name, client) in self.docker_hosts()? {
             asked.spawn(async move { (client.list_containers(true).await, id, name) });

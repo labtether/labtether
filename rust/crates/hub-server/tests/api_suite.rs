@@ -107,3 +107,9 @@ mod automation_revocation;
 
 #[path = "suite/health_check_alerts.rs"]
 mod health_check_alerts;
+
+#[path = "suite/demo_mode.rs"]
+mod demo_mode;
+
+#[path = "suite/account_deletion.rs"]
+mod account_deletion;

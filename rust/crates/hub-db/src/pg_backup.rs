@@ -188,6 +188,10 @@ const BACKUP_TABLES: &[BackupTableSpec] = &[
         name: "push_phones",
         order_by: "device_id ASC",
     },
+    BackupTableSpec {
+        name: "live_activity_registrations",
+        order_by: "incident_id ASC, activity_id ASC",
+    },
 ];
 
 /// Tables with `BIGSERIAL` primary keys whose sequences must be realigned after restore.

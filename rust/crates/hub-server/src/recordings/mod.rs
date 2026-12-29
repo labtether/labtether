@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
-use labtether_client_core::recordings::RecordingSettings;
+use labtether_client_core::recordings::{RecordingRecord, RecordingSettings};
 use labtether_hub_core::TokenRegistry;
 use labtether_hub_core::operations::{RuntimeSettingsStore, SettingKey, SettingValue};
 use labtether_hub_core::secrets::secret_aad;
@@ -59,6 +59,8 @@ struct Inner {
     tokens: Arc<TokenRegistry>,
     /// Who looked at which recording when, so that the audit log gets one line for it.
     watched: Mutex<HashMap<(String, String), i64>>,
+    /// Sample recording metadata shown in read-only demo mode.
+    demo: RwLock<Vec<RecordingRecord>>,
 }
 
 impl fmt::Debug for Recordings {
@@ -85,8 +87,25 @@ impl Recordings {
                 audit,
                 tokens,
                 watched: Mutex::default(),
+                demo: RwLock::default(),
             }),
         }
+    }
+
+    pub(crate) fn set_demo_records(&self, records: Vec<RecordingRecord>) {
+        *self
+            .inner
+            .demo
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = records;
+    }
+
+    pub(super) fn demo_records(&self) -> Vec<RecordingRecord> {
+        self.inner
+            .demo
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     pub fn settings(&self) -> RecordingSettings {

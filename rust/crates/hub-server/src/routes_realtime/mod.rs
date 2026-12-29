@@ -5,7 +5,7 @@ mod terminals;
 #[cfg(test)]
 mod tests;
 
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use axum::body::Body;
@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::access;
 use crate::audit_log::AuditLog;
+use crate::demo::device_data::DemoDeviceData;
 use crate::devices::Devices;
 pub use crate::http_util::ErrorBody;
 use crate::http_util::{ApiError, read_json_body};
@@ -50,6 +51,7 @@ pub struct RealtimeApiState {
     devices: Devices,
     /// `None` when the routes run on their own, as in a test.
     recordings: Option<Recordings>,
+    demo: Arc<RwLock<Option<Arc<DemoDeviceData>>>>,
 }
 
 impl Default for RealtimeApiState {
@@ -61,6 +63,7 @@ impl Default for RealtimeApiState {
             audit: AuditLog::default(),
             devices: Devices::default(),
             recordings: None,
+            demo: Arc::default(),
         }
     }
 }
@@ -79,7 +82,12 @@ impl RealtimeApiState {
             audit: AuditLog::default(),
             devices: Devices::default(),
             recordings: None,
+            demo: Arc::default(),
         }
+    }
+
+    pub(crate) fn set_demo_data(&self, data: Arc<DemoDeviceData>) {
+        *self.demo.write().unwrap_or_else(PoisonError::into_inner) = Some(data);
     }
 
     /// Writes commands to the Hub's shared audit log.
@@ -168,7 +176,16 @@ async fn list_connected_agents(
     headers: HeaderMap,
 ) -> Result<Json<Vec<AgentSessionInfo>>, ApiError> {
     require_bearer(&state, &headers)?;
-    Ok(Json(state.agents.list_connected_agents()))
+    let mut connected = state.agents.list_connected_agents();
+    if let Some(demo) = state
+        .demo
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+    {
+        connected.extend(demo.connected_agents());
+    }
+    Ok(Json(connected))
 }
 
 async fn dispatch_command(

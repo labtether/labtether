@@ -28,6 +28,7 @@ use labtether_hub_core::TokenRegistry;
 
 use crate::Connections;
 use crate::audit_log::AuditLog;
+use crate::demo::infra_data::DemoConnectorsData;
 use crate::http_util;
 use crate::pg_backing::PgHubRepos;
 
@@ -40,7 +41,7 @@ use handlers::{
 use models::{normalize_registration, sanitize_summary_url};
 
 pub(super) use crate::http_util::read_json_body;
-pub(crate) use containers::{LiveContainers, list_error as docker_host_error};
+pub(crate) use containers::{LiveContainer, LiveContainers, list_error as docker_host_error};
 pub use models::{
     ConnectorKind, ConnectorSummary, DockerActionResponse, ErrorBody, ProbeRequest,
     ProxmoxGuestSummary,
@@ -87,6 +88,7 @@ pub struct ConnectorsApiState {
     hosts: DockerHosts,
     connections: Option<Connections>,
     changes: docker::ContainerChanges,
+    demo: Arc<RwLock<Option<Arc<DemoConnectorsData>>>>,
 }
 
 impl fmt::Debug for ConnectorsApiState {
@@ -119,7 +121,22 @@ impl ConnectorsApiState {
             hosts: DockerHosts::default(),
             connections: None,
             changes: docker::ContainerChanges::default(),
+            demo: Arc::default(),
         }
+    }
+
+    pub(crate) fn set_demo_data(&self, data: DemoConnectorsData) {
+        *self
+            .demo
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(data));
+    }
+
+    pub(super) fn demo_data(&self) -> Option<Arc<DemoConnectorsData>> {
+        self.demo
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     pub fn with_pg(mut self, pg: Option<Arc<PgHubRepos>>) -> Self {
@@ -245,6 +262,9 @@ impl ConnectorsApiState {
 
     /// Returns non-secret summaries for all configured connectors.
     pub fn list_configured_connectors(&self) -> Vec<ConnectorSummary> {
+        if let Some(demo) = self.demo_data() {
+            return demo.summaries.clone();
+        }
         let reg = self
             .inner
             .read()

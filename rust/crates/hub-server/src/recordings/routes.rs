@@ -47,6 +47,12 @@ async fn list(
         answer.recordings = rows.into_iter().map(record).collect();
         let used = pg.total_bytes().await.map_err(|err| failed(&err))?;
         answer.used_bytes = used.unsigned_abs();
+    } else {
+        let demo = recordings.demo_records();
+        if !demo.is_empty() {
+            answer.used_bytes = demo.iter().map(|r| r.bytes).sum();
+            answer.recordings = demo;
+        }
     }
     Ok(Json(answer))
 }

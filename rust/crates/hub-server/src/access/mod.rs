@@ -23,6 +23,7 @@ use labtether_hub_core::auth::{
 };
 use labtether_hub_db::unix_now;
 
+use crate::demo::is_demo_viewer_read_route;
 use crate::http_util::{ApiError, extract_bearer};
 use crate::pg_backing::PgHubRepos;
 use crate::restore_hold::RestoreHold;
@@ -161,6 +162,7 @@ pub(crate) struct AccessGate {
     inside: HeaderValue,
     last_used: Arc<Mutex<HashMap<String, i64>>>,
     hold: RestoreHold,
+    demo_mode: bool,
 }
 
 impl AccessGate {
@@ -169,6 +171,7 @@ impl AccessGate {
         auth: Arc<RwLock<AuthService>>,
         pg: Option<Arc<PgHubRepos>>,
         hold: RestoreHold,
+        demo_mode: bool,
     ) -> Self {
         let mut bytes = [0_u8; 32];
         rand::fill(&mut bytes).expect("system random generator");
@@ -184,6 +187,7 @@ impl AccessGate {
             inside: header,
             last_used: Arc::default(),
             hold,
+            demo_mode,
         }
     }
 
@@ -243,6 +247,7 @@ async fn check(State(gate): State<AccessGate>, mut request: Request, next: Next)
     };
     if let Some(principal) = &principal
         && !allowed(&need, principal)
+        && !(gate.demo_mode && is_demo_viewer_read_route(request.method(), request.uri().path()))
     {
         return refused(&need, principal);
     }

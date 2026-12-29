@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, PoisonError, RwLock};
 
-use labtether_client_core::connections::StorageVolume;
+use labtether_client_core::connections::{ConnectionRecord, StorageVolume};
 use labtether_connector_proxmox::GuestKind;
 
 /// Where a guest is, as Proxmox VE wants to hear it.
@@ -38,21 +38,46 @@ pub(crate) struct Found {
 
 /// Shared handle on the last answer of every connection, by connection ID.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Inventory(Arc<RwLock<BTreeMap<String, Found>>>);
+pub(crate) struct Inventory(Arc<RwLock<InventoryState>>);
+
+#[derive(Debug, Default)]
+struct InventoryState {
+    connections: BTreeMap<String, Found>,
+    demo_records: Vec<ConnectionRecord>,
+}
 
 impl Inventory {
     pub fn put(&self, connection_id: &str, found: Found) {
         let mut all = self.0.write().unwrap_or_else(PoisonError::into_inner);
-        all.insert(connection_id.to_owned(), found);
+        all.connections.insert(connection_id.to_owned(), found);
     }
 
     pub fn forget(&self, connection_id: &str) {
         let mut all = self.0.write().unwrap_or_else(PoisonError::into_inner);
-        all.remove(connection_id);
+        all.connections.remove(connection_id);
+    }
+
+    pub fn set_demo_records(&self, records: Vec<ConnectionRecord>) {
+        let mut all = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        all.demo_records = records;
+    }
+
+    pub fn demo_records(&self) -> Vec<ConnectionRecord> {
+        self.0
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .demo_records
+            .clone()
     }
 
     fn read<T>(&self, look: impl FnOnce(&BTreeMap<String, Found>) -> T) -> T {
-        look(&self.0.read().unwrap_or_else(PoisonError::into_inner))
+        look(
+            &self
+                .0
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .connections,
+        )
     }
 
     pub fn words(&self, connection_id: &str) -> Option<String> {

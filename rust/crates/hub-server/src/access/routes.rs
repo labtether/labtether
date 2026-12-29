@@ -25,6 +25,7 @@ pub(super) fn needed(method: &Method, path: &str) -> Need {
     let segments: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
     match segments.as_slice() {
         [] | ["healthz"] => Need::Public,
+        ["api", "demo", "session"] => Need::Public,
         ["live-activities", ..] => Need::Own("notifications:write"),
         ["api", "v1", rest @ ..] => needed_v1(method, rest),
         ["api", "v2", rest @ ..] => needed_v2(method, rest),

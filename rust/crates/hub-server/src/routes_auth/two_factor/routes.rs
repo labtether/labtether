@@ -94,7 +94,7 @@ async fn check_code(
 }
 
 /// Checks the password of somebody who is already signed in.
-async fn check_password(
+pub(in crate::routes_auth) async fn check_password(
     state: &AuthApiState,
     client: Client,
     user: &UserRecord,

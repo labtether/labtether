@@ -167,6 +167,9 @@ pub struct BeforeSignIn {
     /// Who the session of this browser belongs to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
+    /// Present and `true` only when the Hub runs in read-only demo mode.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub demo_mode: bool,
 }
 
 /// Request body for `POST /api/v2/auth/setup`. Its `Debug` output redacts `password`.

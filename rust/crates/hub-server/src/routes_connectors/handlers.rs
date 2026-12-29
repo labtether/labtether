@@ -33,6 +33,11 @@ pub(super) async fn proxmox_nodes(
     headers: HeaderMap,
 ) -> Result<Json<Vec<ProxmoxNode>>, ApiError> {
     require_bearer(&state, &headers)?;
+    if let Some(demo) = state.demo_data()
+        && let Some(nodes) = demo.proxmox_nodes.get(&id)
+    {
+        return Ok(Json(nodes.clone()));
+    }
     let client = state.read_registry(|reg| {
         reg.proxmox
             .get(&id)
@@ -49,6 +54,11 @@ pub(super) async fn proxmox_node_guests(
     headers: HeaderMap,
 ) -> Result<Json<Vec<ProxmoxGuestSummary>>, ApiError> {
     require_bearer(&state, &headers)?;
+    if let Some(demo) = state.demo_data()
+        && let Some(guests) = demo.proxmox_guests.get(&(id.clone(), node.clone()))
+    {
+        return Ok(Json(guests.clone()));
+    }
     let client = state.read_registry(|reg| {
         reg.proxmox
             .get(&id)
@@ -87,6 +97,19 @@ pub(super) async fn docker_containers(
 ) -> Result<Json<Vec<DockerContainer>>, ApiError> {
     require_bearer(&state, &headers)?;
     let all = parse_all_query(uri.query())?;
+    if let Some(demo) = state.demo_data()
+        && let Some(ctrs) = demo.docker_containers.get(&id)
+    {
+        let filtered = if all {
+            ctrs.clone()
+        } else {
+            ctrs.iter()
+                .filter(|c| c.state.eq_ignore_ascii_case("running"))
+                .cloned()
+                .collect()
+        };
+        return Ok(Json(filtered));
+    }
     let client = state.read_registry(|reg| {
         reg.docker
             .get(&id)
@@ -130,6 +153,11 @@ pub(super) async fn truenas_pools(
     headers: HeaderMap,
 ) -> Result<Json<Vec<TrueNasPool>>, ApiError> {
     require_bearer(&state, &headers)?;
+    if let Some(demo) = state.demo_data()
+        && let Some(pools) = demo.truenas_pools.get(&id)
+    {
+        return Ok(Json(pools.clone()));
+    }
     let client = state.read_registry(|reg| {
         reg.truenas
             .get(&id)
@@ -149,6 +177,11 @@ pub(super) async fn pbs_datastores(
     headers: HeaderMap,
 ) -> Result<Json<Vec<PbsDatastore>>, ApiError> {
     require_bearer(&state, &headers)?;
+    if let Some(demo) = state.demo_data()
+        && let Some(stores) = demo.pbs_datastores.get(&id)
+    {
+        return Ok(Json(stores.clone()));
+    }
     let client = state.read_registry(|reg| {
         reg.pbs
             .get(&id)

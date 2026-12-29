@@ -5,7 +5,7 @@ mod access;
 mod containers;
 mod discover;
 mod guests;
-mod inventory;
+pub(crate) mod inventory;
 mod moved;
 mod routes;
 mod store;

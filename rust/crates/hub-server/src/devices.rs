@@ -4,13 +4,14 @@
 
 use std::collections::HashSet;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use labtether_hub_db::{HubStore, MemoryStore, StoreError, StoredAsset};
 use labtether_protocol::{CommandRequestData, canonical_enrollment_asset_id};
 use serde_json::Value;
 
+use crate::demo::device_data::DemoDeviceData;
 use crate::http_util::ApiError;
 use crate::ws_broker::{AgentBroker, BrokerError, CommandReply};
 
@@ -82,6 +83,7 @@ impl From<DeviceError> for ApiError {
 pub struct Devices {
     agents: Arc<AgentBroker>,
     store: Arc<dyn HubStore>,
+    demo: Arc<RwLock<Option<Arc<DemoDeviceData>>>>,
 }
 
 impl Default for Devices {
@@ -92,10 +94,27 @@ impl Default for Devices {
 
 impl Devices {
     pub fn new(agents: Arc<AgentBroker>, store: Arc<dyn HubStore>) -> Self {
-        Self { agents, store }
+        Self {
+            agents,
+            store,
+            demo: Arc::default(),
+        }
+    }
+
+    pub(crate) fn set_demo_data(&self, data: Arc<DemoDeviceData>) {
+        *self.demo.write().unwrap_or_else(PoisonError::into_inner) = Some(data);
     }
 
     pub fn is_connected(&self, asset_id: &str) -> bool {
+        if let Some(demo) = self
+            .demo
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            && demo.is_connected(asset_id)
+        {
+            return true;
+        }
         self.agents
             .list_connected_agents()
             .iter()
@@ -105,7 +124,16 @@ impl Devices {
     /// The ids of the devices whose agent is connected now.
     pub(crate) fn connected(&self) -> HashSet<String> {
         let agents = self.agents.list_connected_agents().into_iter();
-        agents.map(|agent| agent.asset_id).collect()
+        let mut ids: HashSet<String> = agents.map(|agent| agent.asset_id).collect();
+        if let Some(demo) = self
+            .demo
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            ids.extend(demo.connected_ids().iter().cloned());
+        }
+        ids
     }
 
     pub async fn list(&self) -> Result<Vec<StoredAsset>, StoreError> {
@@ -193,6 +221,17 @@ impl Devices {
         doing: &str,
         command: &str,
     ) -> Result<Value, DeviceError> {
+        if let Some(demo) = self
+            .demo
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        {
+            let canonical = canonical_enrollment_asset_id(target);
+            if let Some(payload) = demo.read(&canonical, command) {
+                return Ok(payload);
+            }
+        }
         let reply = self.run(target, doing, command).await?;
         serde_json::from_str(&reply.output)
             .map_err(|_| DeviceError::Failed(failure(target, doing, "The answer was not readable")))

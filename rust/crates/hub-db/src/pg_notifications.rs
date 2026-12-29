@@ -242,6 +242,22 @@ impl PgNotificationsRepo {
         tx.commit().await
     }
 
+    /// Deletes every push phone owned by `user_id` together with its sealed relay registration.
+    pub async fn delete_phones_for_user(&self, user_id: &str) -> Result<Vec<String>, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        let device_ids = sqlx::query_scalar::<Postgres, String>(
+            "DELETE FROM push_phones WHERE user_id = $1 RETURNING device_id",
+        )
+        .bind(user_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        for device_id in &device_ids {
+            remove_secret(&mut tx, PHONE_SCOPE, device_id).await?;
+        }
+        tx.commit().await?;
+        Ok(device_ids)
+    }
+
     /// The sealed secrets of a scope as `(name, ciphertext)`.
     pub async fn sealed_secrets(&self, scope: &str) -> Result<Vec<(String, Vec<u8>)>, sqlx::Error> {
         sqlx::query_as::<Postgres, (String, Vec<u8>)>(

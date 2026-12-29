@@ -38,6 +38,10 @@ async fn list(
     headers: HeaderMap,
 ) -> Result<Json<Vec<ConnectionRecord>>, ApiError> {
     require_bearer(&state, &headers)?;
+    let demo = state.collector().inventory().demo_records();
+    if !demo.is_empty() {
+        return Ok(Json(demo));
+    }
     Ok(Json(state.list()))
 }
 
