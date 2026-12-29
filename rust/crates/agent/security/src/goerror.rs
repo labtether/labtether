@@ -2,6 +2,7 @@
 //! kept output and the error, with Go's text (`exec.ExitError`,
 //! `ErrCommandOutputLimit`, `errors.Join`), so a page can build Go's reply.
 
+#[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
 use std::process::ExitStatus;
 
@@ -24,6 +25,7 @@ pub struct GoOutcome {
 }
 
 /// Go's names for Linux signals (`syscall` signal table), by number.
+#[cfg(unix)]
 const SIGNAL_NAMES: [&str; 31] = [
     "hangup",
     "interrupt",
@@ -58,6 +60,7 @@ const SIGNAL_NAMES: [&str; 31] = [
     "bad system call",
 ];
 
+#[cfg(unix)]
 fn signal_text(signal: i32) -> String {
     let name = usize::try_from(signal - 1)
         .ok()
@@ -71,18 +74,29 @@ fn signal_text(signal: i32) -> String {
 /// Go's `*exec.ExitError` text for `status` (`None` for a clean exit) and
 /// its `ExitCode()`.
 pub fn exit_error(status: ExitStatus) -> (Option<String>, i32) {
-    match (status.code(), status.signal()) {
-        (Some(0), _) => (None, 0),
-        (Some(code), _) => (Some(format!("exit status {code}")), code),
-        (None, Some(signal)) => {
-            let core = if status.core_dumped() {
-                " (core dumped)"
-            } else {
-                ""
-            };
-            (Some(format!("signal: {}{core}", signal_text(signal))), -1)
+    #[cfg(unix)]
+    {
+        match (status.code(), status.signal()) {
+            (Some(0), _) => (None, 0),
+            (Some(code), _) => (Some(format!("exit status {code}")), code),
+            (None, Some(signal)) => {
+                let core = if status.core_dumped() {
+                    " (core dumped)"
+                } else {
+                    ""
+                };
+                (Some(format!("signal: {}{core}", signal_text(signal))), -1)
+            }
+            (None, None) => (Some(format!("{status}")), -1),
         }
-        (None, None) => (Some(format!("{status}")), -1),
+    }
+    #[cfg(not(unix))]
+    {
+        match status.code() {
+            Some(0) => (None, 0),
+            Some(code) => (Some(format!("exit status {code}")), code),
+            None => (Some(format!("{status}")), -1),
+        }
     }
 }
 

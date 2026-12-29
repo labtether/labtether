@@ -14,13 +14,9 @@ path = "tests/integration.rs"
 
 [dependencies]
 labtether-agent-config.workspace = true
-thiserror.workspace = true
-
-# Command execution and process-group helpers are Linux only; outbound URL
-# policy and log sanitization compile on every platform without subprocesses.
-[target.'cfg(target_os = "linux")'.dependencies]
 labtether-agent-platform.workspace = true
 portable-pty.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
 serde.workspace = true

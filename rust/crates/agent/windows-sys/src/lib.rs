@@ -23,9 +23,12 @@ use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 
 pub use network::{InterfaceInfo, list_interfaces};
-pub use processes::{ProcessEntry, list_processes, probe_parent_pid};
+pub use processes::{
+    ProcessEntry, WindowsProcessHandle, list_processes, probe_parent_pid, process_name_for_pid,
+};
 pub use services::{
-    ServiceEntry, ServiceState, list_services, query_service_state, start_service, stop_service,
+    ServiceEntry, ServiceState, list_services, query_service_state, restart_service, start_service,
+    stop_service,
 };
 pub use system::{
     CpuTimes, LocalDateTime, LogicalDriveInfo, MemoryInfo, OsVersionInfo, computer_name,

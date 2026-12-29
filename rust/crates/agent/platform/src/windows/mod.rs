@@ -14,6 +14,19 @@ mod live;
 #[cfg(target_os = "windows")]
 pub use live::*;
 
+pub mod lookpath;
+#[cfg(target_os = "windows")]
+pub use lookpath::{LookPathError, command_exists, look_path};
+
+#[cfg(target_os = "windows")]
+pub mod process;
+#[cfg(target_os = "windows")]
+pub mod process_handle;
+#[cfg(target_os = "windows")]
+pub mod processes;
+#[cfg(target_os = "windows")]
+pub mod scoped_fs;
+
 mod runtime;
 #[cfg(target_os = "windows")]
 pub use runtime::*;

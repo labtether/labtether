@@ -7,7 +7,10 @@ use std::collections::{HashMap, HashSet};
 
 use super::gotext::{fields, go_quote, lossy, scan_lines, trim_space};
 use super::package_names::valid_name;
-use super::packages::{MAX_ITEMS, MAX_VERSION_BYTES, check_text, split_apk_name_version};
+use super::packages::{
+    MAX_ITEMS, MAX_VERSION_BYTES, check_text, clean_winget_line, slice_winget_col,
+    split_apk_name_version, winget_header_columns,
+};
 
 /// One available update as the tool printed it: bytes, checked by
 /// [`normalize`].
@@ -271,6 +274,124 @@ pub fn parse_apk(out: &[u8]) -> Result<Vec<RawUpgrade>, String> {
     if !heading_seen {
         return Err(unrecognized());
     }
+    Ok(list)
+}
+
+/// `brew outdated --verbose`: `name (installed) < available` or `!= available`.
+pub fn parse_brew(out: &[u8]) -> Result<Vec<RawUpgrade>, String> {
+    let mut list = Vec::new();
+    let (lines, end) = scan_lines(out);
+    for raw_line in lines {
+        let line = trim_space(raw_line);
+        if line.is_empty() {
+            continue;
+        }
+        let text = lossy(line);
+        let Some((name_part, after_open)) = text.split_once(" (") else {
+            continue;
+        };
+        let Some((installed_part, after_close)) = after_open.split_once(')') else {
+            continue;
+        };
+        let rest = after_close.trim();
+        let after_op = rest
+            .strip_prefix('<')
+            .or_else(|| rest.strip_prefix("!="))
+            .map(str::trim);
+        let Some(after_op) = after_op else {
+            continue;
+        };
+        let available = after_op.split_whitespace().next().unwrap_or("");
+        let name = name_part.trim();
+        let current = installed_part
+            .split(',')
+            .next_back()
+            .map(str::trim)
+            .unwrap_or("");
+        if name.is_empty() || current.is_empty() || available.is_empty() {
+            continue;
+        }
+        push(
+            &mut list,
+            upgrade(name.as_bytes(), current.as_bytes(), available.as_bytes()),
+        )?;
+    }
+    end.map_err(|e| format!("parse brew upgradable packages: {e}"))?;
+    Ok(list)
+}
+
+/// `choco outdated --limit-output`: `name|current|available|pinned`.
+pub fn parse_choco(out: &[u8]) -> Result<Vec<RawUpgrade>, String> {
+    let mut list = Vec::new();
+    let (lines, end) = scan_lines(out);
+    for raw_line in lines {
+        let line = trim_space(raw_line);
+        let parts: Vec<&[u8]> = line.split(|&b| b == b'|').map(trim_space).collect();
+        if parts.len() < 3 {
+            continue;
+        }
+        if parts
+            .get(3)
+            .is_some_and(|pinned| pinned.eq_ignore_ascii_case(b"true"))
+        {
+            continue;
+        }
+        if parts[0].is_empty() || parts[1].is_empty() || parts[2].is_empty() {
+            continue;
+        }
+        push(&mut list, upgrade(parts[0], parts[1], parts[2]))?;
+    }
+    end.map_err(|e| format!("parse choco upgradable packages: {e}"))?;
+    Ok(list)
+}
+
+/// `winget upgrade --disable-interactivity`: parses `Id`, `Version`, `Available`.
+pub fn parse_winget(out: &[u8]) -> Result<Vec<RawUpgrade>, String> {
+    let mut list = Vec::new();
+    let (lines, end) = scan_lines(out);
+    let mut cols: Option<(usize, usize, usize)> = None;
+    let mut saw_rule = false;
+    for raw_line in lines {
+        let line = clean_winget_line(raw_line);
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Some((id_col, ver_col, avail_col)) = cols else {
+            if let Some((id, ver, Some(avail))) = winget_header_columns(line) {
+                cols = Some((id, ver, avail));
+            }
+            continue;
+        };
+        if !saw_rule {
+            if trimmed.bytes().all(|b| b == b'-') && trimmed.len() >= 10 {
+                saw_rule = true;
+            }
+            continue;
+        }
+        let id = slice_winget_col(line, id_col, Some(ver_col))
+            .split_whitespace()
+            .next()
+            .unwrap_or("");
+        let current = slice_winget_col(line, ver_col, Some(avail_col))
+            .trim_start_matches('<')
+            .split_whitespace()
+            .next()
+            .unwrap_or("");
+        let available = slice_winget_col(line, avail_col, None)
+            .split_whitespace()
+            .next()
+            .unwrap_or("");
+        if id.is_empty() || current.is_empty() || available.is_empty() || !valid_name(id.as_bytes())
+        {
+            continue;
+        }
+        push(
+            &mut list,
+            upgrade(id.as_bytes(), current.as_bytes(), available.as_bytes()),
+        )?;
+    }
+    end.map_err(|e| format!("parse winget upgradable packages: {e}"))?;
     Ok(list)
 }
 

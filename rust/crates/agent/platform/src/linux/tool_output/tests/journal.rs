@@ -6,9 +6,9 @@
 
 use serde_json::Value;
 
-use crate::linux::gotime::rfc3339;
-use crate::linux::tool_output::gotext::scan_lines_max;
-use crate::linux::tool_output::journal::{MAX_JOURNAL_LINE, parse_line};
+use crate::gotime::rfc3339;
+use crate::tool_output::gotext::scan_lines_max;
+use crate::tool_output::journal::{MAX_JOURNAL_LINE, parse_line};
 
 const LINES: &[u8] = include_bytes!("../../../../testdata/journal-lines.jsonl");
 const GO: &str = include_str!("../../../../testdata/go/journal-lines.json");

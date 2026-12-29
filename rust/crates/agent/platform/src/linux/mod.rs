@@ -3,6 +3,8 @@
 pub mod cron;
 pub mod disk;
 pub use crate::gotime;
+pub(crate) use crate::procps;
+pub(crate) use crate::tool_output;
 pub mod host;
 pub mod interfaces;
 mod lookpath;
@@ -15,11 +17,9 @@ pub mod process;
 pub mod process_handle;
 pub mod processes;
 pub mod procfs;
-pub mod procps;
 pub mod sampler;
 pub mod scoped_fs;
 pub mod temperature;
-pub mod tool_output;
 pub mod who;
 
 pub use lookpath::{LookPathError, command_exists, look_path};

@@ -22,6 +22,7 @@ mod fs;
 pub mod input;
 pub mod layout;
 mod mach;
+mod processes;
 #[cfg(feature = "capture")]
 pub mod screen;
 #[cfg(feature = "capture")]
@@ -35,6 +36,10 @@ use std::ptr;
 
 pub use fs::{FsStat, host_uuid, mounts, volume_space_used};
 pub use mach::{CpuTicks, VmCounts, cpu_load_ticks, vm_counts};
+pub use processes::{
+    ProcessIdentity, RawProcessInfo, list_processes, process_identity, uptime_seconds,
+    user_account, username_for_uid, wait_process_exit,
+};
 
 /// How often a `sysctl` read is retried when the value grew between asking
 /// for its size and reading it.

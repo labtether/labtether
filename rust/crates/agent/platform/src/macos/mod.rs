@@ -21,12 +21,31 @@ pub mod metadata;
 pub mod mounts;
 #[path = "../linux/netid.rs"]
 pub mod netid;
+#[path = "../linux/process.rs"]
+pub mod process;
+pub mod process_handle;
+pub mod processes;
 pub mod route;
 pub mod sampler;
+pub mod scoped_fs;
+mod scoped_stat;
 
 pub use lookpath::{LookPathError, command_exists, look_path};
 pub use metadata::{heartbeat_disk_available, host_metadata, host_name};
 pub use sampler::{Sample, Sampler, SysPaths, TemperatureError};
+
+/// Host uptime in whole seconds from `sysctl kern.boottime`.
+pub fn uptime_seconds() -> std::io::Result<u64> {
+    labtether_agent_macos_sys::uptime_seconds()
+}
+
+/// Kernel release string from `sysctl kern.osrelease`.
+pub fn kernel_release() -> Option<String> {
+    labtether_agent_macos_sys::sysctl_string("kern.osrelease")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+}
 
 #[cfg(test)]
 mod tests;
