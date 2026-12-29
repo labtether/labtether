@@ -1,5 +1,6 @@
 //! RFC 8555 ACME v2 wire models, CSR builder, and error/header helpers.
 
+use std::fmt;
 use std::time::Duration;
 
 use http::{HeaderValue, StatusCode};
@@ -31,7 +32,7 @@ pub(super) struct AuthzResponse {
     pub challenges: Vec<ChallengeItem>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub(super) struct ChallengeItem {
     #[serde(rename = "type")]
     pub kind: String,
@@ -39,6 +40,17 @@ pub(super) struct ChallengeItem {
     pub token: String,
     #[serde(default)]
     pub status: String,
+}
+
+impl fmt::Debug for ChallengeItem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ChallengeItem")
+            .field("kind", &self.kind)
+            .field("url", &self.url)
+            .field("status", &self.status)
+            .field("token", &"[REDACTED]")
+            .finish()
+    }
 }
 
 pub(super) struct HttpAnswer {
