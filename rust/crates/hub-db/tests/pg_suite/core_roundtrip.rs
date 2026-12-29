@@ -2,7 +2,8 @@
 
 use labtether_hub_db::pg_test_db::TestPgDb;
 use labtether_hub_db::{
-    HubSnapshot, HubStore, PostgresStore, StoreError, StoredAlert, StoredAsset,
+    HubSnapshot, HubStore, InstanceLockError, PgHold, PgInstanceLock, PostgresStore, StoreError,
+    StoredAlert, StoredAsset,
 };
 use sqlx::Postgres;
 
@@ -134,4 +135,45 @@ async fn truncate_all(pool: &sqlx::PgPool) {
     .execute(pool)
     .await
     .expect("truncate hub tables");
+}
+
+/// Risk: two Hub processes start against the same PostgreSQL database, or the single-instance
+/// advisory lock occupies a pooled connection and deadlocks `PgHold::take` during backup restore.
+#[tokio::test]
+async fn postgres_instance_lock_blocks_second_hub_and_does_not_block_pg_hold() {
+    let Some(db) = TestPgDb::from_env("instance_lock")
+        .await
+        .expect("create isolated test db")
+    else {
+        eprintln!("skipping instance_lock: LABTETHER_TEST_DATABASE_URL is not set");
+        return;
+    };
+
+    let first = PgInstanceLock::try_acquire(db.database_url())
+        .await
+        .expect("first hub acquires instance lock");
+
+    let second = PgInstanceLock::try_acquire(db.database_url()).await;
+    assert!(matches!(second, Err(InstanceLockError::Busy)));
+
+    // Holding the instance lock must not block draining the query pool for backup restore.
+    let hold = PgHold::take(db.pool())
+        .await
+        .expect("PgHold::take must not deadlock with PgInstanceLock");
+    drop(hold);
+
+    first.release().await;
+
+    let third = PgInstanceLock::try_acquire(db.database_url())
+        .await
+        .expect("second hub acquires lock after release");
+    drop(third);
+
+    // Dropping the lock closes its connection, allowing another hub to acquire it.
+    let fourth = PgInstanceLock::try_acquire(db.database_url())
+        .await
+        .expect("hub acquires lock after drop");
+    fourth.release().await;
+
+    db.cleanup().await;
 }

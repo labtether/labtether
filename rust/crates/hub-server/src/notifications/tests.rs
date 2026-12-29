@@ -260,3 +260,89 @@ async fn no_password_goes_to_a_mail_server_without_encryption() {
     assert_eq!(heard.len(), 1, "{heard:?}");
     assert!(heard[0].starts_with("EHLO "));
 }
+
+/// Risk: health check alerts appear in `/api/v2/alerts` but never reach notification channels.
+#[tokio::test]
+async fn failed_health_check_alert_reaches_notification_channel_and_recovers() {
+    use crate::routes_v2_compat::CheckResult;
+    use labtether_client_core::endpoints::HealthCheckSummary;
+
+    let server = Arc::new(Server::default());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let app = Router::new()
+        .route("/", post(ntfy))
+        .with_state(Arc::clone(&server));
+    tokio::spawn(async move { axum::serve(listener, app).await });
+
+    let state = AppState::with_tokens("", "");
+    let notifications = state.notifications();
+    let draft = ChannelDraft {
+        name: "Ops".to_owned(),
+        kind: ChannelKind::Ntfy,
+        settings: ChannelSettings {
+            server: address,
+            topic: "checks".to_owned(),
+            ..ChannelSettings::default()
+        },
+        ..ChannelDraft::default()
+    };
+    notifications.add(draft, "admin".to_owned()).await.unwrap();
+
+    let check = HealthCheckSummary {
+        id: "chk-1".to_owned(),
+        name: "Router web".to_owned(),
+        check_type: "http".to_owned(),
+        target: "http://192.0.2.5/".to_owned(),
+        interval_seconds: 60,
+        enabled: true,
+        last_status: None,
+        last_run_unix: None,
+    };
+    state.v2_compat().set_synthetic_checks(vec![check.clone()]);
+
+    let now = unix_now();
+    for offset in [0, 60] {
+        state
+            .v2_compat()
+            .save_check_result(
+                &check,
+                CheckResult {
+                    up: false,
+                    latency_ms: None,
+                    error: Some("No answer from 192.0.2.5.".to_owned()),
+                    checked_unix: now + offset,
+                },
+            )
+            .await
+            .unwrap();
+    }
+
+    send(notifications, now + 60).await;
+    send(notifications, now + 90).await;
+    let opened = server.take();
+    assert_eq!(opened.len(), 1, "{opened:?}");
+    let text = opened[0]["message"].as_str().unwrap_or_default();
+    assert!(text.contains("Router web"), "{text}");
+    assert!(text.contains("Health check failed"), "{text}");
+
+    state
+        .v2_compat()
+        .save_check_result(
+            &check,
+            CheckResult {
+                up: true,
+                latency_ms: Some(12),
+                error: None,
+                checked_unix: now + 180,
+            },
+        )
+        .await
+        .unwrap();
+    send(notifications, now + 180).await;
+    send(notifications, now + 210).await;
+    let recovered = server.take();
+    assert_eq!(recovered.len(), 1, "{recovered:?}");
+    let text = recovered[0]["message"].as_str().unwrap_or_default();
+    assert!(text.contains("Router web recovered"), "{text}");
+}

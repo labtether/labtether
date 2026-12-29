@@ -6,6 +6,7 @@ mod group_edit;
 mod handlers_infra;
 mod handlers_ops;
 mod models;
+mod ownership;
 mod pg_sync;
 mod pg_webhooks;
 mod plan_actions;
@@ -32,9 +33,10 @@ use labtether_hub_core::TokenRegistry;
 use labtether_hub_core::alerting::AlertingEngine;
 use labtether_hub_core::automation::ScheduleManager;
 use labtether_hub_core::groups::GroupManager;
-use labtether_hub_db::HubStore;
+use labtether_hub_db::{HubStore, PgInstanceLock};
 use tokio::sync::{Mutex as AsyncMutex, RwLock as AsyncRwLock};
 
+use crate::accounts::Accounts;
 use crate::audit_log::AuditLog;
 use crate::daemons::scheduler::WebhookDispatcher;
 use crate::data_key::KeySlot;
@@ -128,6 +130,8 @@ pub struct FleetApiState {
     /// So two groups cannot get the same name, and nothing is saved for a group or an action
     /// that is going away.
     pub(super) group_changes: Arc<AsyncMutex<()>>,
+    pub(super) accounts: Option<Accounts>,
+    pub(super) instance_lock: Arc<AsyncMutex<Option<PgInstanceLock>>>,
     restore_hold: RestoreHold,
     /// Encrypts the signing secrets of webhooks in the database.
     pub(super) key: KeySlot,
@@ -185,6 +189,18 @@ impl FleetApiState {
     pub fn with_key_and_hold(mut self, key: KeySlot, hold: RestoreHold) -> Self {
         self.key = key;
         self.restore_hold = hold;
+        self
+    }
+
+    /// Shares accounts so schedules and webhooks stop when their creator or API key loses access.
+    pub fn with_accounts(mut self, accounts: Accounts) -> Self {
+        self.accounts = Some(accounts);
+        self
+    }
+
+    /// Shares the single-instance database lock so a completed backup restore can release it.
+    pub fn with_instance_lock(mut self, lock: Arc<AsyncMutex<Option<PgInstanceLock>>>) -> Self {
+        self.instance_lock = lock;
         self
     }
 

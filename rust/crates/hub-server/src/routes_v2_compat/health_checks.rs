@@ -41,6 +41,9 @@ impl V2CompatState {
             }
             known
         });
+        if known {
+            self.evaluate_check_alert(check, &result);
+        }
         let (true, Some(pg)) = (known, &self.pg) else {
             return Ok(());
         };

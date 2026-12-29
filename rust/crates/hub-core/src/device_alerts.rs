@@ -14,6 +14,7 @@ pub enum AlertKind {
     Offline,
     Status,
     Rule,
+    HealthCheck,
 }
 
 impl AlertKind {
@@ -21,6 +22,8 @@ impl AlertKind {
     pub fn of_summary(summary: &str) -> Self {
         if is_rule_summary(summary) {
             Self::Rule
+        } else if summary.starts_with("Health check ") {
+            Self::HealthCheck
         } else if summary.to_ascii_lowercase().contains("offline") {
             Self::Offline
         } else {
@@ -33,13 +36,14 @@ impl AlertKind {
             Self::Offline => "offline",
             Self::Status => "status",
             Self::Rule => "rule",
+            Self::HealthCheck => "health_check",
         }
     }
 
     /// A rule has a severity of its own, so this is only what counts without it.
     const fn severity(self) -> Severity {
         match self {
-            Self::Offline => Severity::Critical,
+            Self::Offline | Self::HealthCheck => Severity::Critical,
             Self::Status | Self::Rule => Severity::Warning,
         }
     }

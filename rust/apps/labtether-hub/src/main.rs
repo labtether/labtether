@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use labtether_hub_db::cli_migrate::{parse_db_cli_command, run_db_cli_command};
-use labtether_hub_db::{MemoryStore, PostgresStore};
+use labtether_hub_db::{MemoryStore, PgInstanceLock, PostgresStore};
 use labtether_hub_server::agent_updates::ReleaseSource;
 use labtether_hub_server::daemons::alert_evaluator::{AlertEvaluatorConfig, AlertEvaluatorDaemon};
 use labtether_hub_server::daemons::maintenance::{MaintenanceConfig, MaintenanceDaemon};
@@ -118,34 +118,53 @@ async fn main() {
         eprintln!("labtether-hub: {err}");
         std::process::exit(2);
     });
+    let trusted_proxies =
+        env_bootstrap::resolve_trusted_proxies_with(&env_get).unwrap_or_else(|err| {
+            eprintln!("labtether-hub: {err}");
+            std::process::exit(2);
+        });
     let agent_token = std::env::var("LABTETHER_AGENT_TOKEN").unwrap_or_default();
 
     let state = match non_empty_env("DATABASE_URL") {
-        Some(url) => match PostgresStore::connect_and_migrate(&url).await {
-            Ok(pg) => {
-                eprintln!("labtether-hub: store backend = postgres (migrations applied)");
-                let app_state = AppState::with_postgres(
-                    Arc::new(pg),
-                    &api_token,
-                    &agent_token,
-                    tls_enabled,
-                    strict_pq,
-                );
-                if let Err(err) = encryption_key::prepare(&app_state, &env_get).await {
+        Some(url) => {
+            let instance_lock = match PgInstanceLock::try_acquire(&url).await {
+                Ok(lock) => lock,
+                Err(err) => {
                     eprintln!("labtether-hub: {err}");
                     std::process::exit(1);
                 }
-                if let Err(err) = app_state.hydrate_from_postgres().await {
-                    eprintln!("labtether-hub: failed to hydrate postgres domain state: {err}");
+            };
+            match PostgresStore::connect_and_migrate(&url).await {
+                Ok(pg) => {
+                    eprintln!("labtether-hub: store backend = postgres (migrations applied)");
+                    let app_state = AppState::with_postgres(
+                        Arc::new(pg),
+                        &api_token,
+                        &agent_token,
+                        tls_enabled,
+                        strict_pq,
+                    )
+                    .with_trusted_proxies(trusted_proxies);
+                    app_state.attach_instance_lock(instance_lock).await;
+                    if let Err(err) = encryption_key::prepare(&app_state, &env_get).await {
+                        app_state.release_instance_lock().await;
+                        eprintln!("labtether-hub: {err}");
+                        std::process::exit(1);
+                    }
+                    if let Err(err) = app_state.hydrate_from_postgres().await {
+                        app_state.release_instance_lock().await;
+                        eprintln!("labtether-hub: failed to hydrate postgres domain state: {err}");
+                        std::process::exit(1);
+                    }
+                    app_state
+                }
+                Err(err) => {
+                    instance_lock.release().await;
+                    eprintln!("labtether-hub: failed to initialize postgres store: {err}");
                     std::process::exit(1);
                 }
-                app_state
             }
-            Err(err) => {
-                eprintln!("labtether-hub: failed to initialize postgres store: {err}");
-                std::process::exit(1);
-            }
-        },
+        }
         None => {
             eprintln!("labtether-hub: store backend = in-memory (DATABASE_URL not set)");
             let app_state = AppState::with_store_and_tls(
@@ -154,7 +173,8 @@ async fn main() {
                 &agent_token,
                 tls_enabled,
                 strict_pq,
-            );
+            )
+            .with_trusted_proxies(trusted_proxies);
             if let Err(err) = encryption_key::prepare(&app_state, &env_get).await {
                 eprintln!("labtether-hub: {err}");
                 std::process::exit(1);
@@ -226,6 +246,7 @@ async fn main() {
         let _ = workers.send(true);
     });
 
+    let shutdown_state = state.clone();
     let app = web::PAGES.in_front_of(router(state));
     let app = known_as(app, non_empty_env("LABTETHER_EXTERNAL_URL").as_deref());
     let server_result = if let Some(tls) = tls_material {
@@ -263,6 +284,7 @@ async fn main() {
     for handle in daemon_handles {
         let _ = handle.await;
     }
+    shutdown_state.release_instance_lock().await;
 
     if let Err(err) = server_result {
         eprintln!("{err}");

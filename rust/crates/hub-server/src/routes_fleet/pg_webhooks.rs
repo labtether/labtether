@@ -53,6 +53,8 @@ pub(super) async fn hydrate_webhooks(
             has_secret: !w.secret_ciphertext.is_empty(),
             enabled: w.enabled,
             created_by: w.created_by,
+            owner_user_id: w.owner_user_id,
+            created_by_key_id: w.created_by_key_id,
             created_unix: w.created_unix,
         })
         .collect();
@@ -128,6 +130,8 @@ pub(super) async fn persist_webhook(
             enabled: record.enabled,
             max_attempts: 5,
             created_by: record.created_by.clone(),
+            owner_user_id: record.owner_user_id.clone(),
+            created_by_key_id: record.created_by_key_id.clone(),
             created_unix: record.created_unix,
             updated_unix: record.created_unix,
             last_triggered_unix: None,

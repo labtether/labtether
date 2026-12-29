@@ -6,6 +6,7 @@
 //! passwords that others send for the same account.
 
 mod codes;
+mod trusted_proxies;
 
 use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
@@ -16,13 +17,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use axum::extract::{ConnectInfo, FromRequestParts};
-use axum::http::Extensions;
 use axum::http::request::Parts;
+use axum::http::{Extensions, HeaderMap};
 
 use crate::audit_log::AuditLog;
 use crate::http_util::ApiError;
 
 pub use codes::CodeTry;
+pub use trusted_proxies::TrustedProxies;
 
 /// Wrong tries are forgotten after this time without another one.
 const FORGET_AFTER: Duration = Duration::from_secs(60 * 60);
@@ -62,11 +64,23 @@ impl Rule {
 pub struct Client(Option<IpAddr>);
 
 impl Client {
-    /// Reads the address the server put on the request. Forwarding headers are not read:
-    /// anybody can write them. Behind a proxy, every client has the proxy's address.
+    /// Reads the address the server put on the request without trusting forwarding headers.
     pub fn of(extensions: &Extensions) -> Self {
         let peer = extensions.get::<ConnectInfo<SocketAddr>>();
         Self::from_ip(peer.map(|ConnectInfo(address)| address.ip()))
+    }
+
+    /// Reads the client address from the request, resolving `X-Forwarded-For` / `X-Real-IP`
+    /// only when the TCP peer matches the configured [`TrustedProxies`] extension.
+    pub fn of_request(extensions: &Extensions, headers: &HeaderMap) -> Self {
+        let peer = extensions
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|ConnectInfo(address)| address.ip());
+        let resolved = match extensions.get::<TrustedProxies>() {
+            Some(proxies) => proxies.resolve_client(peer, headers),
+            None => peer,
+        };
+        Self::from_ip(resolved)
     }
 
     fn from_ip(ip: Option<IpAddr>) -> Self {
@@ -94,7 +108,7 @@ impl<S: Sync> FromRequestParts<S> for Client {
     type Rejection = Infallible;
 
     async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Infallible> {
-        Ok(Self::of(&parts.extensions))
+        Ok(Self::of_request(&parts.extensions, &parts.headers))
     }
 }
 

@@ -120,14 +120,16 @@ impl Notifications {
             .into_iter()
             .map(|asset| (asset.asset_id, asset.last_seen_unix))
             .collect();
-        let alerts = store.list_alerts().await?.into_iter().map(|alert| {
+        let mut stored = store.list_alerts().await?;
+        stored.extend(self.parts().health_checks.health_check_alerts());
+        let alerts = stored.into_iter().map(|alert| {
             let started_unix = alert.started_unix.unwrap_or(alert.updated_unix);
             let since_unix = match AlertKind::of_summary(&alert.summary) {
                 AlertKind::Offline => {
                     let seen = last_seen.get(&alert.asset_id).copied();
                     seen.filter(|seen| *seen > 0)
                 }
-                AlertKind::Status | AlertKind::Rule => Some(started_unix),
+                AlertKind::Status | AlertKind::Rule | AlertKind::HealthCheck => Some(started_unix),
             };
             let ended = alert.resolved_unix.unwrap_or(alert.updated_unix);
             let suppression = &self.parts().suppression;

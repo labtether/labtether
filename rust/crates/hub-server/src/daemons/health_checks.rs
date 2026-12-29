@@ -36,7 +36,7 @@ pub(crate) fn spawn(checks: V2CompatState, mut shutdown: watch::Receiver<bool>) 
 }
 
 /// Runs every check whose interval has passed at `now`.
-pub(crate) async fn run_due(checks: &V2CompatState, now: i64) {
+pub async fn run_due(checks: &V2CompatState, now: i64) {
     let free = Arc::new(Semaphore::new(AT_ONCE));
     let mut running = JoinSet::new();
     let due = checks.health_checks().into_iter();

@@ -190,6 +190,10 @@ pub struct ScheduleRecord {
     pub enabled: bool,
     #[serde(default)]
     pub created_by: String,
+    #[serde(skip)]
+    pub owner_user_id: Option<String>,
+    #[serde(skip)]
+    pub created_by_key_id: Option<String>,
     pub created_unix: i64,
     #[serde(default)]
     pub last_run_unix: Option<i64>,
@@ -227,6 +231,10 @@ pub struct WebhookRecord {
     pub enabled: bool,
     #[serde(default)]
     pub created_by: String,
+    #[serde(skip)]
+    pub owner_user_id: Option<String>,
+    #[serde(skip)]
+    pub created_by_key_id: Option<String>,
     pub created_unix: i64,
     #[serde(default)]
     pub last_triggered_unix: Option<i64>,

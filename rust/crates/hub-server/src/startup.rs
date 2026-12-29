@@ -50,6 +50,7 @@ impl AppState {
             webhook_events::spawn(
                 self.fleet().clone(),
                 self.devices().clone(),
+                self.v2_compat().clone(),
                 self.events().subscribe(),
                 shutdown.clone(),
             ),

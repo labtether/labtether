@@ -146,6 +146,7 @@ pub(super) async fn delete_health_check(
             let deleted = pg.telemetry_ops.delete_synthetic_check(&id).await;
             deleted.map_err(not_saved)?;
         }
+        state.clear_check_alert(&id, true);
         state.write_records(|r| {
             r.synthetic_checks.retain(|known| known.id != id);
             r.check_results.remove(&id);
@@ -224,7 +225,9 @@ impl V2CompatState {
                 forgotten.map_err(not_saved)?;
             }
         }
-        self.write_records(|r| {
+        let disabled_now = !check.enabled;
+        let check_id = check.id.clone();
+        let saved = self.write_records(|r| {
             if forget {
                 r.check_results.remove(&check.id);
             }
@@ -235,7 +238,11 @@ impl V2CompatState {
                     record(check, result)
                 },
             )
-        })
+        })?;
+        if forget || disabled_now {
+            self.clear_check_alert(&check_id, false);
+        }
+        Ok(saved)
     }
 
     /// `versioned` is `false` for a switch, which needs no version.

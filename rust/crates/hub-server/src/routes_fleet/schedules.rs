@@ -14,6 +14,7 @@ use crate::edits::Versioned;
 use crate::http_util::finish_or_continue;
 
 use super::models::{ActionStep, ScheduleRecord};
+use super::ownership::caller_ownership;
 use super::runs::{FAILED, RUNNING, SUCCEEDED, StepsDone};
 use super::schedule_edit::with_next_run;
 use super::{ApiError, FleetApiState, pg_sync, require_bearer};
@@ -47,8 +48,22 @@ async fn set_enabled(
         access::require("schedules:run")?;
     }
     let _groups_stay = state.group_changes.lock().await;
+    let new_owner = enabled.then(caller_ownership);
     let record = state
-        .change_schedule(id, |record| record.enabled = enabled)
+        .change_schedule(id, |record| {
+            record.enabled = enabled;
+            if let Some((owner_user_id, created_by_key_id)) = new_owner
+                && state
+                    .creator_revoked(
+                        record.owner_user_id.as_deref(),
+                        record.created_by_key_id.as_deref(),
+                    )
+                    .is_some()
+            {
+                record.owner_user_id = owner_user_id;
+                record.created_by_key_id = created_by_key_id;
+            }
+        })
         .ok_or_else(|| ApiError::not_found(NOT_FOUND))?;
     if let Some(live) = &state.live_schedules {
         live.write()
@@ -128,7 +143,25 @@ impl FleetApiState {
     }
 
     /// Runs a schedule whose time has come. The result is stored with the schedule.
-    pub(crate) async fn run_due_schedule(&self, claim: ScheduleClaim) {
+    pub async fn run_due_schedule(&self, claim: ScheduleClaim) {
+        let Some(schedule) = self.read(|data| {
+            data.schedules
+                .iter()
+                .find(|item| item.id == claim.schedule_id)
+                .cloned()
+        }) else {
+            return;
+        };
+        if !schedule.enabled {
+            return;
+        }
+        if let Some(reason) = self.creator_revoked(
+            schedule.owner_user_id.as_deref(),
+            schedule.created_by_key_id.as_deref(),
+        ) {
+            self.disable_revoked_schedule(&schedule.id, reason).await;
+            return;
+        }
         let actor = format!("schedule {}", claim.schedule_name);
         let _ = self.run_schedule(&claim.schedule_id, &actor).await;
     }

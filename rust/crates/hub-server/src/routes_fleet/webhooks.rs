@@ -18,6 +18,7 @@ use crate::edits::Versioned;
 use crate::http_util::{finish_or_continue, random_id};
 
 use super::models::WebhookRecord;
+use super::ownership::caller_ownership;
 use super::runs::{FAILED, SUCCEEDED};
 use super::{ApiError, FleetApiState, require_bearer};
 
@@ -55,14 +56,45 @@ async fn set_enabled(
     enabled: bool,
 ) -> Result<Json<Versioned<WebhookRecord>>, ApiError> {
     require_bearer(state, headers)?;
+    let _one_at_a_time = state.group_changes.lock().await;
+    let new_owner = enabled.then(caller_ownership);
+    let mut owner_changed = false;
     let record = state
-        .change_webhook(id, |record| record.enabled = enabled)
+        .change_webhook(id, |record| {
+            record.enabled = enabled;
+            if let Some((owner_user_id, created_by_key_id)) = new_owner
+                && state
+                    .creator_revoked(
+                        record.owner_user_id.as_deref(),
+                        record.created_by_key_id.as_deref(),
+                    )
+                    .is_some()
+            {
+                record.owner_user_id = owner_user_id;
+                record.created_by_key_id = created_by_key_id;
+                owner_changed = true;
+            }
+        })
         .ok_or_else(|| ApiError::not_found(NOT_FOUND))?;
     if let Some(pg) = &state.pg {
-        pg.automation
-            .set_webhook_enabled(id, enabled, unix_now())
-            .await
-            .map_err(|err| ApiError::internal(format!("persist webhook: {err}")))?;
+        let now = unix_now();
+        if owner_changed {
+            pg.automation
+                .set_webhook_enabled_with_owner(
+                    id,
+                    enabled,
+                    record.owner_user_id.as_deref(),
+                    record.created_by_key_id.as_deref(),
+                    now,
+                )
+                .await
+                .map_err(|err| ApiError::internal(format!("persist webhook: {err}")))?;
+        } else {
+            pg.automation
+                .set_webhook_enabled(id, enabled, now)
+                .await
+                .map_err(|err| ApiError::internal(format!("persist webhook: {err}")))?;
+        }
     }
     let action = if enabled {
         "webhook.enable"
@@ -141,7 +173,7 @@ impl FleetApiState {
     }
 
     /// Sends an event to every webhook that wants it, without waiting for the answers.
-    pub(crate) fn send_event(&self, event: &str, data: &Value) {
+    pub fn send_event(&self, event: &str, data: &Value) {
         let body = Arc::new(json!({
             "event": event,
             "sent_unix": unix_now(),
@@ -149,25 +181,43 @@ impl FleetApiState {
         }));
         let webhooks = self.read(|data| data.webhooks.clone());
         for webhook in webhooks {
-            if webhook.enabled && wants(&webhook.events, event) {
-                let (state, event, body) = (self.clone(), event.to_owned(), Arc::clone(&body));
-                tokio::spawn(async move { state.send_with_retries(webhook, &event, &body).await });
+            if !webhook.enabled || !wants(&webhook.events, event) {
+                continue;
             }
+            if let Some(reason) = self.creator_revoked(
+                webhook.owner_user_id.as_deref(),
+                webhook.created_by_key_id.as_deref(),
+            ) {
+                let (state, id) = (self.clone(), webhook.id.clone());
+                tokio::spawn(async move { state.disable_revoked_webhook(&id, reason).await });
+                continue;
+            }
+            let (state, event, body) = (self.clone(), event.to_owned(), Arc::clone(&body));
+            tokio::spawn(async move { state.send_with_retries(webhook, &event, &body).await });
         }
     }
 
     async fn send_with_retries(&self, webhook: WebhookRecord, event: &str, body: &Value) {
         for wait in TRIES {
             tokio::time::sleep(wait).await;
-            // It may have been turned off or deleted in the meantime.
-            let still_on = self.read(|data| {
-                let mut webhooks = data.webhooks.iter();
-                webhooks.any(|item| item.id == webhook.id && item.enabled)
+            // It may have been turned off, deleted, or had its creator revoked in the meantime.
+            let current = self.read(|data| {
+                data.webhooks
+                    .iter()
+                    .find(|item| item.id == webhook.id && item.enabled)
+                    .cloned()
             });
-            if !still_on {
+            let Some(current) = current else {
+                return;
+            };
+            if let Some(reason) = self.creator_revoked(
+                current.owner_user_id.as_deref(),
+                current.created_by_key_id.as_deref(),
+            ) {
+                self.disable_revoked_webhook(&current.id, reason).await;
                 return;
             }
-            match self.send_once(&webhook, event, body).await {
+            match self.send_once(&current, event, body).await {
                 Ok(delivery) if delivery.ok => return,
                 Ok(_) => {}
                 Err(err) => {

@@ -148,6 +148,7 @@ impl FleetApiState {
         restoring: Restoring,
         actor: &str,
     ) -> Result<BackupRestoreResponse, ApiError> {
+        let _changes = self.group_changes.lock().await;
         let answer = BackupRestoreResponse {
             restored: true,
             assets: snapshot.assets.len(),
@@ -186,6 +187,73 @@ impl FleetApiState {
         self.devices.disconnect_all();
         database.pool().close().await;
         hold.close().await;
+        if let Some(lock) = self.instance_lock.lock().await.take() {
+            lock.release().await;
+        }
         Ok(answer)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use labtether_hub_db::{HubSnapshot, HubStore, MemoryStore, StoredAsset};
+
+    use super::FleetApiState;
+
+    /// Risk: a non-Postgres backup restore races an active fleet/group edit and leaves
+    /// mixed pre- and post-restore state.
+    #[tokio::test]
+    async fn restore_waits_for_group_changes_lock() {
+        let store: Arc<dyn HubStore> = Arc::new(MemoryStore::new());
+        store
+            .upsert_asset(StoredAsset {
+                asset_id: "old-node".to_owned(),
+                name: "old-node".to_owned(),
+                status: "online".to_owned(),
+                platform: "linux".to_owned(),
+                ..StoredAsset::default()
+            })
+            .await
+            .expect("seed old asset");
+        let state = FleetApiState::with_store(Arc::clone(&store), "token");
+        let snapshot = HubSnapshot::new(
+            vec![StoredAsset {
+                asset_id: "new-node".to_owned(),
+                name: "new-node".to_owned(),
+                status: "online".to_owned(),
+                platform: "linux".to_owned(),
+                ..StoredAsset::default()
+            }],
+            Vec::new(),
+        );
+
+        let guard = state.group_changes.lock().await;
+        let restoring = state.restore_hold.begin().expect("begin restore");
+        let state_clone = state.clone();
+        let store_clone = Arc::clone(&store);
+        let handle = tokio::spawn(async move {
+            state_clone
+                .restore(store_clone, snapshot, restoring, "admin")
+                .await
+        });
+
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        let current = store.list_assets().await.expect("list assets");
+        assert_eq!(current.len(), 1);
+        assert_eq!(current[0].asset_id, "old-node");
+
+        drop(guard);
+        let result = tokio::time::timeout(Duration::from_secs(2), handle)
+            .await
+            .expect("restore finishes once lock drops")
+            .expect("no panic")
+            .expect("restore ok");
+        assert!(result.restored);
+        let after = store.list_assets().await.expect("list after restore");
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].asset_id, "new-node");
     }
 }

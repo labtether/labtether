@@ -301,6 +301,30 @@ impl AuthService {
             .collect();
         Ok(keys)
     }
+
+    /// Returns whether `key_id` exists and has not been revoked.
+    pub fn is_api_key_active(&self, key_id: &str) -> bool {
+        self.inner.read().is_ok_and(|guard| {
+            guard
+                .api_keys
+                .get(key_id)
+                .is_some_and(|record| !record.revoked)
+        })
+    }
+
+    /// Returns whether `user_id` is disabled or no longer exists. Keys owned by the
+    /// synthetic Hub-token owner have no human account and return `false`.
+    pub fn is_user_disabled(&self, user_id: &str) -> bool {
+        if user_id == HUB_KEY_OWNER_ID {
+            return false;
+        }
+        self.inner.read().is_ok_and(|guard| {
+            guard
+                .users
+                .get(user_id)
+                .is_none_or(|user| user.record.disabled)
+        })
+    }
 }
 
 /// Returns the owner's name and the role a key may act with.

@@ -144,7 +144,7 @@ async fn agents_ws(State(state): State<WsApiState>, req: Request) -> Response {
     let Some(token) = extract_bearer(req.headers()).map(str::to_owned) else {
         return ApiError::unauthorized().into_response();
     };
-    let client = Client::of(req.extensions());
+    let client = Client::of_request(req.extensions(), req.headers());
     if let Err(refused) = state.access.check(&token, client).await {
         return refused.into_response();
     }

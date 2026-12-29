@@ -6,6 +6,7 @@
 
 mod containers;
 mod handlers;
+mod health_check_alerts;
 mod health_check_edit;
 mod health_checks;
 mod pg_sync;
@@ -24,6 +25,7 @@ use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use labtether_client_core::endpoints::{ContainerSummary, HealthCheckSummary, ServiceSummary};
 use labtether_hub_core::TokenRegistry;
+use labtether_hub_core::device_alerts::AlertSuppression;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex as AsyncMutex;
@@ -36,11 +38,14 @@ pub use crate::http_util::ErrorBody;
 use crate::pg_backing::PgHubRepos;
 use crate::routes_connectors::ConnectorsApiState;
 use crate::topology_edges::TopologyEdges;
+use crate::ws_broker::RealtimeEventBus;
 
 use containers::{list_container_hosts, list_containers, upsert_container};
 use handlers::{
     append_audit_event, get_security_posture, list_audit_events, list_edges, upsert_edge,
 };
+use health_check_alerts::HealthCheckAlertState;
+pub use health_check_alerts::{FAILURE_THRESHOLD, HEALTH_CHECK_ALERT_PREFIX, check_alert_id};
 use health_check_edit::{
     delete_health_check, disable_health_check, enable_health_check, list_synthetic_checks,
     update_health_check, upsert_synthetic_check,
@@ -97,6 +102,8 @@ pub(super) struct CompatRecords {
     pub(super) synthetic_checks: Vec<HealthCheckSummary>,
     /// The newest result of each check that has run, by check id.
     pub(super) check_results: BTreeMap<String, CheckResult>,
+    /// Consecutive failure counts and active/resolved alerts per check id.
+    alert_states: BTreeMap<String, HealthCheckAlertState>,
     posture: SecurityPostureResponse,
 }
 
@@ -115,6 +122,8 @@ pub struct V2CompatState {
     pub(super) audit: AuditLog,
     pub(super) edges: TopologyEdges,
     pub(super) connectors: ConnectorsApiState,
+    pub(super) suppression: AlertSuppression,
+    pub(super) events: Option<RealtimeEventBus>,
     /// The devices that a service can run on. `None` outside a whole Hub.
     devices: Option<Devices>,
     /// Services and health checks change one at a time.
@@ -185,6 +194,17 @@ impl V2CompatState {
     pub fn with_live_data(mut self, connectors: ConnectorsApiState, edges: TopologyEdges) -> Self {
         self.connectors = connectors;
         self.edges = edges;
+        self
+    }
+
+    /// Connects health check state transitions to alert suppression and live event broadcast.
+    pub fn with_alerting(
+        mut self,
+        suppression: AlertSuppression,
+        events: RealtimeEventBus,
+    ) -> Self {
+        self.suppression = suppression;
+        self.events = Some(events);
         self
     }
 
