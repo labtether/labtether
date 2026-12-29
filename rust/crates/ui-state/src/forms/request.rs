@@ -10,6 +10,7 @@ use labtether_client_core::notifications::{ChannelDraft, ChannelTest};
 use labtether_client_core::people::{NewUser, SignedIn};
 use labtether_client_core::record_edits::{RecordDraft, SavedRecord};
 use labtether_client_core::recordings::RecordingSettings;
+use labtether_client_core::tailscale::{TailscaleServeMode, TailscaleServeUpdate};
 use labtether_client_core::v3_mutations::CreateAlertSilencePayload;
 
 use super::add_device::check_device_address;
@@ -78,6 +79,7 @@ pub enum FormRequest {
         now: RecordingSettings,
         wanted: RecordingSettings,
     },
+    SetTailscaleServe(TailscaleServeUpdate),
 }
 
 /// What the Hub answered to a [`FormRequest`].
@@ -181,6 +183,7 @@ impl Form {
                 now: form.saved,
                 wanted: form.wanted,
             },
+            Self::Tailscale(form) => FormRequest::SetTailscaleServe(form.update()),
         })
     }
 }
@@ -299,6 +302,15 @@ impl FormRequest {
                 false => "Session recording is off.",
             }
             .to_owned(),
+            Self::SetTailscaleServe(update) => match update.mode {
+                TailscaleServeMode::Off => "Tailscale Serve and Funnel turned off.".to_owned(),
+                TailscaleServeMode::Serve => {
+                    format!("Tailscale Serve enabled on port {}.", update.port)
+                }
+                TailscaleServeMode::Funnel => {
+                    format!("Tailscale Funnel enabled on port {}.", update.port)
+                }
+            },
         }
     }
 }

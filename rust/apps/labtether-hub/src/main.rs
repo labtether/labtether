@@ -21,6 +21,7 @@ use labtether_hub_server::acme::start_acme;
 use labtether_hub_server::agent_updates::ReleaseSource;
 use labtether_hub_server::daemons::alert_evaluator::{AlertEvaluatorConfig, AlertEvaluatorDaemon};
 use labtether_hub_server::daemons::maintenance::{MaintenanceConfig, MaintenanceDaemon};
+use labtether_hub_server::tailscale::{TailscaleServeUpdate, start_tailscale_tls};
 use labtether_hub_server::{
     AppState, known_as, parse_healthcheck_args, router, run_healthcheck, serve_pq_tls,
     serve_pq_tls_with_resolver,
@@ -122,15 +123,25 @@ async fn main() {
         eprintln!("labtether-hub: {err}");
         std::process::exit(2);
     });
-    let (tls_enabled, strict_pq) = match &tls_material {
-        Some(mat) => (true, mat.strict_pq),
-        None => (false, false),
+    let (tls_enabled, strict_pq, tailscale_tls) = match &tls_material {
+        Some(mat) => (true, mat.strict_pq, mat.tailscale_tls),
+        None => (false, false, false),
     };
     let addr =
         env_bootstrap::resolve_listen_addr_with(&env_get, tls_enabled).unwrap_or_else(|err| {
             eprintln!("labtether-hub: {err}");
             std::process::exit(2);
         });
+    let tailscale_cfg = env_bootstrap::resolve_tailscale_config_with(
+        &env_get,
+        addr.port(),
+        tls_enabled,
+        tailscale_tls,
+    )
+    .unwrap_or_else(|err| {
+        eprintln!("labtether-hub: {err}");
+        std::process::exit(2);
+    });
     let api_token = env_bootstrap::resolve_api_token_with(&env_get).unwrap_or_else(|err| {
         eprintln!("labtether-hub: {err}");
         std::process::exit(2);
@@ -242,8 +253,33 @@ async fn main() {
 
     let ca_pem = first_start::load_ca_pem(&env_get, tls_material.as_ref());
     state.parity().set_ca_pem(ca_pem.clone());
-    if let Some(address) = non_empty_env("LABTETHER_EXTERNAL_URL") {
-        state.notifications().set_link(&address);
+    state.tailscale().configure(tailscale_cfg.clone());
+    let mut external_url = non_empty_env("LABTETHER_EXTERNAL_URL");
+    if let Some(mode) = tailscale_cfg.initial_mode {
+        let update = TailscaleServeUpdate {
+            mode,
+            port: tailscale_cfg.initial_port,
+        };
+        match state.tailscale().apply_serve("system", update).await {
+            Ok(status) => {
+                if let Some(url) = status.url {
+                    eprintln!("labtether-hub: Tailscale {} active at {url}", mode.slug());
+                    if external_url.is_none() {
+                        external_url = Some(url);
+                    }
+                }
+            }
+            Err(err) => {
+                eprintln!(
+                    "labtether-hub: Tailscale {} startup setup failed: {}",
+                    mode.slug(),
+                    err.message()
+                );
+            }
+        }
+    }
+    if let Some(address) = external_url.as_deref() {
+        state.notifications().set_link(address);
     }
     let release_address = non_empty_env("LABTETHER_AGENT_RELEASE_URL");
     state.agent_updates().set_source(ReleaseSource::new(
@@ -309,8 +345,8 @@ async fn main() {
     });
 
     let shutdown_state = state.clone();
-    let app = web::PAGES.in_front_of(router(state));
-    let app = known_as(app, non_empty_env("LABTETHER_EXTERNAL_URL").as_deref());
+    let app = web::PAGES.in_front_of(router(state.clone()));
+    let app = known_as(app, external_url.as_deref());
     let server_result = if let Some(tls) = tls_material {
         if let Some(acme_cfg) = tls.acme {
             match start_acme(acme_cfg, tls.certs, tls.key, daemon_shutdown_rx.clone()).await {
@@ -334,6 +370,38 @@ async fn main() {
                     .map_err(|err| format!("hub ACME TLS server exited with error: {err}"))
                 }
                 Err(err) => Err(format!("failed to start ACME TLS manager: {err}")),
+            }
+        } else if tls.tailscale_tls {
+            match start_tailscale_tls(
+                state.tailscale().clone(),
+                tls.certs,
+                tls.key,
+                tls.strict_pq,
+                daemon_shutdown_rx.clone(),
+            )
+            .await
+            {
+                Ok((ts_handle, ts_task, dns_name)) => {
+                    daemon_handles.push(ts_task);
+                    eprintln!(
+                        "labtether-hub: listening on https://{addr} (PQ TLS 1.3 + Tailscale {}, strict_pq={})",
+                        dns_name.as_deref().unwrap_or("ts.net"),
+                        tls.strict_pq
+                    );
+                    for line in first_start::next_steps(&env_get, addr, true, ca_pem.as_deref()) {
+                        eprintln!("labtether-hub: {line}");
+                    }
+                    serve_pq_tls_with_resolver(
+                        listener,
+                        app,
+                        ts_handle.resolver(),
+                        tls.strict_pq,
+                        shutdown_signal(),
+                    )
+                    .await
+                    .map_err(|err| format!("hub Tailscale TLS server exited with error: {err}"))
+                }
+                Err(err) => Err(format!("failed to start Tailscale TLS manager: {err}")),
             }
         } else {
             eprintln!(

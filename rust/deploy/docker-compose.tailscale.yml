@@ -1,0 +1,25 @@
+# Optional Tailscale Serve / Funnel overlay for LabTether Hub v3.
+#
+# Use alongside compose.yml (or rust/deploy/docker-compose.v3.yml) when tailscaled
+# runs on the host and you want automatic .ts.net HTTPS certificates and Serve or
+# Funnel exposure with end-to-end post-quantum TLS 1.3 (zero router port forwarding):
+#
+#   docker compose -f compose.yml -f docker-compose.tailscale.yml up -d
+#
+# Prerequisites on the host:
+#   1. Tailscale is signed in with MagicDNS and HTTPS Certificates enabled.
+#   2. For LABTETHER_TAILSCALE_SERVE=funnel, Funnel is permitted in your tailnet ACL.
+#   3. The container user (65532) can read/write /var/run/tailscale/tailscaled.sock
+#      (or set LABTETHER_TAILSCALE_SOCKET to your mounted socket path).
+
+services:
+  labtether-hub-rs:
+    network_mode: host
+    environment:
+      LABTETHER_LISTEN_ADDR: ${LABTETHER_LISTEN_ADDR:-127.0.0.1:8443}
+      LABTETHER_TLS_MODE: ${LABTETHER_TLS_MODE:-tailscale}
+      LABTETHER_TAILSCALE_SOCKET: ${LABTETHER_TAILSCALE_SOCKET:-/var/run/tailscale/tailscaled.sock}
+      LABTETHER_TAILSCALE_SERVE: ${LABTETHER_TAILSCALE_SERVE:-serve}
+      LABTETHER_TAILSCALE_PORT: ${LABTETHER_TAILSCALE_PORT:-443}
+    volumes:
+      - ${LABTETHER_HOST_TAILSCALE_SOCKET:-/var/run/tailscale/tailscaled.sock}:/var/run/tailscale/tailscaled.sock

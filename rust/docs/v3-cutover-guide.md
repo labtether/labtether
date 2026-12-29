@@ -140,6 +140,7 @@ docker build -f rust/deploy/Dockerfile.agent -t labtether-agent-rs:local rust
 | --- | --- |
 | nothing (`LABTETHER_TLS_MODE=auto`) | Makes its own CA and certificate and keeps them in the `hub-data` volume. The certificate names `localhost` and the host in `LABTETHER_EXTERNAL_URL`. |
 | `LABTETHER_TLS_MODE=acme` (or `letsencrypt`) | Requests and renews a Let's Encrypt certificate over HTTP-01 (`/.well-known/acme-challenge/`) and hot-reloads it over PQ TLS 1.3 without restarting. Persists account keys and PEM files in `$LABTETHER_DATA_DIR/certs/acme/`. |
+| `LABTETHER_TLS_MODE=tailscale` | Fetches and renews your node's `.ts.net` Let's Encrypt certificate directly from `tailscaled` via LocalAPI and hot-reloads it over PQ TLS 1.3 (`X25519MLKEM768`). Combine with `LABTETHER_TAILSCALE_SERVE=serve` or `funnel` for end-to-end encrypted Tailscale passthrough with zero router port forwarding. |
 | `LABTETHER_TLS_CERT` and `LABTETHER_TLS_KEY` | Uses your certificate. These win over `LABTETHER_TLS_MODE`. |
 | `LABTETHER_TLS_MODE=disabled` | Serves plain HTTP. Only for a proxy on the same machine that handles HTTPS. Set `LABTETHER_EXTERNAL_URL` to the `https://` address of the proxy, or nobody can sign in with a browser. |
 | `LABTETHER_TRUSTED_PROXIES` | Comma-separated proxy IP addresses or CIDRs (for example `127.0.0.1,172.16.0.0/12`). When empty, forwarded headers are ignored. Set it behind a reverse proxy so sign-in rate limits count per client address. |
@@ -152,6 +153,17 @@ When using `LABTETHER_TLS_MODE=acme`:
 | `LABTETHER_ACME_EMAIL` | unset | Contact email registered on your Let's Encrypt account. |
 | `LABTETHER_ACME_DIRECTORY_URL` | Let's Encrypt production | Set `staging` to test against Let's Encrypt staging, or pass a custom ACME v2 directory URL. |
 | `LABTETHER_ACME_HTTP_BIND` | `0.0.0.0:80` | Bind address for the standalone HTTP-01 challenge listener. Inside a rootless container, set e.g. `0.0.0.0:8081` and publish `80:8081`. |
+
+### Tailscale Serve and Funnel
+
+The Hub speaks directly to `tailscaled`'s LocalAPI over `/var/run/tailscale/tailscaled.sock` (zero CLI subprocesses, zero new crates). Admins can inspect status and toggle **Off / Tailnet only (Serve) / Public HTTPS (Funnel)** live in **Settings -> Tailscale**, or configure startup defaults via `.env` (see `rust/deploy/docker-compose.tailscale.yml`):
+
+| Setting | Default | What it is for |
+| --- | --- | --- |
+| `LABTETHER_TLS_MODE=tailscale` | unset | Pulls and auto-renews the node's `.ts.net` certificate from `tailscaled` into the Hub's PQ TLS 1.3 hot-reloading resolver, enabling end-to-end PQ TLS passthrough (`TCPForward`) over Serve and Funnel. |
+| `LABTETHER_TAILSCALE_SOCKET` | `/var/run/tailscale/tailscaled.sock` | LocalAPI Unix socket path mounted into the Hub. |
+| `LABTETHER_TAILSCALE_SERVE` | unset | Optional startup exposure: `off`, `serve` (private tailnet only), or `funnel` (public HTTPS). |
+| `LABTETHER_TAILSCALE_PORT` | `443` | External HTTPS port (`443`, `8443`, or `10000`). |
 
 To use your own certificate, copy `hub.crt`, `hub.key` and `ca.crt` into the `hub-certs` volume, readable by user `65532`, and add this to `.env`:
 

@@ -9,6 +9,7 @@ mod incidents;
 mod recordings;
 mod records;
 mod sign_in;
+mod tailscale;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

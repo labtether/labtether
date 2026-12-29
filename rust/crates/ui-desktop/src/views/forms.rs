@@ -20,7 +20,7 @@ use labtether_ui_state::forms::{
 use super::parts::on_click;
 use super::{
     Ui, add_device, channel_form, connections, consoles, dialogs, record_forms, recordings,
-    sign_in_forms,
+    sign_in_forms, tailscale,
 };
 use crate::DesktopShell;
 use crate::answers::host_test_words;
@@ -68,6 +68,7 @@ pub(super) fn render(ui: &Ui, open: &OpenForm, cx: &Context<DesktopShell>) -> Di
         Form::Channel(form) => channel_form::render(ui, open, form, cx),
         Form::Silence { hours, .. } => column().child(durations(*hours, cx)),
         Form::Recording(form) => recordings::settings(form, cx),
+        Form::Tailscale(form) => tailscale::dialog_body(form, cx),
     };
     let whole_form = open.error.as_ref().filter(|error| {
         let shown = |spec: FieldSpec| error.field == Some(spec.field);

@@ -43,6 +43,11 @@ pub(super) fn words(event: &str) -> Option<Words> {
         "console.added" => say("added the console {}", "add the console {}", ""),
         "console.changed" => say("changed the console {}", "change the console {}", ""),
         "console.removed" => say("removed the console {}", "remove the console {}", ""),
+        "tailscale.serve.updated" => say(
+            "updated Tailscale Serve / Funnel for {}",
+            "update Tailscale Serve / Funnel for {}",
+            "",
+        ),
         _ => return None,
     })
 }

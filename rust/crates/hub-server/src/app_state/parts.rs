@@ -115,6 +115,10 @@ impl AppState {
         &self.consoles
     }
 
+    pub fn tailscale(&self) -> &TailscaleManager {
+        &self.tailscale
+    }
+
     pub fn realtime(&self) -> &RealtimeApiState {
         &self.realtime
     }
