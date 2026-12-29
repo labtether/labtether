@@ -4,6 +4,7 @@
 use labtether_client_core::admin::{ApiKeySummary, EnrollmentTokenSummary, UserSummary};
 use labtether_client_core::agent_updates::AgentUpdates;
 use labtether_client_core::connections::{ConnectionRecord, StorageVolume};
+use labtether_client_core::consoles::ConsoleRecord;
 use labtether_client_core::docker_hosts::DockerHostRecord;
 use labtether_client_core::endpoints::{
     AlertSilenceSummary, AuditEventSummary, LogEntrySummary, WhoAmIResponse, audit_events_path,
@@ -87,11 +88,11 @@ pub(crate) enum Outcome {
 
 /// Some of the lists.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct ListSet(u32);
+pub(crate) struct ListSet(u64);
 
 impl ListSet {
     pub(crate) fn of(lists: &[List]) -> Self {
-        Self(lists.iter().fold(0, |bits, &list| bits | 1 << list as u32))
+        Self(lists.iter().fold(0, |bits, &list| bits | 1 << list as u64))
     }
 
     /// Everything that can change while the app is open.
@@ -100,7 +101,7 @@ impl ListSet {
     }
 
     pub(crate) const fn has(self, list: List) -> bool {
-        self.0 & (1 << list as u32) != 0
+        self.0 & (1 << list as u64) != 0
     }
 
     pub(crate) const fn with(self, other: Self) -> Self {
@@ -151,11 +152,13 @@ impl ListSet {
                 List::WhoAmI,
                 List::Posture,
                 List::Connections,
+                List::Consoles,
                 List::Notifications,
                 List::Groups,
                 List::AgentUpdates,
             ],
-            Page::Dashboard | Page::Terminal | Page::Files | Page::RemoteView => &[],
+            Page::Terminal => &[List::Consoles],
+            Page::Dashboard | Page::Files | Page::RemoteView => &[],
         })
     }
 }
@@ -234,6 +237,7 @@ lists! {
     container_hosts, ContainerHosts: Vec<ContainerHostRecord> = "api/v2/containers/hosts", None;
     docker_hosts, DockerHosts: Vec<DockerHostRecord> = "api/v2/connectors/docker", None;
     connections, Connections: Vec<ConnectionRecord> = "api/v2/connections", None;
+    consoles, Consoles: Vec<ConsoleRecord> = "api/v2/consoles", None;
     storage, Storage: Vec<StorageVolume> = "api/v2/storage", None;
     actions, Actions: Vec<ActionRecord> = "api/v2/actions", Some(Page::Actions);
     schedules, Schedules: Vec<ScheduleRecord> = "api/v2/schedules", Some(Page::Schedules);

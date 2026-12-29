@@ -46,6 +46,8 @@ impl Hub {
             session_id: "term-1".to_owned(),
             cols: 80,
             rows: 24,
+            serial_device: None,
+            baud_rate: None,
         });
         // As the Hub does: nothing is typed before the shell runs.
         assert!(hub.read(LIMIT, |hub| hub.started));

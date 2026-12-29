@@ -19,6 +19,7 @@ use labtether_protocol::{
     TerminalStartedData,
 };
 
+use super::serial::{SerialControl, start_serial_backend};
 use super::shell_end::Shell;
 use super::stream_input::StreamInputWriter;
 #[cfg(unix)]
@@ -53,7 +54,10 @@ pub enum BackendControl {
         shell: Shell,
     },
     #[cfg(unix)]
-    TmuxControl { terminal: Arc<TmuxControlTerminal> },
+    TmuxControl {
+        terminal: Arc<TmuxControlTerminal>,
+    },
+    Serial(SerialControl),
 }
 
 impl BackendControl {
@@ -64,6 +68,13 @@ impl BackendControl {
             }
             #[cfg(unix)]
             Self::TmuxControl { terminal } => terminal.resize(cols, rows),
+            Self::Serial(_) => {}
+        }
+    }
+
+    pub fn send_break(&self) {
+        if let Self::Serial(serial) = self {
+            serial.send_break();
         }
     }
 
@@ -72,6 +83,7 @@ impl BackendControl {
             Self::Pty { master, .. } => master.close(),
             #[cfg(unix)]
             Self::TmuxControl { terminal } => terminal.close(),
+            Self::Serial(serial) => serial.close(),
         }
     }
 
@@ -81,6 +93,7 @@ impl BackendControl {
             Self::Pty { master, .. } => master.front_group(),
             #[cfg(unix)]
             Self::TmuxControl { .. } => None,
+            Self::Serial(_) => None,
         }
     }
 
@@ -94,6 +107,7 @@ impl BackendControl {
             }
             #[cfg(unix)]
             Self::TmuxControl { terminal } => terminal.close(),
+            Self::Serial(serial) => serial.close(),
         }
     }
 }
@@ -153,6 +167,9 @@ pub fn start_backend(
     tmux_env: &[(String, String)],
     cancelled: &AtomicBool,
 ) -> Result<StartedBackend, String> {
+    if !req.serial_device.trim().is_empty() {
+        return start_serial_backend(&req.serial_device, req.baud_rate);
+    }
     let cols = clamp_u16(if req.cols > 0 { req.cols } else { 120 });
     let rows = clamp_u16(if req.rows > 0 { req.rows } else { 40 });
     let start_dir = terminal_start_dir();

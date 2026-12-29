@@ -113,11 +113,20 @@ impl HubLink {
         Message::with_data(kind, session_id, data).ok()
     }
 
-    fn start(&self, session_id: String, cols: i64, rows: i64) {
+    fn start(
+        &self,
+        session_id: String,
+        cols: i64,
+        rows: i64,
+        serial_device: Option<String>,
+        baud_rate: Option<u32>,
+    ) {
         let request = TerminalStartData {
             session_id: session_id.clone(),
             cols,
             rows,
+            serial_device: serial_device.unwrap_or_default(),
+            baud_rate: baud_rate.unwrap_or(0),
             ..TerminalStartData::default()
         };
         let Some(message) = Self::message(MSG_TERMINAL_START, &session_id, &request) else {
@@ -138,7 +147,12 @@ impl V3TerminalLink for HubLink {
                 session_id,
                 cols,
                 rows,
-            } => self.start(session_id, cols, rows),
+                serial_device,
+                baud_rate,
+            } => self.start(session_id, cols, rows, serial_device, baud_rate),
+            AgentWsFrame::TerminalBreak { session_id } => {
+                self.manager.handle_break(&session_id);
+            }
             AgentWsFrame::TerminalChunk { session_id, data } => {
                 let id = session_id.clone();
                 let data = TerminalDataPayload { session_id, data };

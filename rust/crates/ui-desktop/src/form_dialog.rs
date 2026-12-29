@@ -87,6 +87,7 @@ fn field_id(field: Field) -> SharedString {
             SignInField::OperatorValues => "form-operator-values",
         },
         Field::Port => "form-port",
+        Field::DevicePath => "form-device-path",
         Field::Sender => "form-from",
         Field::Recipients => "form-to",
         Field::Topic => "form-topic",

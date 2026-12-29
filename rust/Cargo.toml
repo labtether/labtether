@@ -150,6 +150,7 @@ rustls = { version = "0.23.49", default-features = false, features = ["aws-lc-rs
 rustls-native-certs = "0.8.5"
 rustls-pki-types = { version = "1.16.0", features = ["std"] }
 semver = "1.0.28"
+serial2 = "0.2.41"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["raw_value"] }
 sha2 = "0.11"

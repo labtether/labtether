@@ -1,6 +1,7 @@
 //! From a filled-in form to the request for the Hub.
 
 use labtether_client_core::connections::{ConnectionDraft, ConnectionTest};
+use labtether_client_core::consoles::{ConsoleDraft, ConsoleTest};
 use labtether_client_core::docker_hosts::{DockerHostTest, NewDockerHost};
 use labtether_client_core::enrollment::{CreatedEnrollmentToken, NewEnrollmentToken};
 use labtether_client_core::fleet_calls::{GroupDraft, NewGroupWindow};
@@ -49,6 +50,11 @@ pub enum FormRequest {
         id: Option<String>,
         draft: ConnectionDraft,
     },
+    /// Tries a console (IPMI BMC or Agent serial port) without saving it.
+    TestConsole {
+        id: Option<String>,
+        draft: ConsoleDraft,
+    },
     /// Sends a test message without saving anything.
     TestChannel {
         id: Option<String>,
@@ -84,6 +90,7 @@ pub enum FormAnswer {
     ApiKey(CreatedApiKey),
     HostTest(DockerHostTest),
     ConnectionTest(ConnectionTest),
+    ConsoleTest(ConsoleTest),
     Saved(SavedRecord),
     SignIn(SignInAnswer),
     ChannelTest(ChannelTest),
@@ -262,6 +269,7 @@ impl FormRequest {
             | Self::CreateApiKey(_)
             | Self::TestDockerHost(_)
             | Self::TestConnection { .. }
+            | Self::TestConsole { .. }
             | Self::TestChannel { .. } => String::new(),
             Self::SignIn(request) => request.done_message(),
             Self::AddUser(user) => format!("Added {}.", user.username),
@@ -270,7 +278,7 @@ impl FormRequest {
             Self::SaveRecord {
                 id: None,
                 name,
-                draft: RecordDraft::Connection(_),
+                draft: RecordDraft::Connection(_) | RecordDraft::Console(_),
             } => format!("Added {name}."),
             Self::SaveRecord { id: None, name, .. } => format!("Created {name}."),
             Self::ChangeGroup { name, .. } | Self::SaveRecord { name, .. } => {

@@ -40,6 +40,9 @@ pub(super) fn words(event: &str) -> Option<Words> {
             "delete the link {}",
             "between devices",
         ),
+        "console.added" => say("added the console {}", "add the console {}", ""),
+        "console.changed" => say("changed the console {}", "change the console {}", ""),
+        "console.removed" => say("removed the console {}", "remove the console {}", ""),
         _ => return None,
     })
 }

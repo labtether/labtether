@@ -8,6 +8,7 @@
 mod action;
 mod alert_rule;
 mod connection;
+mod console;
 mod health_check;
 mod link;
 mod pick;
@@ -16,11 +17,13 @@ mod service;
 mod webhook;
 
 use labtether_client_core::connections::ConnectionTest;
+use labtether_client_core::consoles::ConsoleTest;
 use labtether_client_core::record_edits::{RecordDraft, SavedRecord};
 
 pub use action::{ActionForm, StepDraft};
 pub use alert_rule::{AlertRuleForm, WAITS};
 pub use connection::{CertificateCheck, ConnectionForm};
+pub use console::{BAUD_RATES, CIPHER_SUITES, ConsoleForm};
 pub use health_check::{HealthCheckForm, INTERVALS};
 pub use link::LinkForm;
 pub use pick::{Choice, Slot};
@@ -84,6 +87,7 @@ pub enum RecordKind {
     AlertRule(AlertRuleForm),
     Link(LinkForm),
     Connection(ConnectionForm),
+    Console(ConsoleForm),
 }
 
 macro_rules! each {
@@ -97,6 +101,7 @@ macro_rules! each {
             RecordKind::AlertRule($form) => $call,
             RecordKind::Link($form) => $call,
             RecordKind::Connection($form) => $call,
+            RecordKind::Console($form) => $call,
         }
     };
 }
@@ -206,7 +211,10 @@ impl RecordForm {
                 (RecordKind::Schedule(form), Slot::Targets) => form.job == Job::Command,
                 (kind, Slot::Device) => matches!(
                     kind,
-                    RecordKind::Service(_) | RecordKind::AlertRule(_) | RecordKind::Link(_)
+                    RecordKind::Service(_)
+                        | RecordKind::AlertRule(_)
+                        | RecordKind::Link(_)
+                        | RecordKind::Console(_)
                 ),
                 (kind, Slot::OtherDevice) => matches!(kind, RecordKind::Link(_)),
                 _ => false,
@@ -236,9 +244,31 @@ impl RecordForm {
         }
     }
 
-    /// Whether the server can be tried before the form is saved.
+    /// Whether the server or console can be tried before the form is saved.
     pub const fn can_test(&self) -> bool {
-        matches!(self.kind, RecordKind::Connection(_))
+        matches!(
+            self.kind,
+            RecordKind::Connection(_) | RecordKind::Console(_)
+        )
+    }
+
+    /// Keeps what a test of the console found. Returns the problem and its place, if any.
+    pub(super) fn take_console_test(&mut self, test: &ConsoleTest) -> Option<FormError> {
+        if let RecordKind::Console(form) = &mut self.kind {
+            form.test = Some(test.clone());
+        }
+        if test.ok {
+            return None;
+        }
+        let why = test
+            .error
+            .as_deref()
+            .unwrap_or("The console did not answer.");
+        let field = test.field.as_deref().and_then(|name| self.place_of(name));
+        Some(FormError {
+            field,
+            message: why.to_owned(),
+        })
     }
 
     /// Keeps what a test of the connection found. Returns the problem and its place, if any.
@@ -262,8 +292,10 @@ impl RecordForm {
 
     /// A test says nothing any more once the form has changed or is sent again.
     pub fn forget_test(&mut self) {
-        if let RecordKind::Connection(form) = &mut self.kind {
-            form.test = None;
+        match &mut self.kind {
+            RecordKind::Connection(form) => form.test = None,
+            RecordKind::Console(form) => form.test = None,
+            _ => {}
         }
     }
 }
@@ -278,6 +310,7 @@ const fn is_new(kind: &RecordKind) -> bool {
         RecordKind::AlertRule(form) => form.saved.is_none(),
         RecordKind::Link(form) => form.saved.is_none(),
         RecordKind::Connection(form) => form.is_new(),
+        RecordKind::Console(form) => form.is_new(),
     }
 }
 

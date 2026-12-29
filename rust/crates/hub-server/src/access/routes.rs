@@ -77,7 +77,10 @@ fn needed_v2(method: &Method, segments: &[&str]) -> Need {
         ["health", ..] => scope("hub", "read"),
         ["nodes"] => scope("assets", "read"),
         ["agents", _, "command"] => scope("shell", "run"),
-        ["terminal", _, "ws"] => scope("terminal", "write"),
+        ["terminal", _, "ws" | "break"] => scope("terminal", "write"),
+        ["consoles"] if *method == Method::GET => scope("terminal", "read"),
+        ["consoles", _, "open"] => scope("terminal", "write"),
+        ["consoles", ..] => Need::Admin,
         // Enough to watch. The handlers ask for `remote-view:write` to type and click.
         ["remote-view", ..] => scope("remote-view", "read"),
         ["enrollment", ..] | ["certs", ..] => read_or_write("credentials", method),

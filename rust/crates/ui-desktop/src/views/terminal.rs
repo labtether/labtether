@@ -6,10 +6,11 @@ use gpui::{
 };
 use labtether_ui_kit::{
     Icon, TextStyles, Tone, clickable, empty_state, icon_button, primary_button, secondary_button,
-    sheet, small, solid, status_dot, tall_row, theme, two_lines,
+    section, section_title, sheet, small, solid, status_dot, tall_row, theme, two_lines,
 };
 use labtether_ui_state::{Target, platform_label};
 
+use super::consoles::console_summary;
 use super::long_list::equal_rows;
 use super::parts::{no_rows, on_click};
 use super::{PageView, Ui};
@@ -31,7 +32,17 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     } else {
         page.toolbar(tabs(ui, cx))
     };
-    if shown.is_some() {
+    if let Some(tab) = shown {
+        let mut page = page;
+        if tab.is_console && tab.view.read(cx).phase() == Phase::Open {
+            let id = tab.id;
+            page = page.action(
+                secondary_button("terminal-send-break", "Send Break")
+                    .on_click(on_click(cx, move |shell, _, cx| {
+                        shell.send_terminal_break(id, cx)
+                    })),
+            );
+        }
         page.action(
             primary_button("new-terminal", "New terminal")
                 .on_click(on_click(cx, |shell, window, cx| {
@@ -43,33 +54,72 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     }
 }
 
-/// The connected devices that offer a terminal.
+/// The connected devices that offer a terminal, plus saved IPMI SOL and serial consoles.
 fn devices(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     let nodes = ui.state.nodes.iter().enumerate();
     let places: Vec<usize> = nodes
         .filter(|(_, node)| offers_terminal(node))
         .map(|(place, _)| place)
         .collect();
-    if places.is_empty() {
-        let empty = || empty_state("No connected device offers a terminal", "");
+    let consoles = &ui.state.admin.consoles;
+    if places.is_empty() && consoles.is_empty() {
+        let empty = || empty_state("No connected device or saved console is available", "");
         return PageView::new(no_rows(ui, empty, cx));
     }
-    let count = places.len();
-    let row = move |ui: &Ui, index: usize, cx: &Context<DesktopShell>| {
-        let node = ui.state.nodes.get(*places.get(index)?)?;
+    if consoles.is_empty() {
+        let count = places.len();
+        let row = move |ui: &Ui, index: usize, cx: &Context<DesktopShell>| {
+            let node = ui.state.nodes.get(*places.get(index)?)?;
+            let name = ui.state.device_name(&node.asset_id).to_owned();
+            let device = Target::new(node.asset_id.as_str(), name.clone());
+            let row = clickable(tall_row(format!("terminal-on-{}", device.id)), false)
+                .child(two_lines(
+                    SharedString::from(name),
+                    platform_label(&node.platform),
+                ))
+                .on_click(on_click(cx, move |shell, window, cx| {
+                    shell.open_terminal(device.clone(), window, cx)
+                }));
+            Some(row.into_any_element())
+        };
+        return equal_rows("terminal-devices", count, None, row, cx);
+    }
+
+    let console_rows = consoles.iter().map(|console| {
+        let target = Target::new(console.id.as_str(), console.name.as_str());
+        let detail = console_summary(ui, console);
+        clickable(tall_row(format!("console-open-{}", console.id)), false)
+            .child(two_lines(console.name.clone(), detail))
+            .on_click(on_click(cx, move |shell, window, cx| {
+                shell.open_console(target.clone(), window, cx)
+            }))
+    });
+    let device_rows = places.iter().filter_map(|&idx| {
+        let node = ui.state.nodes.get(idx)?;
         let name = ui.state.device_name(&node.asset_id).to_owned();
         let device = Target::new(node.asset_id.as_str(), name.clone());
-        let row = clickable(tall_row(format!("terminal-on-{}", device.id)), false)
-            .child(two_lines(
-                SharedString::from(name),
-                platform_label(&node.platform),
-            ))
-            .on_click(on_click(cx, move |shell, window, cx| {
-                shell.open_terminal(device.clone(), window, cx)
-            }));
-        Some(row.into_any_element())
-    };
-    equal_rows("terminal-devices", count, None, row, cx)
+        Some(
+            clickable(tall_row(format!("terminal-on-{}", device.id)), false)
+                .child(two_lines(
+                    SharedString::from(name),
+                    platform_label(&node.platform),
+                ))
+                .on_click(on_click(cx, move |shell, window, cx| {
+                    shell.open_terminal(device.clone(), window, cx)
+                })),
+        )
+    });
+    let mut stack = div().flex().flex_col().gap(px(24.0)).child(section(
+        section_title("Consoles (IPMI SOL & Serial)"),
+        sheet().children(console_rows),
+    ));
+    if !places.is_empty() {
+        stack = stack.child(section(
+            section_title("Devices"),
+            sheet().children(device_rows),
+        ));
+    }
+    PageView::new(stack)
 }
 
 fn tabs(ui: &Ui, cx: &Context<DesktopShell>) -> Div {

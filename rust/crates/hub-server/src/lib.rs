@@ -9,6 +9,7 @@ mod app_state;
 pub mod audit_log;
 mod browser;
 pub mod connections;
+pub mod consoles;
 pub mod daemons;
 pub mod data_key;
 pub mod demo;
@@ -19,6 +20,7 @@ pub mod healthcheck;
 pub mod http_util;
 pub mod import_v2;
 pub mod incidents;
+pub mod ipmi;
 pub mod mcp;
 mod metric_history;
 mod not_modified;
@@ -58,6 +60,7 @@ pub use agent_updates::{AgentUpdateState, agent_updates_router};
 pub use app_state::AppState;
 pub use browser::{WebApp, WebFile, known_as};
 pub use connections::{Connections, connections_router};
+pub use consoles::{Consoles, consoles_router};
 pub use healthcheck::{
     HealthcheckConfig, HealthcheckReport, parse_healthcheck_args, run_healthcheck,
 };
@@ -113,6 +116,7 @@ pub fn router(state: AppState) -> Router {
     let auth = state.auth().clone();
     let connectors = state.connectors().clone();
     let connections = state.connections().clone();
+    let consoles = state.consoles().clone();
     let realtime = state.realtime().clone();
     let remote_view = state.remote_view().clone();
     let ops_control = state.ops_control().clone();
@@ -162,6 +166,7 @@ pub fn router(state: AppState) -> Router {
         .merge(auth_router(auth))
         .merge(connectors_router(connectors))
         .merge(connections_router(connections))
+        .merge(consoles_router(consoles))
         .merge(realtime_router(realtime))
         .merge(remote_view_router(remote_view))
         .merge(ops_control_router(ops_control))

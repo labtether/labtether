@@ -1,6 +1,7 @@
 //! The shell with a stand-in for the Hub: what a person clicks and types.
 
 mod connections;
+mod consoles;
 mod device;
 mod docker;
 mod files;
@@ -34,6 +35,7 @@ struct FakeHub {
     files: Mutex<Vec<FileCommand>>,
     docker: Mutex<Vec<DockerCommand>>,
     incidents: Mutex<Vec<IncidentCommand>>,
+    terminals: Mutex<Vec<(String, bool)>>,
 }
 
 impl PlatformServices for FakeHub {
@@ -61,6 +63,10 @@ impl PlatformServices for FakeHub {
 
     fn incidents(&self, command: IncidentCommand) {
         self.incidents.lock().unwrap().push(command);
+    }
+
+    fn open_terminal(&self, request: crate::terminal::TerminalRequest) {
+        self.terminals.lock().unwrap().push(request.test_target());
     }
 }
 

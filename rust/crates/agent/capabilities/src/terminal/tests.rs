@@ -332,6 +332,8 @@ fn live_pty_session_exchanges_io_resizes_and_closes() {
             shell: "/bin/sh".to_owned(),
             use_tmux: false,
             tmux_session: String::new(),
+            serial_device: String::new(),
+            baud_rate: 0,
         },
     )
     .unwrap();
@@ -408,6 +410,8 @@ fn tmux_control_mode_persists_across_detach_and_kills_cleanly() {
             shell: String::new(),
             use_tmux: true,
             tmux_session: session_name.clone(),
+            serial_device: String::new(),
+            baud_rate: 0,
         },
     )
     .unwrap();

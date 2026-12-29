@@ -136,6 +136,14 @@ impl RealtimeApiState {
     pub fn terminals(&self) -> &Arc<TerminalSessionBroker> {
         &self.terminals
     }
+
+    pub(crate) fn audit(&self) -> &AuditLog {
+        &self.audit
+    }
+
+    pub(crate) fn recordings(&self) -> Option<&Recordings> {
+        self.recordings.as_ref()
+    }
 }
 
 /// Summary of an active terminal session.
@@ -167,6 +175,10 @@ pub fn realtime_router(state: RealtimeApiState) -> Router {
         .route(
             "/api/v2/terminal/sessions",
             get(terminals::list).post(terminals::open),
+        )
+        .route(
+            "/api/v2/terminal/{session_id}/break",
+            post(terminals::send_break),
         )
         .with_state(state)
 }
@@ -268,7 +280,7 @@ fn require_bearer(state: &RealtimeApiState, headers: &HeaderMap) -> Result<(), A
     crate::http_util::require_bearer(&state.api_tokens, headers)
 }
 
-fn map_broker_error(err: BrokerError) -> ApiError {
+pub(crate) fn map_broker_error(err: BrokerError) -> ApiError {
     let status = match err {
         BrokerError::InvalidAsset
         | BrokerError::InvalidSessionId

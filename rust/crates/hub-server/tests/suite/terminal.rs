@@ -89,6 +89,7 @@ impl Agent {
                         session_id,
                         cols,
                         rows,
+                        ..
                     } => break (session_id, cols, rows),
                     // For the output of an earlier shell.
                     BrokerFrame::TerminalAck { .. } => {}

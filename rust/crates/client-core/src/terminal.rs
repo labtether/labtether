@@ -24,6 +24,11 @@ pub struct TerminalSession {
 }
 
 impl TerminalSession {
+    /// Server-assigned session identifier.
+    pub fn session_id(&self) -> &str {
+        &self.session_id
+    }
+
     /// Where the Hub passes on what the shell writes and what a person types.
     pub fn socket_path(&self) -> String {
         format!("/api/v2/terminal/{}/ws", self.session_id)

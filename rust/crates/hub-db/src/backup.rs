@@ -29,6 +29,7 @@ pub const ALL_BACKUP_TABLES: &[&str] = &[
     "docker_registries",
     "pending_container_swaps",
     "connections",
+    "consoles",
     "user_two_factor",
     "sso_identities",
     "sso_settings",

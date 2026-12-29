@@ -63,6 +63,17 @@ impl DesktopShell {
             Ok(ActionAnswer::ConnectionTest(test)) => {
                 failed(&action, test.error.as_deref().unwrap_or_default())
             }
+            Ok(ActionAnswer::ConsoleTest(test)) if test.ok => {
+                let target = action.target();
+                let words = match test.found.as_deref() {
+                    Some(found) if !found.is_empty() => format!("{target} answered. {found}."),
+                    _ => format!("{target} answered."),
+                };
+                (ToastLevel::Success, words)
+            }
+            Ok(ActionAnswer::ConsoleTest(test)) => {
+                failed(&action, test.error.as_deref().unwrap_or_default())
+            }
             Ok(ActionAnswer::StillRunning(words)) => (ToastLevel::Info, words),
             Ok(ActionAnswer::Run { status, steps }) => {
                 let target = action.target();

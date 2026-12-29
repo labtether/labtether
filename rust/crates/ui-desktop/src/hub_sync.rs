@@ -77,6 +77,9 @@ pub fn apply_full_sync_snapshot(state: &mut DesktopState, snapshot: FullSyncSnap
     if let Some(connections) = snapshot.connections.into_new() {
         admin.connections = connections;
     }
+    if let Some(consoles) = snapshot.consoles.into_new() {
+        admin.consoles = consoles;
+    }
     if let Some(keys) = rows(snapshot.api_keys, hub_map::api_key) {
         admin.set_api_keys(keys);
     }

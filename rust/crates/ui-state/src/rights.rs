@@ -91,7 +91,7 @@ impl Rights {
             RecordKind::HealthCheck => self.can("services:write"),
             RecordKind::AlertRule => self.can("alerts:write"),
             RecordKind::Link => self.can("topology:write"),
-            RecordKind::Connection => self.is_full_admin(),
+            RecordKind::Connection | RecordKind::Console => self.is_full_admin(),
         }
     }
 
@@ -164,7 +164,9 @@ impl Rights {
             | HubAction::TestDockerHost(_)
             | HubAction::RemoveDockerHost(_)
             | HubAction::TestConnection(_)
-            | HubAction::RemoveConnection(_) => self.is_full_admin(),
+            | HubAction::RemoveConnection(_)
+            | HubAction::TestConsole(_)
+            | HubAction::RemoveConsole(_) => self.is_full_admin(),
             HubAction::UpdateAgents { .. }
             | HubAction::StopAgentUpdate(_)
             | HubAction::CheckAgentRelease(_) => self.can("updates:run"),

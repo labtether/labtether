@@ -48,6 +48,7 @@ pub(super) fn render(
         RecordKind::AlertRule(rule) => view.alert_rule(rule),
         RecordKind::Link(link) => view.link(link),
         RecordKind::Connection(connection) => view.connection(connection),
+        RecordKind::Console(console) => view.console(console),
     }
 }
 

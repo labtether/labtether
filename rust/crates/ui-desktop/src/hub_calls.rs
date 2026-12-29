@@ -4,6 +4,7 @@
 //! only when the Hub has answered.
 
 use labtether_client_core::connections::ConnectionDraft;
+use labtether_client_core::consoles::ConsoleDraft;
 use labtether_client_core::device_details::DeviceAnswer;
 use labtether_client_core::hub_calls::Switchable;
 use labtether_client_core::notifications::ChannelTest;
@@ -120,6 +121,14 @@ pub(crate) async fn send(
                 .map(ActionAnswer::ConnectionTest);
         }
         HubAction::RemoveConnection(_) => client.remove_connection(id).await?,
+        HubAction::TestConsole(_) => {
+            let nothing_new = ConsoleDraft::default();
+            return client
+                .test_console(Some(id), &nothing_new)
+                .await
+                .map(ActionAnswer::ConsoleTest);
+        }
+        HubAction::RemoveConsole(_) => client.remove_console(id).await?,
         HubAction::Guest(_, action) => match client.guest_action(id, *action).await {
             // A system can take minutes to shut down. The Hub goes on without this request.
             Err(error) if matches!(error, ClientError::HttpStatus { status: 504, .. }) => {
@@ -192,6 +201,10 @@ pub(crate) async fn submit(
         FormRequest::TestConnection { id, draft } => {
             let test = client.test_connection(id.as_deref(), &draft).await;
             return test.map(FormAnswer::ConnectionTest);
+        }
+        FormRequest::TestConsole { id, draft } => {
+            let test = client.test_console(id.as_deref(), &draft).await;
+            return test.map(FormAnswer::ConsoleTest);
         }
         FormRequest::SaveRecord { id, draft, .. } => {
             // The answer to a test also has the certificate that the server showed.

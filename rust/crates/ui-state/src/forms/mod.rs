@@ -60,6 +60,8 @@ pub enum Field {
     Fingerprint,
     SignIn(SignInField),
     Port,
+    /// Hardware serial port path (e.g. /dev/ttyUSB0 or COM3).
+    DevicePath,
     /// The address that mail comes from.
     Sender,
     Recipients,
@@ -81,7 +83,11 @@ impl Field {
     pub const fn is_code(self) -> bool {
         matches!(
             self,
-            Self::Command | Self::StepCommand(_) | Self::Cron | Self::Fingerprint
+            Self::Command
+                | Self::StepCommand(_)
+                | Self::Cron
+                | Self::Fingerprint
+                | Self::DevicePath
         )
     }
 
@@ -412,6 +418,10 @@ impl OpenForm {
             (Form::Record(form), FormAnswer::Saved(saved)) => form.take_answer(saved),
             (Form::Record(form), FormAnswer::ConnectionTest(test)) => {
                 self.error = form.take_test(test);
+                true
+            }
+            (Form::Record(form), FormAnswer::ConsoleTest(test)) => {
+                self.error = form.take_console_test(test);
                 true
             }
             (Form::DockerHost(form), FormAnswer::HostTest(test)) => {

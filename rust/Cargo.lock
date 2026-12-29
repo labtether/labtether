@@ -3784,6 +3784,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "serial2",
  "sha2",
  "tokio",
  "tokio-rustls",

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use labtether_client_core::connections::ConnectionTest;
+use labtether_client_core::consoles::ConsoleTest;
 use labtether_client_core::docker_hosts::DockerHostTest;
 use labtether_client_core::hub_records::{AlertRecord, NodeRecord, RunStep};
 use labtether_client_core::people::SignedIn;
@@ -150,6 +151,7 @@ pub enum ActionAnswer {
     },
     HostTest(DockerHostTest),
     ConnectionTest(ConnectionTest),
+    ConsoleTest(ConsoleTest),
     /// It takes longer than a request may. The Hub said what is still going on.
     StillRunning(String),
     /// The Hub said it in its own words.

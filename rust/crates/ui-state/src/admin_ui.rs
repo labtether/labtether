@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use labtether_client_core::agent_updates::AgentUpdates;
 use labtether_client_core::connections::ConnectionRecord;
+use labtether_client_core::consoles::ConsoleRecord;
 use labtether_client_core::recordings::RecordingList;
 use labtether_client_core::sso::SsoSettings;
 use labtether_client_core::two_factor::{SessionSummary, TwoFactorStatus};
@@ -153,6 +154,8 @@ pub struct AdminUiState {
     pub devices_with_access: BTreeSet<String>,
     /// The servers that the Hub asks for devices and storage, by name. Only for admins.
     pub connections: Vec<ConnectionRecord>,
+    /// IPMI 2.0 SOL and local hardware serial consoles, by name.
+    pub consoles: Vec<ConsoleRecord>,
     /// Of the person who uses the app. `None` with an API token or key.
     pub two_factor: Option<TwoFactorStatus>,
     /// The person's own sign-ins.
