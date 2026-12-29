@@ -204,9 +204,14 @@ objc2-core-video = "0.3.2"
 objc2-foundation = "0.3.2"
 objc2-screen-capture-kit = "0.3.2"
 
-# The terminal in a browser needs a commit that no release has yet, see the manifest there.
+# Vendored patches over crates.io releases (see `crates/vendor/README.md`).
 [patch.crates-io]
 alacritty_terminal = { path = "crates/vendor/alacritty_terminal" }
+gpui = { path = "crates/vendor/gpui" }
+gpui_platform_apple = { path = "crates/vendor/gpui_platform_apple" }
+gpui_platform_macos = { path = "crates/vendor/gpui_platform_macos" }
+gpui_platform_windows = { path = "crates/vendor/gpui_platform_windows" }
+gpui_renderer_wgpu = { path = "crates/vendor/gpui_renderer_wgpu" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -278,7 +283,7 @@ opt-level = 0
 debug = false
 strip = "none"
 
-# Fast-compile release profile (matching MomentBackup/MetaTana): cold UI/network/async
+# Fast-compile release profile: cold UI/network/async
 # crates compile at opt-level 2 with lto = false and codegen-units = 64 to saturate
 # release runners; hot crypto/compression crates stay at opt-level 3 and pure FFI
 # bindings drop to opt-level 1 below.

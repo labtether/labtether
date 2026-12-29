@@ -15,7 +15,7 @@ use mach2::{
 use async_task::Runnable;
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_foundation::{NSActivityOptions, NSObjectProtocol, NSProcessInfo, NSString, NSThread};
-use std::{ffi::c_void, ptr::NonNull, time::Duration};
+use std::{cell::Cell, ffi::c_void, ptr::NonNull, time::Duration};
 
 pub struct AppleDispatcher;
 
@@ -198,4 +198,16 @@ extern "C" fn trampoline(context: *mut c_void) {
     gpui::profiler::update_running_task(spawned, location);
     runnable.run();
     gpui::profiler::save_task_timing();
+    if let Some(after) = AFTER_TASK.get() {
+        after();
+    }
+}
+
+thread_local! {
+    static AFTER_TASK: Cell<Option<fn()>> = const { Cell::new(None) };
+}
+
+/// LabTether: `after` runs on this thread after each of its tasks, ahead of the next one that waits. `None` ends it.
+pub fn after_each_task(after: Option<fn()>) {
+    AFTER_TASK.set(after);
 }

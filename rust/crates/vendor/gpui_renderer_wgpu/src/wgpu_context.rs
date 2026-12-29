@@ -19,6 +19,11 @@ pub struct WgpuContext {
     dual_source_blending: bool,
     color_texture_format: wgpu::TextureFormat,
     errors: Arc<DeviceErrorState>,
+    /// LabTether: made by `made_ahead.rs`, before the display was known.
+    #[cfg(target_os = "linux")]
+    pub(crate) made_ahead: bool,
+    /// LabTether: what every window on this device draws with, made once.
+    pub(crate) shared: Arc<crate::wgpu_renderer::SharedPipelines>,
 }
 
 /// Errors reported by wgpu's device-wide callbacks.
@@ -319,7 +324,30 @@ impl WgpuContext {
             dual_source_blending,
             color_texture_format,
             errors,
+            #[cfg(target_os = "linux")]
+            made_ahead: false,
+            shared: Default::default(),
         }
+    }
+
+    /// LabTether: a device with no window tried yet (`made_ahead.rs`).
+    #[cfg(target_os = "linux")]
+    pub(crate) fn for_adapter(
+        instance: wgpu::Instance,
+        adapter: wgpu::Adapter,
+    ) -> anyhow::Result<Self> {
+        let (device, queue, dual_source_blending, color_texture_format) =
+            gpui::block_on(Self::create_device(&adapter))?;
+        let mut context = Self::from_native_adapter_and_device(
+            instance,
+            adapter,
+            device,
+            queue,
+            dual_source_blending,
+            color_texture_format,
+        );
+        context.made_ahead = true;
+        Ok(context)
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -430,6 +458,7 @@ impl WgpuContext {
             dual_source_blending,
             color_texture_format,
             errors,
+            shared: Default::default(),
         };
         Ok(PreparedWebGraphics { context, surface })
     }
@@ -618,7 +647,18 @@ impl WgpuContext {
         compositor_gpu: Option<&CompositorGpuHint>,
     ) {
         adapters.sort_by_key(|adapter| {
-            let info = adapter.get_info();
+            Self::rank(&adapter.get_info(), device_id_filter, compositor_gpu)
+        });
+    }
+
+    /// LabTether: taken out of `sort_adapters` for `made_ahead.rs`'s test.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn rank(
+        info: &wgpu::AdapterInfo,
+        device_id_filter: Option<u32>,
+        compositor_gpu: Option<&CompositorGpuHint>,
+    ) -> (u8, u8, u8, u8) {
+        {
             // Backends like OpenGL report device=0 for all adapters, so
             // device-based matching is only meaningful when non-zero.
             let device_known = info.device != 0;
@@ -654,7 +694,7 @@ impl WgpuContext {
                 type_priority,
                 backend_priority,
             )
-        });
+        }
     }
 
     /// Try to use an adapter with a surface by creating a device and testing configuration.
@@ -665,30 +705,11 @@ impl WgpuContext {
         surface: &wgpu::Surface<'_>,
         config: &WgpuSurfaceConfig,
     ) -> anyhow::Result<(wgpu::Device, wgpu::Queue, bool, TextureFormat)> {
-        let caps = surface.get_capabilities(adapter);
-        if caps.formats.is_empty() {
-            anyhow::bail!("no compatible surface formats");
-        }
-        if caps.alpha_modes.is_empty() {
-            anyhow::bail!("no compatible alpha modes");
-        }
+        Self::check_capabilities(adapter, surface)?;
 
         let (device, queue, dual_source_blending, color_atlas_texture_format) =
             Self::create_device(adapter).await?;
-        // Test with the configuration the renderer will use, so that it doesn't need to
-        // configure the surface a second time.
-        let (surface_config, _, _) =
-            WgpuRenderer::surface_configuration(surface, adapter, &device, config)?;
-        let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let out_of_memory_scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-
-        surface.configure(&device, &surface_config);
-
-        let out_of_memory_error = out_of_memory_scope.pop().await;
-        let error = error_scope.pop().await.or(out_of_memory_error);
-        if let Some(e) = error {
-            anyhow::bail!("surface configuration failed: {e}");
-        }
+        Self::try_device_with_surface(adapter, &device, surface, config).await?;
 
         Ok((
             device,
@@ -696,6 +717,47 @@ impl WgpuContext {
             dual_source_blending,
             color_atlas_texture_format,
         ))
+    }
+
+    /// LabTether: `try_adapter_with_surface` in parts, so the device made ahead is
+    /// tried the same way.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn check_capabilities(
+        adapter: &wgpu::Adapter,
+        surface: &wgpu::Surface<'_>,
+    ) -> anyhow::Result<()> {
+        let caps = surface.get_capabilities(adapter);
+        if caps.formats.is_empty() {
+            anyhow::bail!("no compatible surface formats");
+        }
+        if caps.alpha_modes.is_empty() {
+            anyhow::bail!("no compatible alpha modes");
+        }
+        Ok(())
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) async fn try_device_with_surface(
+        adapter: &wgpu::Adapter,
+        device: &wgpu::Device,
+        surface: &wgpu::Surface<'_>,
+        config: &WgpuSurfaceConfig,
+    ) -> anyhow::Result<()> {
+        // Test with the configuration the renderer will use, so that it doesn't need to
+        // configure the surface a second time.
+        let (surface_config, _, _) =
+            WgpuRenderer::surface_configuration(surface, adapter, device, config)?;
+        let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let out_of_memory_scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+
+        surface.configure(device, &surface_config);
+
+        let out_of_memory_error = out_of_memory_scope.pop().await;
+        let error = error_scope.pop().await.or(out_of_memory_error);
+        if let Some(e) = error {
+            anyhow::bail!("surface configuration failed: {e}");
+        }
+        Ok(())
     }
 
     fn select_color_texture_format(adapter: &wgpu::Adapter) -> anyhow::Result<wgpu::TextureFormat> {

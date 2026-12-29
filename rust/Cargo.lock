@@ -2613,8 +2613,6 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92c8921628e3982138048a3f759d156040a440ca299c99977a8472e4c311035c"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -2754,8 +2752,6 @@ dependencies = [
 [[package]]
 name = "gpui_platform_apple"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "40c66e5c761edd470af0006b280667165bc660767e4baf1f426eed6315ee7c52"
 dependencies = [
  "anyhow",
  "async-task",
@@ -2860,8 +2856,6 @@ dependencies = [
 [[package]]
 name = "gpui_platform_macos"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c824aeadb7d718d6407c7cb61912844a89e948085419446b641af737657d3afd"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -2930,8 +2924,6 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "95287a8a84146797f782a341fabb59650cb433cb24c5b02711406c3a5b30b700"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -2985,8 +2977,6 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4e18c61ed6fc8c58788a14d847138a601f80e35298c7a51c03e5063624ab1a60"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -4101,6 +4091,9 @@ version = "3.0.0-rc.1"
 dependencies = [
  "gpui",
  "gpui_platform",
+ "gpui_platform_macos",
+ "gpui_platform_windows",
+ "gpui_renderer_wgpu",
  "labtether-ui-desktop",
 ]
 

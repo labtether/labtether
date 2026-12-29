@@ -280,7 +280,11 @@ impl Element for UniformList {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let max_items = self.item_count;
-        let item_size = self.measure_item(None, window, cx);
+        // LabTether: skip redundant row-0 measure when layout fills available space; prepaint measures once.
+        let item_size = match self.sizing_behavior {
+            ListSizingBehavior::Infer => self.measure_item(None, window, cx),
+            ListSizingBehavior::Auto => Size::default(),
+        };
         let layout_id = self.interactivity.request_layout(
             global_id,
             inspector_id,

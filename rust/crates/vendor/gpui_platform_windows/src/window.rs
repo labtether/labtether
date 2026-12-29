@@ -76,6 +76,8 @@ pub struct WindowsWindowState {
     /// and when a forced render was requested while another draw was in
     /// progress and had to be deferred.
     pub force_render_pending: Cell<bool>,
+    /// LabTether: deferred replacement graphics session when device-lost arrives mid-frame.
+    pub(crate) new_graphics: RefCell<Option<GraphicsSession>>,
 
     pub click_state: ClickState,
     pub current_cursor: Cell<Option<HCURSOR>>,
@@ -183,6 +185,7 @@ impl WindowsWindowState {
             last_visibility: Cell::new(None),
             renderer: RefCell::new(renderer),
             force_render_pending: Cell::new(false),
+            new_graphics: RefCell::new(None),
             click_state,
             current_cursor: Cell::new(current_cursor),
             cursor_visible,
@@ -456,7 +459,6 @@ impl WindowsWindow {
         }
 
         let WindowCreationInfo {
-            icon,
             executor,
             current_cursor,
             cursor_visible,
@@ -469,7 +471,7 @@ impl WindowsWindow {
             graphics,
             draw_coordinator,
         } = creation_info;
-        register_window_class(icon);
+        register_window_class();
         let parent_hwnd = if params.kind == WindowKind::Dialog {
             let parent_window = unsafe { GetActiveWindow() };
             if parent_window.is_invalid() {
@@ -1452,12 +1454,12 @@ enum WindowOpenState {
 
 const WINDOW_CLASS_NAME: PCWSTR = w!("Zed::Window");
 
-fn register_window_class(icon_handle: HICON) {
+fn register_window_class() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         let wc = WNDCLASSW {
             lpfnWndProc: Some(window_procedure),
-            hIcon: icon_handle,
+            hIcon: crate::platform::icon(),
             lpszClassName: PCWSTR(WINDOW_CLASS_NAME.as_ptr()),
             style: CS_HREDRAW | CS_VREDRAW,
             hInstance: get_module_handle().into(),

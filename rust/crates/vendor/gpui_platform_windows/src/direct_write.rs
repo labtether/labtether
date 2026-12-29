@@ -109,6 +109,8 @@ struct DirectWriteState {
     font_to_font_id: FxHashMap<Font, FontId>,
     font_info_cache: FxHashMap<usize, FontId>,
     tab_intervals: FxHashMap<(FontId, Pixels), Pixels>,
+    /// LabTether: cache `IDWriteTextFormat1` per `(FontId, Pixels)` instead of rebuilding per line.
+    formats: FxHashMap<(FontId, Pixels), IDWriteTextFormat1>,
     layout_line_scratch: Vec<u16>,
     glyph_utf16_starts_scratch: Vec<usize>,
     run_order_scratch: Vec<(f32, usize)>,
@@ -164,6 +166,7 @@ impl DirectWriteTextSystem {
                 font_to_font_id: FxHashMap::default(),
                 font_info_cache: FxHashMap::default(),
                 tab_intervals: FxHashMap::default(),
+                formats: FxHashMap::default(),
                 layout_line_scratch: Vec::new(),
                 glyph_utf16_starts_scratch: Vec::new(),
                 run_order_scratch: Vec::new(),
@@ -579,25 +582,33 @@ impl DirectWriteState {
             let text_layout = {
                 let first_run = &font_runs[0];
                 let font_info = &self.fonts[first_run.font_id.0];
-                let collection = &font_info.font_collection;
-                let format: IDWriteTextFormat1 = components
-                    .factory
-                    .CreateTextFormat(
-                        &font_info.font_family_h,
-                        collection,
-                        font_info.font_face.GetWeight(),
-                        font_info.font_face.GetStyle(),
-                        DWRITE_FONT_STRETCH_NORMAL,
-                        font_size.as_f32(),
-                        &components.locale,
-                    )?
-                    .cast()?;
-                if let Some(ref fallbacks) = font_info.fallbacks {
-                    format.SetFontFallback(fallbacks)?;
-                }
-                if let Some(tab_interval) = tab_interval {
-                    format.SetIncrementalTabStop(tab_interval.as_f32())?;
-                }
+                let key = (first_run.font_id, font_size);
+                let format = match self.formats.get(&key) {
+                    Some(format) => format.clone(),
+                    None => {
+                        let format: IDWriteTextFormat1 = components
+                            .factory
+                            .CreateTextFormat(
+                                &font_info.font_family_h,
+                                &font_info.font_collection,
+                                font_info.font_face.GetWeight(),
+                                font_info.font_face.GetStyle(),
+                                DWRITE_FONT_STRETCH_NORMAL,
+                                font_size.as_f32(),
+                                &components.locale,
+                            )?
+                            .cast()?;
+                        if let Some(ref fallbacks) = font_info.fallbacks {
+                            format.SetFontFallback(fallbacks)?;
+                        }
+                        // Same for each font and size: see `tab_intervals`.
+                        if let Some(tab_interval) = tab_interval {
+                            format.SetIncrementalTabStop(tab_interval.as_f32())?;
+                        }
+                        self.formats.insert(key, format.clone());
+                        format
+                    }
+                };
 
                 let layout = components.factory.CreateTextLayout(
                     text_wide,

@@ -19,7 +19,7 @@ mod text_system;
 
 use objc2::MainThreadMarker;
 
-pub use dispatcher::{AppleActivity, AppleDispatcher};
+pub use dispatcher::{AppleActivity, AppleDispatcher, after_each_task};
 #[cfg(feature = "font-kit")]
 pub use text_system::AppleTextSystem;
 

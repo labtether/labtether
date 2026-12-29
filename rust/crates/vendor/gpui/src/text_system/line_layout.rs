@@ -694,6 +694,7 @@ struct FrameCache {
     wrapped_lines: FxHashMap<Arc<CacheKey>, Arc<WrappedLineLayout>>,
     used_lines: Vec<Arc<CacheKey>>,
     used_wrapped_lines: Vec<Arc<CacheKey>>,
+    painted: Vec<Arc<WrappedLineLayout>>,
 }
 
 #[derive(Clone, Default)]
@@ -701,6 +702,7 @@ pub(crate) struct LineLayoutIndex {
     font_generation: usize,
     lines_index: usize,
     wrapped_lines_index: usize,
+    painted_index: usize,
 }
 
 impl LineLayoutCache {
@@ -726,7 +728,17 @@ impl LineLayoutCache {
             font_generation,
             lines_index: frame.used_lines.len(),
             wrapped_lines_index: frame.used_wrapped_lines.len(),
+            painted_index: frame.painted.len(),
         }
+    }
+
+    /// LabTether: retain painted line layouts while their view stays on screen (including cached views).
+    pub fn keep_painted(&self, layout: &Arc<WrappedLineLayout>) {
+        self.state
+            .borrow_mut()
+            .current_frame
+            .painted
+            .push(layout.clone());
     }
 
     pub fn reuse_layouts(&self, range: Range<LineLayoutIndex>) {
@@ -757,6 +769,9 @@ impl LineLayoutCache {
             }
             current_frame.used_wrapped_lines.push(key.clone());
         }
+
+        let painted = &previous_frame.painted[range.start.painted_index..range.end.painted_index];
+        current_frame.painted.extend_from_slice(painted);
     }
 
     pub fn truncate_layouts(&self, index: LineLayoutIndex) {
@@ -770,6 +785,7 @@ impl LineLayoutCache {
         current_frame
             .used_wrapped_lines
             .truncate(index.wrapped_lines_index);
+        current_frame.painted.truncate(index.painted_index);
     }
 
     pub fn finish_frame(&self) {
@@ -779,6 +795,7 @@ impl LineLayoutCache {
             current_frame,
         } = &mut *self.state.borrow_mut();
         std::mem::swap(previous_frame, current_frame);
+        current_frame.painted.clear();
         // Text that kept its measurement isn't shaped again, so the layouts it holds must
         // stay cached. Wrapped lines go first, since they hold their unwrapped lines.
         keep_held_layouts(

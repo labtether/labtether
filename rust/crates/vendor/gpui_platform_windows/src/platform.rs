@@ -63,7 +63,6 @@ pub struct WindowsPlatform {
     // The below members will never change throughout the entire lifecycle of the app.
     /// Created with `headless()`: never windowed, and without a real text system.
     headless: bool,
-    icon: HICON,
     background_executor: BackgroundExecutor,
     foreground_executor: ForegroundExecutor,
     text_system: Arc<dyn PlatformTextSystem>,
@@ -192,10 +191,10 @@ impl WindowsPlatform {
         }
         // A platform that can become windowed needs the real text system from the start: the app
         // keeps the one it's created with.
-        let text_system: Arc<dyn PlatformTextSystem> = if !headless {
-            Arc::new(DirectWriteTextSystem::new().context("Error creating DirectWriteTextSystem")?)
-        } else {
+        let text_system: Arc<dyn PlatformTextSystem> = if headless {
             Arc::new(gpui::NoopTextSystem::new())
+        } else {
+            crate::early_text::start()
         };
 
         let (main_sender, main_receiver) = PriorityQueueReceiver::new();
@@ -266,11 +265,9 @@ impl WindowsPlatform {
         } else {
             None
         };
-        let icon = if !headless {
-            load_icon().unwrap_or_default()
-        } else {
-            HICON::default()
-        };
+        if !headless {
+            icon();
+        }
 
         Ok(Self {
             inner,
@@ -279,7 +276,6 @@ impl WindowsPlatform {
             initial_windowing: RefCell::new(None),
             vsync_stop: RefCell::new(None),
             headless,
-            icon,
             background_executor,
             foreground_executor,
             text_system,
@@ -317,7 +313,6 @@ impl WindowsPlatform {
             .clone()
             .context("cannot open windows while headless")?;
         Ok(WindowCreationInfo {
-            icon: self.icon,
             executor: self.foreground_executor.clone(),
             current_cursor: self.inner.state.current_cursor.get(),
             cursor_visible: self.inner.state.cursor_visible.clone(),
@@ -1531,7 +1526,6 @@ impl Drop for WindowsPlatform {
 }
 
 pub(crate) struct WindowCreationInfo {
-    pub(crate) icon: HICON,
     pub(crate) executor: ForegroundExecutor,
     pub(crate) current_cursor: Option<HCURSOR>,
     pub(crate) cursor_visible: Arc<AtomicBool>,
@@ -1737,6 +1731,18 @@ fn file_save_dialog(
     };
     Ok(Some(PathBuf::from(file_path_string)))
 }
+
+/// LabTether: load the application icon once on demand (or ahead of time via `early_text::start`).
+pub(crate) fn icon() -> HICON {
+    static ICON: std::sync::OnceLock<SafeIcon> = std::sync::OnceLock::new();
+    ICON.get_or_init(|| SafeIcon(load_icon().unwrap_or_default()))
+        .0
+}
+
+struct SafeIcon(HICON);
+// SAFETY: A shared process icon handle can be read from any thread and is never freed.
+unsafe impl Send for SafeIcon {}
+unsafe impl Sync for SafeIcon {}
 
 fn load_icon() -> Result<HICON> {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;

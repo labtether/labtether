@@ -7,6 +7,7 @@ mod direct_manipulation;
 mod direct_write;
 mod dispatcher;
 mod display;
+mod early_text;
 mod events;
 mod graphics;
 mod keyboard;
@@ -34,5 +35,10 @@ pub(crate) use window::*;
 pub(crate) use wrapper::*;
 
 pub use platform::WindowsPlatform;
+
+/// LabTether: warm DirectWrite fonts and the application icon on background threads before opening the platform.
+pub fn start_early() {
+    early_text::start();
+}
 
 pub(crate) use windows::Win32::Foundation::HWND;

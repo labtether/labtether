@@ -175,6 +175,9 @@ struct LayoutCache {
     /// misses reuses one before allocating, and those still unused at the end of this
     /// frame are removed.
     free_nodes: Vec<NodeId>,
+    /// LabTether: requested scopes in frame order so cached views keep their Taffy layout nodes.
+    requests: Vec<PathHash>,
+    requests_before: Vec<PathHash>,
     frame: u64,
     /// Scale factor Taffy's cached device-pixel styles and measurements were computed at.
     scale_factor: Option<f32>,
@@ -229,6 +232,22 @@ impl TaffyLayoutEngine {
     #[cfg(test)]
     pub(crate) fn node_count(&self) -> usize {
         self.taffy.total_node_count()
+    }
+
+    /// LabTether: current length of this frame's layout request log for [`Self::reuse_requests`].
+    pub(crate) fn request_index(&self) -> usize {
+        self.cache.requests.len()
+    }
+
+    /// LabTether: preserve layout nodes of a cached view so the next frame only lays out changes.
+    pub(crate) fn reuse_requests(&mut self, range: Range<usize>) {
+        let cache = &mut self.cache;
+        for &path in cache.requests_before.get(range).unwrap_or_default() {
+            if let Some(scope) = cache.scopes.get_mut(&path) {
+                scope.requested = scope.nodes.len();
+                cache.requests.push(path);
+            }
+        }
     }
 
     /// Ends the frame: nodes that weren't requested during it are evicted.
@@ -315,6 +334,9 @@ impl TaffyLayoutEngine {
         let cache = &mut self.cache;
 
         let frame = cache.frame;
+        if cache.requests.last() != Some(&scope) {
+            cache.requests.push(scope);
+        }
         let scope = cache.scopes.entry(scope).or_default();
         let ordinal = scope.requested;
         scope.requested += 1;
@@ -703,6 +725,8 @@ impl LayoutCache {
             }
         }
         debug_assert!(self.free_nodes.iter().all(|&id| taffy.parent(id).is_none()));
+        std::mem::swap(&mut self.requests, &mut self.requests_before);
+        self.requests.clear();
         self.frame += 1;
     }
 }

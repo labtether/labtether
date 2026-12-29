@@ -766,6 +766,10 @@ impl WindowTextSystem {
         self.line_layout_cache.reuse_layouts(index)
     }
 
+    pub(crate) fn keep_painted(&self, layout: &Arc<WrappedLineLayout>) {
+        self.line_layout_cache.keep_painted(layout)
+    }
+
     pub(crate) fn truncate_layouts(&self, index: LineLayoutIndex) {
         self.line_layout_cache.truncate_layouts(index)
     }

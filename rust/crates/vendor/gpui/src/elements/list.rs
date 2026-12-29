@@ -210,6 +210,8 @@ pub enum ListHorizontalSizingBehavior {
 struct LayoutItemsResponse {
     max_item_width: Pixels,
     scroll_top: ListOffset,
+    /// Of the first laid out items: those above the scroll top.
+    leading_height: Pixels,
     item_layouts: VecDeque<ItemLayout>,
 }
 
@@ -702,20 +704,22 @@ impl ListState {
         let bounds = state.last_layout_bounds.unwrap_or_default();
         let padding = state.last_padding.unwrap_or_default();
         let scroll_top = state.logical_scroll_top();
-        if ix < scroll_top.item_ix {
-            return None;
-        }
+        let above = ix < scroll_top.item_ix;
 
         let mut cursor = state.items.cursor::<ListItemSummary>(());
         cursor.seek(&Count(scroll_top.item_ix), Bias::Right);
 
         let scroll_top = cursor.start().height + scroll_top.offset_in_item;
 
-        cursor.seek_forward(&Count(ix), Bias::Right);
+        cursor.seek(&Count(ix), Bias::Right);
         if let Some(&ListItem::Measured { size, .. }) = cursor.item()
             && cursor.start().count == ix
         {
-            let top = bounds.top() + cursor.start().height - scroll_top;
+            let top = bounds.top() + padding.top + cursor.start().height - scroll_top;
+            // LabTether: an item above the scroll top shows in the padding.
+            if above && top + size.height <= bounds.top() {
+                return None;
+            }
             return Some(Bounds::from_corners(
                 point(bounds.left() + padding.left, top),
                 point(bounds.right() - padding.right, top + size.height),
@@ -1185,12 +1189,28 @@ impl StateInner {
         }
 
         // Measure items in the leading overdraw
+        // LabTether: the padding above scrolls away with the items, so those above the scroll top show in it.
+        let mut leading_height = px(0.);
         if !provisional {
             let mut leading_overdraw = scroll_top.offset_in_item;
-            while leading_overdraw < self.overdraw {
+            while leading_overdraw < self.overdraw.max(padding.top) {
                 cursor.prev();
                 if let Some(item) = cursor.item() {
-                    let size = if let ListItem::Measured { size, .. } = item {
+                    let size = if leading_overdraw < padding.top {
+                        let index = cursor.start().0;
+                        let mut element = render_item(index, window, cx);
+                        let size = element.layout_as_root(available_item_space, window, cx);
+                        if item.contains_focused(window, cx) {
+                            rendered_focused_item = true;
+                        }
+                        item_layouts.push_front(ItemLayout {
+                            index,
+                            element,
+                            size,
+                        });
+                        leading_height += size.height;
+                        size
+                    } else if let ListItem::Measured { size, .. } = item {
                         *size
                     } else {
                         let mut element = render_item(cursor.start().0, window, cx);
@@ -1251,6 +1271,7 @@ impl StateInner {
         LayoutItemsResponse {
             max_item_width,
             scroll_top,
+            leading_height,
             item_layouts,
         }
     }
@@ -1285,10 +1306,11 @@ impl StateInner {
             // Avoid honoring autoscroll requests from elements other than our children.
             window.take_autoscroll();
 
-            // Only paint the visible items, if there is actually any space for them (taking padding into account)
-            if bounds.size.height > padding.top + padding.bottom {
+            // LabTether: the padding above is space for them too.
+            if bounds.size.height > padding.bottom {
                 let mut item_origin = bounds.origin + Point::new(padding.left, padding.top);
                 item_origin.y -= layout_response.scroll_top.offset_in_item;
+                item_origin.y -= layout_response.leading_height;
                 for item in &mut layout_response.item_layouts {
                     window.with_content_mask(Some(ContentMask { bounds }), |window| {
                         item.element.prepaint_at(item_origin, window, cx);

@@ -110,6 +110,7 @@ struct GammaParams {
     _pad: u32,
 }
 
+#[derive(Clone, Copy)]
 pub struct WgpuSurfaceConfig {
     pub size: Size<DevicePixels>,
     pub transparent: bool,
@@ -122,6 +123,7 @@ pub struct WgpuSurfaceConfig {
     pub preferred_present_mode: Option<wgpu::PresentMode>,
 }
 
+#[derive(Clone)]
 struct WgpuPipelines {
     quads: wgpu::RenderPipeline,
     opaque_quads: wgpu::RenderPipeline,
@@ -170,12 +172,28 @@ struct InstanceBindings {
     polychrome_sprites: InstanceBinding,
 }
 
+#[derive(Clone)]
 struct WgpuBindGroupLayouts {
     globals: wgpu::BindGroupLayout,
     instances: wgpu::BindGroupLayout,
     path_tiles: wgpu::BindGroupLayout,
     texture: wgpu::BindGroupLayout,
     surfaces: wgpu::BindGroupLayout,
+}
+
+/// LabTether: the pipelines of one device, one set for each picture format and way
+/// of blending, so there are two or three. A window that opens again finds them made.
+#[derive(Default)]
+pub(crate) struct SharedPipelines {
+    layouts: std::sync::OnceLock<WgpuBindGroupLayouts>,
+    made: parking_lot::Mutex<Vec<(wgpu::TextureFormat, WgpuPipelines)>>,
+}
+
+static SETS_MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// LabTether: how many sets of pipelines this process has made, for the trial windows.
+pub fn pipeline_sets_made() -> usize {
+    SETS_MADE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Shared GPU context reference, used to coordinate device recovery across multiple windows.
@@ -197,7 +215,9 @@ enum InstanceData {
 struct WgpuResources {
     device: Arc<wgpu::Device>,
     queue: Arc<wgpu::Queue>,
-    pipelines: WgpuPipelines,
+    /// LabTether: made on the first draw, so a Wayland window whose frame changes to
+    /// server-drawn before its first picture doesn't build an unused transparent set.
+    pipelines: Option<WgpuPipelines>,
     bind_group_layouts: WgpuBindGroupLayouts,
     atlas_sampler: wgpu::Sampler,
     atlas_texture_bind_groups: FxHashMap<AtlasTextureId, CachedTextureBindGroup>,
@@ -211,7 +231,11 @@ struct CachedTextureBindGroup {
     bind_group: wgpu::BindGroup,
 }
 
-struct WgpuRendererCore {
+pub(crate) struct WgpuRendererCore {
+    /// LabTether: see `SharedPipelines`.
+    shared: Arc<SharedPipelines>,
+    pipeline_format: wgpu::TextureFormat,
+    pipeline_alpha_mode: wgpu::CompositeAlphaMode,
     resources: WgpuResources,
     atlas: Arc<WgpuAtlas>,
     gamma_offset: u64,
@@ -309,9 +333,32 @@ impl WgpuRenderer {
             .window_handle()
             .map_err(|e| anyhow::anyhow!("Failed to get window handle: {e}"))?;
 
+        // LabTether: the device made ahead, when the window can draw with it.
+        #[cfg(target_os = "linux")]
+        if gpu_context.borrow().is_none()
+            && let Some(context) = crate::made_ahead::take(compositor_gpu.as_ref())
+        {
+            match Self::with_made_ahead(&gpu_context, context, window, config, compositor_gpu) {
+                Ok(renderer) => return Ok(renderer),
+                Err(error) => {
+                    log::info!("The graphics device made ahead doesn't fit: {error:#}");
+                }
+            }
+        }
+
         let target = wgpu::SurfaceTargetUnsafe::RawHandle {
             // Fall back to the display handle already provided via InstanceDescriptor::display.
-            raw_display_handle: None,
+            // LabTether: the device made ahead knew no display.
+            raw_display_handle: match gpu_context.borrow().as_ref() {
+                #[cfg(target_os = "linux")]
+                Some(context) if context.made_ahead => Some(
+                    window
+                        .display_handle()
+                        .map_err(|e| anyhow::anyhow!("Failed to get display handle: {e}"))?
+                        .as_raw(),
+                ),
+                _ => None,
+            },
             raw_window_handle: window_handle.as_raw(),
         };
 
@@ -359,6 +406,49 @@ impl WgpuRenderer {
             compositor_gpu,
             atlas,
         )
+    }
+
+    /// LabTether: tries the window with the device made ahead, the way adapter
+    /// selection does (`WgpuContext::try_adapter_with_surface`).
+    #[cfg(target_os = "linux")]
+    fn with_made_ahead<W>(
+        gpu_context: &GpuContext,
+        context: WgpuContext,
+        window: &W,
+        config: WgpuSurfaceConfig,
+        compositor_gpu: Option<CompositorGpuHint>,
+    ) -> anyhow::Result<Self>
+    where
+        W: HasWindowHandle + HasDisplayHandle,
+    {
+        // Safety: as in `new`.
+        let surface = unsafe {
+            context
+                .instance
+                .create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
+                    raw_display_handle: Some(window.display_handle()?.as_raw()),
+                    raw_window_handle: window.window_handle()?.as_raw(),
+                })?
+        };
+        WgpuContext::check_capabilities(&context.adapter, &surface)?;
+        gpui::block_on(WgpuContext::try_device_with_surface(
+            &context.adapter,
+            &context.device,
+            &surface,
+            &config,
+        ))?;
+        let atlas = Arc::new(WgpuAtlas::from_context(&context));
+        let renderer = Self::new_internal(
+            Some(Rc::clone(gpu_context)),
+            &context,
+            surface,
+            config,
+            true,
+            compositor_gpu,
+            atlas,
+        )?;
+        *gpu_context.borrow_mut() = Some(context);
+        Ok(renderer)
     }
 
     #[cfg(target_family = "wasm")]
@@ -527,6 +617,37 @@ impl WgpuRenderer {
 }
 
 impl WgpuRendererCore {
+    /// LabTether: the device's pipelines for this picture, made the first time.
+    fn pipelines(
+        shared: &SharedPipelines,
+        device: &wgpu::Device,
+        layouts: &WgpuBindGroupLayouts,
+        surface_format: wgpu::TextureFormat,
+        alpha_mode: wgpu::CompositeAlphaMode,
+        dual_source_blending: bool,
+        uses_texture_instance_data: bool,
+    ) -> WgpuPipelines {
+        let premultiplied = alpha_mode == wgpu::CompositeAlphaMode::PreMultiplied;
+        let mut made = shared.made.lock();
+        let there = made.iter().find(|(format, pipelines)| {
+            *format == surface_format && pipelines.premultiplied_alpha == premultiplied
+        });
+        if let Some((_, pipelines)) = there {
+            return pipelines.clone();
+        }
+        SETS_MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let pipelines = Self::create_pipelines(
+            device,
+            layouts,
+            surface_format,
+            alpha_mode,
+            dual_source_blending,
+            uses_texture_instance_data,
+        );
+        made.push((surface_format, pipelines.clone()));
+        pipelines
+    }
+
     fn create_bind_group_layouts(
         device: &wgpu::Device,
         uses_texture_instance_data: bool,
@@ -1177,7 +1298,7 @@ impl WgpuRenderer {
 }
 
 impl WgpuRendererCore {
-    fn new(
+    pub(crate) fn new(
         context: &WgpuContext,
         atlas: Arc<WgpuAtlas>,
         target_format: wgpu::TextureFormat,
@@ -1188,16 +1309,11 @@ impl WgpuRendererCore {
         let rendering_params = RenderingParameters::new();
         let uses_texture_instance_data = context.uses_texture_instance_data();
         let dual_source_blending = context.supports_dual_source_blending();
-        let bind_group_layouts =
-            Self::create_bind_group_layouts(&device, uses_texture_instance_data);
-        let pipelines = Self::create_pipelines(
-            &device,
-            &bind_group_layouts,
-            target_format,
-            alpha_mode,
-            dual_source_blending,
-            uses_texture_instance_data,
-        );
+        let shared = Arc::clone(&context.shared);
+        let bind_group_layouts = shared
+            .layouts
+            .get_or_init(|| Self::create_bind_group_layouts(&device, uses_texture_instance_data))
+            .clone();
         let atlas_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("atlas_sampler"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -1278,10 +1394,13 @@ impl WgpuRendererCore {
         let max_texture_size = device.limits().max_texture_dimension_2d;
 
         Self {
+            shared,
+            pipeline_format: target_format,
+            pipeline_alpha_mode: alpha_mode,
             resources: WgpuResources {
                 device,
                 queue,
-                pipelines,
+                pipelines: None,
                 bind_group_layouts,
                 atlas_sampler,
                 atlas_texture_bind_groups: FxHashMap::default(),
@@ -1319,21 +1438,36 @@ impl WgpuRendererCore {
         surface_format: wgpu::TextureFormat,
         alpha_mode: wgpu::CompositeAlphaMode,
     ) {
-        self.resources.pipelines = Self::create_pipelines(
-            &self.resources.device,
-            &self.resources.bind_group_layouts,
-            surface_format,
-            alpha_mode,
-            self.dual_source_blending,
-            self.uses_texture_instance_data,
-        );
+        if self.pipeline_format == surface_format && self.pipeline_alpha_mode == alpha_mode {
+            return;
+        }
+        self.pipeline_format = surface_format;
+        self.pipeline_alpha_mode = alpha_mode;
+        self.resources.pipelines = None;
+    }
+
+    fn ensure_pipelines(&mut self) -> WgpuPipelines {
+        self.resources
+            .pipelines
+            .get_or_insert_with(|| {
+                Self::pipelines(
+                    &self.shared,
+                    &self.resources.device,
+                    &self.resources.bind_group_layouts,
+                    self.pipeline_format,
+                    self.pipeline_alpha_mode,
+                    self.dual_source_blending,
+                    self.uses_texture_instance_data,
+                )
+            })
+            .clone()
     }
 
     fn resources_mut(&mut self) -> &mut WgpuResources {
         &mut self.resources
     }
 
-    fn render_frame(
+    pub(crate) fn render_frame(
         &mut self,
         scene: &Scene,
         target_view: &wgpu::TextureView,
@@ -1397,6 +1531,7 @@ impl WgpuRendererCore {
                     scene.polychrome_sprites.len(),
                 )
             })?;
+        let pipelines = self.ensure_pipelines();
         let depth_scale = quad_depth_scale(scene.quads.len());
         let globals = GlobalParams {
             viewport_size: [size.width.0 as f32, size.height.0 as f32],
@@ -1404,7 +1539,7 @@ impl WgpuRendererCore {
             path_curve_base: instance_bindings.path_tiles.curve_base,
             depth_scale,
             quad_count: scene.quads.len() as u32,
-            premultiplied_alpha: self.resources().pipelines.premultiplied_alpha as u32,
+            premultiplied_alpha: pipelines.premultiplied_alpha as u32,
             pad: 0,
         };
         self.resources().queue.write_buffer(
@@ -1463,7 +1598,7 @@ impl WgpuRendererCore {
 
             self.draw_instances(
                 &instance_bindings.quads,
-                &self.resources().pipelines.opaque_quads,
+                &pipelines.opaque_quads,
                 instance_range(0..scene.quads.len()),
                 &mut pass,
             );
@@ -1495,14 +1630,14 @@ impl WgpuRendererCore {
                         quad_cursor += range.len() as u32;
                         self.draw_instances(
                             &instance_bindings.quads,
-                            &self.resources().pipelines.quads,
+                            &pipelines.quads,
                             instance_range(range),
                             &mut pass,
                         )
                     }
                     PrimitiveBatch::Shadows(range) => self.draw_instances(
                         &instance_bindings.shadows,
-                        &self.resources().pipelines.shadows,
+                        &pipelines.shadows,
                         instance_range(range),
                         &mut pass,
                     ),
@@ -1514,14 +1649,14 @@ impl WgpuRendererCore {
                             .sum::<usize>();
                         self.draw_instances(
                             &instance_bindings.path_tiles.tiles,
-                            &self.resources().pipelines.path_tiles,
+                            &pipelines.path_tiles,
                             instance_range(tiles_start..path_tile_cursor),
                             &mut pass,
                         )
                     }
                     PrimitiveBatch::Underlines(range) => self.draw_instances(
                         &instance_bindings.underlines,
-                        &self.resources().pipelines.underlines,
+                        &pipelines.underlines,
                         instance_range(range),
                         &mut pass,
                     ),
@@ -1529,21 +1664,19 @@ impl WgpuRendererCore {
                         self.draw_sprites(
                             &instance_bindings.monochrome_sprites,
                             texture_id,
-                            &self.resources().pipelines.mono_sprites,
+                            &pipelines.mono_sprites,
                             instance_range(range),
                             &mut pass,
                         )?;
                     }
                     PrimitiveBatch::SubpixelSprites { texture_id, range } => {
-                        let resources = self.resources();
                         self.draw_sprites(
                             &instance_bindings.subpixel_sprites,
                             texture_id,
-                            resources
-                                .pipelines
+                            pipelines
                                 .subpixel_sprites
                                 .as_ref()
-                                .unwrap_or(&resources.pipelines.mono_sprites),
+                                .unwrap_or(&pipelines.mono_sprites),
                             instance_range(range),
                             &mut pass,
                         )?;
@@ -1552,7 +1685,7 @@ impl WgpuRendererCore {
                         self.draw_sprites(
                             &instance_bindings.polychrome_sprites,
                             texture_id,
-                            &self.resources().pipelines.poly_sprites,
+                            &pipelines.poly_sprites,
                             instance_range(range),
                             &mut pass,
                         )?;
@@ -2793,7 +2926,7 @@ impl gpui::PlatformHeadlessRenderer for WgpuHeadlessRenderer {
 }
 
 /// GPU queries a benchmark records around each render pass of a frame.
-trait FrameQueries {
+pub(crate) trait FrameQueries {
     /// Called before each render pass begins, for the pass's timestamp writes.
     fn timestamp_writes(&mut self) -> Option<wgpu::RenderPassTimestampWrites<'_>>;
 

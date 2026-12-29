@@ -1,5 +1,5 @@
 use gpui_util::collections::FxHashMap;
-use std::ffi::c_void;
+use std::{cell::OnceCell, ffi::c_void};
 
 use objc2::msg_send;
 
@@ -10,22 +10,29 @@ use crate::{
     kTISPropertyInputSourceID, kTISPropertyLocalizedName,
 };
 
-pub(crate) struct MacKeyboardLayout {
+/// LabTether: the system is asked for the layout when somebody first wants to know it. The first question takes it
+/// more than 10 ms, and a start does not ask.
+#[derive(Default)]
+pub(crate) struct MacKeyboardLayout(OnceCell<FoundLayout>);
+
+struct FoundLayout {
     id: String,
     name: String,
 }
 
+/// LabTether: made for the layout in use when it is first needed. A change of layout makes a new one.
+#[derive(Default)]
 pub(crate) struct MacKeyboardMapper {
-    key_equivalents: Option<FxHashMap<char, char>>,
+    key_equivalents: OnceCell<Option<FxHashMap<char, char>>>,
 }
 
 impl PlatformKeyboardLayout for MacKeyboardLayout {
     fn id(&self) -> &str {
-        &self.id
+        &self.found().id
     }
 
     fn name(&self) -> &str {
-        &self.name
+        &self.found().name
     }
 }
 
@@ -35,7 +42,7 @@ impl PlatformKeyboardMapper for MacKeyboardMapper {
         mut keystroke: Keystroke,
         use_key_equivalents: bool,
     ) -> KeybindingKeystroke {
-        if use_key_equivalents && let Some(key_equivalents) = &self.key_equivalents {
+        if use_key_equivalents && let Some(key_equivalents) = self.get_key_equivalents() {
             if keystroke.key.chars().count() == 1
                 && let Some(key) = key_equivalents.get(&keystroke.key.chars().next().unwrap())
             {
@@ -46,12 +53,20 @@ impl PlatformKeyboardMapper for MacKeyboardMapper {
     }
 
     fn get_key_equivalents(&self) -> Option<&FxHashMap<char, char>> {
-        self.key_equivalents.as_ref()
+        self.key_equivalents
+            .get_or_init(|| get_key_equivalents(MacKeyboardLayout::default().id()))
+            .as_ref()
     }
 }
 
 impl MacKeyboardLayout {
-    pub(crate) fn new() -> Self {
+    fn found(&self) -> &FoundLayout {
+        self.0.get_or_init(FoundLayout::now)
+    }
+}
+
+impl FoundLayout {
+    fn now() -> Self {
         unsafe {
             let current_keyboard = TISCopyCurrentKeyboardLayoutInputSource();
             if current_keyboard.is_null() {
@@ -79,14 +94,6 @@ impl MacKeyboardLayout {
 
             Self { id, name }
         }
-    }
-}
-
-impl MacKeyboardMapper {
-    pub(crate) fn new(layout_id: &str) -> Self {
-        let key_equivalents = get_key_equivalents(layout_id);
-
-        Self { key_equivalents }
     }
 }
 

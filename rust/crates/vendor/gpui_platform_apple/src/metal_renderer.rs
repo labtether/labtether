@@ -156,10 +156,10 @@ impl MetalRenderer {
         transparent: bool,
         use_display_p3: bool,
     ) -> Result<Self> {
-        let device = Self::create_device()?;
+        let prepared = Prepared::take()?;
         let layer = CAMetalLayer::new();
-        Self::configure_layer(&layer, &device, transparent, use_display_p3);
-        Self::new_internal(device, Some(layer), !transparent, instance_buffer_pool)
+        Self::configure_layer(&layer, &prepared.device, transparent, use_display_p3);
+        Self::new_internal(prepared, Some(layer), !transparent, instance_buffer_pool)
     }
 
     /// Creates a renderer for a CAMetalLayer owned by a platform view, such as
@@ -170,10 +170,10 @@ impl MetalRenderer {
         layer: &CAMetalLayer,
         transparent: bool,
     ) -> Result<Self> {
-        let device = Self::create_device()?;
+        let prepared = Prepared::make()?;
         let layer = layer.retain();
-        Self::configure_layer(&layer, &device, transparent, false);
-        Self::new_internal(device, Some(layer), !transparent, instance_buffer_pool)
+        Self::configure_layer(&layer, &prepared.device, transparent, false);
+        Self::new_internal(prepared, Some(layer), !transparent, instance_buffer_pool)
     }
 
     fn configure_layer(
@@ -218,8 +218,7 @@ impl MetalRenderer {
     /// window, or AppKit. Use `render_scene_to_image()` to render scenes.
     #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
     pub fn new_headless(instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>) -> Result<Self> {
-        let device = Self::create_device()?;
-        Self::new_internal(device, None, true, instance_buffer_pool)
+        Self::new_internal(Prepared::make()?, None, true, instance_buffer_pool)
     }
 
     #[cfg(target_os = "macos")]
@@ -252,25 +251,16 @@ impl MetalRenderer {
     }
 
     fn new_internal(
-        device: Retained<ProtocolObject<dyn MTLDevice>>,
+        prepared: Prepared,
         layer: Option<Retained<CAMetalLayer>>,
         opaque: bool,
         instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>,
     ) -> Result<Self> {
-        #[cfg(feature = "runtime_shaders")]
-        let library = device
-            .newLibraryWithSource_options_error(
-                &NSString::from_str(SHADERS_SOURCE_FILE),
-                Some(&objc2_metal::MTLCompileOptions::new()),
-            )
-            .context("building Metal library")?;
-        #[cfg(not(feature = "runtime_shaders"))]
-        let library = device
-            .newLibraryWithData_error(&dispatch2::DispatchData::from_static_bytes(
-                SHADERS_METALLIB,
-            ))
-            .context("loading Metal library")?;
-
+        let Prepared {
+            device,
+            command_queue,
+            pipelines,
+        } = prepared;
         // Shared memory can be used only if CPU and GPU share the same memory space.
         // https://developer.apple.com/documentation/metal/setting-resource-storage-modes
         // iOS does not support managed resources. Its simulator may report a
@@ -280,93 +270,21 @@ impl MetalRenderer {
         // https://developer.apple.com/documentation/metal/mtlgpufamily
         let is_apple_gpu = device.supportsFamily(MTLGPUFamily::Apple1);
 
-        let path_tiles_pipeline_state = build_pipeline_state(
-            &device,
-            &library,
-            "path_tiles",
-            "path_tile_vertex",
-            "path_tile_fragment",
-            MTLPixelFormat::BGRA8Unorm,
-            true,
-        )?;
-        let shadows_pipeline_state = build_pipeline_state(
-            &device,
-            &library,
-            "shadows",
-            "shadow_vertex",
-            "shadow_fragment",
-            MTLPixelFormat::BGRA8Unorm,
-            true,
-        )?;
-        let quads_pipeline_state = build_pipeline_state(
-            &device,
-            &library,
-            "quads",
-            "quad_vertex",
-            "quad_fragment",
-            MTLPixelFormat::BGRA8Unorm,
-            true,
-        )?;
-        let opaque_quads_pipeline_state = build_pipeline_state(
-            &device,
-            &library,
-            "opaque_quads",
-            "opaque_quad_vertex",
-            "opaque_quad_fragment",
-            MTLPixelFormat::BGRA8Unorm,
-            false,
-        )?;
-        let underlines_pipeline_state = build_pipeline_state(
-            &device,
-            &library,
-            "underlines",
-            "underline_vertex",
-            "underline_fragment",
-            MTLPixelFormat::BGRA8Unorm,
-            true,
-        )?;
-        let monochrome_sprites_pipeline_state = build_pipeline_state(
-            &device,
-            &library,
-            "monochrome_sprites",
-            "monochrome_sprite_vertex",
-            "monochrome_sprite_fragment",
-            MTLPixelFormat::BGRA8Unorm,
-            true,
-        )?;
-        let polychrome_sprites_pipeline_state = build_pipeline_state(
-            &device,
-            &library,
-            "polychrome_sprites",
-            "polychrome_sprite_vertex",
-            "polychrome_sprite_fragment",
-            MTLPixelFormat::BGRA8Unorm,
-            true,
-        )?;
-        let surfaces_pipeline_state = build_pipeline_state(
-            &device,
-            &library,
-            "surfaces",
-            "surface_vertex",
-            "surface_fragment",
-            MTLPixelFormat::BGRA8Unorm,
-            true,
-        )?;
-        // Blending is off so that the transparent output replaces what was drawn beneath it.
-        let native_views_pipeline_state = build_pipeline_state(
-            &device,
-            &library,
-            "native_views",
-            "native_view_vertex",
-            "native_view_fragment",
-            MTLPixelFormat::BGRA8Unorm,
-            false,
-        )?;
+        let Pipelines {
+            path_tiles_pipeline_state,
+            shadows_pipeline_state,
+            quads_pipeline_state,
+            opaque_quads_pipeline_state,
+            underlines_pipeline_state,
+            monochrome_sprites_pipeline_state,
+            polychrome_sprites_pipeline_state,
+            surfaces_pipeline_state,
+            native_views_pipeline_state,
+        } = pipelines;
 
         let depth_write_state = build_depth_stencil_state(&device, true)?;
         let depth_test_state = build_depth_stencil_state(&device, false)?;
 
-        let command_queue = device.newCommandQueue().context("creating command queue")?;
         let supports_shared_storage = cfg!(target_os = "ios") || is_apple_gpu;
         #[expect(
             clippy::arc_with_non_send_sync,
@@ -1355,6 +1273,249 @@ fn read_texture_to_image(texture: &ProtocolObject<dyn MTLTexture>) -> Result<Rgb
     }
 
     RgbaImage::from_raw(width, height, pixels).context("creating RGBA image from pixel data")
+}
+
+/// LabTether: what a renderer needs that has nothing to do with its window. [`prepare`] makes it beside the
+/// main thread, while AppKit starts there.
+struct Prepared {
+    device: Retained<ProtocolObject<dyn MTLDevice>>,
+    command_queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+    pipelines: Pipelines,
+}
+
+// SAFETY: Metal devices, command queues and pipeline states may be used from any thread, and the thread that
+// makes them hands them over whole.
+unsafe impl Send for Prepared {}
+
+struct Pipelines {
+    path_tiles_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    shadows_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    quads_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    opaque_quads_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    underlines_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    monochrome_sprites_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    polychrome_sprites_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    surfaces_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    native_views_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+}
+
+static PREPARING: Mutex<Option<std::thread::JoinHandle<Result<Prepared>>>> = Mutex::new(None);
+
+/// LabTether: starts making the device, the queue, the shaders and the pipelines of the first window's renderer
+/// on a thread of their own. [`MetalRenderer::new`] waits for what is not done yet.
+pub fn prepare() {
+    prepare_after(|| Ok(()));
+}
+
+/// [`prepare`], with something that comes first on the thread and may fail: how a test makes it fail.
+#[doc(hidden)]
+pub fn prepare_after(first: impl FnOnce() -> Result<()> + Send + 'static) {
+    let thread = std::thread::Builder::new()
+        .name("Metal start".to_owned())
+        .spawn(move || {
+            // SAFETY: Raises the calling thread only: the first window waits for it.
+            unsafe {
+                libc::pthread_set_qos_class_self_np(
+                    libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE,
+                    0,
+                )
+            };
+            objc2::rc::autoreleasepool(|_| {
+                first()?;
+                let device = MetalRenderer::create_device()?;
+                let command_queue = new_command_queue(&device)?;
+                draw_nothing(&device, &command_queue)?;
+                Prepared::on(device, command_queue)
+            })
+        });
+    *PREPARING.lock() = thread.ok();
+}
+
+impl Prepared {
+    /// What [`prepare`] made, or a new one.
+    fn take() -> Result<Self> {
+        let Some(thread) = PREPARING.lock().take() else {
+            return Self::make();
+        };
+        match thread.join() {
+            Ok(Ok(prepared)) => return Ok(prepared),
+            Ok(Err(error)) => log::warn!("preparing Metal beside the start: {error:#}"),
+            Err(_) => log::warn!("preparing Metal beside the start: the thread panicked"),
+        }
+        Self::make()
+    }
+
+    fn make() -> Result<Self> {
+        let device = MetalRenderer::create_device()?;
+        let command_queue = new_command_queue(&device)?;
+        Self::on(device, command_queue)
+    }
+
+    fn on(
+        device: Retained<ProtocolObject<dyn MTLDevice>>,
+        command_queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+    ) -> Result<Self> {
+        #[cfg(feature = "runtime_shaders")]
+        let library = device
+            .newLibraryWithSource_options_error(
+                &NSString::from_str(SHADERS_SOURCE_FILE),
+                Some(&objc2_metal::MTLCompileOptions::new()),
+            )
+            .context("building Metal library")?;
+        #[cfg(not(feature = "runtime_shaders"))]
+        let library = device
+            .newLibraryWithData_error(&dispatch2::DispatchData::from_static_bytes(
+                SHADERS_METALLIB,
+            ))
+            .context("loading Metal library")?;
+        let pipelines = Pipelines::new(&device, &library)?;
+        Ok(Self {
+            device,
+            command_queue,
+            pipelines,
+        })
+    }
+}
+
+fn new_command_queue(
+    device: &ProtocolObject<dyn MTLDevice>,
+) -> Result<Retained<ProtocolObject<dyn MTLCommandQueue>>> {
+    device.newCommandQueue().context("creating command queue")
+}
+
+/// The first drawing on a queue waits about 5 ms in the kernel. A small clear takes that wait here.
+fn draw_nothing(
+    device: &ProtocolObject<dyn MTLDevice>,
+    command_queue: &ProtocolObject<dyn MTLCommandQueue>,
+) -> Result<()> {
+    let descriptor = MTLTextureDescriptor::new();
+    // SAFETY: 16 by 16 pixels is a size every device takes.
+    unsafe {
+        descriptor.setWidth(16);
+        descriptor.setHeight(16);
+    }
+    descriptor.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+    descriptor.setUsage(MTLTextureUsage::RenderTarget);
+    descriptor.setStorageMode(MTLStorageMode::Private);
+    let texture = device
+        .newTextureWithDescriptor(&descriptor)
+        .context("creating a small texture")?;
+    let pass = MTLRenderPassDescriptor::new();
+    // SAFETY: Index zero is within the color attachment array.
+    let color = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
+    color.setTexture(Some(&texture));
+    color.setLoadAction(MTLLoadAction::Clear);
+    color.setStoreAction(MTLStoreAction::Store);
+    let command_buffer = command_queue
+        .commandBuffer()
+        .context("creating command buffer")?;
+    command_buffer
+        .renderCommandEncoderWithDescriptor(&pass)
+        .context("creating command encoder")?
+        .endEncoding();
+    command_buffer.commit();
+    Ok(())
+}
+
+impl Pipelines {
+    fn new(
+        device: &ProtocolObject<dyn MTLDevice>,
+        library: &ProtocolObject<dyn MTLLibrary>,
+    ) -> Result<Self> {
+        let path_tiles_pipeline_state = build_pipeline_state(
+            device,
+            library,
+            "path_tiles",
+            "path_tile_vertex",
+            "path_tile_fragment",
+            MTLPixelFormat::BGRA8Unorm,
+            true,
+        )?;
+        let shadows_pipeline_state = build_pipeline_state(
+            device,
+            library,
+            "shadows",
+            "shadow_vertex",
+            "shadow_fragment",
+            MTLPixelFormat::BGRA8Unorm,
+            true,
+        )?;
+        let quads_pipeline_state = build_pipeline_state(
+            device,
+            library,
+            "quads",
+            "quad_vertex",
+            "quad_fragment",
+            MTLPixelFormat::BGRA8Unorm,
+            true,
+        )?;
+        let opaque_quads_pipeline_state = build_pipeline_state(
+            device,
+            library,
+            "opaque_quads",
+            "opaque_quad_vertex",
+            "opaque_quad_fragment",
+            MTLPixelFormat::BGRA8Unorm,
+            false,
+        )?;
+        let underlines_pipeline_state = build_pipeline_state(
+            device,
+            library,
+            "underlines",
+            "underline_vertex",
+            "underline_fragment",
+            MTLPixelFormat::BGRA8Unorm,
+            true,
+        )?;
+        let monochrome_sprites_pipeline_state = build_pipeline_state(
+            device,
+            library,
+            "monochrome_sprites",
+            "monochrome_sprite_vertex",
+            "monochrome_sprite_fragment",
+            MTLPixelFormat::BGRA8Unorm,
+            true,
+        )?;
+        let polychrome_sprites_pipeline_state = build_pipeline_state(
+            device,
+            library,
+            "polychrome_sprites",
+            "polychrome_sprite_vertex",
+            "polychrome_sprite_fragment",
+            MTLPixelFormat::BGRA8Unorm,
+            true,
+        )?;
+        let surfaces_pipeline_state = build_pipeline_state(
+            device,
+            library,
+            "surfaces",
+            "surface_vertex",
+            "surface_fragment",
+            MTLPixelFormat::BGRA8Unorm,
+            true,
+        )?;
+        // Blending is off so that the transparent output replaces what was drawn beneath it.
+        let native_views_pipeline_state = build_pipeline_state(
+            device,
+            library,
+            "native_views",
+            "native_view_vertex",
+            "native_view_fragment",
+            MTLPixelFormat::BGRA8Unorm,
+            false,
+        )?;
+        Ok(Self {
+            path_tiles_pipeline_state,
+            shadows_pipeline_state,
+            quads_pipeline_state,
+            opaque_quads_pipeline_state,
+            underlines_pipeline_state,
+            monochrome_sprites_pipeline_state,
+            polychrome_sprites_pipeline_state,
+            surfaces_pipeline_state,
+            native_views_pipeline_state,
+        })
+    }
 }
 
 fn build_pipeline_state(

@@ -71,6 +71,7 @@ use std::{
 use uuid::Uuid;
 
 pub(crate) mod a11y;
+mod at_once;
 mod native_view;
 mod prompts;
 
@@ -138,6 +139,8 @@ struct WindowInvalidatorInner {
     #[cfg(feature = "profiler")]
     pub frame_dirty: FrameDirtyAccumulator,
     pub platform_waker: Option<Rc<dyn Fn()>>,
+    /// LabTether: see `window/at_once.rs`.
+    pub at_once: Rc<at_once::AtOnce>,
 }
 
 /// Per-frame invalidation bookkeeping, drained at draw time and emitted to the
@@ -170,6 +173,7 @@ impl WindowInvalidator {
                 #[cfg(feature = "profiler")]
                 frame_dirty: FrameDirtyAccumulator::default(),
                 platform_waker: None,
+                at_once: Rc::default(),
             })),
         }
     }
@@ -184,9 +188,13 @@ impl WindowInvalidator {
             let became_dirty = !inner.dirty;
             inner.dirty = true;
             let waker = became_dirty.then(|| inner.platform_waker.clone()).flatten();
+            let at_once = became_dirty.then(|| inner.at_once.clone());
             #[cfg(feature = "profiler")]
             let window_id = inner.window_id;
             drop(inner);
+            if let Some(at_once) = at_once {
+                at_once.changed();
+            }
             #[cfg(feature = "profiler")]
             if became_dirty {
                 profiler::journal::record_frame_pending(window_id, dirty_at);
@@ -215,9 +223,13 @@ impl WindowInvalidator {
         #[cfg(feature = "profiler")]
         let dirty_at = dirty.then(|| Self::record_frame_dirty(&mut inner));
         let waker = became_dirty.then(|| inner.platform_waker.clone()).flatten();
+        let at_once = became_dirty.then(|| inner.at_once.clone());
         #[cfg(feature = "profiler")]
         let window_id = inner.window_id;
         drop(inner);
+        if let Some(at_once) = at_once {
+            at_once.changed();
+        }
         #[cfg(feature = "profiler")]
         if became_dirty && let Some(dirty_at) = dirty_at {
             profiler::journal::record_frame_pending(window_id, dirty_at);
@@ -245,6 +257,11 @@ impl WindowInvalidator {
         if let Some(waker) = waker {
             waker();
         }
+    }
+
+    /// LabTether: see `window/at_once.rs`.
+    pub fn at_once(&self) -> Rc<at_once::AtOnce> {
+        self.inner.borrow().at_once.clone()
     }
 
     pub fn set_phase(&self, phase: DrawPhase) {
@@ -1084,6 +1101,8 @@ pub(crate) struct PrepaintStateIndex {
     dispatch_tree_index: usize,
     accessed_element_states_index: usize,
     line_layout_index: LineLayoutIndex,
+    /// LabTether: see `TaffyLayoutEngine::reuse_requests`.
+    layout_requests_index: usize,
 }
 
 #[derive(Clone, Default)]
@@ -1585,6 +1604,8 @@ pub struct Window {
     #[cfg(feature = "profiler")]
     pub(crate) window_profiler: profiler::WindowProfiler,
     last_input_modality: InputModality,
+    /// LabTether: all that changed since the last frame is input modality.
+    only_modality_changed: bool,
     touch_gestures: TouchGestureRecognizer,
     touch_prediction_enabled: bool,
     long_press_timer: Option<Task<()>>,
@@ -2189,7 +2210,10 @@ impl Window {
                 .detach();
             }
         }));
-        platform_window.on_request_frame(Box::new({
+        // LabTether: `window/at_once.rs` calls the same frame after a press.
+        let missed_force_render = Rc::new(Cell::new(false));
+        let frame = Rc::new(RefCell::new({
+            let missed_force_render = missed_force_render.clone();
             let mut cx = cx.to_async();
             let invalidator = invalidator.clone();
             let active = active.clone();
@@ -2199,7 +2223,7 @@ impl Window {
             let input_rate_tracker = input_rate_tracker.clone();
             let mut deferred_force_render = false;
             let mut frame_pacer = FramePacer::default();
-            move |request_frame_options| {
+            move |request_frame_options: crate::RequestFrameOptions| {
                 #[cfg(feature = "profiler")]
                 let (_foreground_turn, window_id) = {
                     let foreground_turn = profiler::journal::foreground_turn();
@@ -2237,8 +2261,9 @@ impl Window {
                 // Take the deferred flag first: `||` short-circuits, and leaving
                 // the flag set when this request already forces a render would
                 // force a second, redundant render on the next frame.
-                let force_render =
-                    mem::take(&mut deferred_force_render) || request_frame_options.force_render;
+                let force_render = mem::take(&mut deferred_force_render)
+                    | missed_force_render.take()
+                    | request_frame_options.force_render;
 
                 let power_state = handle
                     .update(&mut cx, |_, _, cx| (cx.thermal_state(), cx.power_mode()))
@@ -2352,10 +2377,11 @@ impl Window {
                 }
 
                 let should_draw = invalidator.is_dirty() || force_render;
-                let needs_present = request_frame_options.require_presentation
+                let has_new_picture = request_frame_options.require_presentation
                     || needs_present.get()
-                    || scene_animation_interval.get().is_some()
-                    || high_rate_input;
+                    || scene_animation_interval.get().is_some();
+                let only_repeats = high_rate_input && !has_new_picture;
+                let needs_present = has_new_picture || high_rate_input;
                 if should_draw {
                     measure("frame duration", || {
                         handle
@@ -2385,6 +2411,10 @@ impl Window {
                 } else if needs_present {
                     handle
                         .update(&mut cx, |_, window, cx| {
+                            // LabTether: skip redundant repeat-present where it doesn't help.
+                            if only_repeats && !window.platform_window.may_repeat_frame() {
+                                return;
+                            }
                             window.advance_scene_animations(cx);
                             window.present();
                         })
@@ -2432,6 +2462,17 @@ impl Window {
                 }
             }
         }));
+        let at_once = invalidator.at_once();
+        let shared: Rc<RefCell<dyn FnMut(crate::RequestFrameOptions)>> = frame;
+        at_once.begin(handle, Rc::downgrade(&shared), cx.to_async());
+        platform_window.on_request_frame(Box::new(move |options| {
+            at_once.refreshed();
+            // A frame drawn at once can pump messages, and the platform asks again then.
+            match shared.try_borrow_mut() {
+                Ok(mut frame) => frame(options),
+                Err(_) => missed_force_render.set(missed_force_render.get() | options.force_render),
+            }
+        }));
         invalidator.set_platform_waker(platform_window.frame_waker());
         platform_window.on_visual_viewport_changed(Box::new({
             let mut cx = cx.to_async();
@@ -2460,20 +2501,26 @@ impl Window {
         }));
         platform_window.on_resize(Box::new({
             let mut cx = cx.to_async();
+            let at_once = invalidator.at_once();
             move |_, _| {
+                at_once.moving(true);
                 handle
                     .update(&mut cx, |_, window, cx| window.bounds_changed(cx))
                     .with_context(|| format!("handling resize for window {:?}", handle.window_id()))
                     .log_err();
+                at_once.moving(false);
             }
         }));
         platform_window.on_moved(Box::new({
             let mut cx = cx.to_async();
+            let at_once = invalidator.at_once();
             move || {
+                at_once.moving(true);
                 handle
                     .update(&mut cx, |_, window, cx| window.bounds_changed(cx))
                     .with_context(|| format!("handling move for window {:?}", handle.window_id()))
                     .log_err();
+                at_once.moving(false);
             }
         }));
         platform_window.on_display_changed(Box::new({
@@ -2564,7 +2611,9 @@ impl Window {
         }));
         platform_window.on_hover_status_change(Box::new({
             let mut cx = cx.to_async();
+            let at_once = invalidator.at_once();
             move |active| {
+                at_once.moving(true);
                 handle
                     .update(&mut cx, |_, window, _| {
                         window.hovered.set(active);
@@ -2577,18 +2626,30 @@ impl Window {
                         )
                     })
                     .log_err();
+                at_once.moving(false);
             }
         }));
         platform_window.on_input({
             let mut cx = cx.to_async();
+            let at_once = invalidator.at_once();
             Box::new(move |event| {
-                handle
+                // LabTether: moves, scrolls, pinches, and touches pace by the display.
+                at_once.moving(matches!(
+                    event,
+                    PlatformInput::MouseMove(_)
+                        | PlatformInput::Scroll(_)
+                        | PlatformInput::Pinch(_)
+                        | PlatformInput::Touch(_)
+                ));
+                let result = handle
                     .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
                     .with_context(|| {
                         format!("dispatching input for window {:?}", handle.window_id())
                     })
                     .log_err()
-                    .unwrap_or(DispatchEventResult::default())
+                    .unwrap_or(DispatchEventResult::default());
+                at_once.moving(false);
+                result
             })
         });
         platform_window.on_hit_test_window_control({
@@ -2784,6 +2845,7 @@ impl Window {
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
             last_input_modality: InputModality::Mouse,
+            only_modality_changed: false,
             touch_gestures: TouchGestureRecognizer::new(
                 cx.platform
                     .gestures()
@@ -4793,10 +4855,18 @@ impl Window {
             dispatch_tree_index: self.next_frame.dispatch_tree.len(),
             accessed_element_states_index: self.next_frame.accessed_element_states.len(),
             line_layout_index: self.text_system.layout_index(),
+            layout_requests_index: self
+                .layout_engine
+                .as_ref()
+                .map_or(0, TaffyLayoutEngine::request_index),
         }
     }
 
     pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
+        if let Some(layout_engine) = self.layout_engine.as_mut() {
+            layout_engine
+                .reuse_requests(range.start.layout_requests_index..range.end.layout_requests_index);
+        }
         self.next_frame.hitboxes.extend(
             self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
                 .iter()
@@ -6600,23 +6670,48 @@ impl Window {
             .unwrap_or_else(|| action.name().to_string())
     }
 
+    /// LabTether: request an immediate draw after synthetic input, matching platform input.
+    pub fn draw_after_input(&self) {
+        self.platform_window.draw_after_input();
+    }
+
     /// Dispatch a mouse, keyboard, or touch event on the window.
     #[profiling::function]
     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
         #[cfg(feature = "profiler")]
         self.window_profiler.begin_input(event.kind_name());
         let update_count_before = self.invalidator.update_count();
+        // LabTether: a press is answered at once, see `window/at_once.rs`.
+        let is_press = matches!(
+            event,
+            PlatformInput::MouseDown(_)
+                | PlatformInput::MouseUp(_)
+                | PlatformInput::KeyDown(_)
+                | PlatformInput::KeyUp(_)
+        );
+        if is_press {
+            self.invalidator.at_once().pressed();
+        }
         // Track input modality for focus-visible styling and hover suppression.
         // Hover is suppressed during keyboard modality so that keyboard navigation
         // doesn't show hover highlights on the item under the mouse cursor.
         let old_modality = self.last_input_modality;
         self.last_input_modality = match &event {
             PlatformInput::KeyDown(_) => InputModality::Keyboard,
-            PlatformInput::MouseMove(_) | PlatformInput::MouseDown(_) => InputModality::Mouse,
+            // Files dragged in from another program arrive with the pointer.
+            PlatformInput::MouseMove(_)
+            | PlatformInput::MouseDown(_)
+            | PlatformInput::FileDrop(
+                FileDropEvent::Entered { .. }
+                | FileDropEvent::Pending { .. }
+                | FileDropEvent::Submit { .. },
+            ) => InputModality::Mouse,
             PlatformInput::Touch(_) => InputModality::Touch,
             _ => self.last_input_modality,
         };
+        self.only_modality_changed = false;
         if self.last_input_modality != old_modality {
+            self.only_modality_changed = !self.invalidator.is_dirty();
             self.refresh();
         }
 
@@ -6769,10 +6864,33 @@ impl Window {
         }
         #[cfg(feature = "profiler")]
         self.window_profiler.end_input(caused_invalidation);
+        if is_press {
+            self.answer_at_once(&event, cx.propagate_event);
+        }
 
         DispatchEventResult {
             propagate: cx.propagate_event,
             default_prevented: self.default_prevented,
+        }
+    }
+
+    /// LabTether: see `window/at_once.rs`.
+    fn answer_at_once(&self, event: &PlatformInput, untaken: bool) {
+        let at_once = self.invalidator.at_once();
+        // The platform sends the letter of an unhandled key after the keydown itself.
+        let letter = matches!(event, PlatformInput::KeyDown(key) if key.keystroke.key_char.is_some());
+        if letter && untaken && self.focused_text_input.is_some() {
+            at_once.letter_to_come();
+        } else if self.invalidator.is_dirty() {
+            at_once.answered();
+        }
+    }
+
+    /// LabTether: text arrived from the keyboard or an input method.
+    pub(crate) fn text_came(&self) {
+        self.invalidator.at_once().pressed();
+        if self.invalidator.is_dirty() {
+            self.invalidator.at_once().answered();
         }
     }
 
@@ -7030,7 +7148,10 @@ impl Window {
     }
 
     fn dispatch_key_event(&mut self, event: &dyn Any, cx: &mut App) {
-        if self.invalidator.is_dirty() {
+        // LabTether: the first key after pointer input uses the on-screen frame instead of
+        // running an unseen full draw solely because input modality flipped.
+        let up_to_date = std::mem::take(&mut self.only_modality_changed);
+        if self.invalidator.is_dirty() && !up_to_date {
             self.draw(cx).clear(cx);
         }
 

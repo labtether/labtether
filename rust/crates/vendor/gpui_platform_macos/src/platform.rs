@@ -1,12 +1,16 @@
 use crate::{
     AppleActivity, AppleDispatcher, BoolExt, MacDisplay, MacKeyboardLayout, MacKeyboardMapper,
-    MacWindow, events::key_to_menu_equivalent, main_thread_marker, ns_string,
-    pasteboard::Pasteboard, renderer, set_active_window_cursor_style,
+    MacWindow, events::key_to_menu_equivalent, hold_windows_until_drawn, main_thread_marker,
+    ns_string, pasteboard::Pasteboard, renderer, set_active_window_cursor_style, show_drawn_windows,
     system_notifications::NotificationCommand,
 };
 use anyhow::{Context as _, anyhow};
 use block2::RcBlock;
-use core_foundation::{runloop::CFRunLoopRun, string::CFStringRef};
+use core_foundation::{
+    runloop::{CFRunLoopRun, CFRunLoopRunInMode, kCFRunLoopDefaultMode},
+    string::CFStringRef,
+};
+use core_graphics::display::CGDisplay;
 use ctor::ctor;
 use dispatch2::DispatchQueue;
 use futures::channel::oneshot;
@@ -215,6 +219,35 @@ fn native_activation_policy(policy: ActivationPolicy) -> NSApplicationActivation
     }
 }
 
+static START_FIRST: AtomicBool = AtomicBool::new(false);
+/// LabTether: app startup ran before AppKit launch and requested activation.
+static ASKED_TO_BE_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// LabTether: call first in `main` for an app that opens its window immediately.
+/// Warms Metal and the window-server connection on background threads, and opens
+/// the initial window before AppKit finishes launching.
+pub fn start_first() {
+    START_FIRST.store(true, Ordering::Relaxed);
+    run_as_foreground();
+    gpui_platform_apple::metal_renderer::prepare();
+    // Window-server connection blocks on IPC, not CPU; AppKit reuses it once established.
+    let _ = std::thread::Builder::new()
+        .name("Window server".to_owned())
+        .spawn(CGDisplay::active_displays);
+}
+
+/// Request foreground scheduling priority immediately instead of waiting for AppKit launch.
+fn run_as_foreground() {
+    const TASK_CATEGORY_POLICY: u32 = 1;
+    const TASK_FOREGROUND_APPLICATION: i32 = 1;
+    unsafe extern "C" {
+        static mach_task_self_: u32;
+        fn task_policy_set(task: u32, flavor: u32, info: *const i32, count: u32) -> i32;
+    }
+    // SAFETY: TASK_CATEGORY_POLICY takes one i32 and copies it; a refusal changes nothing.
+    unsafe { task_policy_set(mach_task_self_, TASK_CATEGORY_POLICY, &TASK_FOREGROUND_APPLICATION, 1) };
+}
+
 impl MacPlatform {
     pub fn new(headless: bool) -> Self {
         let marker = main_thread_marker().expect("Mac platform not created on main thread");
@@ -232,9 +265,6 @@ impl MacPlatform {
             }
             Arc::new(gpui::NoopTextSystem::new())
         };
-
-        let keyboard_layout = MacKeyboardLayout::new();
-        let keyboard_mapper = Rc::new(MacKeyboardMapper::new(keyboard_layout.id()));
 
         let state = Mutex::new(MacPlatformState {
             headless,
@@ -263,11 +293,29 @@ impl MacPlatform {
             on_system_wake: None,
             system_power_observers_registered: false,
             menus: None,
-            keyboard_mapper,
+            keyboard_mapper: Rc::default(),
             cursor_visible: Arc::new(AtomicBool::new(true)),
             system_notifications: crate::system_notifications::SystemNotificationState::new(),
         });
         Self(state, marker)
+    }
+
+    /// LabTether: runs app startup and opens the initial window before AppKit finishes
+    /// launching, then reveals it with its first frame painted.
+    fn start_before_launch(&self) {
+        let Some(callback) = self.0.lock().finish_launching.take() else {
+            return;
+        };
+        hold_windows_until_drawn();
+        autoreleasepool(|_| callback());
+        // GPUI opens windows in a task on the main queue; one run-loop turn runs it.
+        // SAFETY: Runs on the main thread, outside any other run-loop turn.
+        autoreleasepool(|_| unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.0, 1) });
+        autoreleasepool(|_| show_drawn_windows());
+        // Warm keyboard layout asynchronously so the first key press does not block.
+        DispatchQueue::main().exec_async(|| {
+            MacKeyboardLayout::default().id();
+        });
     }
 
     unsafe fn create_menu_bar(
@@ -563,6 +611,10 @@ impl Platform for MacPlatform {
                 .load_ptr::<*mut c_void>(&*app_delegate)
                 .write(self_ptr);
 
+            if START_FIRST.load(Ordering::Relaxed) {
+                self.start_before_launch();
+            }
+
             autoreleasepool(|_| {
                 let _: () = msg_send![app, run];
             });
@@ -650,6 +702,7 @@ impl Platform for MacPlatform {
     fn activate(&self, ignoring_other_apps: bool) {
         let app = NSApplication::sharedApplication(self.1);
         app.activateIgnoringOtherApps(ignoring_other_apps);
+        ASKED_TO_BE_ACTIVE.store(ignoring_other_apps, Ordering::Relaxed);
     }
 
     fn set_activation_policy(&self, policy: ActivationPolicy) {
@@ -806,11 +859,19 @@ impl Platform for MacPlatform {
     }
 
     fn open_url(&self, url: &str) {
-        let Some(url) = NSURL::URLWithString(&NSString::from_str(url)) else {
-            log::error!("Failed to create NSURL from string: {url}");
-            return;
-        };
-        NSWorkspace::sharedWorkspace().openURL(&url);
+        // LabTether: open asynchronously off the main thread so NSWorkspace IPC never stalls frames.
+        let url = url.to_owned();
+        self.0
+            .lock()
+            .background_executor
+            .spawn(async move {
+                let Some(url) = NSURL::URLWithString(&NSString::from_str(&url)) else {
+                    log::error!("Failed to create NSURL from string: {url}");
+                    return;
+                };
+                NSWorkspace::sharedWorkspace().openURL(&url);
+            })
+            .detach();
     }
 
     fn register_url_scheme(&self, scheme: &str) -> Task<anyhow::Result<()>> {
@@ -1162,7 +1223,7 @@ impl Platform for MacPlatform {
     }
 
     fn keyboard_layout(&self) -> Box<dyn PlatformKeyboardLayout> {
-        Box::new(MacKeyboardLayout::new())
+        Box::new(MacKeyboardLayout::default())
     }
 
     fn keyboard_mapper(&self) -> Rc<dyn PlatformKeyboardMapper> {
@@ -1392,6 +1453,12 @@ extern "C-unwind" fn did_finish_launching(this: &AnyObject, _: Sel, _: *mut AnyO
         };
         if let Some(callback) = callback {
             callback();
+        } else if ASKED_TO_BE_ACTIVE.load(Ordering::Relaxed) {
+            // LabTether: startup ran before launch; if macOS hid the app (`open -j`), re-activate.
+            let hidden: Bool = msg_send![app, isHidden];
+            if hidden.as_bool() {
+                let _: () = msg_send![app, activateIgnoringOtherApps: Bool::YES];
+            }
         }
     }
 }
@@ -1449,8 +1516,7 @@ extern "C-unwind" fn will_terminate(this: &AnyObject, _: Sel, _: *mut AnyObject)
 extern "C-unwind" fn on_keyboard_layout_change(this: &AnyObject, _: Sel, _: *mut AnyObject) {
     let platform = unsafe { get_mac_platform(this) };
     let mut lock = platform.0.lock();
-    let keyboard_layout = MacKeyboardLayout::new();
-    lock.keyboard_mapper = Rc::new(MacKeyboardMapper::new(keyboard_layout.id()));
+    lock.keyboard_mapper = Rc::default();
     if let Some(mut callback) = lock.on_keyboard_layout_change.take() {
         drop(lock);
         callback();

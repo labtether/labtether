@@ -59,7 +59,7 @@ use parking_lot::Mutex;
 use raw_window_handle as rwh;
 use smallvec::SmallVec;
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     ffi::{CStr, CString, c_void},
     mem,
     ops::Range,
@@ -670,6 +670,10 @@ struct MacWindowState {
     frame_source: FrameSource,
     renderer: renderer::Renderer,
     request_frame_callback: Option<Box<dyn FnMut(RequestFrameOptions)>>,
+    /// LabTether: AppKit asked the view for its picture and it drew one.
+    drawn: bool,
+    /// LabTether: maximized before it was shown.
+    size_not_told: bool,
     event_callback: Option<Box<dyn FnMut(PlatformInput) -> gpui::DispatchEventResult>>,
     activate_callback: Option<Box<dyn FnMut(bool)>>,
     visibility_callback: Option<Box<dyn FnMut(WindowVisibility)>>,
@@ -1015,6 +1019,116 @@ pub(crate) struct MacWindow(
     Option<Rc<DisplayLinkFrames>>,
 );
 
+thread_local! {
+    /// Windows waiting for their first frame. `None` means show immediately.
+    static HELD_WINDOWS: RefCell<Option<Vec<HeldWindow>>> = const { RefCell::new(None) };
+}
+
+struct HeldWindow {
+    state: Rc<Mutex<MacWindowState>>,
+    /// Strong reference to keep the NSWindow alive while held.
+    native: Retained<AnyObject>,
+    focus: bool,
+}
+
+/// LabTether: windows opened until [`show_drawn_windows`] stay hidden until their first frame draws.
+pub(crate) fn hold_windows_until_drawn() {
+    HELD_WINDOWS.set(Some(Vec::new()));
+}
+
+fn hold_until_drawn(window_state: &Rc<Mutex<MacWindowState>>, focus: bool) -> bool {
+    HELD_WINDOWS.with_borrow_mut(|held| {
+        let Some(held) = held else { return false };
+        // SAFETY: The window was just created and its state points at it.
+        let Some(native) = (unsafe { Retained::retain(window_state.lock().native_window) }) else {
+            return false;
+        };
+        held.push(HeldWindow {
+            state: window_state.clone(),
+            native,
+            focus,
+        });
+        true
+    })
+}
+
+fn is_held(window_state: &Rc<Mutex<MacWindowState>>) -> bool {
+    HELD_WINDOWS.with_borrow(|held| {
+        let mut held = held.iter().flatten();
+        held.any(|held| Rc::ptr_eq(&held.state, window_state))
+    })
+}
+
+/// Remove a window from the held list, including when GPUI drops it before display.
+fn take_held(window_state: &Rc<Mutex<MacWindowState>>) -> Option<HeldWindow> {
+    HELD_WINDOWS.with_borrow_mut(|held| {
+        let held = held.as_mut()?;
+        let place = held
+            .iter()
+            .position(|held| Rc::ptr_eq(&held.state, window_state))?;
+        Some(held.remove(place))
+    })
+}
+
+/// Show each held window once its first frame has been drawn into the transaction.
+pub(crate) fn show_drawn_windows() {
+    let next = || {
+        HELD_WINDOWS.with_borrow(|held| held.as_ref()?.first().map(|held| held.state.clone()))
+    };
+    while let Some(state) = next() {
+        let is_closed = || state.lock().closed.load(Ordering::Acquire);
+        let size_not_told = std::mem::take(&mut state.lock().size_not_told);
+        if size_not_told && !is_closed() {
+            update_window_scale_factor(&state);
+        }
+        if !is_closed() && (size_not_told || !state.lock().drawn) {
+            draw_with_transaction(&state);
+        }
+        // Drawing runs app code, which may drop this window or another one.
+        let Some(HeldWindow { native, focus, .. }) = take_held(&state) else {
+            continue;
+        };
+        if is_closed() {
+            continue;
+        }
+        let native_window = Retained::as_ptr(&native).cast_mut();
+        // SAFETY: `native` keeps the window alive, and this runs on the main thread.
+        unsafe {
+            if focus {
+                let _: () =
+                    msg_send![native_window, makeKeyAndOrderFront: ptr::null_mut::<AnyObject>()];
+            } else {
+                let _: () = msg_send![native_window, orderFront: ptr::null_mut::<AnyObject>()];
+            }
+            let _: () = msg_send![class!(CATransaction), flush];
+        }
+    }
+    HELD_WINDOWS.set(None);
+}
+
+/// Draw a frame presented in the same CATransaction that reveals the window.
+fn draw_with_transaction(window_state: &Rc<Mutex<MacWindowState>>) {
+    let mut lock = window_state.lock();
+    let drawable_size = lock.content_size().to_device_pixels(lock.scale_factor());
+    lock.renderer.update_drawable_size(drawable_size);
+    lock.renderer.set_presents_with_transaction(true);
+    let callback = lock.request_frame_callback.take();
+    drop(lock);
+    if let Some(mut callback) = callback {
+        callback(RequestFrameOptions {
+            signal_at: PlatformFrameSignal::capture(gpui_scheduler::Instant::now),
+            signal_source: FrameRequestSource::LocalSchedule,
+            require_presentation: true,
+            ..Default::default()
+        });
+        window_state.lock().request_frame_callback = Some(callback);
+    }
+    window_state
+        .lock()
+        .renderer
+        .set_presents_with_transaction(false);
+}
+
 impl MacWindow {
     pub fn open(
         handle: AnyWindowHandle,
@@ -1187,6 +1301,8 @@ impl MacWindow {
                     frame_source,
                     renderer,
                     request_frame_callback: None,
+                    drawn: false,
+                    size_not_told: false,
                     event_callback: None,
                     activate_callback: None,
                     visibility_callback: None,
@@ -1376,7 +1492,9 @@ impl MacWindow {
                 }
             }
 
-            if focus && show {
+            if show && kind == WindowKind::Normal && hold_until_drawn(&window.0, focus) {
+                // `show_drawn_windows` reveals it once painted.
+            } else if focus && show {
                 let _: () =
                     msg_send![native_window, makeKeyAndOrderFront: ptr::null_mut::<AnyObject>()];
             } else if show {
@@ -1464,6 +1582,7 @@ impl MacWindow {
 
 impl Drop for MacWindow {
     fn drop(&mut self) {
+        drop(take_held(&self.0));
         let mut this = self.0.lock();
         // `accesskit_macos::SubclassingAdapter::for_window` strong-retains the
         // window's content view, and that content view keeps the `GPUIView` it
@@ -2081,6 +2200,19 @@ impl PlatformWindow for MacWindow {
     }
 
     fn zoom(&self) {
+        // LabTether: maximize a held window immediately without animation so its first frame matches.
+        if is_held(&self.0) {
+            let window = {
+                let mut this = self.0.lock();
+                this.size_not_told = true;
+                this.native_window
+            };
+            // SAFETY: held list retains the window and GPUI opens windows on the main thread.
+            unsafe {
+                let _: () = msg_send![window, zoom: ptr::null_mut::<AnyObject>()];
+            }
+            return;
+        }
         let this = self.0.lock();
         let window = this.native_window;
         let closed = this.closed.clone();
@@ -2297,6 +2429,20 @@ impl PlatformWindow for MacWindow {
         if let Some(view_link) = &self.2 {
             view_link.wake();
         }
+    }
+
+    fn draw_after_input(&self) {
+        draw_after_input(&self.0);
+    }
+
+    fn may_repeat_frame(&self) -> bool {
+        let Some(view_link) = &self.2 else {
+            return true;
+        };
+        let screen = self.0.lock().native_window().screen();
+        view_link.may_repeat(screen.is_none_or(|screen| {
+            screen.maximumRefreshInterval() > screen.minimumRefreshInterval()
+        }))
     }
 
     fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
@@ -2899,14 +3045,14 @@ extern "C" fn handle_key_equivalent(
     let handled = handle_key_event(this, native_event, true);
     // A handled key equivalent never reaches `keyDown:`, so draw for it here.
     if handled.as_bool() {
-        draw_after_input(this);
+        draw_after_input(&unsafe { get_window_state(this) });
     }
     handled
 }
 
 extern "C" fn handle_key_down(this: &AnyObject, _: Sel, native_event: *mut AnyObject) {
     handle_key_event(this, native_event, false);
-    draw_after_input(this);
+    draw_after_input(&unsafe { get_window_state(this) });
 }
 
 extern "C" fn handle_key_up(this: &AnyObject, _: Sel, native_event: *mut AnyObject) {
@@ -3299,10 +3445,23 @@ extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_event: *mut Any
             _ => {}
         }
 
+        let draws_at_once = matches!(
+            event,
+            PlatformInput::MouseDown(_)
+                | PlatformInput::MouseUp(_)
+                | PlatformInput::MouseMove(MouseMoveEvent {
+                    pressed_button: None,
+                    ..
+                })
+        );
         if let Some(mut callback) = lock.event_callback.take() {
             drop(lock);
             callback(event);
             window_state.lock().event_callback = Some(callback);
+            // LabTether: draw clicks and hover updates immediately, matching key input.
+            if draws_at_once {
+                draw_after_input(&window_state);
+            }
         }
     }
 }
@@ -3726,6 +3885,7 @@ extern "C" fn display_layer(this: &AnyObject, _: Sel, _: *mut AnyObject) {
 
         let mut lock = window_state.lock();
         lock.request_frame_callback = Some(callback);
+        lock.drawn = true;
         lock.renderer.set_presents_with_transaction(false);
         lock.start_display_link();
         drop(lock);
@@ -3765,6 +3925,10 @@ fn display_link_frame(window_state: &Rc<Mutex<MacWindowState>>) {
         return;
     };
     let frames = frames.clone();
+    // LabTether: a display-link tick that fell due during input handling yields to queued input tasks.
+    if frames.leaves_frame_to_input() {
+        return;
+    }
     let Some(mut callback) = lock.request_frame_callback.take() else {
         return;
     };
@@ -3780,12 +3944,34 @@ fn display_link_frame(window_state: &Rc<Mutex<MacWindowState>>) {
     native_views::check_pointer_after_frame(window_state);
 }
 
-/// Draws immediately after a key press instead of waiting up to a full refresh
-/// for the next `CADisplayLink` tick, as long as GPUI has not already presented
+/// LabTether: draw after a key press, click, or hover once queued tasks run, instead of waiting
+/// up to a full refresh for the next `CADisplayLink` tick.
+fn draw_after_input(window_state: &Rc<Mutex<MacWindowState>>) {
+    extern "C" fn draw(window_state: *mut c_void) {
+        // SAFETY: pointer came from `Box::into_raw` below and runs once on the main queue.
+        let window_state =
+            unsafe { Box::from_raw(window_state.cast::<Weak<Mutex<MacWindowState>>>()) };
+        if let Some(window_state) = window_state.upgrade() {
+            set_input_queued(&window_state, false);
+            draw_early(&window_state);
+        }
+    }
+    set_input_queued(window_state, true);
+    let window_state = Box::into_raw(Box::new(Rc::downgrade(window_state)));
+    // SAFETY: main queue runs `draw` on this thread, the only thread touching the `Rc`.
+    unsafe { DispatchQueue::main().exec_async_f(window_state.cast(), draw) };
+}
+
+fn set_input_queued(window_state: &Rc<Mutex<MacWindowState>>, queued: bool) {
+    if let FrameSource::View(view_link) = &window_state.lock().frame_source {
+        view_link.set_input_queued(queued);
+    }
+}
+
+/// Draws immediately once input tasks settle, as long as GPUI has not already presented
 /// since the previous tick.
-fn draw_after_input(this: &AnyObject) {
+fn draw_early(window_state: &Rc<Mutex<MacWindowState>>) {
     let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
-    let window_state = unsafe { get_window_state(this) };
     let mut lock = window_state.lock();
     let FrameSource::View(view_link) = &lock.frame_source else {
         return;
@@ -3805,7 +3991,7 @@ fn draw_after_input(this: &AnyObject) {
         ..Default::default()
     });
     window_state.lock().request_frame_callback = Some(callback);
-    native_views::check_pointer_after_frame(&window_state);
+    native_views::check_pointer_after_frame(window_state);
 }
 
 extern "C" fn valid_attributes_for_marked_text(_: &AnyObject, _: Sel) -> *mut AnyObject {

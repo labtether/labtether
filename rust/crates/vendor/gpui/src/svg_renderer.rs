@@ -95,6 +95,16 @@ pub struct RenderSvgParams {
 pub struct SvgRenderer {
     asset_source: Arc<dyn AssetSource>,
     usvg_options: Arc<usvg::Options<'static>>,
+    /// LabTether: cross-window cache of rasterized asset icons (capped at 1 MiB).
+    icons: Arc<Mutex<Icons>>,
+}
+
+const MOST_ICON_BYTES: usize = 1024 * 1024;
+
+#[derive(Default)]
+struct Icons {
+    bytes: usize,
+    drawn: FxHashMap<RenderSvgParams, (Size<DevicePixels>, Vec<u8>)>,
 }
 
 /// A parsed SVG document that can be rasterized at any scale.
@@ -218,6 +228,7 @@ impl SvgRenderer {
         Self {
             asset_source,
             usvg_options: Arc::new(options),
+            icons: Arc::default(),
         }
     }
 
@@ -311,12 +322,23 @@ impl SvgRenderer {
         };
 
         if let Some(bytes) = bytes {
-            render_pixmap(bytes)
-        } else if let Some(bytes) = self.asset_source.load(&params.path)? {
-            render_pixmap(&bytes)
-        } else {
-            Ok(None)
+            return render_pixmap(bytes);
         }
+        if let Some(drawn) = self.icons.lock().drawn.get(params) {
+            return Ok(Some(drawn.clone()));
+        }
+        let Some(bytes) = self.asset_source.load(&params.path)? else {
+            return Ok(None);
+        };
+        let drawn = render_pixmap(&bytes)?;
+        if let Some(drawn) = &drawn {
+            let mut icons = self.icons.lock();
+            if icons.bytes + drawn.1.len() <= MOST_ICON_BYTES {
+                icons.bytes += drawn.1.len();
+                icons.drawn.insert(params.clone(), drawn.clone());
+            }
+        }
+        Ok(drawn)
     }
 
     fn render_pixmap(&self, bytes: &[u8], size: SvgSize) -> Result<Pixmap, usvg::Error> {

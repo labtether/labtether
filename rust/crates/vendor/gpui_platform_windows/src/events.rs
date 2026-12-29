@@ -1354,7 +1354,12 @@ impl WindowsWindowInner {
         let graphics = lparam.0 as *const GraphicsSession;
         // The sender keeps the graphics handle alive for the synchronous message.
         let graphics = unsafe { &*graphics };
-        if let Err(err) = graphics.recover_renderer(&mut self.state.renderer.borrow_mut()) {
+        let Ok(mut renderer) = self.state.renderer.try_borrow_mut() else {
+            // LabTether: device-lost arrived synchronously during Present; defer recovery to next draw.
+            self.state.new_graphics.replace(Some(graphics.clone()));
+            return Some(0);
+        };
+        if let Err(err) = graphics.recover_renderer(&mut renderer) {
             panic!("Device lost: {err}");
         }
         // Make sure the first `draw_window` after recovery (whether it comes
@@ -1400,6 +1405,13 @@ impl WindowsWindowInner {
             }
         }
 
+        #[cfg(feature = "d3d11")]
+        if let Some(graphics) = self.state.new_graphics.take() {
+            if let Err(err) = graphics.recover_renderer(&mut self.state.renderer.borrow_mut()) {
+                panic!("Device lost: {err}");
+            }
+            self.state.force_render_pending.set(true);
+        }
         let force_render = force_render || self.state.force_render_pending.take();
         if force_render {
             // Re-enable drawing after a device loss recovery. The forced render

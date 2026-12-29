@@ -34,6 +34,13 @@ fn main() {
         println!("labtether-desktop {VERSION}");
         return;
     }
+    #[cfg(target_os = "macos")]
+    gpui_platform_macos::start_first();
+    #[cfg(target_os = "linux")]
+    gpui_renderer_wgpu::made_ahead::make_ahead();
+    #[cfg(target_os = "windows")]
+    gpui_platform_windows::start_early();
+
     let environment = Environment::read();
     let store = HubStore::for_this_user();
     warm_startup(environment.clone(), store.clone());

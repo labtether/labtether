@@ -16,5 +16,14 @@ gpui.workspace = true
 gpui_platform.workspace = true
 labtether-ui-desktop.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform_macos = { version = "=0.3.0", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_renderer_wgpu = { version = "=0.3.0", default-features = false }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+gpui_platform_windows = { version = "=0.3.0", default-features = false }
+
 [lints]
 workspace = true

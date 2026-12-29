@@ -1416,6 +1416,13 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn on_button_layout_changed(&self, _callback: Box<dyn FnMut()>) {}
     fn draw(&self, scene: &Scene);
     fn schedule_frame(&self) {}
+    /// LabTether: what the platform does by itself after a key press or click.
+    fn draw_after_input(&self) {}
+    /// LabTether: asked before re-presenting an unchanged scene, which is only useful on
+    /// variable-refresh displays to avoid stepping refresh rate down.
+    fn may_repeat_frame(&self) -> bool {
+        true
+    }
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas>;
     fn is_subpixel_rendering_supported(&self) -> bool;
 
@@ -2332,6 +2339,7 @@ impl PlatformInputHandler {
             .update(|window, cx| {
                 self.handler
                     .replace_text_in_range(replacement_range, text, window, cx);
+                window.text_came();
             })
             .ok();
     }
@@ -2350,7 +2358,8 @@ impl PlatformInputHandler {
                     new_selected_range,
                     window,
                     cx,
-                )
+                );
+                window.text_came();
             })
             .ok();
     }
@@ -2397,6 +2406,7 @@ impl PlatformInputHandler {
 
     pub fn dispatch_input(&mut self, input: &str, window: &mut Window, cx: &mut App) {
         self.handler.replace_text_in_range(None, input, window, cx);
+        window.text_came();
     }
 
     pub fn compute_ime_candidate_bounds(

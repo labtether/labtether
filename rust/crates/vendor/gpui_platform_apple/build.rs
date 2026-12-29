@@ -110,8 +110,12 @@ mod apple_build {
 
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
         let output = std::process::Command::new(cargo)
-            .args(["metadata", "--format-version", "1"])
-            .current_dir(&manifest_dir)
+            // LabTether: the workspace this copy is patched into, with its lock file. Only this build's platform:
+            // `cargo build` has fetched those crates, so nothing is left to download.
+            .args(["metadata", "--format-version", "1", "--locked", "--filter-platform"])
+            .arg(std::env::var("TARGET").unwrap())
+            .arg("--manifest-path")
+            .arg(manifest_dir.join("../../../Cargo.toml"))
             .output()
             .expect("failed to run cargo metadata to locate gpui");
         assert!(

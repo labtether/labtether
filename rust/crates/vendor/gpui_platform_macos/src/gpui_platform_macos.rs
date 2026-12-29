@@ -43,7 +43,8 @@ pub(crate) use keyboard::*;
 pub(crate) use platform::*;
 pub(crate) use window::*;
 
-pub use platform::MacPlatform;
+// LabTether: `start_first`.
+pub use platform::{MacPlatform, start_first};
 
 trait BoolExt {
     fn to_objc(self) -> Bool;

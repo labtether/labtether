@@ -171,12 +171,55 @@ struct FrameDemand {
     woken: Cell<bool>,
     /// Whether GPUI has presented since the previous tick began.
     presented: Cell<bool>,
+    /// LabTether: what GPUI hands over next is the picture that is on the screen already.
+    repeating: Cell<bool>,
+    /// LabTether: whether that was all it handed over since the previous tick began.
+    repeated: Cell<bool>,
+    /// LabTether: a new picture followed a repeat within one refresh, so the next tick has one to leave out.
+    one_too_many: Cell<bool>,
+    /// LabTether: tasks of a key press or a click are queued, and its frame behind them.
+    input_queued: Cell<bool>,
 }
 
 impl FrameDemand {
     fn stop(&self) {
         self.active.set(false);
         self.presented.set(false);
+        self.repeated.set(false);
+        self.one_too_many.set(false);
+    }
+
+    fn did_present(&self) {
+        if self.repeating.take() {
+            self.repeated.set(true);
+        } else {
+            self.presented.set(true);
+            if self.repeated.take() {
+                self.one_too_many.set(true);
+            }
+        }
+    }
+
+    /// Whether to hand over the last picture again, which only keeps a screen from slowing down.
+    fn may_repeat(&self, screen_slows_down: bool) -> bool {
+        let may = screen_slows_down && !self.one_too_many.take();
+        self.repeating.set(may);
+        // The tick that leaves one out must not be the last.
+        if screen_slows_down && !may {
+            self.repeated.set(true);
+        }
+        may
+    }
+
+    /// Whether this tick leaves the frame to the input whose tasks are queued: they run next, and its frame right after.
+    /// Only one tick does: a task that shows a panel holds the queue until the panel closes.
+    fn leaves_frame_to_input(&self) -> bool {
+        let leaves = self.input_queued.take();
+        if leaves {
+            self.presented.set(false);
+            self.repeated.set(false);
+        }
+        leaves
     }
 
     fn wake(&self) -> bool {
@@ -191,10 +234,11 @@ impl FrameDemand {
     fn begin_frame(&self) {
         self.woken.set(false);
         self.presented.set(false);
+        self.repeated.set(false);
     }
 
     fn should_pause_after_frame(&self) -> bool {
-        !self.presented.get() && !self.woken.get()
+        !self.presented.get() && !self.repeated.get() && !self.woken.get()
     }
 }
 
@@ -256,7 +300,22 @@ impl DisplayLinkFrames {
     }
 
     pub fn did_present(&self) {
-        self.demand.presented.set(true);
+        self.demand.did_present();
+    }
+
+    /// LabTether: asked before the same picture is handed over once more, only so that a screen that can slow down does not.
+    pub fn may_repeat(&self, screen_slows_down: bool) -> bool {
+        self.demand.may_repeat(screen_slows_down)
+    }
+
+    /// LabTether: from a key press or a click until the tasks it queued have run.
+    pub fn set_input_queued(&self, queued: bool) {
+        self.demand.input_queued.set(queued);
+    }
+
+    /// LabTether: whether this tick draws nothing, because an input's own frame comes right after it.
+    pub fn leaves_frame_to_input(&self) -> bool {
+        self.demand.leaves_frame_to_input()
     }
 
     /// Whether an input-triggered draw can present immediately without
@@ -330,6 +389,47 @@ mod tests {
             demand.should_pause_after_frame(),
             "an idle tick pauses the link"
         );
+    }
+
+    #[test]
+    fn one_tick_gives_way_to_the_input_whose_tasks_are_queued() {
+        let demand = FrameDemand::default();
+        demand.active.set(true);
+        assert!(!demand.leaves_frame_to_input(), "no input");
+
+        demand.did_present();
+        demand.input_queued.set(true);
+        demand.wake();
+        assert!(demand.leaves_frame_to_input());
+        assert!(
+            demand.can_draw_early() && demand.woken.get(),
+            "the input has this turn, and is still to be drawn"
+        );
+        assert!(
+            !demand.leaves_frame_to_input(),
+            "a panel that holds the queue does not stop the window"
+        );
+    }
+
+    #[test]
+    fn a_repeat_leaves_the_turn_to_an_input_and_never_piles_up() {
+        let demand = FrameDemand::default();
+        demand.active.set(true);
+        assert!(!demand.may_repeat(false), "a screen of one speed needs none");
+        assert!(demand.should_pause_after_frame());
+
+        assert!(demand.may_repeat(true));
+        demand.did_present();
+        assert!(!demand.should_pause_after_frame(), "more may follow");
+        assert!(demand.can_draw_early());
+        demand.did_present();
+        assert!(!demand.can_draw_early(), "one new picture in a turn");
+
+        demand.begin_frame();
+        assert!(!demand.may_repeat(true), "two came in the turn before");
+        assert!(!demand.should_pause_after_frame());
+        demand.begin_frame();
+        assert!(demand.may_repeat(true));
     }
 
     #[test]
