@@ -1,17 +1,16 @@
 //! `build-web`: compiles the app for browsers and writes the files the Hub carries.
 //!
 //! Every file but `index.html` gets a hash of its content in its name, so a browser can keep it
-//! for good. Text and WebAssembly are written compressed only: `<name>.br` and `<name>.gz`.
+//! for good. Files are stored Brotli-compressed (`<name>.br`) so the Hub binary embeds one copy
+//! and decompresses on the fly only for the rare client that does not accept Brotli.
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use data_encoding::HEXLOWER;
-use flate2::Compression;
-use flate2::write::GzEncoder;
 use sha2::{Digest, Sha256};
 use wasm_bindgen_cli_support::Bindgen;
 
@@ -68,10 +67,49 @@ fn bind(wasm: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
     if scripts || !bound.local_modules().is_empty() {
         return Err("a crate brings its own JavaScript, which build-web does not copy".to_owned());
     }
+    let optimized = optimize_wasm(bound.wasm_mut().emit_wasm())?;
     Ok(BTreeMap::from([
         ("app.js".to_owned(), bound.js().as_bytes().to_vec()),
-        ("app.wasm".to_owned(), bound.wasm_mut().emit_wasm()),
+        ("app.wasm".to_owned(), optimized),
     ]))
+}
+
+/// Shrinks `app.wasm` with `wasm-opt -Oz` when Binaryen is installed on `PATH`.
+fn optimize_wasm(raw: Vec<u8>) -> Result<Vec<u8>, String> {
+    let temp = std::env::temp_dir().join(format!("lt-wasm-opt-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&temp);
+    fs::create_dir_all(&temp).map_err(|e| format!("create wasm-opt temp dir: {e}"))?;
+    let input = temp.join("in.wasm");
+    let output = temp.join("out.wasm");
+    fs::write(&input, &raw).map_err(|e| format!("write wasm-opt input: {e}"))?;
+
+    let ran = Command::new("wasm-opt")
+        .args(["-Oz", "--all-features"])
+        .arg(&input)
+        .arg("-o")
+        .arg(&output)
+        .status();
+    let result = match ran {
+        Ok(status) if status.success() => {
+            let shrunk = fs::read(&output).map_err(|e| format!("read wasm-opt output: {e}"))?;
+            let saved = raw.len().saturating_sub(shrunk.len());
+            println!(
+                "app.wasm: wasm-opt -Oz reduced {} -> {} bytes (saved {} bytes)",
+                raw.len(),
+                shrunk.len(),
+                saved
+            );
+            Ok(shrunk)
+        }
+        Ok(status) => Err(format!("wasm-opt exited with {status}")),
+        Err(err) if err.kind() == ErrorKind::NotFound => {
+            eprintln!("build-web: wasm-opt not found on PATH; skipping size optimization");
+            Ok(raw)
+        }
+        Err(err) => Err(format!("could not run wasm-opt: {err}")),
+    };
+    let _ = fs::remove_dir_all(&temp);
+    result
 }
 
 fn read_page(dir: &Path, files: &mut BTreeMap<String, Vec<u8>>) -> Result<(), String> {
@@ -125,15 +163,6 @@ fn write_compressed(dir: &Path, name: &str, content: &[u8]) -> std::io::Result<(
         ..Default::default()
     };
     brotli::BrotliCompress(&mut &content[..], &mut br, &settings)?;
-    let mut gz = GzEncoder::new(Vec::new(), Compression::best());
-    gz.write_all(content)?;
-    let gz = gz.finish()?;
-    println!(
-        "{name}: {} bytes, {} with Brotli, {} with gzip",
-        content.len(),
-        br.len(),
-        gz.len()
-    );
-    fs::write(dir.join(format!("{name}.br")), br)?;
-    fs::write(dir.join(format!("{name}.gz")), gz)
+    println!("{name}: {} bytes, {} with Brotli", content.len(), br.len());
+    fs::write(dir.join(format!("{name}.br")), br)
 }

@@ -22,10 +22,9 @@ fn main() {
                 _ => format!("/assets/{name}"),
             };
             let brotli = folder.join(format!("{name}.br"));
-            let gzip = folder.join(format!("{name}.gz"));
             writeln!(
                 files,
-                "labtether_hub_server::WebFile {{ path: {path:?}, brotli: include_bytes!({brotli:?}), gzip: include_bytes!({gzip:?}) }},"
+                "labtether_hub_server::WebFile {{ path: {path:?}, brotli: include_bytes!({brotli:?}) }},"
             )
             .expect("write to a string");
         }
@@ -39,7 +38,7 @@ fn main() {
     fs::write(out.join("web_pages.rs"), code).expect("write web_pages.rs");
 }
 
-/// The files without their `.br` or `.gz`, in a stable order.
+/// The files without their `.br`, in a stable order.
 fn names(folder: &Path) -> Vec<String> {
     let entries = fs::read_dir(folder)
         .unwrap_or_else(|error| panic!("{FOLDER}: cannot read {}: {error}", folder.display()));

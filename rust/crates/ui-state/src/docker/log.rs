@@ -16,6 +16,8 @@ const MAX_BYTES: usize = 8 * 1024 * 1024;
 pub struct LogLine {
     /// Docker's own time. Empty for a line of this app, such as "120 lines left out".
     pub time: String,
+    /// Pre-parsed Unix seconds for [`Self::time`] so rendering rows never re-parses RFC 3339.
+    pub unix: Option<i64>,
     pub text: String,
 }
 
@@ -116,7 +118,14 @@ impl LogView {
                 count => format!("{count} lines left out"),
             };
             let time = String::new();
-            self.add(LogLine { time, text }, &mut change);
+            self.add(
+                LogLine {
+                    time,
+                    unix: None,
+                    text,
+                },
+                &mut change,
+            );
         }
         for line in lines {
             if let Some(seen) = &self.seen_until {
@@ -126,7 +135,8 @@ impl LogView {
                 self.seen_until = None;
             }
             let LogLineRecord { time, text, .. } = line;
-            self.add(LogLine { time, text }, &mut change);
+            let unix = parse_rfc3339_unix(&time);
+            self.add(LogLine { time, unix, text }, &mut change);
         }
         change
     }
@@ -176,6 +186,62 @@ impl LogView {
         let number = self.shown.get(row)?.checked_sub(self.first)?;
         self.lines.get(usize::try_from(number).ok()?)
     }
+}
+
+/// Parses an RFC 3339 timestamp (`YYYY-MM-DDTHH:MM:SS[.frac](Z|+HH:MM|-HH:MM)`) into Unix seconds.
+fn parse_rfc3339_unix(raw: &str) -> Option<i64> {
+    let b = raw.trim().as_bytes();
+    if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || !matches!(b[10], b'T' | b't' | b' ') {
+        return None;
+    }
+    if b[13] != b':' || b[16] != b':' {
+        return None;
+    }
+    let digits =
+        |r: std::ops::Range<usize>| std::str::from_utf8(b.get(r)?).ok()?.parse::<i64>().ok();
+    let (year, month, day) = (digits(0..4)?, digits(5..7)?, digits(8..10)?);
+    let (hour, minute, second) = (digits(11..13)?, digits(14..16)?, digits(17..19)?);
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || !(0..=23).contains(&hour)
+        || !(0..=59).contains(&minute)
+        || !(0..=60).contains(&second)
+    {
+        return None;
+    }
+    let mut i = 19;
+    if b.get(i) == Some(&b'.') {
+        i += 1;
+        while b.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+    }
+    let offset_secs = match *b.get(i)? {
+        b'Z' | b'z' if i + 1 == b.len() => 0,
+        sign @ (b'+' | b'-') if i + 6 == b.len() && b[i + 3] == b':' => {
+            let oh = digits(i + 1..i + 3)?;
+            let om = digits(i + 4..i + 6)?;
+            if !(0..=23).contains(&oh) || !(0..=59).contains(&om) {
+                return None;
+            }
+            let total = oh * 3_600 + om * 60;
+            if sign == b'+' { total } else { -total }
+        }
+        _ => return None,
+    };
+    let days = days_from_civil(year, month, day);
+    Some(days * 86_400 + hour * 3_600 + minute * 60 + second.min(59) - offset_secs)
+}
+
+/// Howard Hinnant's civil-to-days algorithm (days since 1970-01-01).
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = year - i64::from(month <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
 }
 
 #[cfg(test)]
@@ -233,5 +299,21 @@ mod tests {
         let long = "x".repeat(MAX_BYTES / 4);
         log.push(0, (0..9).map(|n| line(n, &long)).collect());
         assert!(log.bytes <= MAX_BYTES && log.lines.len() == 4);
+    }
+
+    /// Risk: pre-parsed container log timestamps drift from RFC 3339 or break timezone offsets.
+    #[test]
+    fn parses_rfc3339_timestamps_once_on_ingest() {
+        assert_eq!(parse_rfc3339_unix("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(
+            parse_rfc3339_unix("2026-11-02T10:00:05.123456789Z"),
+            Some(1_793_613_605)
+        );
+        assert_eq!(
+            parse_rfc3339_unix("2026-11-02T21:00:05+11:00"),
+            Some(1_793_613_605)
+        );
+        assert_eq!(parse_rfc3339_unix(""), None);
+        assert_eq!(parse_rfc3339_unix("not-a-timestamp"), None);
     }
 }

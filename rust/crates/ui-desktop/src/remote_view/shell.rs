@@ -13,7 +13,8 @@ impl DesktopShell {
         cx: &mut Context<Self>,
     ) -> Entity<RemoteScreen> {
         let screen = cx.new(|cx| RemoteScreen::new(window, cx));
-        subscriptions.push(cx.observe(&screen, |_, _, cx| cx.notify()));
+        // Subscribe to explicit shell-visible transitions instead of observing every frame
+        // so 30–60 FPS video updates repaint only RemoteScreen, not the whole DesktopShell.
         subscriptions.push(cx.subscribe_in(&screen, window, Self::on_screen_event));
         screen
     }
@@ -32,14 +33,17 @@ impl DesktopShell {
                     let focus = screen.read(cx).focus.clone();
                     window.focus(&focus, cx);
                 }
+                cx.notify();
             }
             // The page itself says why.
-            ScreenEvent::Ended(_) if on_page => {}
+            ScreenEvent::Ended(_) if on_page => cx.notify(),
             ScreenEvent::Ended(reason) => {
                 let device = screen.read(cx).device_name().to_owned();
                 let words = format!("Remote View of {device} closed. {reason}");
                 self.notify_person(ToastLevel::Error, words, cx);
+                cx.notify();
             }
+            ScreenEvent::ShellChanged => cx.notify(),
             ScreenEvent::KeyboardFree => window.focus(&self.focus, cx),
             ScreenEvent::Say(level, words) => self.notify_person(*level, words.clone(), cx),
         }

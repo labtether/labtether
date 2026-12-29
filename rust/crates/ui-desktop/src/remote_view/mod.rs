@@ -16,8 +16,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, AppContext, Bounds, ClipboardItem, Context, Entity, EventEmitter,
-    FocusHandle, Modifiers, Pixels, Point, Subscription, Task, Window,
+    AnyWindowHandle, AppContext, Bounds, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
+    Modifiers, Pixels, Point, Subscription, Task, Window,
 };
 use labtether_rfb::{KeyPress, Keyboard, Mode, PointerKind, Rect, TextProblem};
 use labtether_ui_kit::{TextInput, TextInputEvent};
@@ -35,6 +35,8 @@ pub(crate) enum ScreenEvent {
     Opened,
     /// The device, or why it cannot be reached, ended it.
     Ended(String),
+    /// Shell-visible Remote View state changed (device choice, connecting, fullscreen, error).
+    ShellChanged,
     /// The keys go back to the app.
     KeyboardFree,
     Say(ToastLevel, String),
@@ -97,7 +99,9 @@ impl RemoteScreen {
         let has_keyboard = focus.clone();
         let subscriptions = vec![
             cx.subscribe(&password, |screen, _, _: &TextInputEvent, cx| {
-                screen.problem = None;
+                if screen.problem.take().is_some() {
+                    cx.emit(ScreenEvent::ShellChanged);
+                }
                 cx.notify();
             }),
             cx.on_blur(&focus, window, |screen, _, cx| screen.release_all(cx)),
@@ -188,6 +192,7 @@ impl RemoteScreen {
             self.password
                 .update(cx, |input, cx| input.focus(window, cx));
         }
+        cx.emit(ScreenEvent::ShellChanged);
         cx.notify();
     }
 
@@ -196,6 +201,8 @@ impl RemoteScreen {
         self.password.update(cx, |input, cx| input.set_text("", cx));
         self.problem = None;
         self.device = None;
+        cx.emit(ScreenEvent::ShellChanged);
+        cx.notify();
     }
 
     fn connect(
@@ -249,6 +256,7 @@ impl RemoteScreen {
             pointer_kind: PointerKind::default(),
             _updates: task,
         });
+        cx.emit(ScreenEvent::ShellChanged);
         cx.notify();
     }
 
@@ -261,6 +269,7 @@ impl RemoteScreen {
         if self.is_full_screen {
             self.toggle_full_screen(window, cx);
         }
+        cx.emit(ScreenEvent::ShellChanged);
         cx.notify();
     }
 
@@ -307,6 +316,7 @@ impl RemoteScreen {
                     End::Failed(_) => {}
                 }
                 self.problem = Some(end);
+                cx.emit(ScreenEvent::ShellChanged);
             }
         }
         cx.notify();
@@ -317,6 +327,7 @@ impl RemoteScreen {
         if window.is_fullscreen() != self.is_full_screen {
             window.toggle_fullscreen();
         }
+        cx.emit(ScreenEvent::ShellChanged);
         cx.notify();
     }
 
@@ -326,6 +337,7 @@ impl RemoteScreen {
         let was_there = std::mem::replace(&mut self.in_full_screen, window.is_fullscreen());
         if IN_BROWSER && self.is_full_screen && was_there && !self.in_full_screen {
             self.is_full_screen = false;
+            cx.emit(ScreenEvent::ShellChanged);
             cx.notify();
         }
     }
