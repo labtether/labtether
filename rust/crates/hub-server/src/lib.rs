@@ -32,6 +32,7 @@ pub mod routes_connectors;
 mod routes_core;
 pub mod routes_files;
 pub mod routes_fleet;
+mod routes_metrics;
 pub mod routes_ops_control;
 pub mod routes_parity;
 pub mod routes_realtime;
@@ -135,6 +136,7 @@ pub fn router(state: AppState) -> Router {
     let routes = Router::new()
         .route("/", get(routes_core::identity))
         .route("/healthz", get(routes_core::healthz))
+        .route("/metrics", get(routes_metrics::prometheus_metrics))
         .route("/api/v2/nodes", get(routes_core::list_nodes))
         .route(
             "/api/v2/assets/{id}/metrics",

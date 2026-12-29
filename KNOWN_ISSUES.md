@@ -15,8 +15,9 @@ are in the tag `v2.0.0` and in the [docs](https://labtether.com/docs).
 - **Run one Hub for each database.** Device connections and open sessions live
   in the memory of the Hub. A second Hub on the same SQLite or PostgreSQL
   database stops at startup.
-- **No metrics endpoint.** The Hub has no Prometheus `/metrics` and does not
-  send `remote_write`. `/healthz` says whether it runs.
+- **No Prometheus `remote_write` push.** The Hub serves Prometheus metrics at
+  `GET /metrics` (Bearer token with `hub:read` scope), and `/healthz` reports
+  liveness, but it does not push metrics via `remote_write`.
 - **The encryption key cannot be replaced.** No command encrypts the saved
   secrets again with a new key.
 - **The Hub does not get certificates from Let's Encrypt.** Use your own
