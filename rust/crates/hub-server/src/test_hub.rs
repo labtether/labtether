@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use data_encoding::BASE64;
-use labtether_hub_db::{HubStore, MemoryStore, PostgresStore};
+use labtether_hub_db::{HubStore, MemoryStore, PostgresStore, SqliteStore};
 use labtether_pq_crypto::pq_server_config;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 use tokio::net::TcpListener;
@@ -48,6 +48,20 @@ impl TestHub {
             .hydrate_from_postgres()
             .await
             .expect("hydrate hub state from postgres");
+        Self::start_with_state(state).await
+    }
+
+    pub async fn start_with_sqlite(
+        sqlite: Arc<SqliteStore>,
+        api_token: &str,
+        agent_token: &str,
+    ) -> Self {
+        let state = AppState::with_sqlite(sqlite, api_token, agent_token, false, false);
+        state.key().set(DataKey::parse(&BASE64.encode(&[7; 32])));
+        state
+            .hydrate_from_postgres()
+            .await
+            .expect("hydrate hub state from sqlite");
         Self::start_with_state(state).await
     }
 

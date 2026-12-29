@@ -351,7 +351,18 @@ mod tests {
         let Ok(FormRequest::CreateApiKey(key)) = form.request(|_| "HA".to_owned(), 0) else {
             panic!("accepted");
         };
-        assert_eq!(key.scopes, ["assets:read", "assets:run", "alerts:read"]);
+        assert_eq!(
+            key.scopes,
+            [
+                "assets:read",
+                "assets:run",
+                "alerts:read",
+                "alerts:write",
+                "events:read",
+                "actions:read",
+                "actions:run",
+            ]
+        );
         assert_eq!(key.expires_unix, None);
     }
 }

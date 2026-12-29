@@ -86,3 +86,6 @@ mod pg_recordings;
 
 #[path = "suite/pg_live_activities_and_account.rs"]
 mod pg_live_activities_and_account;
+
+#[path = "suite/sqlite_e2e.rs"]
+mod sqlite_e2e;

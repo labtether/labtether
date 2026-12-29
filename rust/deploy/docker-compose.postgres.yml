@@ -1,0 +1,69 @@
+# Optional PostgreSQL 19 overlay for LabTether Hub.
+# Use alongside the default compose file when you want PostgreSQL instead of built-in SQLite:
+#   docker compose -f docker-compose.v3.yml -f docker-compose.postgres.yml up -d
+#
+# Also set POSTGRES_PASSWORD= (letters and numbers only) in .env.
+
+x-default-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:19-alpine}
+    restart: unless-stopped
+    logging: *default-logging
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777
+      - /var/run/postgresql:rw,noexec,nosuid,nodev,uid=70,gid=70,mode=3777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    environment:
+      PGDATA: /var/lib/postgresql/19/docker
+      POSTGRES_DB: ${POSTGRES_DB:-labtether}
+      POSTGRES_USER: ${POSTGRES_USER:-labtether}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    networks:
+      - data-plane
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" -h 127.0.0.1
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          pids: 128
+
+  labtether-hub-rs:
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-labtether}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-labtether}
+    networks:
+      - data-plane
+      - hub-net
+
+volumes:
+  postgres-data:
+
+networks:
+  data-plane:
+    internal: true

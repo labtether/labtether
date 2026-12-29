@@ -73,6 +73,7 @@ LABEL org.opencontainers.image.title="labtether-hub-rs" \
 COPY --chmod=0755 --from=hub-bin /usr/local/bin/labtether-hub-rs /usr/local/bin/labtether-hub-rs
 
 ENV LABTETHER_LISTEN_ADDR="0.0.0.0:8080" \
+    LABTETHER_DATA_DIR="/var/lib/labtether" \
     LABTETHER_TLS_STRICT_PQ="true"
 
 EXPOSE 8080

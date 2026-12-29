@@ -33,7 +33,7 @@ use labtether_hub_core::TokenRegistry;
 use labtether_hub_core::alerting::AlertingEngine;
 use labtether_hub_core::automation::ScheduleManager;
 use labtether_hub_core::groups::GroupManager;
-use labtether_hub_db::{HubStore, PgInstanceLock};
+use labtether_hub_db::{HubStore, InstanceLock};
 use tokio::sync::{Mutex as AsyncMutex, RwLock as AsyncRwLock};
 
 use crate::accounts::Accounts;
@@ -131,7 +131,7 @@ pub struct FleetApiState {
     /// that is going away.
     pub(super) group_changes: Arc<AsyncMutex<()>>,
     pub(super) accounts: Option<Accounts>,
-    pub(super) instance_lock: Arc<AsyncMutex<Option<PgInstanceLock>>>,
+    pub(super) instance_lock: Arc<AsyncMutex<Option<InstanceLock>>>,
     restore_hold: RestoreHold,
     /// Encrypts the signing secrets of webhooks in the database.
     pub(super) key: KeySlot,
@@ -199,7 +199,7 @@ impl FleetApiState {
     }
 
     /// Shares the single-instance database lock so a completed backup restore can release it.
-    pub fn with_instance_lock(mut self, lock: Arc<AsyncMutex<Option<PgInstanceLock>>>) -> Self {
+    pub fn with_instance_lock(mut self, lock: Arc<AsyncMutex<Option<InstanceLock>>>) -> Self {
         self.instance_lock = lock;
         self
     }

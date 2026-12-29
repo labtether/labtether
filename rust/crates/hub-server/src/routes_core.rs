@@ -174,6 +174,12 @@ pub(crate) async fn ack_alert(
     audit
         .record("alert.acknowledged", &acked.asset_id, "applied", "")
         .await;
+    state.events().publish(HubEvent::AlertChanged {
+        asset_id: acked.asset_id.clone(),
+        active: acked.active,
+        acknowledged: acked.acknowledged,
+        summary: acked.summary.clone(),
+    });
     Ok(Json(AlertAckResponse {
         asset_id: acked.asset_id,
         acknowledged: acked.acknowledged,

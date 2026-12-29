@@ -2,6 +2,7 @@
 
 use std::fs;
 
+use labtether_hub_db::{DatabaseTarget, resolve_database_target};
 use labtether_hub_server::data_key::DataKey;
 use labtether_hub_server::import_v2::{ImportSettings, parse_import_args, run_import};
 use serde_json::Value;
@@ -54,7 +55,20 @@ fn settings(get: &impl Fn(&str) -> Option<String>, check: bool) -> Result<Import
     let needed = |name: &str, what: &str| {
         non_empty_env_with(get, name).ok_or_else(|| format!("Set {name} to {what}."))
     };
-    let new_url = needed("DATABASE_URL", "the empty database of the v3 Hub")?;
+    let data_dir = encryption_key::data_folder(get);
+    let new_url = match resolve_database_target(
+        non_empty_env_with(get, "DATABASE_URL").as_deref(),
+        &data_dir,
+    )
+    .map_err(|err| err.to_string())?
+    {
+        DatabaseTarget::Sqlite(u) | DatabaseTarget::Postgres(u) => u,
+        DatabaseTarget::Memory => {
+            return Err(
+                "Set DATABASE_URL to a SQLite or PostgreSQL database, not memory://.".to_owned(),
+            );
+        }
+    };
     let old_url = needed(OLD_URL, "the database of the LabTether 2.0 Hub")?;
     let read = |name: &str| -> Result<Option<String>, String> {
         let Some(path) = non_empty_env_with(get, name) else {

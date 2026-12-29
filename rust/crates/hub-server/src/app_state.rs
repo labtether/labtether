@@ -12,7 +12,9 @@ use labtether_hub_core::operations::{PowerController, RuntimeSettingsStore, Upda
 use labtether_hub_core::secrets::EnrollmentManager;
 use labtether_hub_core::telemetry::{SyntheticRegistry, TelemetryStore};
 use labtether_hub_core::{HubEngine, TokenRegistry};
-use labtether_hub_db::{HubStore, MemoryStore, PgInstanceLock, PostgresStore};
+use labtether_hub_db::{
+    HubStore, InstanceLock, MemoryStore, PersistentStore, PostgresStore, SqliteStore,
+};
 use tokio::sync::{Mutex as AsyncMutex, RwLock as AsyncRwLock};
 
 use crate::accounts::Accounts;
@@ -78,7 +80,7 @@ pub struct AppState {
     recordings: Recordings,
     key: KeySlot,
     restore_hold: RestoreHold,
-    instance_lock: Arc<AsyncMutex<Option<PgInstanceLock>>>,
+    instance_lock: Arc<AsyncMutex<Option<InstanceLock>>>,
     trusted_proxies: TrustedProxies,
     demo: DemoControl,
     applied_migrations: Arc<BTreeMap<u32, String>>,
@@ -109,18 +111,17 @@ impl AppState {
         Self::build(store, None, api_token, agent_token, tls_enabled, strict_pq)
     }
 
-    /// Constructs Hub state backed by a migrated [`PostgresStore`] and shared [`PgHubRepos`].
-    pub fn with_postgres(
-        pg_store: Arc<PostgresStore>,
+    /// Constructs Hub state backed by a migrated [`PersistentStore`] (SQLite or PostgreSQL).
+    pub fn with_database(
+        store: PersistentStore,
         api_token: &str,
         agent_token: &str,
         tls_enabled: bool,
         strict_pq: bool,
     ) -> Self {
-        let repos = Arc::new(PgHubRepos::from_store(&pg_store));
-        let store: Arc<dyn HubStore> = pg_store;
+        let repos = Arc::new(PgHubRepos::from_persistent(&store));
         Self::build(
-            store,
+            store.into_hub_store(),
             Some(repos),
             api_token,
             agent_token,
@@ -187,7 +188,7 @@ impl AppState {
         )
         .with_groups(Arc::clone(&groups));
         let (key, restore_hold) = (KeySlot::default(), RestoreHold::default());
-        let instance_lock: Arc<AsyncMutex<Option<PgInstanceLock>>> = Arc::default();
+        let instance_lock: Arc<AsyncMutex<Option<InstanceLock>>> = Arc::default();
         let devices = Devices::new(Arc::clone(&agents), Arc::clone(&store));
         let edges = TopologyEdges::new(pg.clone()).with_inventory(collector.inventory().clone());
         let connections = Connections::new(
@@ -460,9 +461,9 @@ impl AppState {
         &self.trusted_proxies
     }
 
-    /// Attaches the single-instance PostgreSQL advisory lock held for this Hub's lifetime.
-    pub async fn attach_instance_lock(&self, lock: PgInstanceLock) {
-        *self.instance_lock.lock().await = Some(lock);
+    /// Attaches the single-instance lock held for this Hub's lifetime (SQLite or PostgreSQL).
+    pub async fn attach_instance_lock(&self, lock: impl Into<InstanceLock>) {
+        *self.instance_lock.lock().await = Some(lock.into());
     }
 
     /// Releases the attached PostgreSQL instance lock, if still held.

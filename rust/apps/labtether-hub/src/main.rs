@@ -14,7 +14,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use labtether_hub_db::cli_migrate::{parse_db_cli_command, run_db_cli_command};
-use labtether_hub_db::{MemoryStore, PgInstanceLock, PostgresStore};
+use labtether_hub_db::{
+    DatabaseTarget, InstanceLock, MemoryStore, PersistentStore, resolve_database_target,
+};
 use labtether_hub_server::agent_updates::ReleaseSource;
 use labtether_hub_server::daemons::alert_evaluator::{AlertEvaluatorConfig, AlertEvaluatorDaemon};
 use labtether_hub_server::daemons::maintenance::{MaintenanceConfig, MaintenanceDaemon};
@@ -72,9 +74,22 @@ async fn main() {
     }
     match parse_db_cli_command(&args) {
         Ok(Some(cmd)) => {
-            let Some(url) = non_empty_env("DATABASE_URL") else {
-                eprintln!("labtether-hub: DATABASE_URL is required for database commands");
-                std::process::exit(2);
+            let data_dir = encryption_key::data_folder(&env_get);
+            let url = match resolve_database_target(
+                non_empty_env("DATABASE_URL").as_deref(),
+                &data_dir,
+            ) {
+                Ok(DatabaseTarget::Sqlite(u) | DatabaseTarget::Postgres(u)) => u,
+                Ok(DatabaseTarget::Memory) => {
+                    eprintln!(
+                        "labtether-hub: database commands require SQLite or PostgreSQL, not memory://"
+                    );
+                    std::process::exit(2);
+                }
+                Err(err) => {
+                    eprintln!("labtether-hub: {err}");
+                    std::process::exit(2);
+                }
             };
             match run_db_cli_command(&url, cmd).await {
                 Ok(summary) => {
@@ -147,20 +162,31 @@ async fn main() {
         }
         app_state
     } else {
-        match non_empty_env("DATABASE_URL") {
-            Some(url) => {
-                let instance_lock = match PgInstanceLock::try_acquire(&url).await {
+        let data_dir = encryption_key::data_folder(&env_get);
+        let target = resolve_database_target(non_empty_env("DATABASE_URL").as_deref(), &data_dir)
+            .unwrap_or_else(|err| {
+                eprintln!("labtether-hub: {err}");
+                std::process::exit(2);
+            });
+        match target {
+            DatabaseTarget::Sqlite(url) | DatabaseTarget::Postgres(url) => {
+                let backend = if labtether_hub_db::is_sqlite_url(&url) {
+                    "sqlite (WAL mode)"
+                } else {
+                    "postgres"
+                };
+                let instance_lock = match InstanceLock::try_acquire(&url).await {
                     Ok(lock) => lock,
                     Err(err) => {
                         eprintln!("labtether-hub: {err}");
                         std::process::exit(1);
                     }
                 };
-                match PostgresStore::connect_and_migrate(&url).await {
-                    Ok(pg) => {
-                        eprintln!("labtether-hub: store backend = postgres (migrations applied)");
-                        let app_state = AppState::with_postgres(
-                            Arc::new(pg),
+                match PersistentStore::connect_and_migrate(&url).await {
+                    Ok(store) => {
+                        eprintln!("labtether-hub: store backend = {backend} (migrations applied)");
+                        let app_state = AppState::with_database(
+                            store,
                             &api_token,
                             &agent_token,
                             tls_enabled,
@@ -176,7 +202,7 @@ async fn main() {
                         if let Err(err) = app_state.hydrate_from_postgres().await {
                             app_state.release_instance_lock().await;
                             eprintln!(
-                                "labtether-hub: failed to hydrate postgres domain state: {err}"
+                                "labtether-hub: failed to hydrate {backend} domain state: {err}"
                             );
                             std::process::exit(1);
                         }
@@ -184,13 +210,13 @@ async fn main() {
                     }
                     Err(err) => {
                         instance_lock.release().await;
-                        eprintln!("labtether-hub: failed to initialize postgres store: {err}");
+                        eprintln!("labtether-hub: failed to initialize {backend} store: {err}");
                         std::process::exit(1);
                     }
                 }
             }
-            None => {
-                eprintln!("labtether-hub: store backend = in-memory (DATABASE_URL not set)");
+            DatabaseTarget::Memory => {
+                eprintln!("labtether-hub: store backend = in-memory (DATABASE_URL=memory://)");
                 let app_state = AppState::with_store_and_tls(
                     Arc::new(MemoryStore::new()),
                     &api_token,
