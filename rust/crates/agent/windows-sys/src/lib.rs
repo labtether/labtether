@@ -26,8 +26,9 @@ pub use services::{
     ServiceEntry, ServiceState, list_services, query_service_state, start_service, stop_service,
 };
 pub use system::{
-    CpuTimes, LogicalDriveInfo, MemoryInfo, OsVersionInfo, computer_name, read_fixed_drives,
-    read_memory_info, read_os_version, read_system_cpu_times, uptime_seconds,
+    CpuTimes, LocalDateTime, LogicalDriveInfo, MemoryInfo, OsVersionInfo, computer_name,
+    local_date_time, read_fixed_drives, read_memory_info, read_os_version, read_system_cpu_times,
+    uptime_seconds,
 };
 
 pub(crate) fn to_wide(value: &str) -> Vec<u16> {

@@ -3,7 +3,7 @@
 use std::io;
 use std::ptr::null_mut;
 
-use windows_sys::Win32::Foundation::{ERROR_SUCCESS, FILETIME};
+use windows_sys::Win32::Foundation::{ERROR_SUCCESS, FILETIME, SYSTEMTIME};
 use windows_sys::Win32::Storage::FileSystem::{
     GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDriveStringsW,
 };
@@ -15,6 +15,7 @@ use windows_sys::Win32::System::SystemInformation::{
     GlobalMemoryStatusEx, MEMORYSTATUSEX,
 };
 use windows_sys::Win32::System::Threading::GetSystemTimes;
+use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 
 use crate::{from_wide_null, to_wide};
 
@@ -265,6 +266,56 @@ fn computer_name_kind(kind: i32) -> io::Result<String> {
     Ok(from_wide_null(&buf[..(size as usize).min(buf.len())])
         .trim()
         .to_owned())
+}
+
+/// Local calendar date and wall-clock hour/minute on Windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalDateTime {
+    pub year: i32,
+    pub month: u8,
+    pub day: u8,
+    pub hour: u8,
+    pub minute: u8,
+}
+
+/// Converts a Unix timestamp (seconds since 1970-01-01 UTC) to local wall-clock time
+/// using the active Windows time zone and DST rules for that instant.
+pub fn local_date_time(unix_seconds: i64) -> Option<LocalDateTime> {
+    const WINDOWS_EPOCH_OFFSET_SECS: i64 = 11_644_473_600;
+    const TICKS_PER_SEC: u64 = 10_000_000;
+    let secs = u64::try_from(unix_seconds.checked_add(WINDOWS_EPOCH_OFFSET_SECS)?).ok()?;
+    let ticks = secs.checked_mul(TICKS_PER_SEC)?;
+    let ft = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    let mut utc = SYSTEMTIME {
+        wYear: 0,
+        wMonth: 0,
+        wDayOfWeek: 0,
+        wDay: 0,
+        wHour: 0,
+        wMinute: 0,
+        wSecond: 0,
+        wMilliseconds: 0,
+    };
+    // SAFETY: `ft` and `utc` are valid initialized stack structs for the call.
+    if unsafe { FileTimeToSystemTime(&ft, &mut utc) } == 0 {
+        return None;
+    }
+    let mut local = utc;
+    // SAFETY: null time-zone pointer selects the machine's active local time zone;
+    // `utc` and `local` are distinct initialized `SYSTEMTIME` structs.
+    if unsafe { SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) } == 0 {
+        return None;
+    }
+    Some(LocalDateTime {
+        year: i32::from(local.wYear),
+        month: local.wMonth as u8,
+        day: local.wDay as u8,
+        hour: local.wHour as u8,
+        minute: local.wMinute as u8,
+    })
 }
 
 /// Reads the DNS host name, falling back to the NetBIOS computer name.

@@ -16,8 +16,8 @@ use std::time::Duration;
 
 use crate::common::setup::{TestDir, fast_timing, settings, start, write};
 use crate::common::{EnrollAnswer, Event, Hub, Pending};
+use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
 use data_encoding::{BASE64, HEXLOWER};
-use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use labtether_agent_core::identity;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -51,9 +51,8 @@ fn token_proof_valid(body: &Value, version: &str, subject: &str, token: &str) ->
     );
     field("device_proof_version") == version
         && field("device_fingerprint") == identity::fingerprint(&public)
-        && VerifyingKey::from_bytes(&public)
-            .unwrap()
-            .verify(payload.as_bytes(), &Signature::from_bytes(&signature))
+        && UnparsedPublicKey::new(&ED25519, &public)
+            .verify(payload.as_bytes(), &signature)
             .is_ok()
 }
 

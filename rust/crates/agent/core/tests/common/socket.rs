@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
+use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
 use data_encoding::BASE64;
-use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use futures_util::{SinkExt, StreamExt};
 use http::HeaderValue;
 use serde_json::{Value, json};
@@ -183,16 +183,14 @@ fn proof_is_valid(data: &Value) -> bool {
     ) else {
         return false;
     };
-    let Ok(key) = VerifyingKey::from_bytes(&public) else {
-        return false;
-    };
     let payload = format!(
         "labtether-enrollment-proof|{}|{}|{}",
         field("connection_id"),
         field("nonce"),
         field("fingerprint")
     );
-    key.verify(payload.as_bytes(), &Signature::from_bytes(&signature))
+    UnparsedPublicKey::new(&ED25519, &public)
+        .verify(payload.as_bytes(), &signature)
         .is_ok()
         && field("fingerprint") == labtether_agent_core::identity::fingerprint(&public)
 }

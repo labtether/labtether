@@ -12,9 +12,6 @@ mod pq_https_hub;
 #[path = "suite/live_client_wire_contract.rs"]
 mod live_client_wire_contract;
 
-#[path = "suite/ws_broker_roundtrip.rs"]
-mod ws_broker_roundtrip;
-
 #[path = "suite/accounts_and_keys.rs"]
 mod accounts_and_keys;
 

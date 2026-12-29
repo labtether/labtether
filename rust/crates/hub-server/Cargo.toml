@@ -15,7 +15,7 @@ flate2.workspace = true
 futures-util.workspace = true
 http.workspace = true
 http-body-util.workspace = true
-hyper.workspace = true
+hyper = { workspace = true, features = ["server"] }
 hyper-rustls.workspace = true
 hyper-util = { workspace = true, features = ["client-legacy", "http1", "service", "tokio"] }
 jiff = { workspace = true, features = ["tzdb-bundle-always"] }
@@ -39,7 +39,6 @@ sqlx.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-rustls.workspace = true
-tokio-tungstenite.workspace = true
 url.workspace = true
 
 [dev-dependencies]
@@ -48,6 +47,7 @@ labtether-mobile-ffi.workspace = true
 labtether-release-trust = { workspace = true, features = ["signing"] }
 rcgen.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio-tungstenite.workspace = true
 
 [lints]
 workspace = true

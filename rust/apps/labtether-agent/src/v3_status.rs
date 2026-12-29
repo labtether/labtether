@@ -4,13 +4,12 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use jiff::tz::TimeZone;
-use jiff::{Timestamp, Zoned};
 use labtether_agent_config::Environment;
 use labtether_agent_core::fsutil;
 use labtether_agent_core::v3_loop::V3LinkEvent;
+use labtether_agent_platform::gotime::Civil;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -96,9 +95,9 @@ impl Status {
         )
     }
 
-    fn describe(&self, now: &Zoned) -> String {
-        let seconds = now.timestamp().as_second();
-        let at = |unix: i64| clock(unix, now);
+    fn describe(&self, now: &LocalClock) -> String {
+        let seconds = now.unix;
+        let at = |unix: i64| now.format_time(unix);
         let state = match (self.is_running(seconds), self.state, self.since_unix) {
             (false, ..) => format!("The agent stopped at {}", at(self.updated_unix)),
             (_, State::Connected, Some(since)) => format!("Connected since {}", at(since)),
@@ -117,18 +116,78 @@ impl Status {
     }
 }
 
-/// `14:05`, with the date when it was another day.
-fn clock(unix: i64, now: &Zoned) -> String {
-    let Ok(at) = Timestamp::from_second(unix) else {
-        return "an unknown time".to_owned();
-    };
-    let at = at.to_zoned(now.time_zone().clone());
-    let format = if at.date() == now.date() {
-        "%H:%M"
-    } else {
-        "%Y-%m-%d %H:%M"
-    };
-    at.strftime(format).to_string()
+/// Wall-clock formatter for `status` output, using the host's local time zone
+/// without bundling a timezone database into the agent binary.
+struct LocalClock {
+    unix: i64,
+    #[cfg(unix)]
+    zone: labtether_agent_platform::gotime::Zone,
+    #[cfg(not(unix))]
+    utc_only: bool,
+}
+
+impl LocalClock {
+    fn system() -> Self {
+        Self {
+            unix: now_unix(),
+            #[cfg(unix)]
+            zone: labtether_agent_platform::gotime::local_zone(std::env::var("TZ").ok().as_deref()),
+            #[cfg(not(unix))]
+            utc_only: false,
+        }
+    }
+
+    #[cfg(test)]
+    fn utc(unix: i64) -> Self {
+        Self {
+            unix,
+            #[cfg(unix)]
+            zone: labtether_agent_platform::gotime::Zone::utc(),
+            #[cfg(not(unix))]
+            utc_only: true,
+        }
+    }
+
+    fn wall(&self, unix: i64) -> Option<Civil> {
+        #[cfg(unix)]
+        {
+            Some(self.zone.civil(unix))
+        }
+        #[cfg(target_os = "windows")]
+        {
+            if self.utc_only {
+                return Some(Civil::from_unix(unix));
+            }
+            labtether_agent_windows_sys::local_date_time(unix).map(|dt| Civil {
+                year: i64::from(dt.year),
+                month: i64::from(dt.month),
+                day: i64::from(dt.day),
+                hour: i64::from(dt.hour),
+                minute: i64::from(dt.minute),
+                second: 0,
+            })
+        }
+        #[cfg(not(any(unix, target_os = "windows")))]
+        {
+            let _ = self.utc_only;
+            Some(Civil::from_unix(unix))
+        }
+    }
+
+    /// `14:05`, with the date when it was another day.
+    fn format_time(&self, unix: i64) -> String {
+        let (Some(at), Some(today)) = (self.wall(unix), self.wall(self.unix)) else {
+            return "an unknown time".to_owned();
+        };
+        if (at.year, at.month, at.day) == (today.year, today.month, today.day) {
+            format!("{:02}:{:02}", at.hour, at.minute)
+        } else {
+            format!(
+                "{:04}-{:02}-{:02} {:02}:{:02}",
+                at.year, at.month, at.day, at.hour, at.minute
+            )
+        }
+    }
 }
 
 pub fn path(env: &Environment) -> PathBuf {
@@ -157,7 +216,9 @@ fn state_dir(env: &Environment) -> PathBuf {
 }
 
 fn now_unix() -> i64 {
-    Timestamp::now().as_second()
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
 /// Keeps the status file while the agent runs.
@@ -282,8 +343,8 @@ fn show(path: &Path) -> Result<(String, u8), String> {
     let status = read(path)?.ok_or(
         "This device has not connected to a v3 Hub. Run: labtether-agent-rs settings wizard",
     )?;
-    let now = Timestamp::now().to_zoned(TimeZone::system());
-    let connected = status.is_connected(now.timestamp().as_second());
+    let now = LocalClock::system();
+    let connected = status.is_connected(now.unix);
     Ok((status.describe(&now), u8::from(!connected)))
 }
 
@@ -336,10 +397,8 @@ mod tests {
         .status
     }
 
-    fn at(unix: i64) -> Zoned {
-        Timestamp::from_second(unix)
-            .unwrap()
-            .to_zoned(TimeZone::UTC)
+    fn at(unix: i64) -> LocalClock {
+        LocalClock::utc(unix)
     }
 
     /// Risk: `status` and the installer say "connected" for an agent that

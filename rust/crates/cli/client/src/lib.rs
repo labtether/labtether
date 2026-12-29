@@ -1,5 +1,5 @@
-//! The Hub API client of the Rust CLI, on ureq (blocking, rustls with
-//! `aws-lc-rs`): the CLI's URL rules, TLS trust, proxy rules, same-origin
+//! The Hub API client of the Rust CLI, on `hyper` + `tokio-rustls` with
+//! `aws-lc-rs`: the CLI's URL rules, TLS trust, proxy rules, same-origin
 //! redirects, size limit and timeout. Error texts are plain words of our
 //! own; the exit code comes from the error's type.
 #![forbid(unsafe_code)]
@@ -16,10 +16,16 @@ mod request;
 pub mod tls;
 mod transport;
 
-use std::io::{Read, Write};
+use std::io::Write;
+use std::sync::Arc;
 use std::time::Duration;
 
+use http::Response;
+use http_body_util::BodyExt;
+use hyper::body::Incoming;
 use serde_json::Value;
+use tokio::runtime::Builder;
+use tokio::time::{Instant, timeout_at};
 use url::Url;
 
 pub use envelope::decode as decode_envelope;
@@ -116,7 +122,7 @@ fn same_origin(a: &Url, b: &Url) -> bool {
 pub struct Client {
     pub(crate) base_url: String,
     pub(crate) api_key: Secret,
-    pub(crate) roots: ureq::tls::RootCerts,
+    pub(crate) tls: Arc<rustls::ClientConfig>,
     pub(crate) proxy: ProxyEnv,
     /// The deadline for one request, redirects included; tests shorten it.
     pub timeout: Duration,
@@ -133,10 +139,11 @@ impl Client {
         proxy: ProxyEnv,
     ) -> Result<Self, ClientError> {
         let ca_file = ca_file.filter(|path| !path.trim().is_empty());
+        let roots = tls::root_certs(ca_file)?;
         Ok(Client {
             base_url: base_url.trim().trim_end_matches('/').to_string(),
             api_key: Secret::new(api_key.expose().trim()),
-            roots: tls::root_certs(ca_file)?,
+            tls: transport::tls_config(roots),
             proxy,
             timeout: DEFAULT_TIMEOUT,
             connect_timeout: CONNECT_TIMEOUT,
@@ -157,87 +164,122 @@ impl Client {
         path: &str,
         body: Option<&[u8]>,
     ) -> Result<Value, ClientError> {
-        let response = self.open(method, path, body)?;
-        let (status, body) = read_limited(response)?;
+        let (status, body) = run_sync(async {
+            let deadline = Instant::now() + self.timeout;
+            let response = self.open_async(method, path, body, deadline).await?;
+            read_limited(response, deadline).await
+        })?;
         envelope::decode(status, &body)
     }
 
     /// `GET path` with same-origin redirects followed: the final status and
     /// body (at most 16 MiB).
     pub fn fetch(&self, path: &str) -> Result<(u16, Vec<u8>), ClientError> {
-        read_limited(self.open(Method::Get, path, None)?)
+        run_sync(async {
+            let deadline = Instant::now() + self.timeout;
+            let response = self.open_async(Method::Get, path, None, deadline).await?;
+            read_limited(response, deadline).await
+        })
     }
 
     /// The Go CLI's `Download`: a file body that is not a JSON envelope,
     /// written to `out` as it arrives, at most 512 MiB. An error status
     /// gives the Hub's message, or "request failed (status N)".
     pub fn download(&self, path: &str, out: &mut dyn Write) -> Result<(), ClientError> {
-        let mut response = self.open(Method::Get, path, None)?;
-        let status = response.status().as_u16();
-        if !(200..300).contains(&status) {
-            let (_, body) = read_limited(response)?;
-            return Err(envelope::download_error(status, &body));
-        }
-        let declared = response
-            .headers()
-            .get("content-length")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.trim().parse::<u64>().ok());
-        if declared.is_some_and(|length| length > MAX_DOWNLOAD_BYTES) {
-            return Err(too_large(MAX_DOWNLOAD_BYTES));
-        }
-        let mut reader = response.body_mut().with_config().limit(u64::MAX).reader();
-        let read_failed = |e: std::io::Error| {
-            ClientError::Failed(format!("read response: {}", transport::io_text(&e)))
-        };
-        let mut written: u64 = 0;
-        let mut buffer = vec![0u8; 64 * 1024];
-        while written < MAX_DOWNLOAD_BYTES {
-            let room = (MAX_DOWNLOAD_BYTES - written).min(buffer.len() as u64) as usize;
-            let n = match reader.read(&mut buffer[..room]) {
-                Ok(0) => return Ok(()),
-                Ok(n) => n,
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(e) => return Err(read_failed(e)),
-            };
-            out.write_all(&buffer[..n]).map_err(|e| {
-                ClientError::Failed(format!("write output: {}", error::errno_text(&e)))
-            })?;
-            written += n as u64;
-        }
-        // Exactly the limit was written: one more byte means the file is
-        // larger, as the Go CLI checks.
-        let mut extra = [0u8; 1];
-        match reader.read(&mut extra) {
-            Ok(0) => Ok(()),
-            Ok(_) => Err(too_large(MAX_DOWNLOAD_BYTES)),
-            Err(e) => Err(read_failed(e)),
-        }
+        run_sync(async {
+            let deadline = Instant::now() + self.timeout;
+            let response = self.open_async(Method::Get, path, None, deadline).await?;
+            let status = response.status().as_u16();
+            if !(200..300).contains(&status) {
+                let (_, body) = read_limited(response, deadline).await?;
+                return Err(envelope::download_error(status, &body));
+            }
+            let declared = response
+                .headers()
+                .get("content-length")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.trim().parse::<u64>().ok());
+            if declared.is_some_and(|length| length > MAX_DOWNLOAD_BYTES) {
+                return Err(too_large(MAX_DOWNLOAD_BYTES));
+            }
+            let mut body = response.into_body();
+            let mut written: u64 = 0;
+            while let Some(frame) = next_frame(&mut body, deadline).await? {
+                let Ok(chunk) = frame.into_data() else {
+                    continue;
+                };
+                if chunk.is_empty() {
+                    continue;
+                }
+                let next_total = written.saturating_add(chunk.len() as u64);
+                if next_total > MAX_DOWNLOAD_BYTES {
+                    return Err(too_large(MAX_DOWNLOAD_BYTES));
+                }
+                out.write_all(&chunk).map_err(|e| {
+                    ClientError::Failed(format!("write output: {}", error::errno_text(&e)))
+                })?;
+                written = next_total;
+            }
+            Ok(())
+        })
     }
+}
+
+fn run_sync<T>(
+    fut: impl std::future::Future<Output = Result<T, ClientError>>,
+) -> Result<T, ClientError> {
+    let rt = Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| ClientError::Failed(format!("start runtime: {e}")))?;
+    rt.block_on(fut)
 }
 
 fn too_large(limit: u64) -> ClientError {
     ClientError::Failed(format!("response exceeds {limit} byte limit"))
 }
 
+async fn next_frame(
+    body: &mut Incoming,
+    deadline: Instant,
+) -> Result<Option<hyper::body::Frame<hyper::body::Bytes>>, ClientError> {
+    match timeout_at(deadline, body.frame()).await {
+        Ok(Some(Ok(frame))) => Ok(Some(frame)),
+        Ok(Some(Err(e))) => Err(ClientError::Failed(format!(
+            "read response: {}",
+            transport::hyper_text(&e)
+        ))),
+        Ok(None) => Ok(None),
+        Err(_) => Err(ClientError::Failed("read response: timed out".to_owned())),
+    }
+}
+
 /// Reads an answer's body, at most 16 MiB.
-fn read_limited(
-    mut response: ureq::http::Response<ureq::Body>,
+async fn read_limited(
+    response: Response<Incoming>,
+    deadline: Instant,
 ) -> Result<(u16, Vec<u8>), ClientError> {
     let status = response.status().as_u16();
-    match response
-        .body_mut()
-        .with_config()
-        .limit(MAX_RESPONSE_BYTES)
-        .read_to_vec()
-    {
-        Ok(body) => Ok((status, body)),
-        Err(ureq::Error::BodyExceedsLimit(_)) => Err(too_large(MAX_RESPONSE_BYTES)),
-        Err(e) => Err(ClientError::Failed(format!(
-            "read response: {}",
-            transport::plain(&e)
-        ))),
+    let declared = response
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok());
+    if declared.is_some_and(|length| length > MAX_RESPONSE_BYTES) {
+        return Err(too_large(MAX_RESPONSE_BYTES));
     }
+    let mut body = response.into_body();
+    let mut out = Vec::new();
+    while let Some(frame) = next_frame(&mut body, deadline).await? {
+        let Ok(chunk) = frame.into_data() else {
+            continue;
+        };
+        if (out.len() as u64).saturating_add(chunk.len() as u64) > MAX_RESPONSE_BYTES {
+            return Err(too_large(MAX_RESPONSE_BYTES));
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok((status, out))
 }
 
 #[cfg(test)]

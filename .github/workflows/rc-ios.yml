@@ -24,8 +24,6 @@ jobs:
     name: Build LabTetherCore.xcframework
     runs-on: macos-26
     timeout-minutes: 25
-    env:
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     defaults:
       run:
         shell: bash

@@ -16,6 +16,22 @@ inputs:
     description: "Include clippy and rustfmt ('true' or 'false')"
     required: false
     default: "false"
+  sccache_prefix:
+    description: "Optional R2/local sccache prefix; omit to skip sccache"
+    required: false
+    default: ""
+  r2_account_id:
+    required: false
+    default: ""
+  r2_bucket:
+    required: false
+    default: ""
+  r2_access_key_id:
+    required: false
+    default: ""
+  r2_secret_access_key:
+    required: false
+    default: ""
 runs:
   using: "composite"
   steps:
@@ -32,6 +48,11 @@ runs:
         save_cache: ${{ inputs.save_cache }}
         targets: ${{ inputs.targets }}
         lint_components: ${{ inputs.lint_components }}
+        sccache_prefix: ${{ inputs.sccache_prefix }}
+        r2_account_id: ${{ inputs.r2_account_id }}
+        r2_bucket: ${{ inputs.r2_bucket }}
+        r2_access_key_id: ${{ inputs.r2_access_key_id }}
+        r2_secret_access_key: ${{ inputs.r2_secret_access_key }}
     - name: Wait for the Linux GPUI build headers
       shell: bash
       run: scripts/ci/in-background.sh wait headers

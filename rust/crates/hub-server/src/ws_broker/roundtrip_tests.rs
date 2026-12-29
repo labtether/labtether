@@ -3,11 +3,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures_util::{SinkExt, StreamExt};
-use labtether_hub_server::ws_broker::{
+use super::accept_test::accept_agent_websocket;
+use super::{
     AgentBroker, BrokerError, BrokerFrame, CommandOutcome, CommandReply, HubEvent,
-    RealtimeEventBus, TerminalSessionBroker, accept_agent_websocket,
+    RealtimeEventBus, TerminalSessionBroker,
 };
+use futures_util::{SinkExt, StreamExt};
 use labtether_protocol::{CommandRequestData, HeartbeatData};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast;

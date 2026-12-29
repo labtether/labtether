@@ -2,7 +2,7 @@
 
 pub mod cron;
 pub mod disk;
-pub mod gotime;
+pub use crate::gotime;
 pub mod host;
 pub mod interfaces;
 mod lookpath;
