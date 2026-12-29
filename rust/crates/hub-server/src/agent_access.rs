@@ -162,13 +162,13 @@ impl AgentAccess {
                 None => return None,
             }
         };
-        let assets = match &self.store {
-            Some(store) => store.list_assets().await,
+        let existing = match &self.store {
+            Some(store) => store.get_asset(&device).await,
             None => return None,
         };
-        match assets {
-            Ok(assets) if assets.iter().any(|asset| asset.asset_id == device) => None,
-            Ok(_) => Some(Refusal {
+        match existing {
+            Ok(Some(_)) => None,
+            Ok(None) => Some(Refusal {
                 code: "name_in_use",
                 message: format!("{used} Give this device another name, then connect it again."),
             }),
@@ -302,8 +302,7 @@ impl AgentAccess {
         let Some(store) = self.store.as_ref().filter(|_| !had_credential) else {
             return false;
         };
-        let assets = store.list_assets().await.unwrap_or_default();
-        assets.iter().any(|asset| asset.asset_id == device)
+        matches!(store.get_asset(device).await, Ok(Some(_)))
     }
 
     async fn give_credential(

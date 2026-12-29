@@ -123,9 +123,12 @@ pub(crate) async fn device_metrics(
     require_bearer(state.api_tokens(), &headers)?;
     let window = asked_window(&uri)?;
     let asset_id = canonical_enrollment_asset_id(&asset_id);
-    let assets = state.store().list_assets().await;
-    let assets = assets.map_err(|err| ApiError::internal(err.to_string()))?;
-    if !assets.iter().any(|asset| asset.asset_id == asset_id) {
+    let found = state
+        .store()
+        .get_asset(&asset_id)
+        .await
+        .map_err(|err| ApiError::internal(err.to_string()))?;
+    if found.is_none() {
         return Err(ApiError::not_found("The Hub does not know this device."));
     }
     let (now, step) = (unix_now(), step_secs(window));

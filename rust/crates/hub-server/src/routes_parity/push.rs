@@ -88,6 +88,7 @@ pub(super) struct StoredLiveActivity {
     pub(super) push_transport: String,
     pub(super) relay_registration_id: Option<String>,
     pub(super) owner_user_id: String,
+    pub(super) show_full_details: bool,
     pub(super) updated_unix: i64,
     pub(super) expires_unix: i64,
 }
@@ -289,6 +290,7 @@ pub(super) async fn register_live_activity(
         push_transport: push_transport.to_owned(),
         relay_registration_id: relay_id,
         owner_user_id,
+        show_full_details: req.show_full_details,
         updated_unix: now,
         expires_unix,
     };

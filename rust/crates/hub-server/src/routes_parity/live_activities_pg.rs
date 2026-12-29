@@ -47,6 +47,7 @@ impl ParityApiState {
                         push_transport: row.push_transport,
                         relay_registration_id: row.relay_registration_id,
                         owner_user_id: row.owner_user_id,
+                        show_full_details: false,
                         updated_unix: row.updated_at,
                         expires_unix: row.expires_at,
                     },

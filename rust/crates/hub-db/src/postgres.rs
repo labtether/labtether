@@ -207,6 +207,22 @@ impl HubStore for PostgresStore {
         })
     }
 
+    fn get_asset<'a>(&'a self, asset_id: &'a str) -> StoreFuture<'a, Option<StoredAsset>> {
+        let asset_id = asset_id.to_owned();
+        Box::pin(async move {
+            let row = sqlx::query_as::<Postgres, AssetRow>(
+                "SELECT asset_id, name, status, platform, capabilities, last_seen_unix, \
+                     device_type, source \
+                 FROM assets \
+                 WHERE asset_id = $1",
+            )
+            .bind(asset_id.as_str())
+            .fetch_optional(&self.pool)
+            .await?;
+            Ok(row.map(StoredAsset::from))
+        })
+    }
+
     fn list_assets(&self) -> StoreFuture<'_, Vec<StoredAsset>> {
         Box::pin(async move {
             let rows = sqlx::query_as::<Postgres, AssetRow>(

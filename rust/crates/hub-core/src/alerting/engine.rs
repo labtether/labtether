@@ -14,6 +14,10 @@ use super::{
 
 type RuleAssetKey = (String, String);
 
+/// Upper bound on resolved metric incidents retained in memory; oldest resolved
+/// incidents (and their notes) are evicted so long-running Hubs do not leak RAM.
+const MAX_RESOLVED_INCIDENTS: usize = 1_000;
+
 /// Evaluates metric samples against alert rules while enforcing pending windows,
 /// silence windows, maintenance suppression, and transition-only notifications.
 #[derive(Debug, Clone)]
@@ -234,6 +238,7 @@ impl AlertingEngine {
         }
         self.pending_since.remove(&rule_asset);
         self.notified_incidents.remove(&resolved_id);
+        self.prune_resolved_incidents();
         Ok(snapshot)
     }
 
@@ -409,22 +414,46 @@ impl AlertingEngine {
             rule.threshold
         );
         let was_notified = self.notified_incidents.remove(&incident_id);
-        if !was_notified || suppressed {
-            return None;
+        let intent = (!was_notified || suppressed)
+            .then_some(())
+            .is_none()
+            .then(|| NotificationIntent {
+                incident_id,
+                rule_id: incident.rule_id.clone(),
+                asset_id: incident.asset_id.clone(),
+                severity: incident.severity,
+                event: NotificationEventKind::Resolved,
+                title: incident.title.clone(),
+                summary: incident.summary.clone(),
+                occurred_unix: now,
+            });
+        self.prune_resolved_incidents();
+        intent
+    }
+
+    fn prune_resolved_incidents(&mut self) {
+        let mut resolved: Vec<(i64, String)> = self
+            .incidents
+            .values()
+            .filter(|inc| inc.state == IncidentState::Resolved)
+            .map(|inc| (inc.resolved_unix.unwrap_or(inc.opened_unix), inc.id.clone()))
+            .collect();
+        if resolved.len() <= MAX_RESOLVED_INCIDENTS {
+            return;
         }
-        Some(NotificationIntent {
-            incident_id,
-            rule_id: incident.rule_id.clone(),
-            asset_id: incident.asset_id.clone(),
-            severity: incident.severity,
-            event: NotificationEventKind::Resolved,
-            title: incident.title.clone(),
-            summary: incident.summary.clone(),
-            occurred_unix: now,
-        })
+        resolved.sort();
+        let excess = resolved.len() - MAX_RESOLVED_INCIDENTS;
+        for (_, id) in resolved.into_iter().take(excess) {
+            self.incidents.remove(&id);
+            self.notes.remove(&id);
+        }
     }
 
     fn clear_pending_for_rule(&mut self, rule_id: &str) {
         self.pending_since.retain(|(id, _), _| id != rule_id);
     }
 }
+
+#[cfg(test)]
+#[path = "retention_tests.rs"]
+mod retention_tests;

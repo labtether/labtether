@@ -389,13 +389,10 @@ pub(super) async fn require_stored_asset(
     if canonical.is_empty() {
         return Err(ApiError::bad_request("asset id is required"));
     }
-    let assets = state
+    state
         .store
-        .list_assets()
+        .get_asset(&canonical)
         .await
-        .map_err(|e| ApiError::internal(e.to_string()))?;
-    assets
-        .into_iter()
-        .find(|a| a.asset_id == canonical)
+        .map_err(|e| ApiError::internal(e.to_string()))?
         .ok_or_else(|| ApiError::not_found(format!("asset '{canonical}' not found")))
 }

@@ -1,12 +1,13 @@
 //! Checks the alert rules against what the devices measured last.
 
+use std::collections::HashMap;
 use std::sync::PoisonError;
 
 use labtether_hub_core::HubEngine;
 use labtether_hub_core::alerting::{MEASUREMENTS, MetricSample};
-use labtether_hub_core::device_alerts::apply_rules;
+use labtether_hub_core::device_alerts::apply_rules_with;
 use labtether_hub_core::device_details::DeviceMetrics;
-use labtether_hub_db::StoredAlert;
+use labtether_hub_db::{StoredAlert, StoredAsset};
 
 use super::alert_evaluator::AlertEvaluatorDaemon;
 use crate::ws_broker::HubEvent;
@@ -21,11 +22,19 @@ pub(crate) fn fresh_metrics(engine: &HubEngine, asset_id: &str, now: i64) -> Opt
 }
 
 impl AlertEvaluatorDaemon {
+    #[cfg(test)]
     pub(super) async fn samples(&self, now: i64) -> Vec<MetricSample> {
         let Some(engine) = &self.measured_by else {
             return Vec::new();
         };
         let assets = engine.store().list_assets().await.unwrap_or_default();
+        self.samples_for(&assets, now)
+    }
+
+    pub(super) fn samples_for(&self, assets: &[StoredAsset], now: i64) -> Vec<MetricSample> {
+        let Some(engine) = &self.measured_by else {
+            return Vec::new();
+        };
         let mut samples = Vec::new();
         for asset in assets {
             let Some(metrics) = fresh_metrics(engine, &asset.asset_id, now) else {
@@ -51,10 +60,16 @@ impl AlertEvaluatorDaemon {
         samples
     }
 
-    /// Opens, changes and closes the alerts of the devices that are online.
-    pub(super) async fn apply_rules(&self, engine: &HubEngine, now: i64) -> Result<(), String> {
+    /// Opens, changes and closes the alerts of the devices that are online, reusing the
+    /// sweep's pre-fetched assets and alert map so no per-device reads run.
+    pub(super) async fn apply_rules_for(
+        &self,
+        engine: &HubEngine,
+        assets: &[StoredAsset],
+        alerts: &mut HashMap<String, StoredAlert>,
+        now: i64,
+    ) -> Result<(), String> {
         let store = engine.store().as_ref();
-        let assets = store.list_assets().await.map_err(|err| err.to_string())?;
         let online = |status: &str| status.trim().eq_ignore_ascii_case("online");
         for asset in assets.iter().filter(|asset| online(&asset.status)) {
             let standing = {
@@ -64,8 +79,11 @@ impl AlertEvaluatorDaemon {
             };
             let measured = fresh_metrics(engine, &asset.asset_id, now).is_some();
             let suppressed = self.suppression.is_suppressed(&asset.asset_id, now);
-            let changed = apply_rules(store, asset, standing, measured, suppressed, now).await;
+            let existing = alerts.get(&asset.asset_id).cloned();
+            let changed =
+                apply_rules_with(store, asset, existing, standing, measured, suppressed, now).await;
             if let Some(alert) = changed.map_err(|err| err.to_string())? {
+                alerts.insert(alert.asset_id.clone(), alert.clone());
                 self.tell(alert);
             }
         }

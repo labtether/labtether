@@ -278,6 +278,7 @@ fn allowed(need: &Need, principal: &Principal) -> bool {
             principal.auth_method == AuthMethod::Session || principal.has_scope(scope)
         }
         Need::Scope(scope) => principal.has_scope(scope),
+        Need::AnyScope(scopes) => scopes.iter().any(|scope| principal.has_scope(scope)),
         Need::Inside(scope) => principal.role.can_operate() && principal.has_scope(scope),
         Need::Admin => principal.can_admin(),
     }
@@ -298,6 +299,11 @@ fn refused(need: &Need, principal: &Principal) -> Response {
     let kind = Caller::from_principal(principal.clone()).kind;
     let scope: &str = match need {
         Need::Scope(scope) => scope,
+        Need::AnyScope(scopes) => scopes
+            .iter()
+            .copied()
+            .find(|scope| principal.role.has_scope(scope))
+            .unwrap_or(""),
         Need::Inside(scope) if principal.role.can_operate() => scope,
         _ => "",
     };

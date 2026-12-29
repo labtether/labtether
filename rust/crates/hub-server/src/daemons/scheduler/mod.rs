@@ -177,9 +177,12 @@ impl SchedulerDaemon {
     }
 
     /// Runs one scheduler tick at `now_unix` without holding locks across I/O.
+    /// Idle ticks take only read locks and skip write contention and allocations.
     pub async fn tick_once(&self, now_unix: i64) -> Result<TickReport, SchedulerError> {
         let mut report = TickReport::default();
-        if let Some(run) = &self.runner {
+        if let Some(run) = &self.runner
+            && self.schedules.read().await.has_due(now_unix)
+        {
             let claims = self
                 .schedules
                 .write()
@@ -189,6 +192,14 @@ impl SchedulerDaemon {
             for claim in claims {
                 tokio::spawn(run(claim));
             }
+        }
+        if !self
+            .jobs
+            .read()
+            .await
+            .has_work(now_unix, self.config.lease_secs)
+        {
+            return Ok(report);
         }
         {
             let mut jobs = self.jobs.write().await;

@@ -1,6 +1,6 @@
 //! Runs the enabled health checks when they are due and stores what they found.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use http::Uri;
@@ -80,12 +80,18 @@ async fn run(check: &HealthCheckRecord) -> CheckResult {
 }
 
 async fn check_http(target: &str) -> Result<(), String> {
-    let probe = WebServiceProbe::new(ProbeConfig {
-        allow_private: true,
-        timeout: ANSWER_WITHIN,
-        ..ProbeConfig::default()
-    })
-    .map_err(|_| "The Hub could not set up a secure connection.".to_owned())?;
+    static HTTP_PROBE: OnceLock<Result<WebServiceProbe, String>> = OnceLock::new();
+    let probe = HTTP_PROBE
+        .get_or_init(|| {
+            WebServiceProbe::new(ProbeConfig {
+                allow_private: true,
+                timeout: ANSWER_WITHIN,
+                ..ProbeConfig::default()
+            })
+            .map_err(|_| "The Hub could not set up a secure connection.".to_owned())
+        })
+        .as_ref()
+        .map_err(Clone::clone)?;
     let host = || {
         let uri: Option<Uri> = target.parse().ok();
         let host = uri.and_then(|uri| uri.host().map(str::to_owned));
