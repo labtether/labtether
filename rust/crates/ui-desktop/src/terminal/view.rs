@@ -15,7 +15,7 @@ use gpui::{
 
 use super::element::{GlyphCache, TerminalElement, room_for};
 use super::keys::{self, Mouse};
-use super::link::{INPUT_PIECE, Line, Shared};
+use super::link::{INPUT_PIECE, Line, PHASE_CONNECTING, PHASE_ENDED, PHASE_OPEN, Shared};
 use super::screen::{GridSize, Phase, Picture, SelectionType, Spot};
 use super::{CopySelection, KEY_CONTEXT, PasteText, ScrollDown, ScrollUp};
 use crate::keybindings::IN_BROWSER;
@@ -137,8 +137,16 @@ impl TerminalView {
         room_for(self.shared.screen().size(), window)
     }
 
+    pub fn is_ended(&self) -> bool {
+        self.shared.phase_code() == PHASE_ENDED
+    }
+
     pub fn phase(&self) -> Phase {
-        self.shared.screen().phase.clone()
+        match self.shared.phase_code() {
+            PHASE_CONNECTING => Phase::Connecting,
+            PHASE_OPEN => Phase::Open,
+            _ => self.shared.screen().phase.clone(),
+        }
     }
 
     /// The window has room for this many cells now.

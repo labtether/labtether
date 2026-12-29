@@ -91,11 +91,11 @@ pub(super) fn different_rows<T, F>(
     row: Row,
     cx: &Context<DesktopShell>,
 ) -> PageView {
-    place.follow(rows);
     if rows.shown_count() <= WHOLE_UP_TO {
         let rows = (0..rows.shown_count()).filter_map(|index| row(ui, index, cx));
         return PageView::new(sheet().children(rows));
     }
+    place.follow(rows);
     let clock = ui.clock.clone();
     let build = move |shell: &mut DesktopShell,
                       index: usize,

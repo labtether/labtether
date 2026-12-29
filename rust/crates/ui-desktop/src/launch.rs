@@ -3,10 +3,13 @@
 //! Reading files, the keychain and certificates can take a while, so none of it happens before
 //! the first frame or on the thread that draws.
 
+use std::sync::{Mutex, PoisonError};
+
 use gpui::{AppContext, Context, Window};
 use labtether_ui_state::{ConnectionState, DesktopState};
+use tokio::sync::oneshot;
 
-use crate::{DesktopShell, HubStore, LiveHubConfig, SavedHub};
+use crate::{Clock, DesktopShell, HubStore, LiveHubConfig, SavedHub};
 
 /// The Hub set up outside the app, in `LABTETHER_*` variables. It wins over a saved one.
 #[derive(Clone)]
@@ -93,6 +96,30 @@ fn look_up(environment: &Environment, store: Option<&HubStore>) -> Found {
     })
 }
 
+static PRELOADED: Mutex<Option<oneshot::Receiver<Found>>> = Mutex::new(None);
+
+/// Starts reading saved Hub config and warming the OS timezone database on a background thread
+/// before the windowing platform boots, so startup overlaps disk I/O with OS initialization.
+pub fn warm_startup(environment: Environment, store: Option<HubStore>) {
+    let (tx, rx) = oneshot::channel();
+    if let Ok(mut slot) = PRELOADED.lock() {
+        *slot = Some(rx);
+    }
+    let _ = std::thread::Builder::new()
+        .name("startup-preload".to_owned())
+        .spawn(move || {
+            let _ = Clock::system();
+            let _ = tx.send(look_up(&environment, store.as_ref()));
+        });
+}
+
+fn take_preloaded() -> Option<oneshot::Receiver<Found>> {
+    PRELOADED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+}
+
 impl DesktopShell {
     /// The app as a person starts it.
     pub fn open(startup: Startup, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -107,7 +134,15 @@ impl DesktopShell {
         let environment = startup.environment;
         let store = shell.store.clone();
         let api_token = environment.api_token.clone();
-        let search = cx.background_spawn(async move { look_up(&environment, store.as_ref()) });
+        let preloaded = take_preloaded();
+        let search = cx.background_spawn(async move {
+            if let Some(rx) = preloaded
+                && let Ok(found) = rx.await
+            {
+                return found;
+            }
+            look_up(&environment, store.as_ref())
+        });
         cx.spawn_in(window, async move |shell, cx| {
             let found = search.await;
             let _ = shell.update_in(cx, |shell, window, cx| {

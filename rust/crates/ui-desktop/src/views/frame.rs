@@ -106,7 +106,8 @@ impl Render for DesktopShell {
                 &self.cancel_focus,
                 cx,
             ))
-            .children(palette::render(&ui, &self.palette_scroll, cx));
+            .children(palette::render(&ui, &self.palette_scroll, cx))
+            .child(labtether_ui_kit::ready(self.font.clone(), window, cx));
         shortcuts(root, cx).into_any_element()
     }
 }

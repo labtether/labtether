@@ -9,8 +9,10 @@ new MutationObserver(() => {
   }
 }).observe(document.body, { childList: true });
 try {
+  // Start downloading the WASM binary concurrently with loading the JS glue module.
+  const wasm = fetch(address("app-wasm"));
   const { default: init } = await import(address("app-js"));
-  await init({ module_or_path: fetch(address("app-wasm")) });
+  await init({ module_or_path: wasm });
 } catch (error) {
   console.error(error);
   say("LabTether did not start in this browser. Reload the page, or open it in a current Chrome, Edge, Firefox or Safari.");

@@ -5,8 +5,8 @@ mod one_file;
 mod transfers;
 
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use labtether_client_core::files::{DeviceFile, DeviceFileKind};
 use labtether_ui_kit::{
@@ -70,14 +70,26 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
 }
 
 fn devices(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
-    let rows: Vec<AnyElement> = ui
+    let places: Vec<usize> = ui
         .state
         .nodes
         .iter()
-        .filter(|node| offers_files(node))
-        .map(|node| {
-            let name = ui.state.device_name(&node.asset_id).to_owned();
-            let device = Target::new(&*node.asset_id, &*name);
+        .enumerate()
+        .filter(|(_, node)| offers_files(node))
+        .map(|(idx, _)| idx)
+        .collect();
+    if places.is_empty() {
+        return PageView::new(
+            sheet().child(empty_state("No connected device offers its files", "")),
+        )
+        .toolbar_if(transfers::render(ui, cx));
+    }
+    let count = places.len();
+    let row = move |ui: &Ui, index: usize, cx: &Context<DesktopShell>| {
+        let node = ui.state.nodes.get(*places.get(index)?)?;
+        let name = ui.state.device_name(&node.asset_id).to_owned();
+        let device = Target::new(&*node.asset_id, &*name);
+        Some(
             clickable(list_row(format!("files-device-{}", node.asset_id)), false)
                 .child(one_line(
                     SharedString::from(name),
@@ -86,15 +98,10 @@ fn devices(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
                 .on_click(on_click(cx, move |shell, _, cx| {
                     shell.open_files_of(device.clone(), cx);
                 }))
-                .into_any_element()
-        })
-        .collect();
-    let body = if rows.is_empty() {
-        sheet().child(empty_state("No connected device offers its files", ""))
-    } else {
-        sheet().children(rows)
+                .into_any_element(),
+        )
     };
-    PageView::new(body).toolbar_if(transfers::render(ui, cx))
+    equal_rows("files-devices", count, None, row, cx).toolbar_if(transfers::render(ui, cx))
 }
 
 /// What a person can do with the files on screen.

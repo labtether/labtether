@@ -87,14 +87,26 @@ impl HubStore {
         token: Option<&str>,
         cx: &mut AsyncApp,
     ) -> io::Result<bool> {
-        let previous = self.load().map(|saved| saved.hub_url);
-        write_private(&self.hub_file(), &serde_json::to_vec_pretty(hub)?)?;
+        let store = self.clone();
+        let hub_to_write = hub.clone();
+        let previous = cx
+            .background_spawn(async move {
+                let prev = store.load().map(|saved| saved.hub_url);
+                let bytes = serde_json::to_vec_pretty(&hub_to_write)?;
+                write_private(&store.hub_file(), &bytes)?;
+                io::Result::Ok(prev)
+            })
+            .await?;
         if let Some(old_url) = previous.filter(|url| *url != hub.hub_url) {
             let removed = cx.update(|cx| cx.delete_credentials(&keychain_name(&old_url)));
             let _ = removed.await;
         }
         let Some(token) = token else {
-            let _ = fs::remove_file(self.token_file());
+            let token_file = self.token_file();
+            cx.background_spawn(async move {
+                let _ = fs::remove_file(token_file);
+            })
+            .await;
             let removed = cx.update(|cx| cx.delete_credentials(&keychain_name(&hub.hub_url)));
             let _ = removed.await;
             return Ok(true);
@@ -107,10 +119,22 @@ impl HubStore {
             )
         });
         if write.await.is_ok() {
-            let _ = fs::remove_file(self.token_file());
+            let token_file = self.token_file();
+            cx.background_spawn(async move {
+                let _ = fs::remove_file(token_file);
+            })
+            .await;
             return Ok(true);
         }
-        Ok(cfg!(unix) && self.token_to_file(&hub.hub_url, token).is_ok())
+        if cfg!(unix) {
+            let store = self.clone();
+            let hub_url = hub.hub_url.clone();
+            let token = token.to_owned();
+            return Ok(cx
+                .background_spawn(async move { store.token_to_file(&hub_url, &token).is_ok() })
+                .await);
+        }
+        Ok(false)
     }
 
     fn token_to_file(&self, hub_url: &str, token: &str) -> io::Result<()> {

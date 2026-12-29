@@ -52,6 +52,9 @@ actions!(
 pub(crate) fn key_bindings(cx: &App) -> Vec<KeyBinding> {
     let context = Some(KEY_CONTEXT);
     let on_mac = cx.platform_info().is_mac();
+    let here = KeyBindingContextPredicate::parse(KEY_CONTEXT)
+        .ok()
+        .map(std::rc::Rc::new);
     let mut bindings: Vec<KeyBinding> = default_keybindings(on_mac)
         .iter()
         .filter_map(|binding| match binding.keystrokes() {
@@ -60,16 +63,7 @@ pub(crate) fn key_bindings(cx: &App) -> Vec<KeyBinding> {
         })
         .filter_map(|key| {
             let keys = key.unparse(cx.platform_info().os);
-            let here = KeyBindingContextPredicate::parse(KEY_CONTEXT).ok()?;
-            KeyBinding::load(
-                &keys,
-                Box::new(NoAction),
-                Some(here.into()),
-                false,
-                None,
-                cx,
-            )
-            .ok()
+            KeyBinding::load(&keys, Box::new(NoAction), here.clone(), false, None, cx).ok()
         })
         .collect();
     bindings.extend([

@@ -76,6 +76,16 @@ impl<T, F> Rows<T, F> {
         self.shown.iter().map(|&index| &self.items[index])
     }
 
+    /// Updates matching items in place without changing order, filter membership, or revision.
+    pub fn update_in_place<U>(&mut self, incoming: Vec<U>, mut apply: impl FnMut(&mut T, U)) {
+        if self.items.len() != incoming.len() {
+            return;
+        }
+        for (slot, next) in self.items.iter_mut().zip(incoming) {
+            apply(slot, next);
+        }
+    }
+
     /// Goes up when the rows may have changed.
     pub const fn revision(&self) -> u64 {
         self.revision

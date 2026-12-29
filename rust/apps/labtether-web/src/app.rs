@@ -5,8 +5,8 @@ use std::borrow::Cow;
 
 use gpui::{App, AppContext, WindowOptions};
 use js_sys::{Array, ArrayBuffer, Promise, Uint8Array};
-use labtether_ui_desktop::DesktopShell;
 use labtether_ui_desktop::keybindings::register_keybindings;
+use labtether_ui_desktop::{DesktopShell, IconAssets};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{HtmlLinkElement, Response};
@@ -21,7 +21,9 @@ pub(crate) fn start() {
     gpui_platform::web_init();
     spawn_local(async {
         match fetch_fonts("font").await {
-            Ok(fonts) => gpui_platform::single_threaded_web().run(|cx| open(fonts, cx)),
+            Ok(fonts) => gpui_platform::single_threaded_web()
+                .with_assets(IconAssets)
+                .run(|cx| open(fonts, cx)),
             Err(_) => say("The Hub did not send all of LabTether. Reload the page."),
         }
     });

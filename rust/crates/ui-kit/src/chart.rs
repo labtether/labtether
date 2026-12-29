@@ -1,19 +1,22 @@
 //! A quiet line chart: one hue, a faint grid, and a break where nothing was measured.
 
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+
 use gpui::{
-    Bounds, Div, InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels, Point, Role,
-    SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, fill, point,
+    Bounds, Div, InteractiveElement, IntoElement, ParentElement, Path, PathBuilder, Pixels, Point,
+    Role, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, fill, point,
     prelude::FluentBuilder, px, size,
 };
 
-use crate::color::solid;
+use crate::color::{colors, solid};
 use crate::layout::sheet;
 use crate::text::TextStyles;
-use crate::tokens::{Rgb, theme};
+use crate::tokens::Rgb;
 
 const HEIGHT: f32 = 96.0;
 /// Room for "400 MiB/s" right of the plot.
 const LABELS_WIDTH: f32 = 68.0;
+const PATH_CACHE_CAPACITY: usize = 32;
 
 /// What a [`line_chart`] draws.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -31,6 +34,25 @@ pub struct LineChart {
     /// Words at both ends of the time line.
     pub times: [SharedString; 2],
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PathCacheKey {
+    points_hash: u64,
+    points_len: usize,
+    from: i64,
+    to: i64,
+    top_bits: u64,
+    gap: i64,
+    origin_x: u32,
+    origin_y: u32,
+    width: u32,
+    height: u32,
+}
+
+type CachedRuns = Arc<[(Option<Path>, Option<Path>)]>;
+
+static PATH_CACHE: LazyLock<Mutex<Vec<(PathCacheKey, CachedRuns)>>> =
+    LazyLock::new(|| Mutex::new(Vec::with_capacity(PATH_CACHE_CAPACITY)));
 
 /// A sheet with a name, the latest value and its chart. Without points it shows only `value`,
 /// which then says why.
@@ -50,7 +72,7 @@ pub fn chart_card(
                 .text_readout()
                 .when_some(value_color, |text, color| text.text_color(solid(color)))
                 .when(chart.is_none(), |text| {
-                    text.text_body().text_color(solid(theme().text3))
+                    text.text_body().text_color(colors().text3)
                 })
                 .child(value.clone()),
         );
@@ -111,18 +133,58 @@ pub fn line_chart(words: impl Into<SharedString>, chart: LineChart) -> impl Into
 }
 
 fn paint(chart: &LineChart, bounds: Bounds<Pixels>, window: &mut Window) {
+    let palette = colors();
     let line = |y: f32| {
         let origin = bounds.origin + point(px(0.0), bounds.size.height * y - px(1.0) * y);
         Bounds::new(origin, size(bounds.size.width, px(1.0)))
     };
     for y in [0.0, 0.5] {
-        window.paint_quad(fill(line(y), solid(theme().chart_grid)));
+        window.paint_quad(fill(line(y), palette.chart_grid));
     }
-    window.paint_quad(fill(line(1.0), solid(theme().field_line)));
+    window.paint_quad(fill(line(1.0), palette.field_line));
+    if chart.points.is_empty() {
+        return;
+    }
+    let runs = cached_paths(chart, bounds);
+    for (area, stroke) in runs.iter() {
+        if let Some(area) = area {
+            window.paint_path(area.clone(), palette.chart_fill);
+        }
+        if let Some(stroke) = stroke {
+            window.paint_path(stroke.clone(), palette.chart);
+        }
+    }
+}
+
+fn cached_paths(chart: &LineChart, bounds: Bounds<Pixels>) -> CachedRuns {
+    let key = cache_key(chart, bounds);
+    {
+        let mut cache = PATH_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(pos) = cache.iter().position(|(k, _)| *k == key) {
+            let entry = cache.remove(pos);
+            let runs = Arc::clone(&entry.1);
+            cache.push(entry);
+            return runs;
+        }
+    }
+    let built: CachedRuns = Arc::from(build_paths(chart, bounds));
+    let mut cache = PATH_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+    if cache.len() >= PATH_CACHE_CAPACITY {
+        cache.remove(0);
+    }
+    cache.push((key, Arc::clone(&built)));
+    built
+}
+
+fn build_paths(chart: &LineChart, bounds: Bounds<Pixels>) -> Vec<(Option<Path>, Option<Path>)> {
     let bottom = bounds.bottom();
+    let max_buckets = (f32::from(bounds.size.width).ceil() as usize).clamp(64, 1_200);
+    let mut out = Vec::new();
+    let mut reduced = Vec::new();
     for run in chart.points.chunk_by(|a, b| b.0 - a.0 <= chart.gap) {
+        decimate_min_max(run, max_buckets, &mut reduced);
         let mut places: Vec<Point<Pixels>> =
-            run.iter().map(|&at| place(chart, at, bounds)).collect();
+            reduced.iter().map(|&at| place(chart, at, bounds)).collect();
         // One lonely point is a short line, or nobody would see it.
         if let [only] = places[..] {
             places = vec![
@@ -140,12 +202,76 @@ fn paint(chart: &LineChart, bounds: Bounds<Pixels>, window: &mut Window) {
         }
         area.line_to(point(places[places.len() - 1].x, bottom));
         area.close();
-        if let Ok(area) = area.build() {
-            window.paint_path(area, solid(theme().chart_fill));
+        out.push((area.build().ok(), line.build().ok()));
+    }
+    out
+}
+
+/// Reduces a dense run to at most `2 * max_buckets + 2` points by emitting the min and max value
+/// inside each bucket in chronological order so spikes and dips remain visually exact.
+fn decimate_min_max(run: &[(i64, f64)], max_buckets: usize, out: &mut Vec<(i64, f64)>) {
+    out.clear();
+    if run.len() <= max_buckets.saturating_mul(2).saturating_add(2) {
+        out.extend_from_slice(run);
+        return;
+    }
+    let last = run.len() - 1;
+    out.push(run[0]);
+    let interior = &run[1..last];
+    let step = interior.len() as f64 / max_buckets as f64;
+    for bucket in 0..max_buckets {
+        let start = (bucket as f64 * step) as usize;
+        let end = (((bucket + 1) as f64 * step) as usize)
+            .max(start + 1)
+            .min(interior.len());
+        if start >= end {
+            continue;
         }
-        if let Ok(line) = line.build() {
-            window.paint_path(line, solid(theme().chart));
+        let slice = &interior[start..end];
+        let (mut min_i, mut max_i) = (0, 0);
+        let (mut min_v, mut max_v) = (slice[0].1, slice[0].1);
+        for (i, &(_, v)) in slice.iter().enumerate().skip(1) {
+            if v < min_v {
+                min_v = v;
+                min_i = i;
+            }
+            if v > max_v {
+                max_v = v;
+                max_i = i;
+            }
         }
+        if min_i == max_i {
+            out.push(slice[min_i]);
+        } else if min_i < max_i {
+            out.push(slice[min_i]);
+            out.push(slice[max_i]);
+        } else {
+            out.push(slice[max_i]);
+            out.push(slice[min_i]);
+        }
+    }
+    out.push(run[last]);
+}
+
+fn cache_key(chart: &LineChart, bounds: Bounds<Pixels>) -> PathCacheKey {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for &(t, v) in &chart.points {
+        hash ^= t as u64;
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+        hash ^= v.to_bits();
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    PathCacheKey {
+        points_hash: hash,
+        points_len: chart.points.len(),
+        from: chart.from,
+        to: chart.to,
+        top_bits: chart.top.to_bits(),
+        gap: chart.gap,
+        origin_x: f32::from(bounds.origin.x).to_bits(),
+        origin_y: f32::from(bounds.origin.y).to_bits(),
+        width: f32::from(bounds.size.width).to_bits(),
+        height: f32::from(bounds.size.height).to_bits(),
     }
 }
 
@@ -180,5 +306,21 @@ mod tests {
             let place = place(&chart, at, bounds);
             assert_eq!((f32::from(place.x), f32::from(place.y)), expected);
         }
+    }
+
+    /// Risk: min-max decimation drops a spike, reorders timestamps, or exceeds its vertex cap.
+    #[test]
+    fn min_max_decimation_preserves_endpoints_order_and_extremes() {
+        let mut pts: Vec<(i64, f64)> = (0..1_440).map(|i| (i * 60, 20.0)).collect();
+        pts[512] = (512 * 60, 99.5);
+        pts[515] = (515 * 60, 1.25);
+        let mut out = Vec::new();
+        decimate_min_max(&pts, 120, &mut out);
+        assert!(out.len() <= 242);
+        assert_eq!(out.first(), pts.first());
+        assert_eq!(out.last(), pts.last());
+        assert!(out.windows(2).all(|w| w[0].0 < w[1].0));
+        assert!(out.iter().any(|&(_, v)| (v - 99.5).abs() < f64::EPSILON));
+        assert!(out.iter().any(|&(_, v)| (v - 1.25).abs() < f64::EPSILON));
     }
 }

@@ -8,7 +8,7 @@ use labtether_ui_state::{HubAction, Target};
 
 use super::{line, not_there, size_words, toolbar};
 use crate::DesktopShell;
-use crate::views::long_list::{Row, equal_rows};
+use crate::views::long_list::equal_rows;
 use crate::views::parts::{ActionMenu, DOT, on_click, row_end};
 use crate::views::{PageView, Ui};
 
@@ -21,11 +21,28 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
             empty_state("No images", "")
         }
     };
-    let image_row: Row = |ui, index, cx| {
-        let image = ui.state.infra.docker.shown_images().nth(index)?;
+    let unused_only = docker.unused_images_only;
+    let indices: Vec<usize> = docker
+        .images
+        .as_ref()
+        .and_then(|list| list.as_ref().ok())
+        .map(|list| {
+            list.images
+                .iter()
+                .enumerate()
+                .filter(|(_, image)| !unused_only || image.used_by.is_empty())
+                .map(|(idx, _)| idx)
+                .collect()
+        })
+        .unwrap_or_default();
+    let count = indices.len();
+    let image_row = move |ui: &Ui, index: usize, cx: &Context<DesktopShell>| {
+        let raw_idx = *indices.get(index)?;
+        let list = ui.state.infra.docker.images.as_ref()?.as_ref().ok()?;
+        let image = list.images.get(raw_idx)?;
         Some(row(ui, image, index, cx).into_any_element())
     };
-    let page = match docker.shown_images().count() {
+    let page = match count {
         0 => not_there(ui, &docker.images, empty, cx),
         count => equal_rows("images", count, None, image_row, cx),
     };

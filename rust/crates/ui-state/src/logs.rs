@@ -37,11 +37,20 @@ impl LogLevelFilter {
 
     /// Returns true when `level` meets the filter threshold (`Warn` includes warn and error).
     pub fn matches(self, level: &str) -> bool {
-        let n = level.trim().to_ascii_lowercase();
-        let err = matches!(n.as_str(), "error" | "err" | "fatal" | "critical" | "crit");
+        if self == Self::All {
+            return true;
+        }
+        let n = level.trim();
+        let err = n.eq_ignore_ascii_case("error")
+            || n.eq_ignore_ascii_case("err")
+            || n.eq_ignore_ascii_case("fatal")
+            || n.eq_ignore_ascii_case("critical")
+            || n.eq_ignore_ascii_case("crit");
         match self {
             Self::All => true,
-            Self::Warn => err || matches!(n.as_str(), "warn" | "warning"),
+            Self::Warn => {
+                err || n.eq_ignore_ascii_case("warn") || n.eq_ignore_ascii_case("warning")
+            }
             Self::Error => err,
         }
     }
@@ -80,13 +89,26 @@ impl RowFilter<LogRow> for LogFilter {
 
 /// Whether `text` holds `needle`, no matter the case.
 pub(crate) fn contains_ignoring_case(text: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
     if needle.is_ascii() {
         // The usual case, without a copy of every line.
-        let (text, needle) = (text.as_bytes(), needle.as_bytes());
-        return needle.is_empty()
-            || text
-                .windows(needle.len())
-                .any(|part| part.eq_ignore_ascii_case(needle));
+        let (hay, pat) = (text.as_bytes(), needle.as_bytes());
+        if hay.len() < pat.len() {
+            return false;
+        }
+        let first = pat[0];
+        let rest = &pat[1..];
+        let limit = hay.len() - pat.len();
+        for i in 0..=limit {
+            if hay[i].eq_ignore_ascii_case(&first)
+                && hay[i + 1..i + pat.len()].eq_ignore_ascii_case(rest)
+            {
+                return true;
+            }
+        }
+        return false;
     }
     text.to_lowercase().contains(&needle.to_lowercase())
 }

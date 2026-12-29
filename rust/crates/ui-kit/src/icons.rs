@@ -1,6 +1,11 @@
 //! Line icons. Each is drawn in the colour of the text around it.
+//!
+//! Register [`IconAssets`] on the GPUI application via `.with_assets(IconAssets)` so every icon
+//! renders through a static asset path with zero per-frame hashing or byte copying.
 
-use gpui::{Hsla, IntoElement, Styled, px, svg};
+use std::borrow::Cow;
+
+use gpui::{AssetSource, Hsla, IntoElement, SharedString, Styled, px, svg};
 
 macro_rules! icon_svg {
     ($path:literal) => {
@@ -48,6 +53,107 @@ pub enum Icon {
 }
 
 impl Icon {
+    pub(crate) const ALL: [Self; 29] = [
+        Self::Dashboard,
+        Self::Alerts,
+        Self::Devices,
+        Self::Services,
+        Self::Containers,
+        Self::Topology,
+        Self::Groups,
+        Self::Terminal,
+        Self::Files,
+        Self::RemoteView,
+        Self::Logs,
+        Self::Health,
+        Self::Actions,
+        Self::Schedules,
+        Self::Webhooks,
+        Self::Users,
+        Self::Security,
+        Self::AuditLog,
+        Self::Settings,
+        Self::Search,
+        Self::Close,
+        Self::More,
+        Self::Check,
+        Self::Refresh,
+        Self::File,
+        Self::Up,
+        Self::Right,
+        Self::Down,
+        Self::Plus,
+    ];
+
+    pub(crate) const fn asset_path(self) -> &'static str {
+        match self {
+            Self::Dashboard => "icons/dashboard.svg",
+            Self::Alerts => "icons/alerts.svg",
+            Self::Devices => "icons/devices.svg",
+            Self::Services => "icons/services.svg",
+            Self::Containers => "icons/containers.svg",
+            Self::Topology => "icons/topology.svg",
+            Self::Groups => "icons/groups.svg",
+            Self::Terminal => "icons/terminal.svg",
+            Self::Files => "icons/files.svg",
+            Self::RemoteView => "icons/remote-view.svg",
+            Self::Logs => "icons/logs.svg",
+            Self::Health => "icons/health.svg",
+            Self::Actions => "icons/actions.svg",
+            Self::Schedules => "icons/schedules.svg",
+            Self::Webhooks => "icons/webhooks.svg",
+            Self::Users => "icons/users.svg",
+            Self::Security => "icons/security.svg",
+            Self::AuditLog => "icons/audit-log.svg",
+            Self::Settings => "icons/settings.svg",
+            Self::Search => "icons/search.svg",
+            Self::Close => "icons/close.svg",
+            Self::More => "icons/more.svg",
+            Self::Check => "icons/check.svg",
+            Self::Refresh => "icons/refresh.svg",
+            Self::File => "icons/file.svg",
+            Self::Up => "icons/up.svg",
+            Self::Right => "icons/right.svg",
+            Self::Down => "icons/down.svg",
+            Self::Plus => "icons/plus.svg",
+        }
+    }
+
+    fn from_asset_path(path: &str) -> Option<Self> {
+        match path {
+            "icons/dashboard.svg" => Some(Self::Dashboard),
+            "icons/alerts.svg" => Some(Self::Alerts),
+            "icons/devices.svg" => Some(Self::Devices),
+            "icons/services.svg" => Some(Self::Services),
+            "icons/containers.svg" => Some(Self::Containers),
+            "icons/topology.svg" => Some(Self::Topology),
+            "icons/groups.svg" => Some(Self::Groups),
+            "icons/terminal.svg" => Some(Self::Terminal),
+            "icons/files.svg" => Some(Self::Files),
+            "icons/remote-view.svg" => Some(Self::RemoteView),
+            "icons/logs.svg" => Some(Self::Logs),
+            "icons/health.svg" => Some(Self::Health),
+            "icons/actions.svg" => Some(Self::Actions),
+            "icons/schedules.svg" => Some(Self::Schedules),
+            "icons/webhooks.svg" => Some(Self::Webhooks),
+            "icons/users.svg" => Some(Self::Users),
+            "icons/security.svg" => Some(Self::Security),
+            "icons/audit-log.svg" => Some(Self::AuditLog),
+            "icons/settings.svg" => Some(Self::Settings),
+            "icons/search.svg" => Some(Self::Search),
+            "icons/close.svg" => Some(Self::Close),
+            "icons/more.svg" => Some(Self::More),
+            "icons/check.svg" => Some(Self::Check),
+            "icons/refresh.svg" => Some(Self::Refresh),
+            "icons/file.svg" => Some(Self::File),
+            "icons/up.svg" => Some(Self::Up),
+            "icons/right.svg" => Some(Self::Right),
+            "icons/down.svg" => Some(Self::Down),
+            "icons/plus.svg" => Some(Self::Plus),
+            _ => None,
+        }
+    }
+
     const fn svg(self) -> &'static str {
         match self {
             Self::Dashboard => icon_svg!(
@@ -121,11 +227,54 @@ impl Icon {
     }
 }
 
+/// Static GPUI [`AssetSource`] serving LabTether's built-in SVG line icons with zero allocation.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct IconAssets;
+
+impl AssetSource for IconAssets {
+    fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        Ok(Icon::from_asset_path(path).map(|icon| Cow::Borrowed(icon.svg().as_bytes())))
+    }
+
+    fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
+        if path.is_empty() || path == "icons" {
+            Ok(Icon::ALL
+                .iter()
+                .map(|icon| SharedString::new_static(icon.asset_path()))
+                .collect())
+        } else {
+            Ok(Vec::new())
+        }
+    }
+}
+
 /// An icon at `size` pixels.
 pub fn icon(icon: Icon, size: f32, color: Hsla) -> impl IntoElement {
     svg()
-        .data(icon.svg().as_bytes())
+        .path(SharedString::new_static(icon.asset_path()))
         .size(px(size))
         .flex_none()
         .text_color(color)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Risk: a newly added icon variant is missing from `IconAssets`, rendering blank in production.
+    #[test]
+    fn every_icon_loads_from_static_asset_source() {
+        for item in Icon::ALL {
+            let path = item.asset_path();
+            assert_eq!(Icon::from_asset_path(path), Some(item));
+            let bytes = IconAssets.load(path).expect("load").expect("present");
+            assert!(bytes.starts_with(b"<svg "));
+        }
+        assert!(
+            IconAssets
+                .load("icons/missing.svg")
+                .expect("load")
+                .is_none()
+        );
+    }
 }
