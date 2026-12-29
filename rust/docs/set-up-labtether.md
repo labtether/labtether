@@ -35,7 +35,6 @@ LABTETHER_BIND_HOST=0.0.0.0
 LABTETHER_ADMIN_PASSWORD=$(openssl rand -hex 12)
 LABTETHER_API_TOKEN=$(openssl rand -hex 32)
 LABTETHER_AGENT_TOKEN=$(openssl rand -hex 32)
-POSTGRES_PASSWORD=$(openssl rand -hex 24)
 TZ=$(timedatectl show --property=Timezone --value || echo UTC)
 EOF
 ```
@@ -47,8 +46,11 @@ EOF
 | `LABTETHER_ADMIN_PASSWORD` | The password of the account `admin`, which the first start creates. At least 12 characters. |
 | `LABTETHER_API_TOKEN` | Full access to the Hub, for the CLI and other programs. It also makes the first account. |
 | `LABTETHER_AGENT_TOKEN` | Devices connect with it. |
-| `POSTGRES_PASSWORD` | The database password. Letters and numbers only. |
 | `TZ` | The time zone of the times in notifications, such as `Europe/Berlin`. |
+
+By default, the Hub stores everything in a built-in SQLite (WAL mode) database at `/var/lib/labtether/hub.db` inside the `hub-data` volume. No separate database container is needed.
+
+To use PostgreSQL 19 instead, download `docker-compose.postgres.yml` beside `compose.yml`, add `POSTGRES_PASSWORD=$(openssl rand -hex 24)` to `.env`, and start with `docker compose -f compose.yml -f docker-compose.postgres.yml up -d`.
 
 Keep a copy of `.env` somewhere safe.
 

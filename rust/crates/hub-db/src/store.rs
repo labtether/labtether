@@ -19,6 +19,8 @@ pub type StoreFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, StoreError>>
 pub enum StoreError {
     #[error("record not found: {0}")]
     NotFound(String),
+    #[error("invalid database configuration: {0}")]
+    InvalidConfig(String),
     #[error("invalid snapshot: {0}")]
     InvalidSnapshot(String),
     #[error("store lock poisoned")]

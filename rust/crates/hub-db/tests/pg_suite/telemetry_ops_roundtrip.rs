@@ -367,7 +367,7 @@ async fn verify_ops(repo: &PgTelemetryOpsRepo) {
     let (plan_status, plan_scopes): (String, Json<Vec<String>>) =
         sqlx::query_as("SELECT status, scopes FROM update_plans WHERE plan_id = $1")
             .bind("plan-01")
-            .fetch_one(repo.pool())
+            .fetch_one(repo.pool().as_postgres().expect("postgres pool"))
             .await
             .expect("read update plan");
     assert_eq!(plan_status, "running");
@@ -393,7 +393,7 @@ async fn verify_ops(repo: &PgTelemetryOpsRepo) {
          FROM power_requests WHERE request_id = $1",
     )
     .bind("pwr-01")
-    .fetch_one(repo.pool())
+    .fetch_one(repo.pool().as_postgres().expect("postgres pool"))
     .await
     .expect("read power request");
     assert_eq!(stored_power, power);

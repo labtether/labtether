@@ -3,7 +3,6 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::Postgres;
 use sqlx::types::Json;
 
 use super::{PgTelemetryOpsError, PgTelemetryOpsRepo, validate_one_of};
@@ -198,53 +197,58 @@ impl PgTelemetryOpsRepo {
             &service.health_status,
             SERVICE_HEALTH_STATUSES,
         )?;
-        sqlx::query::<Postgres>(
-            "INSERT INTO service_catalog ( \
-                 service_id, name, category, asset_id, group_name, endpoint_url, port, \
-                 health_path, health_status, last_checked_unix, tags, created_unix, updated_unix \
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) \
-             ON CONFLICT (service_id) DO UPDATE SET \
-                 name = EXCLUDED.name, \
-                 category = EXCLUDED.category, \
-                 asset_id = EXCLUDED.asset_id, \
-                 group_name = EXCLUDED.group_name, \
-                 endpoint_url = EXCLUDED.endpoint_url, \
-                 port = EXCLUDED.port, \
-                 health_path = EXCLUDED.health_path, \
-                 health_status = EXCLUDED.health_status, \
-                 last_checked_unix = EXCLUDED.last_checked_unix, \
-                 tags = EXCLUDED.tags, \
-                 updated_unix = EXCLUDED.updated_unix",
-        )
-        .bind(&service.service_id)
-        .bind(&service.name)
-        .bind(&service.category)
-        .bind(&service.asset_id)
-        .bind(&service.group_name)
-        .bind(&service.endpoint_url)
-        .bind(service.port)
-        .bind(&service.health_path)
-        .bind(&service.health_status)
-        .bind(service.last_checked_unix)
-        .bind(Json(&service.tags))
-        .bind(service.created_unix)
-        .bind(service.updated_unix)
-        .execute(&self.pool)
-        .await?;
+        crate::dispatch_pool!(&self.pool, |pool| {
+            sqlx::query(
+                "INSERT INTO service_catalog ( \
+                     service_id, name, category, asset_id, group_name, endpoint_url, port, \
+                     health_path, health_status, last_checked_unix, tags, created_unix, updated_unix \
+                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) \
+                 ON CONFLICT (service_id) DO UPDATE SET \
+                     name = EXCLUDED.name, \
+                     category = EXCLUDED.category, \
+                     asset_id = EXCLUDED.asset_id, \
+                     group_name = EXCLUDED.group_name, \
+                     endpoint_url = EXCLUDED.endpoint_url, \
+                     port = EXCLUDED.port, \
+                     health_path = EXCLUDED.health_path, \
+                     health_status = EXCLUDED.health_status, \
+                     last_checked_unix = EXCLUDED.last_checked_unix, \
+                     tags = EXCLUDED.tags, \
+                     updated_unix = EXCLUDED.updated_unix",
+            )
+            .bind(&service.service_id)
+            .bind(&service.name)
+            .bind(&service.category)
+            .bind(&service.asset_id)
+            .bind(&service.group_name)
+            .bind(&service.endpoint_url)
+            .bind(service.port)
+            .bind(&service.health_path)
+            .bind(&service.health_status)
+            .bind(service.last_checked_unix)
+            .bind(Json(&service.tags))
+            .bind(service.created_unix)
+            .bind(service.updated_unix)
+            .execute(pool)
+            .await
+            .map(|_| ())
+        })?;
         Ok(())
     }
 
     /// Lists all cataloged services ordered by `service_id`.
     pub async fn list_services(&self) -> Result<Vec<PgServiceCatalogRow>, PgTelemetryOpsError> {
-        let rows = sqlx::query_as::<Postgres, RawServiceCatalogRow>(
-            "SELECT \
-                 service_id, name, category, asset_id, group_name, endpoint_url, port, \
-                 health_path, health_status, last_checked_unix, tags, created_unix, updated_unix \
-             FROM service_catalog \
-             ORDER BY service_id ASC",
-        )
-        .fetch_all(&self.pool)
-        .await?;
+        let rows = crate::dispatch_pool!(&self.pool, |pool| {
+            sqlx::query_as::<_, RawServiceCatalogRow>(
+                "SELECT \
+                     service_id, name, category, asset_id, group_name, endpoint_url, port, \
+                     health_path, health_status, last_checked_unix, tags, created_unix, updated_unix \
+                 FROM service_catalog \
+                 ORDER BY service_id ASC",
+            )
+            .fetch_all(pool)
+            .await
+        })?;
         Ok(rows.into_iter().map(PgServiceCatalogRow::from).collect())
     }
 
@@ -267,53 +271,58 @@ impl PgTelemetryOpsRepo {
                 reason: "must be at least 1".to_owned(),
             });
         }
-        sqlx::query::<Postgres>(
-            "INSERT INTO update_plans ( \
-                 plan_id, name, strategy, batch_size, failure_threshold, status, halt_reason, \
-                 scopes, dry_run, created_by, created_unix, updated_unix, completed_unix \
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) \
-             ON CONFLICT (plan_id) DO UPDATE SET \
-                 name = EXCLUDED.name, \
-                 strategy = EXCLUDED.strategy, \
-                 batch_size = EXCLUDED.batch_size, \
-                 failure_threshold = EXCLUDED.failure_threshold, \
-                 status = EXCLUDED.status, \
-                 halt_reason = EXCLUDED.halt_reason, \
-                 scopes = EXCLUDED.scopes, \
-                 dry_run = EXCLUDED.dry_run, \
-                 created_by = EXCLUDED.created_by, \
-                 updated_unix = EXCLUDED.updated_unix, \
-                 completed_unix = EXCLUDED.completed_unix",
-        )
-        .bind(&plan.plan_id)
-        .bind(&plan.name)
-        .bind(&plan.strategy)
-        .bind(plan.batch_size)
-        .bind(plan.failure_threshold)
-        .bind(&plan.status)
-        .bind(&plan.halt_reason)
-        .bind(Json(&plan.scopes))
-        .bind(plan.dry_run)
-        .bind(&plan.created_by)
-        .bind(plan.created_unix)
-        .bind(plan.updated_unix)
-        .bind(plan.completed_unix)
-        .execute(&self.pool)
-        .await?;
+        crate::dispatch_pool!(&self.pool, |pool| {
+            sqlx::query(
+                "INSERT INTO update_plans ( \
+                     plan_id, name, strategy, batch_size, failure_threshold, status, halt_reason, \
+                     scopes, dry_run, created_by, created_unix, updated_unix, completed_unix \
+                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) \
+                 ON CONFLICT (plan_id) DO UPDATE SET \
+                     name = EXCLUDED.name, \
+                     strategy = EXCLUDED.strategy, \
+                     batch_size = EXCLUDED.batch_size, \
+                     failure_threshold = EXCLUDED.failure_threshold, \
+                     status = EXCLUDED.status, \
+                     halt_reason = EXCLUDED.halt_reason, \
+                     scopes = EXCLUDED.scopes, \
+                     dry_run = EXCLUDED.dry_run, \
+                     created_by = EXCLUDED.created_by, \
+                     updated_unix = EXCLUDED.updated_unix, \
+                     completed_unix = EXCLUDED.completed_unix",
+            )
+            .bind(&plan.plan_id)
+            .bind(&plan.name)
+            .bind(&plan.strategy)
+            .bind(plan.batch_size)
+            .bind(plan.failure_threshold)
+            .bind(&plan.status)
+            .bind(&plan.halt_reason)
+            .bind(Json(&plan.scopes))
+            .bind(plan.dry_run)
+            .bind(&plan.created_by)
+            .bind(plan.created_unix)
+            .bind(plan.updated_unix)
+            .bind(plan.completed_unix)
+            .execute(pool)
+            .await
+            .map(|_| ())
+        })?;
         Ok(())
     }
 
     /// Lists all staged update plans ordered newest first.
     pub async fn list_update_plans(&self) -> Result<Vec<PgUpdatePlanRow>, PgTelemetryOpsError> {
-        let rows = sqlx::query_as::<Postgres, RawUpdatePlanRow>(
-            "SELECT \
-                 plan_id, name, strategy, batch_size, failure_threshold, status, halt_reason, \
-                 scopes, dry_run, created_by, created_unix, updated_unix, completed_unix \
-             FROM update_plans \
-             ORDER BY created_unix DESC, plan_id ASC",
-        )
-        .fetch_all(&self.pool)
-        .await?;
+        let rows = crate::dispatch_pool!(&self.pool, |pool| {
+            sqlx::query_as::<_, RawUpdatePlanRow>(
+                "SELECT \
+                     plan_id, name, strategy, batch_size, failure_threshold, status, halt_reason, \
+                     scopes, dry_run, created_by, created_unix, updated_unix, completed_unix \
+                 FROM update_plans \
+                 ORDER BY created_unix DESC, plan_id ASC",
+            )
+            .fetch_all(pool)
+            .await
+        })?;
         Ok(rows.into_iter().map(PgUpdatePlanRow::from).collect())
     }
 
@@ -322,42 +331,50 @@ impl PgTelemetryOpsRepo {
         &self,
         progress: &PgUpdatePlanProgress,
     ) -> Result<bool, PgTelemetryOpsError> {
-        let result = sqlx::query::<Postgres>(
-            "UPDATE update_plans \
-             SET plan_state = $2, plan_targets = $3, plan_results = $4 \
-             WHERE plan_id = $1",
-        )
-        .bind(&progress.plan_id)
-        .bind(&progress.plan_state)
-        .bind(&progress.plan_targets)
-        .bind(&progress.plan_results)
-        .execute(&self.pool)
-        .await?;
-        Ok(result.rows_affected() > 0)
+        let affected = crate::dispatch_pool!(&self.pool, |pool| {
+            sqlx::query(
+                "UPDATE update_plans \
+                 SET plan_state = $2, plan_targets = $3, plan_results = $4 \
+                 WHERE plan_id = $1",
+            )
+            .bind(&progress.plan_id)
+            .bind(&progress.plan_state)
+            .bind(&progress.plan_targets)
+            .bind(&progress.plan_results)
+            .execute(pool)
+            .await
+            .map(|r| r.rows_affected())
+        })?;
+        Ok(affected > 0)
     }
 
     /// Lists the progress of every update plan that has any.
     pub async fn list_update_plan_progress(
         &self,
     ) -> Result<Vec<PgUpdatePlanProgress>, PgTelemetryOpsError> {
-        let rows = sqlx::query_as::<Postgres, PgUpdatePlanProgress>(
-            "SELECT plan_id, plan_state, plan_targets, plan_results \
-             FROM update_plans \
-             WHERE plan_state IS NOT NULL AND plan_targets IS NOT NULL \
-                 AND plan_results IS NOT NULL",
-        )
-        .fetch_all(&self.pool)
-        .await?;
+        let rows = crate::dispatch_pool!(&self.pool, |pool| {
+            sqlx::query_as::<_, PgUpdatePlanProgress>(
+                "SELECT plan_id, plan_state, plan_targets, plan_results \
+                 FROM update_plans \
+                 WHERE plan_state IS NOT NULL AND plan_targets IS NOT NULL \
+                     AND plan_results IS NOT NULL",
+            )
+            .fetch_all(pool)
+            .await
+        })?;
         Ok(rows)
     }
 
     /// Deletes an update plan by `plan_id`. Returns `true` if a row was removed.
     pub async fn delete_update_plan(&self, plan_id: &str) -> Result<bool, PgTelemetryOpsError> {
-        let result = sqlx::query::<Postgres>("DELETE FROM update_plans WHERE plan_id = $1")
-            .bind(plan_id)
-            .execute(&self.pool)
-            .await?;
-        Ok(result.rows_affected() > 0)
+        let affected = crate::dispatch_pool!(&self.pool, |pool| {
+            sqlx::query("DELETE FROM update_plans WHERE plan_id = $1")
+                .bind(plan_id)
+                .execute(pool)
+                .await
+                .map(|r| r.rows_affected())
+        })?;
+        Ok(affected > 0)
     }
 
     /// Lists power action audit rows, optionally filtered by `asset_id`.
@@ -365,17 +382,32 @@ impl PgTelemetryOpsRepo {
         &self,
         asset_id: Option<&str>,
     ) -> Result<Vec<PgPowerRequestRow>, PgTelemetryOpsError> {
-        let rows = sqlx::query_as::<Postgres, PgPowerRequestRow>(
-            "SELECT \
-                 request_id, asset_id, action, status, actor_id, reason, mac_address, \
-                 created_unix, updated_unix \
-             FROM power_requests \
-             WHERE ($1::TEXT IS NULL OR asset_id = $1) \
-             ORDER BY created_unix DESC, request_id ASC",
-        )
-        .bind(asset_id)
-        .fetch_all(&self.pool)
-        .await?;
+        let rows = match asset_id {
+            Some(id) => crate::dispatch_pool!(&self.pool, |pool| {
+                sqlx::query_as::<_, PgPowerRequestRow>(
+                    "SELECT \
+                         request_id, asset_id, action, status, actor_id, reason, mac_address, \
+                         created_unix, updated_unix \
+                     FROM power_requests \
+                     WHERE asset_id = $1 \
+                     ORDER BY created_unix DESC, request_id ASC",
+                )
+                .bind(id)
+                .fetch_all(pool)
+                .await
+            })?,
+            None => crate::dispatch_pool!(&self.pool, |pool| {
+                sqlx::query_as::<_, PgPowerRequestRow>(
+                    "SELECT \
+                         request_id, asset_id, action, status, actor_id, reason, mac_address, \
+                         created_unix, updated_unix \
+                     FROM power_requests \
+                     ORDER BY created_unix DESC, request_id ASC",
+                )
+                .fetch_all(pool)
+                .await
+            })?,
+        };
         Ok(rows)
     }
 
@@ -386,23 +418,26 @@ impl PgTelemetryOpsRepo {
     ) -> Result<(), PgTelemetryOpsError> {
         validate_one_of("action", &request.action, POWER_ACTIONS)?;
         validate_one_of("status", &request.status, POWER_STATUSES)?;
-        sqlx::query::<Postgres>(
-            "INSERT INTO power_requests ( \
-                 request_id, asset_id, action, status, actor_id, reason, mac_address, \
-                 created_unix, updated_unix \
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-        )
-        .bind(&request.request_id)
-        .bind(&request.asset_id)
-        .bind(&request.action)
-        .bind(&request.status)
-        .bind(&request.actor_id)
-        .bind(&request.reason)
-        .bind(&request.mac_address)
-        .bind(request.created_unix)
-        .bind(request.updated_unix)
-        .execute(&self.pool)
-        .await?;
+        crate::dispatch_pool!(&self.pool, |pool| {
+            sqlx::query(
+                "INSERT INTO power_requests ( \
+                     request_id, asset_id, action, status, actor_id, reason, mac_address, \
+                     created_unix, updated_unix \
+                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+            )
+            .bind(&request.request_id)
+            .bind(&request.asset_id)
+            .bind(&request.action)
+            .bind(&request.status)
+            .bind(&request.actor_id)
+            .bind(&request.reason)
+            .bind(&request.mac_address)
+            .bind(request.created_unix)
+            .bind(request.updated_unix)
+            .execute(pool)
+            .await
+            .map(|_| ())
+        })?;
         Ok(())
     }
 
@@ -413,25 +448,28 @@ impl PgTelemetryOpsRepo {
     ) -> Result<(), PgTelemetryOpsError> {
         validate_one_of("value_type", &setting.value_type, SETTING_VALUE_TYPES)?;
         validate_one_of("source", &setting.source, SETTING_SOURCES)?;
-        sqlx::query::<Postgres>(
-            "INSERT INTO runtime_settings ( \
-                 setting_key, value_type, value_json, source, updated_by, updated_unix \
-             ) VALUES ($1, $2, $3, $4, $5, $6) \
-             ON CONFLICT (setting_key) DO UPDATE SET \
-                 value_type = EXCLUDED.value_type, \
-                 value_json = EXCLUDED.value_json, \
-                 source = EXCLUDED.source, \
-                 updated_by = EXCLUDED.updated_by, \
-                 updated_unix = EXCLUDED.updated_unix",
-        )
-        .bind(&setting.setting_key)
-        .bind(&setting.value_type)
-        .bind(Json(&setting.value_json))
-        .bind(&setting.source)
-        .bind(&setting.updated_by)
-        .bind(setting.updated_unix)
-        .execute(&self.pool)
-        .await?;
+        crate::dispatch_pool!(&self.pool, |pool| {
+            sqlx::query(
+                "INSERT INTO runtime_settings ( \
+                     setting_key, value_type, value_json, source, updated_by, updated_unix \
+                 ) VALUES ($1, $2, $3, $4, $5, $6) \
+                 ON CONFLICT (setting_key) DO UPDATE SET \
+                     value_type = EXCLUDED.value_type, \
+                     value_json = EXCLUDED.value_json, \
+                     source = EXCLUDED.source, \
+                     updated_by = EXCLUDED.updated_by, \
+                     updated_unix = EXCLUDED.updated_unix",
+            )
+            .bind(&setting.setting_key)
+            .bind(&setting.value_type)
+            .bind(Json(&setting.value_json))
+            .bind(&setting.source)
+            .bind(&setting.updated_by)
+            .bind(setting.updated_unix)
+            .execute(pool)
+            .await
+            .map(|_| ())
+        })?;
         Ok(())
     }
 
@@ -439,13 +477,15 @@ impl PgTelemetryOpsRepo {
     pub async fn list_runtime_settings(
         &self,
     ) -> Result<Vec<PgRuntimeSettingRow>, PgTelemetryOpsError> {
-        let rows = sqlx::query_as::<Postgres, RawRuntimeSettingRow>(
-            "SELECT setting_key, value_type, value_json, source, updated_by, updated_unix \
-             FROM runtime_settings \
-             ORDER BY setting_key ASC",
-        )
-        .fetch_all(&self.pool)
-        .await?;
+        let rows = crate::dispatch_pool!(&self.pool, |pool| {
+            sqlx::query_as::<_, RawRuntimeSettingRow>(
+                "SELECT setting_key, value_type, value_json, source, updated_by, updated_unix \
+                 FROM runtime_settings \
+                 ORDER BY setting_key ASC",
+            )
+            .fetch_all(pool)
+            .await
+        })?;
         Ok(rows.into_iter().map(PgRuntimeSettingRow::from).collect())
     }
 }

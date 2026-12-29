@@ -34,7 +34,7 @@ impl KeyAccess {
     pub const fn meaning(self) -> &'static str {
         match self {
             Self::HomeAssistant => {
-                "Reads devices and alerts. Restarts, shuts down and wakes devices."
+                "Reads devices, live updates, alerts and saved actions. Acknowledges alerts, runs saved actions, and controls device power."
             }
             Self::Read => super::Role::Viewer.meaning(),
             Self::Operate => super::Role::Operator.meaning(),
@@ -52,7 +52,15 @@ impl KeyAccess {
 
     const fn scopes(self) -> &'static [&'static str] {
         match self {
-            Self::HomeAssistant => &["assets:read", "assets:run", "alerts:read"],
+            Self::HomeAssistant => &[
+                "assets:read",
+                "assets:run",
+                "alerts:read",
+                "alerts:write",
+                "events:read",
+                "actions:read",
+                "actions:run",
+            ],
             _ => &["*"],
         }
     }

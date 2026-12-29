@@ -3,6 +3,46 @@
 use super::*;
 
 impl AppState {
+    /// Constructs Hub state backed by a migrated [`PostgresStore`] and shared [`PgHubRepos`].
+    pub fn with_postgres(
+        pg_store: Arc<PostgresStore>,
+        api_token: &str,
+        agent_token: &str,
+        tls_enabled: bool,
+        strict_pq: bool,
+    ) -> Self {
+        let repos = Arc::new(PgHubRepos::from_store(&pg_store));
+        let store: Arc<dyn HubStore> = pg_store;
+        Self::build(
+            store,
+            Some(repos),
+            api_token,
+            agent_token,
+            tls_enabled,
+            strict_pq,
+        )
+    }
+
+    /// Constructs Hub state backed by a migrated [`SqliteStore`] and shared [`PgHubRepos`].
+    pub fn with_sqlite(
+        sqlite_store: Arc<SqliteStore>,
+        api_token: &str,
+        agent_token: &str,
+        tls_enabled: bool,
+        strict_pq: bool,
+    ) -> Self {
+        let repos = Arc::new(PgHubRepos::from_sqlite(&sqlite_store));
+        let store: Arc<dyn HubStore> = sqlite_store;
+        Self::build(
+            store,
+            Some(repos),
+            api_token,
+            agent_token,
+            tls_enabled,
+            strict_pq,
+        )
+    }
+
     pub fn api_tokens(&self) -> &Arc<TokenRegistry> {
         &self.api_tokens
     }

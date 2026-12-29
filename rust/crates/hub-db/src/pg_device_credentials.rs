@@ -2,8 +2,6 @@
 
 use std::fmt;
 
-use sqlx::Postgres;
-
 use crate::pg_secrets::{PgSecretsError, PgSecretsRepo};
 
 /// Row from `agent_credentials`. Redacts the hash in `Debug`.
@@ -38,29 +36,31 @@ impl PgSecretsRepo {
         &self,
         row: &PgDeviceCredentialRow,
     ) -> Result<bool, PgSecretsError> {
-        let mut tx = self.pool().begin().await?;
-        sqlx::query::<Postgres>(
-            "DELETE FROM agent_credentials \
-             WHERE token_id = $1 AND first_used_unix IS NULL AND NOT revoked",
-        )
-        .bind(row.token_id.as_str())
-        .execute(&mut *tx)
-        .await?;
-        let added = sqlx::query::<Postgres>(
-            "INSERT INTO agent_credentials (id, credential_hash, asset_id, token_id, created_unix) \
-             SELECT $1, $2, $3, $4, $5 \
-             WHERE EXISTS (SELECT 1 FROM enrollment_tokens WHERE id = $4 AND NOT revoked) \
-             AND NOT EXISTS (SELECT 1 FROM agent_credentials WHERE token_id = $4)",
-        )
-        .bind(row.id.as_str())
-        .bind(row.credential_hash.as_str())
-        .bind(row.asset_id.as_str())
-        .bind(row.token_id.as_str())
-        .bind(row.created_unix)
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        Ok(added.rows_affected() == 1)
+        crate::dispatch_tx!(self.pool(), |tx| {
+            sqlx::query(
+                "DELETE FROM agent_credentials \
+                 WHERE token_id = $1 AND first_used_unix IS NULL AND NOT revoked",
+            )
+            .bind(row.token_id.as_str())
+            .execute(&mut *tx)
+            .await?;
+            let added = sqlx::query(
+                "INSERT INTO agent_credentials (id, credential_hash, asset_id, token_id, created_unix) \
+                 SELECT $1, $2, $3, $4, $5 \
+                 WHERE EXISTS (SELECT 1 FROM enrollment_tokens WHERE id = $4 AND NOT revoked) \
+                 AND NOT EXISTS (SELECT 1 FROM agent_credentials WHERE token_id = $4)",
+            )
+            .bind(row.id.as_str())
+            .bind(row.credential_hash.as_str())
+            .bind(row.asset_id.as_str())
+            .bind(row.token_id.as_str())
+            .bind(row.created_unix)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+            tx.commit().await?;
+            Ok(added == 1)
+        })
     }
 
     /// Notes the first use of a credential and revokes every other one of the device.
@@ -71,29 +71,30 @@ impl PgSecretsRepo {
         id: &str,
         now_unix: i64,
     ) -> Result<bool, PgSecretsError> {
-        let mut tx = self.pool().begin().await?;
-        let asset_id: Option<String> = sqlx::query_scalar::<Postgres, String>(
-            "UPDATE agent_credentials SET first_used_unix = COALESCE(first_used_unix, $2) \
-             WHERE id = $1 AND NOT revoked RETURNING asset_id",
-        )
-        .bind(id)
-        .bind(now_unix)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let Some(asset_id) = asset_id else {
-            return Ok(false);
-        };
-        sqlx::query::<Postgres>(
-            "UPDATE agent_credentials SET revoked = TRUE, revoked_unix = $3 \
-             WHERE asset_id = $1 AND id <> $2 AND NOT revoked",
-        )
-        .bind(asset_id.as_str())
-        .bind(id)
-        .bind(now_unix)
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        Ok(true)
+        crate::dispatch_tx!(self.pool(), |tx| {
+            let asset_id: Option<String> = sqlx::query_scalar::<_, String>(
+                "UPDATE agent_credentials SET first_used_unix = COALESCE(first_used_unix, $2) \
+                 WHERE id = $1 AND NOT revoked RETURNING asset_id",
+            )
+            .bind(id)
+            .bind(now_unix)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let Some(asset_id) = asset_id else {
+                return Ok(false);
+            };
+            sqlx::query(
+                "UPDATE agent_credentials SET revoked = TRUE, revoked_unix = $3 \
+                 WHERE asset_id = $1 AND id <> $2 AND NOT revoked",
+            )
+            .bind(asset_id.as_str())
+            .bind(id)
+            .bind(now_unix)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            Ok(true)
+        })
     }
 
     /// Revokes every credential of a device.
@@ -102,14 +103,17 @@ impl PgSecretsRepo {
         asset_id: &str,
         now_unix: i64,
     ) -> Result<(), PgSecretsError> {
-        sqlx::query::<Postgres>(
-            "UPDATE agent_credentials SET revoked = TRUE, revoked_unix = $2 \
-             WHERE asset_id = $1 AND NOT revoked",
-        )
-        .bind(asset_id)
-        .bind(now_unix)
-        .execute(self.pool())
-        .await?;
+        crate::dispatch_pool!(self.pool(), |pool| {
+            sqlx::query(
+                "UPDATE agent_credentials SET revoked = TRUE, revoked_unix = $2 \
+                 WHERE asset_id = $1 AND NOT revoked",
+            )
+            .bind(asset_id)
+            .bind(now_unix)
+            .execute(pool)
+            .await
+            .map(|_| ())
+        })?;
         Ok(())
     }
 
@@ -119,14 +123,17 @@ impl PgSecretsRepo {
         token_id: &str,
         now_unix: i64,
     ) -> Result<(), PgSecretsError> {
-        sqlx::query::<Postgres>(
-            "UPDATE agent_credentials SET revoked = TRUE, revoked_unix = $2 \
-             WHERE token_id = $1 AND NOT revoked",
-        )
-        .bind(token_id)
-        .bind(now_unix)
-        .execute(self.pool())
-        .await?;
+        crate::dispatch_pool!(self.pool(), |pool| {
+            sqlx::query(
+                "UPDATE agent_credentials SET revoked = TRUE, revoked_unix = $2 \
+                 WHERE token_id = $1 AND NOT revoked",
+            )
+            .bind(token_id)
+            .bind(now_unix)
+            .execute(pool)
+            .await
+            .map(|_| ())
+        })?;
         Ok(())
     }
 
@@ -134,12 +141,14 @@ impl PgSecretsRepo {
     pub async fn list_device_credentials(
         &self,
     ) -> Result<Vec<PgDeviceCredentialRow>, PgSecretsError> {
-        let rows = sqlx::query_as::<Postgres, PgDeviceCredentialRow>(
-            "SELECT id, credential_hash, asset_id, token_id, created_unix, first_used_unix, \
-             revoked, revoked_unix FROM agent_credentials ORDER BY id ASC",
-        )
-        .fetch_all(self.pool())
-        .await?;
+        let rows = crate::dispatch_pool!(self.pool(), |pool| {
+            sqlx::query_as::<_, PgDeviceCredentialRow>(
+                "SELECT id, credential_hash, asset_id, token_id, created_unix, first_used_unix, \
+                 revoked, revoked_unix FROM agent_credentials ORDER BY id ASC",
+            )
+            .fetch_all(pool)
+            .await
+        })?;
         Ok(rows)
     }
 }

@@ -153,7 +153,7 @@ semver = "1.0.28"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["raw_value"] }
 sha2 = "0.11"
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "json", "tls-rustls-aws-lc-rs-native-roots"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "sqlite-bundled", "sqlite-unlock-notify", "migrate", "json", "tls-rustls-aws-lc-rs-native-roots"] }
 thiserror = "2.0"
 tokio = { version = "1.54", default-features = false }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws-lc-rs", "tls12"] }

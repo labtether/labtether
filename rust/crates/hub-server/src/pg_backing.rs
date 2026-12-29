@@ -1,7 +1,6 @@
 //! Unified PostgreSQL repository bundle, domain hydration summary, and hash-chained audit helpers.
 
 use labtether_hub_core::telemetry::{GENESIS_PREV_HASH, compute_audit_entry_hash};
-use labtether_hub_db::PostgresStore;
 use labtether_hub_db::pg_alerting::PgAlertingRepo;
 use labtether_hub_db::pg_auth::PgAuthRepo;
 use labtether_hub_db::pg_automation::PgAutomationRepo;
@@ -10,8 +9,8 @@ use labtether_hub_db::pg_live_activities::PgLiveActivitiesRepo;
 use labtether_hub_db::pg_notifications::PgNotificationsRepo;
 use labtether_hub_db::pg_secrets::PgSecretsRepo;
 use labtether_hub_db::pg_telemetry_ops::{PgAuditChainRow, PgTelemetryOpsRepo};
+use labtether_hub_db::{DbPool, PersistentStore, PostgresStore, SqliteStore};
 use serde::{Deserialize, Serialize};
-use sqlx::PgPool;
 
 /// Live row counts collected across the PostgreSQL domain repositories on Hub startup or refresh.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,7 +26,7 @@ pub struct PgDomainSummary {
     pub runtime_settings: usize,
 }
 
-/// Bundle of the PostgreSQL domain repositories sharing a single [`PgPool`].
+/// Bundle of the persistent domain repositories sharing a single [`DbPool`].
 #[derive(Debug, Clone)]
 pub struct PgHubRepos {
     pub auth: PgAuthRepo,
@@ -41,8 +40,9 @@ pub struct PgHubRepos {
 }
 
 impl PgHubRepos {
-    /// Constructs all domain repositories from a single migrated [`PgPool`].
-    pub fn new(pool: PgPool) -> Self {
+    /// Constructs all domain repositories from a single migrated [`DbPool`] (PostgreSQL or SQLite).
+    pub fn new(pool: impl Into<DbPool>) -> Self {
+        let pool: DbPool = pool.into();
         Self {
             auth: PgAuthRepo::new(pool.clone()),
             secrets: PgSecretsRepo::new(pool.clone()),
@@ -55,13 +55,23 @@ impl PgHubRepos {
         }
     }
 
-    /// Constructs all domain repositories sharing the pool owned by `store`.
+    /// Constructs all domain repositories sharing the pool owned by a [`PostgresStore`].
     pub fn from_store(store: &PostgresStore) -> Self {
         Self::new(store.pool().clone())
     }
 
-    /// Returns a reference to the shared PostgreSQL connection pool.
-    pub fn pool(&self) -> &PgPool {
+    /// Constructs all domain repositories sharing the pool owned by a [`SqliteStore`].
+    pub fn from_sqlite(store: &SqliteStore) -> Self {
+        Self::new(store.pool().clone())
+    }
+
+    /// Constructs all domain repositories sharing the pool owned by a [`PersistentStore`].
+    pub fn from_persistent(store: &PersistentStore) -> Self {
+        Self::new(store.db_pool())
+    }
+
+    /// Returns a reference to the shared database connection pool.
+    pub fn pool(&self) -> &DbPool {
         self.auth.pool()
     }
 

@@ -11,3 +11,9 @@ mod automation_roundtrip;
 
 #[path = "pg_suite/telemetry_ops_roundtrip.rs"]
 mod telemetry_ops_roundtrip;
+
+#[path = "pg_suite/sqlite_domains_roundtrip.rs"]
+mod sqlite_domains_roundtrip;
+
+#[path = "pg_suite/sqlite_ops_roundtrip.rs"]
+mod sqlite_ops_roundtrip;

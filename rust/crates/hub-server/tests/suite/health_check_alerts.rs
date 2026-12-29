@@ -168,6 +168,19 @@ async fn failed_health_check_raises_alert_respects_silence_and_resolves() {
     .await;
     assert_eq!(status, StatusCode::OK, "{acked}");
     assert_eq!(acked["acknowledged"], true);
+    match events.try_recv().expect("alert acknowledged event") {
+        HubEvent::AlertChanged {
+            asset_id,
+            active,
+            acknowledged,
+            ..
+        } => {
+            assert_eq!(asset_id, main_alert_id);
+            assert!(active);
+            assert!(acknowledged);
+        }
+        other => panic!("unexpected event: {other:?}"),
+    }
 
     // Recovery: start listening on the check's address and run again.
     let _recovered = TcpListener::bind(main_addr)

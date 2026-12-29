@@ -1,7 +1,9 @@
-# LabTether Hub and PostgreSQL 19. Setup guide: rust/docs/set-up-labtether.md
+# LabTether Hub (single container, built-in SQLite WAL database).
+# Setup guide: rust/docs/set-up-labtether.md
+# Optional PostgreSQL 19 backend:
+#   docker compose -f docker-compose.v3.yml -f docker-compose.postgres.yml up -d
 #
 # Put these in a .env file beside this one:
-#   POSTGRES_PASSWORD=       letters and numbers only
 #   LABTETHER_API_TOKEN=     full access to the Hub, for the CLI and the first account
 #   LABTETHER_AGENT_TOKEN=   devices connect with it
 #   LABTETHER_EXTERNAL_URL=  open it in a browser, https://192.0.2.10:8443
@@ -11,6 +13,7 @@
 #   LABTETHER_ADMIN_PASSWORD=  creates the account "admin" when the Hub has none
 #   LABTETHER_ENCRYPTION_KEY=  32-byte base64 key for saved secrets; overrides hub-data/encryption.key
 #   LABTETHER_PORT=8443
+#   DATABASE_URL=              defaults to sqlite:///var/lib/labtether/hub.db (WAL mode)
 #   TZ=Europe/Berlin           the time zone of the times in notifications
 #   LABTETHER_PUSH_RELAY_URL=off  sends nothing to iPhones
 #
@@ -32,46 +35,6 @@ x-default-logging: &default-logging
     max-file: "3"
 
 services:
-  postgres:
-    image: ${POSTGRES_IMAGE:-postgres:19-alpine}
-    restart: unless-stopped
-    logging: *default-logging
-    read_only: true
-    tmpfs:
-      - /tmp:rw,noexec,nosuid,nodev,mode=1777
-      - /var/run/postgresql:rw,noexec,nosuid,nodev,uid=70,gid=70,mode=3777
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
-    cap_add:
-      - CHOWN
-      - DAC_OVERRIDE
-      - FOWNER
-      - SETGID
-      - SETUID
-    environment:
-      PGDATA: /var/lib/postgresql/19/docker
-      POSTGRES_DB: ${POSTGRES_DB:-labtether}
-      POSTGRES_USER: ${POSTGRES_USER:-labtether}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
-    volumes:
-      - postgres-data:/var/lib/postgresql
-    networks:
-      - data-plane
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" -h 127.0.0.1
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 15s
-    deploy:
-      resources:
-        limits:
-          pids: 128
-
   labtether-hub-rs:
     image: ${LABTETHER_HUB_IMAGE:-ghcr.io/labtether/labtether:v3.0.0-rc.1}
     user: "65532:65532"
@@ -84,9 +47,6 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    depends_on:
-      postgres:
-        condition: service_healthy
     environment:
       LABTETHER_LISTEN_ADDR: ${LABTETHER_LISTEN_ADDR:-0.0.0.0:8080}
       LABTETHER_EXTERNAL_URL: ${LABTETHER_EXTERNAL_URL:-}
@@ -97,7 +57,7 @@ services:
       LABTETHER_TLS_CERT: ${LABTETHER_TLS_CERT:-}
       LABTETHER_TLS_KEY: ${LABTETHER_TLS_KEY:-}
       LABTETHER_HEALTHCHECK_CA: ${LABTETHER_HEALTHCHECK_CA:-}
-      DATABASE_URL: postgres://${POSTGRES_USER:-labtether}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-labtether}
+      DATABASE_URL: ${DATABASE_URL:-}
       LABTETHER_API_TOKEN: ${LABTETHER_API_TOKEN:?set LABTETHER_API_TOKEN in .env}
       LABTETHER_AGENT_TOKEN: ${LABTETHER_AGENT_TOKEN:?set LABTETHER_AGENT_TOKEN in .env}
       LABTETHER_ENCRYPTION_KEY: ${LABTETHER_ENCRYPTION_KEY:-}
@@ -113,7 +73,6 @@ services:
       - hub-certs:/etc/labtether/certs:ro
       - hub-backups:/var/lib/labtether/backups
     networks:
-      - data-plane
       - hub-net
     # Uses the built-in Rust healthcheck subcommand (with env-var defaults) to probe
     # over strict post-quantum TLS 1.3 (X25519MLKEM768) without curl or a shell wrapper.
@@ -135,12 +94,9 @@ services:
           pids: 128
 
 volumes:
-  postgres-data:
   hub-data:
   hub-certs:
   hub-backups:
 
 networks:
-  data-plane:
-    internal: true
   hub-net:

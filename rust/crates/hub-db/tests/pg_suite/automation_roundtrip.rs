@@ -142,7 +142,7 @@ async fn verify_saved_actions_and_schedules(repo: &PgAutomationRepo, now: i64) {
         "SELECT action_id FROM schedules WHERE id = $1",
     )
     .bind("sch-due")
-    .fetch_one(repo.pool())
+    .fetch_one(repo.pool().as_postgres().expect("postgres pool"))
     .await
     .expect("read schedule action_id");
     assert_eq!(advanced_action_id.as_deref(), Some("act-01"));
@@ -169,7 +169,7 @@ async fn verify_saved_actions_and_schedules(repo: &PgAutomationRepo, now: i64) {
         "SELECT action_id FROM schedules WHERE id = $1",
     )
     .bind("sch-due")
-    .fetch_one(repo.pool())
+    .fetch_one(repo.pool().as_postgres().expect("postgres pool"))
     .await
     .expect("read cleared action_id");
     assert_eq!(cleared_action_id, None);

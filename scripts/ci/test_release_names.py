@@ -130,13 +130,14 @@ class ReleaseNames(unittest.TestCase):
         # Risk: labtether.com/install.sh fetches docker-compose.v3.yml and rejects unpinned images.
         sealed = self.release(sign=False)
         compose = (sealed / "docker-compose.v3.yml").read_text(encoding="utf-8")
+        pg_compose = (sealed / "docker-compose.postgres.yml").read_text(encoding="utf-8")
         self.assertIn(
             f"image: ${{LABTETHER_HUB_IMAGE:-ghcr.io/labtether/labtether:{VERSION}@sha256:{'0' * 64}}}",
             compose,
         )
         self.assertIn(
             f"image: ${{POSTGRES_IMAGE:-postgres:19-alpine@sha256:{'1' * 64}}}",
-            compose,
+            pg_compose,
         )
         bad = self.start_script(
             "scripts/ci/seal-v3-compose.sh",
