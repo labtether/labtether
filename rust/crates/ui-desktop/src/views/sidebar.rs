@@ -42,19 +42,20 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
                 .pb(px(12.0))
                 .overflow_y_scroll()
                 .restrict_scroll_to_axis()
-                .children(
-                    ui.state
-                        .menu()
-                        .into_iter()
-                        .map(|(title, pages)| page_group(title, pages, ui, cx)),
-                ),
+                .children(Page::GROUPS.iter().filter_map(|group| {
+                    let has_any = group
+                        .pages
+                        .iter()
+                        .any(|&page| ui.state.rights.as_ref().is_none_or(|me| me.may_open(page)));
+                    has_any.then(|| page_group(group.title, group.pages, ui, cx))
+                })),
         )
         .child(hub_footer(ui, cx))
 }
 
 fn page_group(
     title: Option<&'static str>,
-    pages: Vec<Page>,
+    pages: &'static [Page],
     ui: &Ui,
     cx: &Context<DesktopShell>,
 ) -> Div {
@@ -70,7 +71,13 @@ fn page_group(
                 .text_micro()
                 .child(title)
         }))
-        .children(pages.into_iter().map(|page| nav_item(page, ui, cx)))
+        .children(
+            pages
+                .iter()
+                .copied()
+                .filter(|&page| ui.state.rights.as_ref().is_none_or(|me| me.may_open(page)))
+                .map(|page| nav_item(page, ui, cx)),
+        )
 }
 
 fn nav_item(page: Page, ui: &Ui, cx: &Context<DesktopShell>) -> Stateful<Div> {

@@ -2,7 +2,9 @@
 
 use gpui::{App, AppContext, QuitMode, TitlebarOptions, WindowOptions, px, size};
 use labtether_ui_desktop::keybindings::register_keybindings;
-use labtether_ui_desktop::{DesktopShell, Environment, HubStore, MIN_WIDTH, Startup};
+use labtether_ui_desktop::{
+    DesktopShell, Environment, HubStore, IconAssets, MIN_WIDTH, Startup, warm_startup,
+};
 
 const VERSION: &str = match option_env!("LABTETHER_DESKTOP_VERSION") {
     Some(version) => version,
@@ -32,12 +34,16 @@ fn main() {
         println!("labtether-desktop {VERSION}");
         return;
     }
+    let environment = Environment::read();
+    let store = HubStore::for_this_user();
+    warm_startup(environment.clone(), store.clone());
     let startup = Startup {
-        environment: Environment::read(),
-        store: HubStore::for_this_user(),
+        environment,
+        store,
         version: VERSION.to_owned(),
     };
     gpui_platform::application()
+        .with_assets(IconAssets)
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
             register_keybindings(cx);

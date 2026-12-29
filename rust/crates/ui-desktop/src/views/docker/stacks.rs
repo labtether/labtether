@@ -1,5 +1,7 @@
 //! Compose stacks: the list, and one of them with its containers and its last run.
 
+use std::collections::HashMap;
+
 use gpui::{
     Context, Div, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
     Styled, div, px,
@@ -10,7 +12,7 @@ use labtether_ui_kit::{
     primary_button, secondary_button, section_title, small, solid, tall_row, theme, two_lines,
 };
 use labtether_ui_state::docker::{ContainerKey, DockerAction, DockerVerb, StackKey};
-use labtether_ui_state::{HubAction, Target};
+use labtether_ui_state::{ContainerItem, HubAction, Target};
 
 use super::container::row_of_buttons;
 use super::{line, not_there, registries, toolbar};
@@ -158,7 +160,20 @@ fn details(ui: &Ui, stack: &StackRecord, cx: &Context<DesktopShell>) -> Div {
     if let Some(file) = &stack.file {
         facts.push(key_value("Compose file", file.clone()));
     }
-    let containers = stack.containers.iter().map(|item| container(ui, item, cx));
+    let listed_by_id: HashMap<&str, &ContainerItem> = if stack.containers.is_empty() {
+        HashMap::new()
+    } else {
+        ui.state
+            .infra
+            .containers
+            .iter()
+            .map(|c| (c.id.as_str(), c))
+            .collect()
+    };
+    let containers = stack
+        .containers
+        .iter()
+        .map(|item| container(listed_by_id.get(item.id.as_str()).copied(), item, cx));
     let panel = detail_panel(stack.name.clone(), close_panel(cx))
         .debug_selector(|| "stack-detail".to_owned())
         .child(state_word(tone, state))
@@ -228,9 +243,11 @@ fn buttons(ui: &Ui, stack: &StackRecord, cx: &Context<DesktopShell>) -> Div {
 }
 
 /// A container of the stack. Its name opens it when a Docker host lists it, too.
-fn container(ui: &Ui, item: &StackContainer, cx: &Context<DesktopShell>) -> Div {
-    let mut listed = ui.state.infra.containers.iter();
-    let listed = listed.find(|container| container.id == item.id);
+fn container(
+    listed: Option<&ContainerItem>,
+    item: &StackContainer,
+    cx: &Context<DesktopShell>,
+) -> Div {
     let name = match listed.and_then(ContainerKey::of) {
         Some(key) => link(format!("stack-container-{}", item.name), item.name.clone())
             .on_click(on_click(cx, move |shell, _, cx| {

@@ -138,7 +138,7 @@ impl PlatformServices for FakeHub {
     fn watch(&self, _: Watch) {}
 
     fn open_terminal(&self, request: TerminalRequest) {
-        request.shared.screen().phase = Phase::Open;
+        request.shared.set_phase(Phase::Open);
         self.opened.lock().unwrap().push(request);
     }
 }

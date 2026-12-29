@@ -22,15 +22,20 @@ pub fn apply_full_sync_snapshot(state: &mut DesktopState, snapshot: FullSyncSnap
     }
     changed |= snapshot.has_new();
 
-    let names = Names::new(state, &snapshot);
+    let names = snapshot.needs_names().then(|| Names::new(state, &snapshot));
+    let names_ref = || names.as_ref().expect("names built when needed");
     if let Some(edges) = snapshot.edges.into_new() {
         state.set_topology(hub_map::topology(edges));
     }
     let infra = &mut state.infra;
-    if let Some(services) = rows(snapshot.services, |dto| hub_records::service(dto, &names)) {
+    if let Some(services) = rows(snapshot.services, |dto| {
+        hub_records::service(dto, names_ref())
+    }) {
         infra.set_services(services);
     }
-    if let Some(containers) = rows(snapshot.containers, |dto| hub_map::container(dto, &names)) {
+    if let Some(containers) = rows(snapshot.containers, |dto| {
+        hub_map::container(dto, names_ref())
+    }) {
         infra.set_containers(containers);
     }
     if let Some(hosts) = rows(snapshot.container_hosts, hub_map::container_host) {
@@ -48,14 +53,18 @@ pub fn apply_full_sync_snapshot(state: &mut DesktopState, snapshot: FullSyncSnap
     if let Some(silences) = rows(snapshot.silences, hub_map::silence) {
         infra.silences = silences.into_iter().flatten().collect();
     }
-    if let Some(logs) = rows(snapshot.logs, |dto| hub_map::log_row(dto, &names)) {
+    if let Some(logs) = rows(snapshot.logs, |dto| hub_map::log_row(dto, names_ref())) {
         state.access.logs.set_rows(logs);
     }
     let automation = &mut state.automation;
-    if let Some(actions) = rows(snapshot.actions, |dto| hub_records::action(dto, &names)) {
+    if let Some(actions) = rows(snapshot.actions, |dto| {
+        hub_records::action(dto, names_ref())
+    }) {
         automation.set_actions(actions);
     }
-    if let Some(schedules) = rows(snapshot.schedules, |dto| hub_records::schedule(dto, &names)) {
+    if let Some(schedules) = rows(snapshot.schedules, |dto| {
+        hub_records::schedule(dto, names_ref())
+    }) {
         automation.set_schedules(schedules);
     }
     if let Some(webhooks) = rows(snapshot.webhooks, hub_records::webhook) {
@@ -84,7 +93,7 @@ pub fn apply_full_sync_snapshot(state: &mut DesktopState, snapshot: FullSyncSnap
         admin.set_api_keys(keys);
     }
     if let Some(tokens) = rows(snapshot.enrollment_tokens, |dto| {
-        hub_map::enrollment_token(dto, &names)
+        hub_map::enrollment_token(dto, names_ref())
     }) {
         admin.set_enrollment_tokens(tokens);
     }
@@ -125,7 +134,7 @@ pub fn apply_full_sync_snapshot(state: &mut DesktopState, snapshot: FullSyncSnap
     if let Some(whoami) = snapshot.whoami.into_new() {
         let rights = hub_map::rights(&whoami);
         let username = state.settings.username.as_deref();
-        state.signed_in_as = Some(hub_map::signed_in_as(&rights, &names, username));
+        state.signed_in_as = Some(hub_map::signed_in_as(&rights, names_ref(), username));
         state.rights = Some(rights);
     }
     changed

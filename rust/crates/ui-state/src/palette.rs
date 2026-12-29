@@ -106,23 +106,35 @@ impl CommandPaletteState {
     }
 }
 
+enum Query<'a> {
+    Ascii(&'a [u8]),
+    Unicode(Vec<char>),
+}
+
 fn find_entries(query: &str, pages: &[Page], nodes: &[NodeRecord]) -> Vec<PaletteEntry> {
-    let query: Vec<char> = query.trim().chars().flat_map(char::to_lowercase).collect();
+    let trimmed = query.trim();
     let devices = nodes.iter().filter(|node| !node.asset_id.trim().is_empty());
-    if query.is_empty() {
+    if trimmed.is_empty() {
         // Pages are one click away in the sidebar; devices are why a person opens this.
         // The list of devices already has problems first.
         let mut entries: Vec<_> = devices.take(MAX_DEVICES).map(device_entry).collect();
         entries.extend(pages.iter().copied().map(page_entry));
         return entries;
     }
+    let lowered_ascii;
+    let parsed = if trimmed.is_ascii() {
+        lowered_ascii = trimmed.to_ascii_lowercase();
+        Query::Ascii(lowered_ascii.as_bytes())
+    } else {
+        Query::Unicode(trimmed.chars().flat_map(char::to_lowercase).collect())
+    };
     let mut ranked: Vec<_> = pages
         .iter()
         .filter_map(|&page| {
-            let (tier, primary, secondary) = match_score(&query, page.title())?;
+            let (tier, primary, secondary) = match_score(&parsed, page.title())?;
             Some(((tier, 0, primary, secondary), Found::Page(page)))
         })
-        .chain(devices.filter_map(|node| Some((match_device(&query, node)?, Found::Device(node)))))
+        .chain(devices.filter_map(|node| Some((match_device(&parsed, node)?, Found::Device(node)))))
         .collect();
     ranked.sort_by(|(a_score, a), (b_score, b)| {
         a_score.cmp(b_score).then_with(|| a.name().cmp(&b.name()))
@@ -188,7 +200,7 @@ fn device_entry(node: &NodeRecord) -> PaletteEntry {
     }
 }
 
-fn match_device(query: &[char], node: &NodeRecord) -> Option<(u8, u8, usize, usize)> {
+fn match_device(query: &Query<'_>, node: &NodeRecord) -> Option<(u8, u8, usize, usize)> {
     let fields = [
         (0_u8, node.name.as_str()),
         (1_u8, node.asset_id.as_str()),
@@ -203,21 +215,66 @@ fn match_device(query: &[char], node: &NodeRecord) -> Option<(u8, u8, usize, usi
         .min()
 }
 
-fn match_score(query: &[char], text: &str) -> Option<(u8, usize, usize)> {
+fn match_score(query: &Query<'_>, text: &str) -> Option<(u8, usize, usize)> {
+    if let Query::Ascii(q) = query
+        && text.is_ascii()
+    {
+        return match_score_ascii(q, text.as_bytes());
+    }
+    let query_chars: Vec<char>;
+    let q: &[char] = match query {
+        Query::Unicode(chars) => chars,
+        Query::Ascii(bytes) => {
+            query_chars = bytes.iter().map(|&b| b as char).collect();
+            &query_chars
+        }
+    };
     let haystack: Vec<char> = text.chars().flat_map(char::to_lowercase).collect();
-    if haystack == query {
+    if haystack == q {
         return Some((0, 0, haystack.len()));
     }
-    if haystack.starts_with(query) {
+    if haystack.starts_with(q) {
         return Some((1, 0, haystack.len()));
     }
-    if let Some(pos) = haystack
-        .windows(query.len())
-        .position(|window| window == query)
-    {
+    if let Some(pos) = haystack.windows(q.len()).position(|window| window == q) {
         return Some((2, pos, haystack.len()));
     }
-    subsequence_span(query, &haystack).map(|(first, span)| (3, span, first))
+    subsequence_span(q, &haystack).map(|(first, span)| (3, span, first))
+}
+
+fn match_score_ascii(query: &[u8], hay: &[u8]) -> Option<(u8, usize, usize)> {
+    if hay.len() < query.len() {
+        return None;
+    }
+    if hay.len() == query.len() && hay.eq_ignore_ascii_case(query) {
+        return Some((0, 0, hay.len()));
+    }
+    if hay[..query.len()].eq_ignore_ascii_case(query) {
+        return Some((1, 0, hay.len()));
+    }
+    let first = query[0];
+    let rest = &query[1..];
+    for pos in 1..=(hay.len() - query.len()) {
+        if hay[pos].eq_ignore_ascii_case(&first)
+            && hay[pos + 1..pos + query.len()].eq_ignore_ascii_case(rest)
+        {
+            return Some((2, pos, hay.len()));
+        }
+    }
+    let mut needle_idx = 0;
+    let mut first_pos = 0;
+    for (idx, &b) in hay.iter().enumerate() {
+        if b.to_ascii_lowercase() == query[needle_idx] {
+            if needle_idx == 0 {
+                first_pos = idx;
+            }
+            needle_idx += 1;
+            if needle_idx == query.len() {
+                return Some((3, idx - first_pos, first_pos));
+            }
+        }
+    }
+    None
 }
 
 fn subsequence_span(needle: &[char], haystack: &[char]) -> Option<(usize, usize)> {

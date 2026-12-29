@@ -8,11 +8,12 @@ use labtether_client_core::people::SignedIn;
 use labtether_ui_state::forms::{Form, OpenForm};
 use labtether_ui_state::{
     ConnectionState, DeviceStatus, Dialog, HubAction, HubFailure, NodeRecord, Page, ToastLevel,
-    sort_devices,
+    sort_alerts, sort_devices,
 };
 use tokio::sync::mpsc;
 
 use crate::clock::Clock;
+use crate::live_docker::DockerUpdate;
 use crate::live_incidents::IncidentLook;
 use crate::services::{LivePlatformServices, LogQuery, PlatformServices, Watch};
 use crate::{DesktopShell, DockerCommand, HubUpdate, LiveHubConfig, hub_sync};
@@ -21,6 +22,8 @@ use crate::{DesktopShell, DockerCommand, HubUpdate, LiveHubConfig, hub_sync};
 const TOAST_TIME: Duration = Duration::from_secs(5);
 /// "2 min ago" and "Expires 21:12" need a new look now and then.
 const REDRAW_TIME: Duration = Duration::from_secs(60);
+/// Cap container log-stream redraws at 120 Hz so noisy containers never flood the UI thread.
+const LOG_REDRAW_COOLDOWN: Duration = Duration::from_millis(8);
 
 /// One connection to a Hub. Dropping it ends the connection.
 pub(crate) struct HubSession {
@@ -95,8 +98,12 @@ impl DesktopShell {
         self.sessions_started += 1;
         let id = self.sessions_started;
         let task = cx.spawn(async move |shell, cx| {
-            while let Some(update) = updates.recv().await {
-                let handled = shell.update(cx, |shell, cx| shell.hub_answered(id, update, cx));
+            while let Some(first) = updates.recv().await {
+                let mut batch = vec![first];
+                while let Ok(more) = updates.try_recv() {
+                    batch.push(more);
+                }
+                let handled = shell.update(cx, |shell, cx| shell.hub_answered_batch(id, batch, cx));
                 if handled.is_err() {
                     break;
                 }
@@ -125,6 +132,9 @@ impl DesktopShell {
 
     /// Tells the Hub side what is on screen, so that it asks for that first and most.
     pub(crate) fn say_what_is_on_screen(&mut self) {
+        if self.session.is_none() {
+            return;
+        }
         let logs = &self.state.access.logs;
         let filter = logs.rows().filter();
         let watch = Watch {
@@ -176,7 +186,54 @@ impl DesktopShell {
         });
     }
 
-    fn hub_answered(&mut self, session: u64, update: HubUpdate, cx: &mut Context<Self>) {
+    fn hub_answered_batch(&mut self, session: u64, batch: Vec<HubUpdate>, cx: &mut Context<Self>) {
+        let mut notify_now = false;
+        let mut log_lines_only = false;
+        for update in batch {
+            let is_log_lines = matches!(&update, HubUpdate::Docker(DockerUpdate::Lines { .. }));
+            let changed = self.hub_answered_one(session, update, cx);
+            if changed {
+                if is_log_lines {
+                    log_lines_only = true;
+                } else {
+                    notify_now = true;
+                }
+            }
+        }
+        if notify_now {
+            self.log_redraw_dirty = false;
+            cx.notify();
+        } else if log_lines_only {
+            self.notify_log_lines(cx);
+        }
+    }
+
+    fn notify_log_lines(&mut self, cx: &mut Context<Self>) {
+        if self.log_redraw_cooling {
+            self.log_redraw_dirty = true;
+            return;
+        }
+        self.log_redraw_cooling = true;
+        self.log_redraw_dirty = false;
+        cx.notify();
+        cx.spawn(async move |shell, cx| {
+            cx.background_executor().timer(LOG_REDRAW_COOLDOWN).await;
+            let _ = shell.update(cx, |shell, cx| {
+                shell.log_redraw_cooling = false;
+                if std::mem::take(&mut shell.log_redraw_dirty) {
+                    shell.notify_log_lines(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn hub_answered_one(
+        &mut self,
+        session: u64,
+        update: HubUpdate,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if let Some(candidate) = &mut self.candidate
             && candidate.session.id == session
         {
@@ -187,31 +244,39 @@ impl DesktopShell {
                         // The browser is in front.
                         cx.activate(true);
                     }
-                    return;
+                    return false;
                 }
-                HubUpdate::CodeNeeded => return self.code_needed(cx),
-                HubUpdate::CodeRefused(failure) => return self.code_refused(&failure, cx),
-                HubUpdate::OpenBrowser(page) => return self.sign_in_on(page, cx),
+                HubUpdate::CodeNeeded => {
+                    self.code_needed(cx);
+                    return false;
+                }
+                HubUpdate::CodeRefused(failure) => {
+                    self.code_refused(&failure, cx);
+                    return false;
+                }
+                HubUpdate::OpenBrowser(page) => {
+                    self.sign_in_on(page, cx);
+                    return false;
+                }
                 HubUpdate::SyncFailed(failure) => {
                     self.candidate_refused(failure);
-                    cx.notify();
-                    return;
+                    return true;
                 }
                 HubUpdate::ActionDone { .. }
                 | HubUpdate::FormDone { .. }
-                | HubUpdate::Device { .. } => return,
+                | HubUpdate::Device { .. } => return false,
                 _ => self.candidate_accepted(cx),
             }
         }
         if self.session.as_ref().is_some_and(|live| live.id == session) {
-            self.apply_hub_update(update, cx);
+            return self.apply_hub_update(update, cx);
         }
+        false
     }
 
-    fn apply_hub_update(&mut self, update: HubUpdate, cx: &mut Context<Self>) {
+    fn apply_hub_update(&mut self, update: HubUpdate, cx: &mut Context<Self>) -> bool {
         let state = &mut self.state;
-        let clock = Clock::system();
-        let now = clock.now_unix();
+        let now = Clock::system().now_unix();
         let connection = state.connection.clone();
         let mut changed = false;
         match update {
@@ -224,23 +289,40 @@ impl DesktopShell {
                 if let Some(mut nodes) = nodes {
                     // The pages keep them in this order, too.
                     sort_devices(&mut nodes);
-                    changed |= !look_same(&state.nodes, &nodes, &clock);
-                    state.set_nodes(nodes);
-                    state.refresh_palette();
+                    if look_same(&state.nodes, &nodes, now) {
+                        state.nodes.update_in_place(nodes, |old, next| {
+                            old.summary.last_seen_unix = next.summary.last_seen_unix;
+                            old.metrics = next.metrics;
+                        });
+                    } else {
+                        changed = true;
+                        state.set_nodes(nodes);
+                        state.refresh_palette();
+                    }
                 }
-                if let Some(alerts) = alerts {
-                    let old = state.alerts.to_vec();
-                    state.set_alerts(alerts);
-                    changed |= *state.alerts != *old;
+                if let Some(mut alerts) = alerts {
+                    sort_alerts(&mut alerts);
+                    if *state.alerts != *alerts {
+                        state.set_alerts(alerts);
+                        changed = true;
+                    }
                 }
             }
             HubUpdate::Lists(lists) => {
                 state.mark_connected(now);
                 let had_accounts = state.admin.account_exists;
-                changed |= hub_sync::apply_full_sync_snapshot(state, *lists);
+                let had_lists = state.lists_loaded;
+                let affects = !had_lists
+                    || state.dialog.is_some()
+                    || state.palette.open
+                    || lists.affects_page(state.active_page);
+                let any_changed = hub_sync::apply_full_sync_snapshot(state, *lists);
                 state.refresh_palette();
                 if state.admin.account_exists == Some(false) && had_accounts.is_none() {
                     self.next_dialog = Some(NextDialog::CreateOwner);
+                    changed = true;
+                } else {
+                    changed |= any_changed && affects;
                 }
             }
             HubUpdate::Unchanged => state.mark_connected(now),
@@ -261,16 +343,13 @@ impl DesktopShell {
             HubUpdate::Docker(update) => changed = self.docker_answered(update, now, cx),
             HubUpdate::Incidents(update) => changed = self.incidents_answered(update, cx),
         }
-        if self.state.connection != connection
-            && let Some(session) = &mut self.session
-        {
+        let connection_changed = self.state.connection != connection;
+        if connection_changed && let Some(session) = &mut self.session {
             // A Hub that was not there has not heard what to follow.
             session.looked = None;
             self.docker.watched = None;
         }
-        if changed || self.state.connection != connection {
-            cx.notify();
-        }
+        changed || connection_changed
     }
 
     /// Asks the Hub for everything again.
@@ -382,18 +461,34 @@ fn measured_words(node: &NodeRecord) -> Option<[Option<i64>; 6]> {
     ])
 }
 
+/// Relative-time bucket matching `Clock::ago` without allocating strings.
+fn ago_bucket(now_unix: i64, seen_unix: i64) -> (u8, i64) {
+    let seconds = (now_unix - seen_unix).max(0);
+    match seconds {
+        0..60 => (0, 0),
+        60..3_600 => (1, seconds / 60),
+        3_600..86_400 => (2, seconds / 3_600),
+        _ => (3, seconds / 86_400),
+    }
+}
+
 /// Devices check in all the time. A newer check-in that reads the same, such as "just now", is
 /// no reason to draw. The redraw once a minute keeps "2 min ago" right.
-fn look_same(old: &[NodeRecord], new: &[NodeRecord], clock: &Clock) -> bool {
+fn look_same(old: &[NodeRecord], new: &[NodeRecord], now_unix: i64) -> bool {
     let same_but_seen_later = |old: &NodeRecord, new: &NodeRecord| {
-        let mut old_now = old.clone();
-        let (old_seen, new_seen) = (old.last_seen_unix, new.last_seen_unix);
-        old_now.summary.last_seen_unix = new_seen;
-        old_now.metrics = new.metrics.clone();
-        old_now == *new
+        old.summary.asset_id == new.summary.asset_id
+            && old.summary.name == new.summary.name
+            && old.summary.status == new.summary.status
+            && old.summary.platform == new.summary.platform
+            && old.summary.capabilities == new.summary.capabilities
+            && old.device_type == new.device_type
+            && old.source == new.source
+            && old.connected == new.connected
+            && old.agent_version == new.agent_version
+            && old.breaches == new.breaches
             && measured_words(old) == measured_words(new)
             && DeviceStatus::parse(&new.status) != DeviceStatus::Offline
-            && clock.ago(old_seen) == clock.ago(new_seen)
+            && ago_bucket(now_unix, old.last_seen_unix) == ago_bucket(now_unix, new.last_seen_unix)
     };
     old.len() == new.len()
         && old

@@ -203,6 +203,27 @@ macro_rules! lists {
                     (List::CaFingerprint, self.ca_fingerprint.outcome()),
                 ]
             }
+
+            pub(crate) fn needs_names(&self) -> bool {
+                self.services.as_new().is_some()
+                    || self.containers.as_new().is_some()
+                    || self.logs.as_new().is_some()
+                    || self.actions.as_new().is_some()
+                    || self.schedules.as_new().is_some()
+                    || self.enrollment_tokens.as_new().is_some()
+                    || self.whoami.as_new().is_some()
+            }
+
+            pub(crate) fn affects_page(&self, page: Page) -> bool {
+                let visible = ListSet::of_page(page).with(ListSet::of(&[
+                    List::WhoAmI,
+                    List::AccountStatus,
+                    List::CaFingerprint,
+                ]));
+                self.outcomes()
+                    .into_iter()
+                    .any(|(list, outcome)| outcome != Outcome::Skipped && outcome != Outcome::Unchanged && visible.has(list))
+            }
         }
 
         /// What the Hub called the lists that the pages have. It sends one again only when

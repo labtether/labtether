@@ -1,8 +1,10 @@
 //! Groups of devices.
 
+use std::ops::Range;
+
 use gpui::{
     AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, uniform_list,
 };
 use labtether_ui_kit::{
     ButtonKind, TextStyles, Tone, clickable, detail_panel, empty_state, list_row, note,
@@ -101,6 +103,8 @@ fn row(ui: &Ui, group: &GroupItem, cx: &Context<DesktopShell>) -> impl IntoEleme
         }))
 }
 
+const MEMBERS_VIRTUALIZE_AT: usize = 20;
+
 fn details(ui: &Ui, group: &GroupItem, cx: &Context<DesktopShell>) -> Div {
     let open = window_words(ui, group);
     let has_problem = |id: &String| {
@@ -109,11 +113,44 @@ fn details(ui: &Ui, group: &GroupItem, cx: &Context<DesktopShell>) -> Div {
     };
     // Room for a dot in every row, so that the names line up, or in none.
     let dots = group.member_ids.iter().any(has_problem);
-    let members: Vec<AnyElement> = group
-        .member_ids
-        .iter()
-        .map(|id| member(ui, id, dots, cx))
-        .collect();
+    let member_list: AnyElement = if group.member_ids.is_empty() {
+        note("No devices in this group")
+            .px(px(0.0))
+            .into_any_element()
+    } else if group.member_ids.len() <= MEMBERS_VIRTUALIZE_AT {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .children(group.member_ids.iter().map(|id| member(ui, id, dots, cx)))
+            .into_any_element()
+    } else {
+        let count = group.member_ids.len();
+        let clock = ui.clock.clone();
+        let mut list = uniform_list(
+            "group-members",
+            count,
+            cx.processor(move |shell, range: Range<usize>, _, cx| {
+                let ui = shell.ui(&clock);
+                let members = ui
+                    .state
+                    .infra
+                    .selected_group()
+                    .map(|g| g.member_ids.as_slice())
+                    .unwrap_or_default();
+                range
+                    .map(|idx| {
+                        let row = members.get(idx).map(|id| member(&ui, id, dots, cx));
+                        div().w_full().children(row)
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .w_full()
+        .h(px(420.0));
+        list.style().restrict_scroll_to_axis = Some(true);
+        list.into_any_element()
+    };
     detail_panel(group.name.clone(), close_panel(cx))
         .debug_selector(|| "group-detail".to_owned())
         .when(!group.description.is_empty(), |panel| {
@@ -132,10 +169,7 @@ fn details(ui: &Ui, group: &GroupItem, cx: &Context<DesktopShell>) -> Div {
                 .flex_col()
                 .gap(px(2.0))
                 .child(div().text_micro().child("Devices"))
-                .when(members.is_empty(), |list| {
-                    list.child(note("No devices in this group").px(px(0.0)))
-                })
-                .children(members),
+                .child(member_list),
         )
 }
 

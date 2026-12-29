@@ -1,8 +1,11 @@
 //! Terminal: shells on devices in tabs, and the devices to open one on.
 
+use std::ops::Range;
+
 use gpui::{
-    AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Role,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, div, px,
+    AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ListSizingBehavior,
+    ParentElement, Role, SharedString, Stateful, StatefulInteractiveElement, Styled, div, px,
+    uniform_list,
 };
 use labtether_ui_kit::{
     Icon, TextStyles, Tone, clickable, empty_state, icon_button, primary_button, secondary_button,
@@ -16,6 +19,8 @@ use super::parts::{no_rows, on_click};
 use super::{PageView, Ui};
 use crate::DesktopShell;
 use crate::terminal::{Phase, TerminalTab, offers_terminal};
+
+const CONSOLES_VIRTUALIZE_AT: usize = 10;
 
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     if !ui.state.can("terminal:write") {
@@ -56,8 +61,11 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
 
 /// The connected devices that offer a terminal, plus saved IPMI SOL and serial consoles.
 fn devices(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
-    let nodes = ui.state.nodes.iter().enumerate();
-    let places: Vec<usize> = nodes
+    let places: Vec<usize> = ui
+        .state
+        .nodes
+        .iter()
+        .enumerate()
         .filter(|(_, node)| offers_terminal(node))
         .map(|(place, _)| place)
         .collect();
@@ -69,57 +77,107 @@ fn devices(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     if consoles.is_empty() {
         let count = places.len();
         let row = move |ui: &Ui, index: usize, cx: &Context<DesktopShell>| {
-            let node = ui.state.nodes.get(*places.get(index)?)?;
-            let name = ui.state.device_name(&node.asset_id).to_owned();
-            let device = Target::new(node.asset_id.as_str(), name.clone());
-            let row = clickable(tall_row(format!("terminal-on-{}", device.id)), false)
-                .child(two_lines(
-                    SharedString::from(name),
-                    platform_label(&node.platform),
-                ))
-                .on_click(on_click(cx, move |shell, window, cx| {
-                    shell.open_terminal(device.clone(), window, cx)
-                }));
-            Some(row.into_any_element())
+            device_row(ui, *places.get(index)?, cx)
         };
         return equal_rows("terminal-devices", count, None, row, cx);
     }
 
-    let console_rows = consoles.iter().map(|console| {
-        let target = Target::new(console.id.as_str(), console.name.as_str());
-        let detail = console_summary(ui, console);
+    let consoles_sheet = if consoles.len() <= CONSOLES_VIRTUALIZE_AT {
+        let rows = (0..consoles.len()).filter_map(|i| console_row(ui, i, cx));
+        sheet().children(rows)
+    } else {
+        let clock = ui.clock.clone();
+        let mut list = uniform_list(
+            "terminal-consoles",
+            consoles.len(),
+            cx.processor(move |shell, range: Range<usize>, _, cx| {
+                let ui = shell.ui(&clock);
+                range
+                    .map(|i| div().w_full().children(console_row(&ui, i, cx)))
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .w_full()
+        .h(px(280.0));
+        list.style().restrict_scroll_to_axis = Some(true);
+        sheet().child(list)
+    };
+    let consoles_section = section(
+        section_title("Consoles (IPMI SOL & Serial)"),
+        consoles_sheet,
+    )
+    .flex_none();
+    if places.is_empty() {
+        return PageView::new(consoles_section);
+    }
+
+    let count = places.len();
+    let clock = ui.clock.clone();
+    let mut device_list = uniform_list(
+        "terminal-devices",
+        count,
+        cx.processor(move |shell, range: Range<usize>, _, cx| {
+            let ui = shell.ui(&clock);
+            range
+                .map(|i| {
+                    let row = places.get(i).and_then(|&idx| device_row(&ui, idx, cx));
+                    div().w_full().children(row)
+                })
+                .collect::<Vec<_>>()
+        }),
+    )
+    .with_sizing_behavior(ListSizingBehavior::Infer)
+    .w_full()
+    .flex_1()
+    .min_h(px(0.0));
+    device_list.style().restrict_scroll_to_axis = Some(true);
+    let devices_section = section(
+        section_title("Devices"),
+        sheet().flex_1().min_h(px(0.0)).child(device_list),
+    )
+    .flex_1()
+    .min_h(px(0.0));
+    PageView::filling(
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.0))
+            .gap(px(24.0))
+            .child(consoles_section)
+            .child(devices_section),
+    )
+}
+
+fn console_row(ui: &Ui, index: usize, cx: &Context<DesktopShell>) -> Option<AnyElement> {
+    let console = ui.state.admin.consoles.get(index)?;
+    let target = Target::new(console.id.as_str(), console.name.as_str());
+    let detail = console_summary(ui, console);
+    Some(
         clickable(tall_row(format!("console-open-{}", console.id)), false)
             .child(two_lines(console.name.clone(), detail))
             .on_click(on_click(cx, move |shell, window, cx| {
                 shell.open_console(target.clone(), window, cx)
             }))
-    });
-    let device_rows = places.iter().filter_map(|&idx| {
-        let node = ui.state.nodes.get(idx)?;
-        let name = ui.state.device_name(&node.asset_id).to_owned();
-        let device = Target::new(node.asset_id.as_str(), name.clone());
-        Some(
-            clickable(tall_row(format!("terminal-on-{}", device.id)), false)
-                .child(two_lines(
-                    SharedString::from(name),
-                    platform_label(&node.platform),
-                ))
-                .on_click(on_click(cx, move |shell, window, cx| {
-                    shell.open_terminal(device.clone(), window, cx)
-                })),
-        )
-    });
-    let mut stack = div().flex().flex_col().gap(px(24.0)).child(section(
-        section_title("Consoles (IPMI SOL & Serial)"),
-        sheet().children(console_rows),
-    ));
-    if !places.is_empty() {
-        stack = stack.child(section(
-            section_title("Devices"),
-            sheet().children(device_rows),
-        ));
-    }
-    PageView::new(stack)
+            .into_any_element(),
+    )
+}
+
+fn device_row(ui: &Ui, node_idx: usize, cx: &Context<DesktopShell>) -> Option<AnyElement> {
+    let node = ui.state.nodes.get(node_idx)?;
+    let name = ui.state.device_name(&node.asset_id).to_owned();
+    let device = Target::new(node.asset_id.as_str(), name.clone());
+    Some(
+        clickable(tall_row(format!("terminal-on-{}", device.id)), false)
+            .child(two_lines(
+                SharedString::from(name),
+                platform_label(&node.platform),
+            ))
+            .on_click(on_click(cx, move |shell, window, cx| {
+                shell.open_terminal(device.clone(), window, cx)
+            }))
+            .into_any_element(),
+    )
 }
 
 fn tabs(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
@@ -136,7 +194,7 @@ fn tabs(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
 
 fn tab_button(tab: &TerminalTab, shown: bool, cx: &Context<DesktopShell>) -> Stateful<Div> {
     let (id, title) = (tab.id, SharedString::from(tab.title()));
-    let ended = matches!(tab.view.read(cx).phase(), Phase::Ended { .. });
+    let ended = tab.view.read(cx).is_ended();
     let color = match (shown, ended) {
         (_, true) => theme().text3,
         (true, false) => theme().text,
@@ -208,12 +266,10 @@ fn terminal(ui: &Ui, tab: &TerminalTab, cx: &Context<DesktopShell>) -> Div {
 }
 
 fn state_line(ui: &Ui, tab: &TerminalTab, cx: &Context<DesktopShell>) -> Option<Div> {
+    let view = tab.view.read(cx);
     let id = tab.id;
-    let (tone, words, when, button): (_, _, _, Option<AnyElement>) = match tab.view.read(cx).phase()
-    {
-        Phase::Open if tab.view.read(cx).is_recorded() => {
-            (Tone::Bad, "Recorded".to_owned(), None, None)
-        }
+    let (tone, words, when, button): (_, _, _, Option<AnyElement>) = match view.phase() {
+        Phase::Open if view.is_recorded() => (Tone::Bad, "Recorded".to_owned(), None, None),
         Phase::Open => return None,
         Phase::Connecting => {
             let words = format!("Connecting to {}", tab.device.name);

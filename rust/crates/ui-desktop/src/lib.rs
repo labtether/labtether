@@ -71,9 +71,12 @@ mod web;
 use std::sync::Arc;
 
 use gpui::{
-    ClipboardItem, Context, Entity, FocusHandle, ScrollHandle, SharedString, Subscription, Task,
-    Window, WindowAppearance,
+    ClipboardItem, Context, Entity, FocusHandle, ScrollStrategy, SharedString, Subscription, Task,
+    UniformListScrollHandle, Window, WindowAppearance,
 };
+pub use labtether_ui_kit::IconAssets;
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_family = "wasm")))]
+use labtether_ui_kit::resolve_ui_font;
 use labtether_ui_kit::{ui_font, use_light_theme};
 use labtether_ui_state::{
     DesktopState, Dialog, Page, PaletteTarget, PaletteUiEvent, Target, ToastLevel,
@@ -86,7 +89,7 @@ pub use docker_calls::DockerAnswer;
 use form_dialog::FormInputs;
 pub use hub_lists::{FullSyncSnapshot, ListAnswer};
 use inputs::Inputs;
-pub use launch::{Environment, Startup};
+pub use launch::{Environment, Startup, warm_startup};
 pub use live::{ActionAnswer, DEFAULT_POLL_INTERVAL, HubUpdate, LiveHubConfig};
 pub use live_docker::{DockerCommand, DockerUpdate, DockerWatch, LogStart};
 pub use live_files::{FileCommand, FileUpdate, NotTransferred};
@@ -116,7 +119,7 @@ pub struct DesktopShell {
     focus: FocusHandle,
     dialog_focus: FocusHandle,
     cancel_focus: FocusHandle,
-    palette_scroll: ScrollHandle,
+    palette_scroll: UniformListScrollHandle,
     logs_list: LongList,
     audit_list: LongList,
     remote: Entity<RemoteScreen>,
@@ -134,6 +137,8 @@ pub struct DesktopShell {
     sessions_started: u64,
     store: Option<HubStore>,
     version: String,
+    log_redraw_cooling: bool,
+    log_redraw_dirty: bool,
     #[cfg(target_family = "wasm")]
     web: web::WebShell,
     _subscriptions: Vec<Subscription>,
@@ -167,6 +172,13 @@ impl DesktopShell {
         let inputs = Inputs::new(&state, &mut subscriptions, cx);
         let remote = Self::new_remote_screen(&mut subscriptions, window, cx);
         let docker = DockerUi::new(&mut subscriptions, cx);
+        #[cfg(not(any(target_os = "macos", target_os = "windows", target_family = "wasm")))]
+        cx.defer_in(window, |shell, _, cx| {
+            if let Some(family) = resolve_ui_font(cx) {
+                shell.font = family;
+                cx.notify();
+            }
+        });
         Self {
             state,
             inputs,
@@ -178,7 +190,7 @@ impl DesktopShell {
             focus,
             dialog_focus: cx.focus_handle(),
             cancel_focus: cx.focus_handle(),
-            palette_scroll: ScrollHandle::new(),
+            palette_scroll: UniformListScrollHandle::new(),
             logs_list: LongList::new(),
             audit_list: LongList::new(),
             remote,
@@ -192,6 +204,8 @@ impl DesktopShell {
             sessions_started: 0,
             store: None,
             version: env!("CARGO_PKG_VERSION").to_owned(),
+            log_redraw_cooling: false,
+            log_redraw_dirty: false,
             #[cfg(target_family = "wasm")]
             web: web::WebShell::new(cx),
             _subscriptions: subscriptions,
@@ -295,8 +309,10 @@ impl DesktopShell {
             None => {}
         }
         if self.state.palette.open {
-            self.palette_scroll
-                .scroll_to_item(views::palette::scroll_index(&self.state));
+            self.palette_scroll.scroll_to_item(
+                views::palette::scroll_index(&self.state),
+                ScrollStrategy::Nearest,
+            );
         } else if was_open {
             window.focus(&self.focus, cx);
         }

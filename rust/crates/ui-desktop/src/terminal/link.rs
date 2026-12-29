@@ -1,7 +1,7 @@
 //! One shell on a device, over the Hub. This runs on the thread that talks to the Hub, so a
 //! program that writes a lot never holds up the window.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -37,9 +37,15 @@ const LOST: &str = "The connection to the Hub ended.";
 /// Output goes in the screen in pieces of this size, and the window may draw between two.
 const OUTPUT_PIECE: usize = 4 * 1024;
 
+pub(super) const PHASE_CONNECTING: u8 = 0;
+pub(super) const PHASE_OPEN: u8 = 1;
+pub(super) const PHASE_ENDED: u8 = 2;
+
 /// What the window and the thread share.
 pub(crate) struct Shared {
     screen: Mutex<Screen>,
+    /// Lock-free mirror of `screen.phase` so shell chrome renders without touching the screen lock.
+    phase_code: AtomicU8,
     /// The window waits for the screen. Without this, a program that writes without end takes
     /// it again before the window wakes up.
     wanted: AtomicBool,
@@ -51,12 +57,22 @@ pub(crate) struct Shared {
 
 impl Shared {
     pub fn new(screen: Screen) -> Self {
+        let phase_code = match screen.phase {
+            Phase::Connecting => PHASE_CONNECTING,
+            Phase::Open => PHASE_OPEN,
+            Phase::Ended { .. } => PHASE_ENDED,
+        };
         Self {
             screen: Mutex::new(screen),
+            phase_code: AtomicU8::new(phase_code),
             wanted: AtomicBool::new(false),
             is_recorded: AtomicBool::new(false),
             changed: Notify::new(),
         }
+    }
+
+    pub fn phase_code(&self) -> u8 {
+        self.phase_code.load(Ordering::Acquire)
     }
 
     pub fn screen(&self) -> MutexGuard<'_, Screen> {
@@ -80,8 +96,18 @@ impl Shared {
         look_again
     }
 
-    fn enter(&self, phase: Phase) {
+    pub(super) fn set_phase(&self, phase: Phase) {
+        let code = match phase {
+            Phase::Connecting => PHASE_CONNECTING,
+            Phase::Open => PHASE_OPEN,
+            Phase::Ended { .. } => PHASE_ENDED,
+        };
         self.screen().phase = phase;
+        self.phase_code.store(code, Ordering::Release);
+    }
+
+    fn enter(&self, phase: Phase) {
+        self.set_phase(phase);
         self.changed.notify_one();
     }
 }

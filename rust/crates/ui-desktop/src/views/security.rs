@@ -1,6 +1,8 @@
 //! Security: how the person signs in, keys, tokens for new devices, and encryption.
 
-use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, SharedString, Styled, div, px};
+use std::ops::Range;
+
+use gpui::{Context, Div, IntoElement, ParentElement, SharedString, Styled, div, px, uniform_list};
 use labtether_ui_kit::{
     ButtonKind, empty_state, key_value, note, secondary_button, section, section_title, sheet,
     small, tall_row, two_lines,
@@ -14,20 +16,14 @@ use super::parts::{DOT, form_button, hub_button, no_rows, row_end};
 use super::{PageView, Ui, sign_in_sections};
 use crate::DesktopShell;
 
+const VIRTUALIZE_AT: usize = 12;
+
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     let page = ui.state.active_page;
     if !ui.state.has_loaded(page) || ui.state.closed_pages.contains(&page) {
         return PageView::new(no_rows(ui, || empty_state("", ""), cx));
     }
     let admin = &ui.state.admin;
-    let keys = admin
-        .api_keys
-        .iter()
-        .map(|key| api_key(ui, key, cx).into_any_element());
-    let tokens = admin
-        .enrollment_tokens
-        .iter()
-        .map(|token| enrollment_token(ui, token, cx).into_any_element());
     PageView::new(
         div()
             .flex()
@@ -43,13 +39,13 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
                 );
                 section(
                     section_title("API keys").child(new_key),
-                    rows_or(keys.collect(), "No API keys yet"),
+                    api_keys_sheet(ui, admin.api_keys.len(), cx),
                 )
             }))
             .children(ui.state.can("credentials:read").then(|| {
                 section(
                     section_title("Enrollment tokens"),
-                    rows_or(tokens.collect(), "No enrollment tokens yet"),
+                    tokens_sheet(ui, admin.enrollment_tokens.len(), cx),
                 )
             }))
             .children(sign_in_sections::single_sign_on(ui, cx))
@@ -62,12 +58,80 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     )
 }
 
-fn rows_or(rows: Vec<AnyElement>, empty: &'static str) -> Div {
-    if rows.is_empty() {
-        sheet().child(note(empty))
-    } else {
-        sheet().children(rows)
+fn api_keys_sheet(ui: &Ui, count: usize, cx: &Context<DesktopShell>) -> Div {
+    if count == 0 {
+        return sheet().child(note("No API keys yet"));
     }
+    if count <= VIRTUALIZE_AT {
+        return sheet().children(
+            ui.state
+                .admin
+                .api_keys
+                .iter()
+                .map(|key| api_key(ui, key, cx)),
+        );
+    }
+    let clock = ui.clock.clone();
+    let mut list = uniform_list(
+        "security-api-keys",
+        count,
+        cx.processor(move |shell, range: Range<usize>, _, cx| {
+            let ui = shell.ui(&clock);
+            range
+                .map(|i| {
+                    let row = ui
+                        .state
+                        .admin
+                        .api_keys
+                        .get(i)
+                        .map(|key| api_key(&ui, key, cx));
+                    div().w_full().children(row)
+                })
+                .collect::<Vec<_>>()
+        }),
+    )
+    .w_full()
+    .h(px(360.0));
+    list.style().restrict_scroll_to_axis = Some(true);
+    sheet().child(list)
+}
+
+fn tokens_sheet(ui: &Ui, count: usize, cx: &Context<DesktopShell>) -> Div {
+    if count == 0 {
+        return sheet().child(note("No enrollment tokens yet"));
+    }
+    if count <= VIRTUALIZE_AT {
+        return sheet().children(
+            ui.state
+                .admin
+                .enrollment_tokens
+                .iter()
+                .map(|token| enrollment_token(ui, token, cx)),
+        );
+    }
+    let clock = ui.clock.clone();
+    let mut list = uniform_list(
+        "security-enrollment-tokens",
+        count,
+        cx.processor(move |shell, range: Range<usize>, _, cx| {
+            let ui = shell.ui(&clock);
+            range
+                .map(|i| {
+                    let row = ui
+                        .state
+                        .admin
+                        .enrollment_tokens
+                        .get(i)
+                        .map(|token| enrollment_token(&ui, token, cx));
+                    div().w_full().children(row)
+                })
+                .collect::<Vec<_>>()
+        }),
+    )
+    .w_full()
+    .h(px(360.0));
+    list.style().restrict_scroll_to_axis = Some(true);
+    sheet().child(list)
 }
 
 fn api_key(ui: &Ui, key: &ApiKeyItem, cx: &Context<DesktopShell>) -> impl IntoElement {

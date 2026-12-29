@@ -162,7 +162,7 @@ impl LogView {
     }
 
     fn matches(&self, line: &LogLine) -> bool {
-        self.query.is_empty() || line.text.to_lowercase().contains(&self.query)
+        self.query.is_empty() || crate::logs::contains_ignoring_case(&line.text, &self.query)
     }
 
     pub fn search(&mut self, query: &str) {

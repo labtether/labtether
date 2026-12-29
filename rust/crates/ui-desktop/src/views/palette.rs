@@ -1,9 +1,11 @@
 //! Search: the field above every page, and the palette it opens.
 
+use std::ops::Range;
+
 use gpui::{
-    ClickEvent, Context, Div, InteractiveElement, IntoElement, ParentElement, Role, ScrollHandle,
-    Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
-    transparent_black,
+    AnyElement, ClickEvent, Context, Div, InteractiveElement, IntoElement, ListSizingBehavior,
+    ParentElement, Role, Stateful, StatefulInteractiveElement, Styled, UniformListScrollHandle,
+    div, prelude::FluentBuilder, px, transparent_black, uniform_list,
 };
 use labtether_ui_kit::{
     Icon, TextStyles, clickable, focus_ring, icon, list_row, note, scrim, solid, theme,
@@ -14,6 +16,8 @@ use super::Ui;
 use super::sidebar::page_icon;
 use crate::DesktopShell;
 use crate::keybindings::{PALETTE_CONTEXT, search_hint};
+
+const ROW_HEIGHT: f32 = 36.0;
 
 /// Looks like a field and opens the palette, where the typing happens.
 pub(super) fn search_field(cx: &Context<DesktopShell>) -> Div {
@@ -61,7 +65,7 @@ pub(super) fn search_field(cx: &Context<DesktopShell>) -> Div {
 
 pub(super) fn render(
     ui: &Ui,
-    scroll: &ScrollHandle,
+    scroll: &UniformListScrollHandle,
     cx: &Context<DesktopShell>,
 ) -> Option<Stateful<Div>> {
     let palette = &ui.state.palette;
@@ -70,24 +74,60 @@ pub(super) fn render(
     }
     let theme = theme();
     let entries = &palette.entries;
-    let mut rows = Vec::new();
-    for (index, entry) in entries.iter().enumerate() {
-        if starts_category(entries, index, &palette.query) {
-            rows.push(
-                div()
-                    .px(px(12.0))
-                    .pt(px(8.0))
-                    .pb(px(4.0))
-                    .text_micro()
-                    .child(entry.category)
-                    .into_any_element(),
-            );
-        }
-        rows.push(row(entry, index == palette.selected_index, cx).into_any_element());
-    }
-    if rows.is_empty() {
-        rows.push(note("No matches").into_any_element());
-    }
+    let layout = PaletteLayout::new(entries, &palette.query);
+    let list_body: AnyElement = if entries.is_empty() {
+        div()
+            .id("palette-list")
+            .px(px(4.0))
+            .pb(px(4.0))
+            .border_t_1()
+            .border_color(solid(theme.divider))
+            .child(note("No matches"))
+            .into_any_element()
+    } else {
+        let mut list = uniform_list(
+            "palette-list",
+            layout.total_rows,
+            cx.processor(move |shell, range: Range<usize>, _, cx| {
+                let pal = &shell.state.palette;
+                let layout = PaletteLayout::new(&pal.entries, &pal.query);
+                range
+                    .map(|idx| match layout.row_at(&pal.entries, idx) {
+                        Some(PaletteRow::Heading(title)) => div()
+                            .h(px(ROW_HEIGHT))
+                            .flex()
+                            .items_end()
+                            .px(px(12.0))
+                            .pb(px(4.0))
+                            .text_micro()
+                            .child(title)
+                            .into_any_element(),
+                        Some(PaletteRow::Entry(entry_idx, entry)) => {
+                            row(entry, entry_idx == pal.selected_index, cx).into_any_element()
+                        }
+                        None => div().h(px(ROW_HEIGHT)).into_any_element(),
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .with_sizing_behavior(ListSizingBehavior::Infer)
+        .track_scroll(scroll)
+        .w_full()
+        .flex_1()
+        .min_h(px(0.0));
+        list.style().restrict_scroll_to_axis = Some(true);
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.0))
+            .px(px(4.0))
+            .pb(px(4.0))
+            .border_t_1()
+            .border_color(solid(theme.divider))
+            .child(list)
+            .into_any_element()
+    };
     let panel = div()
         .key_context(PALETTE_CONTEXT)
         .debug_selector(|| "palette".to_owned())
@@ -107,21 +147,7 @@ pub(super) fn render(
                 .p(px(12.0))
                 .child(ui.inputs.palette.clone()),
         )
-        .child(
-            div()
-                .id("palette-list")
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h(px(0.0))
-                .px(px(4.0))
-                .pb(px(4.0))
-                .border_t_1()
-                .border_color(solid(theme.divider))
-                .overflow_y_scroll()
-                .track_scroll(scroll)
-                .children(rows),
-        );
+        .child(list_body);
     Some(
         scrim()
             .id("palette-scrim")
@@ -141,7 +167,9 @@ fn row(entry: &PaletteEntry, chosen: bool, cx: &Context<DesktopShell>) -> Statef
         PaletteTarget::Device(_) => Icon::Devices,
     };
     clickable(
-        list_row(format!("palette-item-{}", entry.id)).border_color(transparent_black()),
+        list_row(format!("palette-item-{}", entry.id))
+            .h(px(ROW_HEIGHT))
+            .border_color(transparent_black()),
         chosen,
     )
     .child(icon(shape, 16.0, solid(theme().text3)))
@@ -162,19 +190,79 @@ fn row(entry: &PaletteEntry, chosen: bool, cx: &Context<DesktopShell>) -> Statef
     }))
 }
 
-/// Headings only fit the list before anything is typed. After that, the best match comes first
-/// and the kinds are mixed.
-fn starts_category(entries: &[PaletteEntry], index: usize, query: &str) -> bool {
-    query.trim().is_empty()
-        && (index == 0 || entries[index - 1].category != entries[index].category)
+#[derive(Clone, Copy)]
+struct PaletteLayout {
+    show_headings: bool,
+    /// Number of entries in the first category when headings are shown.
+    first_group_len: usize,
+    total_rows: usize,
+}
+
+enum PaletteRow<'a> {
+    Heading(&'static str),
+    Entry(usize, &'a PaletteEntry),
+}
+
+impl PaletteLayout {
+    fn new(entries: &[PaletteEntry], query: &str) -> Self {
+        let show_headings = query.trim().is_empty() && !entries.is_empty();
+        if !show_headings {
+            return Self {
+                show_headings: false,
+                first_group_len: entries.len(),
+                total_rows: entries.len(),
+            };
+        }
+        let first_cat = entries[0].category;
+        let first_group_len = entries
+            .iter()
+            .take_while(|entry| entry.category == first_cat)
+            .count();
+        let headings = if first_group_len < entries.len() {
+            2
+        } else {
+            1
+        };
+        Self {
+            show_headings: true,
+            first_group_len,
+            total_rows: entries.len() + headings,
+        }
+    }
+
+    fn row_at<'a>(&self, entries: &'a [PaletteEntry], row_idx: usize) -> Option<PaletteRow<'a>> {
+        if !self.show_headings {
+            return Some(PaletteRow::Entry(row_idx, entries.get(row_idx)?));
+        }
+        if row_idx == 0 {
+            return Some(PaletteRow::Heading(entries.first()?.category));
+        }
+        if row_idx <= self.first_group_len {
+            let entry_idx = row_idx - 1;
+            return Some(PaletteRow::Entry(entry_idx, entries.get(entry_idx)?));
+        }
+        let second_heading_row = self.first_group_len + 1;
+        if row_idx == second_heading_row {
+            return Some(PaletteRow::Heading(
+                entries.get(self.first_group_len)?.category,
+            ));
+        }
+        let entry_idx = row_idx - 2;
+        Some(PaletteRow::Entry(entry_idx, entries.get(entry_idx)?))
+    }
 }
 
 /// Where the chosen entry is among the rows and headings.
 pub(crate) fn scroll_index(state: &DesktopState) -> usize {
     let palette = &state.palette;
-    let up_to_chosen = palette.entries.len().min(palette.selected_index + 1);
-    let headings = (0..up_to_chosen)
-        .filter(|&index| starts_category(&palette.entries, index, &palette.query))
-        .count();
+    let layout = PaletteLayout::new(&palette.entries, &palette.query);
+    if !layout.show_headings {
+        return palette.selected_index;
+    }
+    let headings = if palette.selected_index >= layout.first_group_len {
+        2
+    } else {
+        1
+    };
     palette.selected_index + headings
 }

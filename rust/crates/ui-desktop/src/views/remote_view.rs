@@ -11,7 +11,7 @@ use labtether_ui_kit::{
 };
 use labtether_ui_state::{NodeRecord, Target, platform_label};
 
-use super::long_list::{Row, equal_rows};
+use super::long_list::equal_rows;
 use super::parts::{close_panel, no_rows, on_click};
 use super::{PageView, Ui};
 use crate::DesktopShell;
@@ -36,12 +36,21 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
             sheet().child(empty_state("You do not have access to this page", "")),
         );
     }
-    let row: Row = |ui, index, cx| {
-        let node = screens(ui).nth(index)?;
+    let places: Vec<usize> = ui
+        .state
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| offers_screen(node) || obstacle(node).is_some())
+        .map(|(idx, _)| idx)
+        .collect();
+    let count = places.len();
+    let row = move |ui: &Ui, index: usize, cx: &Context<DesktopShell>| {
+        let node = ui.state.nodes.get(*places.get(index)?)?;
         Some(screen_row(ui, node, cx).into_any_element())
     };
     let chosen = screen.device();
-    let page = match screens(ui).count() {
+    let page = match count {
         0 => PageView::new(no_rows(ui, || no_screens(cx), cx)),
         count => equal_rows("screens", count, None, row, cx),
     };
@@ -64,11 +73,6 @@ pub(super) fn button(
                 shell.choose_screen(device.clone(), window, cx)
             }))
     })
-}
-
-fn screens<'a>(ui: &'a Ui) -> impl Iterator<Item = &'a NodeRecord> {
-    let nodes = ui.state.nodes.iter();
-    nodes.filter(|node| offers_screen(node) || obstacle(node).is_some())
 }
 
 fn no_screens(cx: &Context<DesktopShell>) -> Div {

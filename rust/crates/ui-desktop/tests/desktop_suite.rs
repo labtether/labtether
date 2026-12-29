@@ -14,3 +14,6 @@ mod full_live_gpui_e2e;
 
 #[path = "suite/scrolling.rs"]
 mod scrolling;
+
+#[path = "suite/perf_budget.rs"]
+mod perf_budget;

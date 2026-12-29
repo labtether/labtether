@@ -20,6 +20,8 @@ mod overlay;
 #[cfg(feature = "gpui")]
 mod qr;
 #[cfg(feature = "gpui")]
+mod ready;
+#[cfg(feature = "gpui")]
 mod row_menu;
 #[cfg(feature = "gpui")]
 mod segmented;
@@ -43,7 +45,7 @@ pub use chart::{LineChart, chart_card, line_chart};
 #[cfg(feature = "gpui")]
 pub use color::{Paint, solid};
 #[cfg(feature = "gpui")]
-pub use icons::{Icon, icon};
+pub use icons::{Icon, IconAssets, icon};
 #[cfg(feature = "gpui")]
 pub use layout::{
     chip, clickable, detail_panel, empty_state, key_value, list_row, note, page_title, section,
@@ -54,12 +56,14 @@ pub use overlay::{dialog, dialog_footer, field_label, scrim, toast};
 #[cfg(feature = "gpui")]
 pub use qr::qr_code;
 #[cfg(feature = "gpui")]
+pub use ready::ready;
+#[cfg(feature = "gpui")]
 pub use row_menu::{RowMenu, bind_menu_keys};
 #[cfg(feature = "gpui")]
 pub use segmented::{segment, segments};
 #[cfg(feature = "gpui")]
 pub use status::{Tone, stat_cell, stat_row, status, status_dot};
 #[cfg(feature = "gpui")]
-pub use text::{MONO_FONT, TextStyles, ui_font};
+pub use text::{MONO_FONT, TextStyles, resolve_ui_font, ui_font};
 #[cfg(feature = "gpui")]
 pub use text_input::{TextInput, TextInputEvent, bind_text_input_keys, select_focused_text};

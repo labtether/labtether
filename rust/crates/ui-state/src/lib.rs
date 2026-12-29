@@ -510,7 +510,7 @@ pub fn sort_devices(nodes: &mut [NodeRecord]) {
     });
 }
 
-fn sort_alerts(alerts: &mut [AlertRecord]) {
+pub fn sort_alerts(alerts: &mut [AlertRecord]) {
     alerts.sort_by(|a, b| {
         b.active
             .cmp(&a.active)

@@ -91,7 +91,9 @@ impl Inputs {
             };
         on_change(&inputs.palette, |shell, text, _| {
             shell.state.palette_event(PaletteUiEvent::SetQuery(text));
-            shell.palette_scroll.scroll_to_item(0);
+            shell
+                .palette_scroll
+                .scroll_to_item(0, gpui::ScrollStrategy::Top);
         });
         on_change(&inputs.devices_filter, |shell, text, _| {
             shell.state.search_devices(text);

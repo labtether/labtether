@@ -193,11 +193,13 @@ pub const LIGHT: Palette = Palette {
 
 static LIGHT_THEME: AtomicBool = AtomicBool::new(false);
 
+#[inline]
 pub(crate) fn light_theme_in_use() -> bool {
     LIGHT_THEME.load(Ordering::Relaxed)
 }
 
 /// The palette in use.
+#[inline]
 pub fn theme() -> &'static Palette {
     if light_theme_in_use() { &LIGHT } else { &DARK }
 }
