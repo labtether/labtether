@@ -37,7 +37,9 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql
     networks:
-      - data-plane
+      data-plane:
+        aliases:
+          - labtether-v3-postgres
     healthcheck:
       test:
         - CMD-SHELL
@@ -56,7 +58,9 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgres://${POSTGRES_USER:-labtether}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-labtether}
+      # Uses the unique labtether-v3-postgres alias so combining with docker-compose.import-v2.yml
+      # never resolves the old 2.0 postgres container on the external old-database network.
+      DATABASE_URL: postgres://${POSTGRES_USER:-labtether}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@labtether-v3-postgres:5432/${POSTGRES_DB:-labtether}
     networks:
       - data-plane
       - hub-net

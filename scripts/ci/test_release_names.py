@@ -193,6 +193,18 @@ root_only /
             done = subprocess.run(["bash", "-c", probe], capture_output=True, text=True)
             self.assertEqual(done.returncode, expected_rc, (os_name, ls_line, done.stderr))
 
+    def test_import_v2_compose_preserves_sqlite_default_and_unique_pg_alias(self):
+        # Risk: hardcoding Postgres DATABASE_URL in docker-compose.import-v2.yml breaks
+        # default SQLite moves, while using plain @postgres:5432 collides with the 2.0 DB.
+        import_compose = (REPO / "rust/deploy/docker-compose.import-v2.yml").read_text(encoding="utf-8")
+        pg_compose = (REPO / "rust/deploy/docker-compose.postgres.yml").read_text(encoding="utf-8")
+        self.assertFalse(
+            any(line.lstrip().startswith("DATABASE_URL:") for line in import_compose.splitlines()),
+            "docker-compose.import-v2.yml must not override target DATABASE_URL",
+        )
+        self.assertIn("labtether-v3-postgres", pg_compose)
+        self.assertIn("@labtether-v3-postgres:5432/", pg_compose)
+
 
 if __name__ == "__main__":
     unittest.main()
