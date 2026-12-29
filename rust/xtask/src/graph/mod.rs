@@ -9,6 +9,7 @@ const MACOS_CHECK_CRATES: &[&str] = &[
     "labtether-agent-macos-sys",
     "labtether-agent-platform",
     "labtether-agent-rs",
+    "labtether-agent-screen",
     "labtether-mobile-ffi",
     "labtether-ui-desktop",
     "labtether-desktop",
@@ -19,6 +20,7 @@ const WINDOWS_CHECK_CRATES: &[&str] = &[
     "labtether-cli-rs",
     "labtether-agent-platform",
     "labtether-agent-rs",
+    "labtether-agent-screen",
     "labtether-ui-desktop",
     "labtether-desktop",
 ];

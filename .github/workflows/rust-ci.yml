@@ -431,7 +431,7 @@ jobs:
       - name: Check the programs of a Linux release together
         run: >-
           cargo check --locked -p labtether-hub-rs -p labtether-agent-rs
-          -p labtether-cli-rs -p labtether-desktop
+          -p labtether-agent-screen -p labtether-cli-rs -p labtether-desktop
 
   macos-check:
     name: macOS platform check

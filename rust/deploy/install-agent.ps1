@@ -36,6 +36,7 @@ param(
     [string]$Version = "v3.0.0-rc.1",
     [string]$DownloadUrl = "",
     [string]$InstallDir = "$env:ProgramFiles\LabTether",
+    [switch]$NoRemoteView,
     [switch]$DryRun,
     [switch]$Uninstall
 )
@@ -61,6 +62,8 @@ $AccessFiles = @("agent.env", "agent-token", "ca.crt", "device-credential.json")
 $LogFile = "$ConfigDir\agent.log"
 $BinaryName = "labtether-agent-rs.exe"
 $DestBinary = "$InstallDir\$BinaryName"
+$HelperName = "labtether-screen-helper.exe"
+$DestHelper = "$InstallDir\$HelperName"
 # The files of an update that the agent did itself.
 $UpdateDir = "$InstallDir\.labtether-update"
 $LogCommand = "Get-Content -Tail 50 '$LogFile'"
@@ -216,8 +219,8 @@ function Remove-AgentTask {
         sc.exe delete $TaskName | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "Could not remove the old $TaskName service." }
     }
-    Get-Process -Name "labtether-agent-rs" -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -eq $DestBinary } |
+    Get-Process -Name "labtether-agent-rs", "labtether-screen-helper" -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -in @($DestBinary, $DestHelper) } |
         ForEach-Object { Stop-Process -Id $_.Id -Force; $_.WaitForExit(5000) | Out-Null }
 }
 
@@ -304,19 +307,20 @@ function Register-AgentTask {
     Register-ScheduledTask @task -Force | Out-Null
     Start-ScheduledTask -TaskName $TaskName
 
-    # Runs as the person, without a window of its own and without more rights than they have. The
-    # helper ends when an update replaced its program, and starts again as the new one.
-    $loop = "for /l %i in (1,0,2) do (`"$DestBinary`" screen & ping -n 11 127.0.0.1 >nul)"
-    $screen = @{
-        TaskName  = $ScreenTaskName
-        Action    = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\conhost.exe" -Argument "--headless `"$env:SystemRoot\System32\cmd.exe`" /d /q /s /c `"$loop`""
-        Trigger   = New-ScheduledTaskTrigger -AtLogOn
-        Principal = New-ScheduledTaskPrincipal -GroupId $Users -RunLevel Limited
-        Settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-            -MultipleInstances Parallel -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero)
+    if (-not $NoRemoteView -and (Test-Path -LiteralPath $DestHelper)) {
+        # Runs as the person, without a window of its own and without more rights than they have.
+        $loop = "for /l %i in (1,0,2) do (`"$DestHelper`" & ping -n 11 127.0.0.1 >nul)"
+        $screen = @{
+            TaskName  = $ScreenTaskName
+            Action    = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\conhost.exe" -Argument "--headless `"$env:SystemRoot\System32\cmd.exe`" /d /q /s /c `"$loop`""
+            Trigger   = New-ScheduledTaskTrigger -AtLogOn
+            Principal = New-ScheduledTaskPrincipal -GroupId $Users -RunLevel Limited
+            Settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+                -MultipleInstances Parallel -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero)
+        }
+        Register-ScheduledTask @screen -Force | Out-Null
+        Start-ScheduledTask -TaskName $ScreenTaskName
     }
-    Register-ScheduledTask @screen -Force | Out-Null
-    Start-ScheduledTask -TaskName $ScreenTaskName
 }
 
 if (-not [IO.Path]::IsPathRooted($InstallDir) -or $InstallDir -match '["%&|<>^\r\n]') { throw "-InstallDir must be a full path." }
@@ -328,7 +332,7 @@ if ($Uninstall) {
     }
     Assert-Administrator
     Remove-AgentTask
-    foreach ($path in @($DestBinary, $StatusFile, $UpdateDir)) {
+    foreach ($path in @($DestBinary, $DestHelper, $StatusFile, $UpdateDir)) {
         if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
     }
     Write-Output "The agent is removed. Its settings are still in $ConfigDir."
@@ -346,6 +350,7 @@ Assert-Url $DownloadUrl "-DownloadUrl"
 if ($env:PROCESSOR_ARCHITECTURE -ne "AMD64") { throw "There is no agent for Windows on $env:PROCESSOR_ARCHITECTURE." }
 # The same file that an agent downloads when it updates itself.
 $program = "labtether-agent-rs-$($Version.Substring(1))-windows-amd64.exe"
+$helperProgram = "labtether-screen-helper-$($Version.Substring(1))-windows-amd64.exe"
 if ($CaCertPath -and $CaFingerprint) { throw "Use -CaCertPath or -CaFingerprint, not both." }
 if ($CaCertPath -and (Get-Content -LiteralPath $CaCertPath -Raw) -notmatch '-----BEGIN CERTIFICATE-----') {
     throw "$CaCertPath is not a PEM certificate."
@@ -353,6 +358,9 @@ if ($CaCertPath -and (Get-Content -LiteralPath $CaCertPath -Raw) -notmatch '----
 
 if ($DryRun) {
     Write-Output "Would download $DownloadUrl/$program, install it as $DestBinary and connect it to $HubUrl."
+    if (-not $NoRemoteView) {
+        Write-Output "Would also download $DownloadUrl/$helperProgram and install it as $DestHelper."
+    }
     return
 }
 
@@ -379,6 +387,14 @@ try {
     $expected = Get-ExpectedHash "$tmpDir\SHA256SUMS" $program
     if ((Get-FileHash -LiteralPath "$tmpDir\$program" -Algorithm SHA256).Hash -ne $expected) {
         throw "The checksum of $program does not match. Nothing was installed."
+    }
+    $newHelper = "$tmpDir\$helperProgram"
+    if (-not $NoRemoteView) {
+        Invoke-WebRequest -Uri "$DownloadUrl/$helperProgram" -OutFile $newHelper -UseBasicParsing
+        $expectedHelper = Get-ExpectedHash "$tmpDir\SHA256SUMS" $helperProgram
+        if ((Get-FileHash -LiteralPath $newHelper -Algorithm SHA256).Hash -ne $expectedHelper) {
+            throw "The checksum of $helperProgram does not match. Nothing was installed."
+        }
     }
     $newBinary = "$tmpDir\$program"
     & $newBinary help status | Out-Null
@@ -424,6 +440,7 @@ try {
     # An update that was still open is over: its earlier program must not come back.
     if (Test-Path -LiteralPath $UpdateDir) { Remove-Item -LiteralPath $UpdateDir -Recurse -Force }
     Copy-Item -LiteralPath $newBinary -Destination $DestBinary -Force
+    if (-not $NoRemoteView) { Copy-Item -LiteralPath $newHelper -Destination $DestHelper -Force }
     Register-AgentTask
 
     Write-Output "Installed agent $Version. Connecting to $HubUrl"

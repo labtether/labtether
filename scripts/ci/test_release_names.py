@@ -16,9 +16,14 @@ import unittest
 REPO = Path(__file__).resolve().parents[2]
 VERSION = "v3.0.1"
 AGENT = "labtether-agent-rs"
+HELPER = "labtether-screen-helper"
 # The same names are in crates/release-trust/src/tests.rs, for the agents that update themselves.
 PROGRAMS = {
     f"{AGENT}-3.0.1-{end}"
+    for end in ("linux-amd64", "linux-arm64", "macos-universal", "windows-amd64.exe")
+}
+HELPER_PROGRAMS = {
+    f"{HELPER}-3.0.1-{end}"
     for end in ("linux-amd64", "linux-arm64", "macos-universal", "windows-amd64.exe")
 }
 
@@ -58,15 +63,15 @@ class ReleaseNames(unittest.TestCase):
     def release(self, sign):
         """Makes a release from build results that say where they come from."""
         built = {
-            "rust-linux-amd64": [AGENT],
-            "rust-linux-arm64": [AGENT],
-            "rust-darwin-universal": [AGENT],
-            "rust-windows-xwin-amd64": [f"{AGENT}.exe"],
+            "rust-linux-amd64": [AGENT, HELPER],
+            "rust-linux-arm64": [AGENT, HELPER],
+            "rust-darwin-universal": [AGENT, HELPER],
+            "rust-windows-xwin-amd64": [f"{AGENT}.exe", f"{HELPER}.exe"],
             "rust-windows-desktop": ["labtether-desktop.exe"],
         }
         if sign:
-            built["rust-darwin-universal-signed"] = [AGENT]
-            built["rust-windows-signed"] = [f"{AGENT}.exe", "labtether-desktop.exe"]
+            built["rust-darwin-universal-signed"] = [AGENT, HELPER]
+            built["rust-windows-signed"] = [f"{AGENT}.exe", f"{HELPER}.exe", "labtether-desktop.exe"]
         for folder, files in built.items():
             (self.root / "dist" / folder).mkdir(parents=True)
             for name in files:
@@ -95,21 +100,31 @@ class ReleaseNames(unittest.TestCase):
 
     def test_the_installers_ask_for_files_of_the_release(self):
         asked = set()
+        asked_helpers = set()
         for system, arch in (("Linux", "x86_64"), ("Linux", "aarch64"), ("Darwin", "arm64")):
-            text = self.run_script(
+            # Headless Linux default asks only for the agent; --with-remote-view adds the helper.
+            args = [
                 "rust/deploy/install-agent.sh", "--dry-run", "--version", VERSION,
                 "--hub-url", "https://192.0.2.10:8443", "--install-dir", "/usr/bin",
                 "--download-url", "https://example.com/files",
-                FAKE_SYSTEM=system, FAKE_ARCH=arch,
-            )
+            ]
+            if system == "Linux":
+                headless = self.run_script(*args, FAKE_SYSTEM=system, FAKE_ARCH=arch)
+                self.assertNotIn(HELPER, headless)
+                args.append("--with-remote-view")
+            text = self.run_script(*args, FAKE_SYSTEM=system, FAKE_ARCH=arch)
             asked.add(text.split("https://example.com/files/")[1].split(",")[0])
+            asked_helpers.add(text.split("https://example.com/files/")[2].split(" ")[0])
         script = (REPO / "rust/deploy/install-agent.ps1").read_text()
         name = script.split('$program = "')[1].split('"')[0]
         asked.add(name.replace("$($Version.Substring(1))", VERSION[1:]))
+        helper_name = script.split('$helperProgram = "')[1].split('"')[0]
+        asked_helpers.add(helper_name.replace("$($Version.Substring(1))", VERSION[1:]))
         self.assertEqual(asked, PROGRAMS)
+        self.assertEqual(asked_helpers, HELPER_PROGRAMS)
 
         published = {path.name for path in self.release(sign=False).iterdir()}
-        self.assertLessEqual(asked, published)
+        self.assertLessEqual(asked | asked_helpers, published)
 
     def test_a_signed_release_has_the_same_names_and_the_signed_programs(self):
         sealed = self.release(sign=True)
@@ -118,13 +133,19 @@ class ReleaseNames(unittest.TestCase):
             f"rust-{name}-{VERSION}.tar.gz"
             for name in ("linux-amd64", "linux-arm64", "darwin-universal", "windows-amd64")
         })
-        self.assertLessEqual(PROGRAMS, {path.name for path in sealed.iterdir()})
-        for system, program in (("darwin-universal", AGENT), ("windows-amd64", f"{AGENT}.exe")):
+        self.assertLessEqual(PROGRAMS | HELPER_PROGRAMS, {path.name for path in sealed.iterdir()})
+        for system, program in (
+            ("darwin-universal", AGENT),
+            ("darwin-universal", HELPER),
+            ("windows-amd64", f"{AGENT}.exe"),
+            ("windows-amd64", f"{HELPER}.exe"),
+        ):
             with tarfile.open(sealed / f"rust-{system}-{VERSION}.tar.gz") as archive:
                 inside = archive.extractfile(f"./{program}").read().decode()
             self.assertTrue(inside.endswith("-signed"), inside)
         for end in ("macos-universal", "windows-amd64.exe"):
             self.assertTrue((sealed / f"{AGENT}-3.0.1-{end}").read_text().endswith("-signed"))
+            self.assertTrue((sealed / f"{HELPER}-3.0.1-{end}").read_text().endswith("-signed"))
 
     def test_release_seals_digest_pinned_v3_compose(self):
         # Risk: labtether.com/install.sh fetches docker-compose.v3.yml and rejects unpinned images.

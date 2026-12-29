@@ -4,7 +4,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use labtether_agent_macos_sys::screen::{self, Display, Picture, Pictures, Stopped, Stream};
+use labtether_agent_macos_sys::screen::{
+    self, Display, Picture, PictureContent, Pictures, Stopped, Stream,
+};
 use labtether_rfb::{Canvas, Overlay, PointerKind, Rect};
 
 use crate::source::{Screen, Stop};
@@ -31,10 +33,14 @@ impl Capture {
     pub fn open(shows_pointer: bool) -> Result<Self, Stop> {
         let displays = displays()?;
         let edge = |side: fn(&Display) -> f64| displays.iter().map(side);
-        let left = edge(|it| it.left).fold(0.0, f64::min);
-        let top = edge(|it| it.top).fold(0.0, f64::min);
-        let right = edge(|it| it.left + it.width).fold(0.0, f64::max);
-        let bottom = edge(|it| it.top + it.height).fold(0.0, f64::max);
+        let left = edge(|it| it.left).reduce(f64::min).unwrap_or(0.0);
+        let top = edge(|it| it.top).reduce(f64::min).unwrap_or(0.0);
+        let right = edge(|it| it.left + it.width)
+            .reduce(f64::max)
+            .unwrap_or(0.0);
+        let bottom = edge(|it| it.top + it.height)
+            .reduce(f64::max)
+            .unwrap_or(0.0);
         let place = |display: &Display| Rect {
             x: (display.left - left) as u32,
             y: (display.top - top) as u32,
@@ -68,15 +74,30 @@ impl Capture {
             let Picture {
                 width,
                 height,
-                stride,
-                pixels,
+                content,
             } = picture;
             let place = self.monitors[index];
             // macOS says how large the picture is, and that has to fit.
-            if (width, height) == (place.width as usize, place.height as usize) {
-                canvas.put(place, &pixels, stride);
-                self.seen[index] = true;
+            if (width, height) != (place.width as usize, place.height as usize) {
+                continue;
             }
+            match content {
+                PictureContent::Full { stride, pixels } => {
+                    canvas.put(place, &pixels, stride);
+                }
+                PictureContent::Patches(patches) => {
+                    for patch in patches {
+                        let dst = Rect {
+                            x: place.x + patch.x,
+                            y: place.y + patch.y,
+                            width: patch.width,
+                            height: patch.height,
+                        };
+                        canvas.put(dst, &patch.pixels, patch.stride);
+                    }
+                }
+            }
+            self.seen[index] = true;
         }
         Ok(())
     }
@@ -120,8 +141,10 @@ impl Screen for Capture {
         }
     }
 
-    /// The pictures are on the canvas already, apart from the first one.
+    /// The pictures are on the canvas already, apart from the first one or any newly arrived
+    /// frames before a non-incremental refresh.
     fn read(&mut self, canvas: &mut Canvas, area: Rect) -> Result<(), Stop> {
+        self.collect(canvas, Duration::ZERO)?;
         if canvas.take_stale(area).is_empty() {
             return Ok(());
         }

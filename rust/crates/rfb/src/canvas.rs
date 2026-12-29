@@ -103,29 +103,60 @@ impl Canvas {
     }
 
     /// Takes over `rect` from `source`, which has `stride` bytes for each row. Only blocks with
-    /// a pixel that is different count as changed.
+    /// a visible BGR pixel that changed count as changed; the unused fourth byte is ignored.
     pub fn put(&mut self, rect: Rect, source: &[u8], stride: usize) {
-        let part = self.clip(rect);
-        if part != rect || stride < rect.width as usize * PIXEL_BYTES {
+        let local = Rect {
+            x: 0,
+            y: 0,
+            width: rect.width,
+            height: rect.height,
+        };
+        self.put_dirty(rect, source, stride, &[local]);
+    }
+
+    /// Takes over only the `dirty` sub-rectangles (in coordinates relative to `origin`) from a
+    /// `source` buffer sized for `origin` with row `stride`. Only blocks with a visible BGR pixel
+    /// that changed count as changed; the unused fourth byte is ignored.
+    pub fn put_dirty(&mut self, origin: Rect, source: &[u8], stride: usize, dirty: &[Rect]) {
+        let part = self.clip(origin);
+        if part != origin || stride < origin.width as usize * PIXEL_BYTES {
             return;
         }
+        let bounds = Rect {
+            x: 0,
+            y: 0,
+            width: origin.width,
+            height: origin.height,
+        };
         let columns = self.width.div_ceil(BLOCK);
-        for (y, row) in (rect.y..rect.bottom()).zip(source.chunks(stride)) {
-            let mut x = rect.x;
-            while x < rect.right() {
-                let end = ((x / BLOCK + 1) * BLOCK).min(rect.right());
-                let from = (x - rect.x) as usize * PIXEL_BYTES;
-                let count = (end - x) as usize * PIXEL_BYTES;
-                let at = (y as usize * self.width as usize + x as usize) * PIXEL_BYTES;
-                let Some(new) = row.get(from..from + count) else {
-                    return;
+        for raw in dirty {
+            let local = raw.overlap(bounds);
+            if local.is_empty() {
+                continue;
+            }
+            for dy in local.y..local.bottom() {
+                let row_start = dy as usize * stride;
+                let Some(row) = source.get(row_start..row_start + stride) else {
+                    break;
                 };
-                let old = &mut self.pixels[at..at + count];
-                if *old != *new {
-                    old.copy_from_slice(new);
-                    self.changed[(y / BLOCK * columns + x / BLOCK) as usize] = true;
+                let dst_y = origin.y + dy;
+                let mut dx = local.x;
+                while dx < local.right() {
+                    let dst_x = origin.x + dx;
+                    let block_end = ((dst_x / BLOCK + 1) * BLOCK).min(origin.x + local.right());
+                    let span = block_end - dst_x;
+                    let from = dx as usize * PIXEL_BYTES;
+                    let count = span as usize * PIXEL_BYTES;
+                    let at = (dst_y as usize * self.width as usize + dst_x as usize) * PIXEL_BYTES;
+                    let Some(new) = row.get(from..from + count) else {
+                        return;
+                    };
+                    let old = &mut self.pixels[at..at + count];
+                    if copy_if_bgr_changed(old, new) {
+                        self.changed[(dst_y / BLOCK * columns + dst_x / BLOCK) as usize] = true;
+                    }
+                    dx += span;
                 }
-                x = end;
             }
         }
     }
@@ -212,6 +243,22 @@ impl Overlay {
             }
         }
     }
+}
+
+const BGR_MASK: u32 = 0x00ff_ffff;
+
+fn copy_if_bgr_changed(old: &mut [u8], new: &[u8]) -> bool {
+    let old_px = old.as_chunks_mut::<PIXEL_BYTES>().0;
+    let new_px = new.as_chunks::<PIXEL_BYTES>().0;
+    let Some(start) = old_px.iter().zip(new_px.iter()).position(|(dst, src)| {
+        (u32::from_le_bytes(*dst) ^ u32::from_le_bytes(*src)) & BGR_MASK != 0
+    }) else {
+        return false;
+    };
+    for (dst, src) in old_px[start..].iter_mut().zip(&new_px[start..]) {
+        *dst = [src[0], src[1], src[2], 0];
+    }
+    true
 }
 
 pub(crate) const fn colour(blue: u8, green: u8, red: u8) -> u32 {

@@ -3898,7 +3898,6 @@ dependencies = [
  "serde_json",
  "softbuffer",
  "tokio",
- "windows-capture 2.0.1",
  "winit",
  "x11rb 0.14.0",
  "xkbcommon-dl",
@@ -3936,6 +3935,8 @@ dependencies = [
 name = "labtether-agent-windows-sys"
 version = "3.0.0-rc.1"
 dependencies = [
+ "windows 0.62.2",
+ "windows-capture 2.0.1",
  "windows-sys 0.61.2",
 ]
 

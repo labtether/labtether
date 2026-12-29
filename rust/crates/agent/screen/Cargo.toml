@@ -35,11 +35,10 @@ xkbcommon-dl.workspace = true
 xkeysym.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-labtether-agent-macos-sys.workspace = true
+labtether-agent-macos-sys = { workspace = true, features = ["capture"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-labtether-agent-windows-sys.workspace = true
-windows-capture.workspace = true
+labtether-agent-windows-sys = { workspace = true, features = ["capture"] }
 
 [lints]
 workspace = true

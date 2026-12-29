@@ -12,7 +12,7 @@ name = "labtether-agent-rs"
 path = "src/main.rs"
 
 [features]
-default = ["screen"]
+default = []
 screen = ["dep:labtether-agent-screen"]
 
 [dependencies]

@@ -9,6 +9,8 @@
 
 #![cfg(target_os = "windows")]
 
+#[cfg(feature = "capture")]
+pub mod duplication;
 pub mod input;
 mod network;
 mod processes;

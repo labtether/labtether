@@ -47,7 +47,7 @@ jobs:
           r2_access_key_id: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
           r2_secret_access_key: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
       - name: Check macOS crates
-        run: cargo check --locked --keep-going -p labtether-agent-macos-sys -p labtether-agent-platform -p labtether-agent-rs -p labtether-mobile-ffi -p labtether-desktop
+        run: cargo check --locked --keep-going -p labtether-agent-macos-sys -p labtether-agent-platform -p labtether-agent-rs -p labtether-agent-screen -p labtether-mobile-ffi -p labtether-desktop
 
   windows-check:
     name: Windows platform check
@@ -98,5 +98,5 @@ jobs:
             command -v cygpath >/dev/null 2>&1 && rust_lld="$(cygpath -w "${rust_lld}")"
             export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="${rust_lld}"
           fi
-          cargo check --locked --keep-going -p labtether-agent-platform -p labtether-agent-rs -p labtether-cli-platform -p labtether-cli-rs -p labtether-desktop
+          cargo check --locked --keep-going -p labtether-agent-platform -p labtether-agent-rs -p labtether-agent-screen -p labtether-cli-platform -p labtether-cli-rs -p labtether-desktop
           cargo test --locked -p labtether-cli-rs -p labtether-agent-update -p labtether-agent-windows-sys --lib

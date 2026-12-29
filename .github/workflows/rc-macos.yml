@@ -12,6 +12,8 @@ on:
     outputs:
       agent_sha256:
         value: ${{ jobs.pack.outputs.agent_sha256 }}
+      screen_helper_sha256:
+        value: ${{ jobs.pack.outputs.screen_helper_sha256 }}
       cli_sha256:
         value: ${{ jobs.pack.outputs.cli_sha256 }}
       desktop_sha256:
@@ -74,6 +76,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       agent_sha256: ${{ steps.pack.outputs.agent_sha256 }}
+      screen_helper_sha256: ${{ steps.pack.outputs.screen_helper_sha256 }}
       cli_sha256: ${{ steps.pack.outputs.cli_sha256 }}
       desktop_sha256: ${{ steps.pack.outputs.desktop_sha256 }}
     defaults:

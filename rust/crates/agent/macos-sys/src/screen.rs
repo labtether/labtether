@@ -4,6 +4,7 @@
 use std::io;
 use std::ptr::NonNull;
 use std::slice;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
@@ -68,14 +69,8 @@ pub fn displays() -> io::Result<Vec<Display>> {
         .collect())
 }
 
-/// One picture of a display: blue, green, red and an unused byte for each pixel.
-pub struct Picture {
-    pub width: usize,
-    pub height: usize,
-    /// Bytes from one row to the next.
-    pub stride: usize,
-    pub pixels: Vec<u8>,
-}
+pub use crate::screen_meta::{DirtyPatch, Picture, PictureContent};
+use crate::screen_meta::{extract_patches, merge_pictures, read_frame_meta};
 
 /// Why no more pictures come.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,8 +114,14 @@ impl Pictures {
 
     fn put(&self, index: usize, picture: Picture) {
         self.change(|state| {
-            state.pictures.retain(|(other, _)| *other != index);
-            state.pictures.push((index, picture));
+            if let Some(pos) = state.pictures.iter().position(|(other, _)| *other == index) {
+                let (_, existing) = state.pictures.remove(pos);
+                state
+                    .pictures
+                    .push((index, merge_pictures(existing, picture)));
+            } else {
+                state.pictures.push((index, picture));
+            }
         });
     }
 }
@@ -129,6 +130,7 @@ impl Pictures {
 struct Sink {
     index: usize,
     pictures: Arc<Pictures>,
+    sent_first: AtomicBool,
 }
 
 define_class!(
@@ -144,11 +146,13 @@ define_class!(
     unsafe impl SCStreamOutput for Output {
         #[unsafe(method(stream:didOutputSampleBuffer:ofType:))]
         fn got_sample(&self, _: &SCStream, sample: &CMSampleBuffer, kind: SCStreamOutputType) {
-            if kind == SCStreamOutputType::Screen
-                && let Some(picture) = copy(sample)
-            {
+            if kind == SCStreamOutputType::Screen {
                 let sink = self.ivars();
-                sink.pictures.put(sink.index, picture);
+                let force_full = !sink.sent_first.load(Ordering::Acquire);
+                if let Some(picture) = copy(sample, force_full) {
+                    sink.sent_first.store(true, Ordering::Release);
+                    sink.pictures.put(sink.index, picture);
+                }
             }
         }
     }
@@ -177,18 +181,22 @@ impl Output {
     }
 }
 
-/// `None` when nothing changed: macOS then sends a sample without a picture.
-fn copy(sample: &CMSampleBuffer) -> Option<Picture> {
+/// `None` when nothing changed or the sample is idle/blank/suspended.
+fn copy(sample: &CMSampleBuffer, force_full: bool) -> Option<Picture> {
     // SAFETY: the sample comes from ScreenCaptureKit and lives across the call.
     let image = unsafe { sample.image_buffer() }?;
     let image: &CVPixelBuffer = &image;
+    let (width, height) = (CVPixelBufferGetWidth(image), CVPixelBufferGetHeight(image));
+    let meta = read_frame_meta(sample, width, height);
+    if !meta.is_complete {
+        return None;
+    }
     let flags = CVPixelBufferLockFlags::ReadOnly;
     // SAFETY: it is unlocked below with the same flags, before anything else can happen.
     if unsafe { CVPixelBufferLockBaseAddress(image, flags) } != 0 {
         return None;
     }
     let stride = CVPixelBufferGetBytesPerRow(image);
-    let (width, height) = (CVPixelBufferGetWidth(image), CVPixelBufferGetHeight(image));
     let start = CVPixelBufferGetBaseAddress(image).cast::<u8>();
     let picture = NonNull::new(start)
         .filter(|_| stride >= width * PIXEL_BYTES)
@@ -196,11 +204,28 @@ fn copy(sample: &CMSampleBuffer) -> Option<Picture> {
             // SAFETY: while the buffer is locked, its `height` rows of `stride` bytes start here
             // and nobody writes to them.
             let pixels = unsafe { slice::from_raw_parts(start.as_ptr(), stride * height) };
+            let dirty_rects = if force_full { None } else { meta.dirty_rects };
+            let content = match dirty_rects {
+                Some(rects) => {
+                    let patches = extract_patches(pixels, stride, &rects);
+                    if patches.is_empty() {
+                        PictureContent::Full {
+                            stride,
+                            pixels: pixels.to_vec(),
+                        }
+                    } else {
+                        PictureContent::Patches(patches)
+                    }
+                }
+                None => PictureContent::Full {
+                    stride,
+                    pixels: pixels.to_vec(),
+                },
+            };
             Picture {
                 width,
                 height,
-                stride,
-                pixels: pixels.to_vec(),
+                content,
             }
         });
     // SAFETY: it was locked above with the same flags.
@@ -231,6 +256,7 @@ impl Stream {
         let output = Output::new(Sink {
             index,
             pictures: Arc::clone(pictures),
+            sent_first: AtomicBool::new(false),
         });
         let config = config(display, shows_pointer);
         let delegate: &ProtocolObject<dyn SCStreamDelegate> = ProtocolObject::from_ref(&*output);

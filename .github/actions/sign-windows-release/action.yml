@@ -7,6 +7,8 @@ inputs:
     required: true
   agent_sha256:
     required: true
+  screen_helper_sha256:
+    required: true
   cli_sha256:
     required: true
   ssign_sha256:
@@ -53,6 +55,7 @@ runs:
       env:
         DESKTOP_SHA256: ${{ inputs.desktop_sha256 }}
         AGENT_SHA256: ${{ inputs.agent_sha256 }}
+        SCREEN_HELPER_SHA256: ${{ inputs.screen_helper_sha256 }}
         CLI_SHA256: ${{ inputs.cli_sha256 }}
         SSIGN_SHA256: ${{ inputs.ssign_sha256 }}
       run: |
@@ -68,6 +71,7 @@ runs:
         }
         check_sha "${RUNNER_TEMP}/win-desktop/labtether-desktop.exe" "${DESKTOP_SHA256}"
         check_sha "${RUNNER_TEMP}/win-xwin/labtether-agent-rs.exe" "${AGENT_SHA256}"
+        check_sha "${RUNNER_TEMP}/win-xwin/labtether-screen-helper.exe" "${SCREEN_HELPER_SHA256}"
         check_sha "${RUNNER_TEMP}/win-xwin/labtether-cli-rs.exe" "${CLI_SHA256}"
         check_sha "${RUNNER_TEMP}/ssign-bin/ssign.exe" "${SSIGN_SHA256}"
     - name: Sign binaries, build NSIS installer, and verify Authenticode pins
@@ -85,7 +89,9 @@ runs:
         mkdir -p "${out}" "${signed_tmp}" "${session}"
         cp "${RUNNER_TEMP}/win-desktop/labtether-desktop.exe" "${RUNNER_TEMP}/win-desktop/labtether-desktop.nsi" \
            "${RUNNER_TEMP}/win-desktop/windows-signing-plan.json" "${out}/"
-        cp "${RUNNER_TEMP}/win-xwin/labtether-agent-rs.exe" "${RUNNER_TEMP}/win-xwin/labtether-cli-rs.exe" "${out}/"
+        cp "${RUNNER_TEMP}/win-xwin/labtether-agent-rs.exe" \
+           "${RUNNER_TEMP}/win-xwin/labtether-screen-helper.exe" \
+           "${RUNNER_TEMP}/win-xwin/labtether-cli-rs.exe" "${out}/"
         ssign="${RUNNER_TEMP}/ssign-bin/ssign.exe"
         sign_batch() {
           local attempt rc
@@ -112,6 +118,7 @@ runs:
         sign_batch batch \
           "$(cygpath -w "${out}/labtether-desktop.exe")" \
           "$(cygpath -w "${out}/labtether-agent-rs.exe")" \
+          "$(cygpath -w "${out}/labtether-screen-helper.exe")" \
           "$(cygpath -w "${out}/labtether-cli-rs.exe")"
         if ! command -v makensis >/dev/null 2>&1; then
           [[ -x '/c/Program Files (x86)/NSIS/makensis.exe' ]] || choco install -y --no-progress nsis
@@ -126,7 +133,7 @@ runs:
           $ErrorActionPreference = "Stop"
           $expectedThumbprint = "4C8229B05CBE6C6DD78E60AB734F088748C494DB"
           $files = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP "win-signed") -Filter "*.exe" | ForEach-Object FullName)
-          if ($files.Count -lt 4) { throw "Expected >= 4 signed executables, got $($files.Count)" }
+          if ($files.Count -lt 5) { throw "Expected >= 5 signed executables, got $($files.Count)" }
           foreach ($sig in (Get-AuthenticodeSignature -LiteralPath $files)) {
             $cert = $sig.SignerCertificate
             $ts = $sig.TimeStamperCertificate

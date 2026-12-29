@@ -13,6 +13,7 @@
 #![forbid(unsafe_code)]
 
 mod clipboard;
+mod dirty;
 mod door;
 mod helper;
 mod lock;

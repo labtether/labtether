@@ -57,7 +57,7 @@ case "${1:-}" in
       unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STATE GITHUB_STEP_SUMMARY \
         GITHUB_ARTIFACTS GITHUB_ARTIFACTS_LIST
       cargo build --locked --release --target x86_64-pc-windows-msvc \
-        -p labtether-agent-rs -p labtether-cli-rs
+        -p labtether-agent-rs -p labtether-agent-screen -p labtether-cli-rs
     )
     if [[ -n "${RUSTC_WRAPPER:-}" ]]; then
       "${RUSTC_WRAPPER}" --show-stats || true
@@ -65,10 +65,13 @@ case "${1:-}" in
     out="../dist/windows-xwin-amd64"
     mkdir -p "${out}"
     cp target/x86_64-pc-windows-msvc/release/labtether-agent-rs.exe \
+       target/x86_64-pc-windows-msvc/release/labtether-screen-helper.exe \
        target/x86_64-pc-windows-msvc/release/labtether-cli-rs.exe "${out}/"
     agent_sha="$(sha256sum "${out}/labtether-agent-rs.exe" | awk '{print $1}')"
+    screen_helper_sha="$(sha256sum "${out}/labtether-screen-helper.exe" | awk '{print $1}')"
     cli_sha="$(sha256sum "${out}/labtether-cli-rs.exe" | awk '{print $1}')"
-    printf 'agent_sha256=%s\ncli_sha256=%s\n' "${agent_sha}" "${cli_sha}" > ../dist/windows-xwin-amd64.sha256
+    printf 'agent_sha256=%s\nscreen_helper_sha256=%s\ncli_sha256=%s\n' \
+      "${agent_sha}" "${screen_helper_sha}" "${cli_sha}" > ../dist/windows-xwin-amd64.sha256
     if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
       cat ../dist/windows-xwin-amd64.sha256 >> "${GITHUB_OUTPUT}"
     fi

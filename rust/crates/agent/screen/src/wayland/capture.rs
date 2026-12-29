@@ -20,6 +20,8 @@ const PIXEL_BYTES: usize = 4;
 /// How long the desktop may take for the first picture.
 const FIRST_PICTURE: Duration = Duration::from_secs(10);
 const LOOK_AGAIN: Duration = Duration::from_millis(20);
+/// Cap extra frames drained from an OS pipe in one read so a busy desktop stays fresh without starving.
+const MAX_DRAIN_FRAMES: usize = 4;
 
 struct Feed {
     program: Child,
@@ -147,7 +149,19 @@ impl Screen for Capture {
                 }
                 return Err(Stop::lost(error));
             }
-            feed.is_ready = false;
+            // If GStreamer already buffered a newer frame in the pipe, drop stale intermediates.
+            for _ in 0..MAX_DRAIN_FRAMES {
+                if !feed.has_more() {
+                    break;
+                }
+                if feed.pictures.read_exact(&mut self.picture).is_err() {
+                    break;
+                }
+            }
+            feed.is_ready = feed.has_more();
+            if feed.is_ready {
+                canvas.mark_stale(place);
+            }
             canvas.put(place, &self.picture, stride);
         }
         Ok(())

@@ -70,7 +70,15 @@ impl Capture {
             desk.collect(most);
         }
         for view in desk.views.iter().filter(|view| view.number > self.seen) {
-            canvas.put(view.place, &view.pixels, view.stride);
+            match view.history.since(self.seen) {
+                Some(dirty) if !dirty.is_empty() => {
+                    canvas.put_dirty(view.place, &view.pixels, view.stride, &dirty);
+                }
+                Some(_) => {}
+                None => {
+                    canvas.put(view.place, &view.pixels, view.stride);
+                }
+            }
         }
         self.seen = desk.count;
         self.has_all = desk.views.iter().all(|view| view.number > 0);
@@ -103,8 +111,10 @@ impl Screen for Capture {
         }
     }
 
-    /// The pictures are on the canvas already, apart from the first one.
+    /// The pictures are on the canvas already, apart from the first one or any queued frame
+    /// before a non-incremental refresh.
     fn read(&mut self, canvas: &mut Canvas, area: Rect) -> Result<(), Stop> {
+        self.collect(canvas, Duration::ZERO);
         if canvas.take_stale(area).is_empty() {
             return Ok(());
         }

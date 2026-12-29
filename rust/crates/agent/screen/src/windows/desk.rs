@@ -1,16 +1,18 @@
-//! Reads the monitors with Desktop Duplication, which gives a picture of a monitor whenever
-//! something on it changed. Windows lets a program read each monitor only once at a time, so all
-//! viewers share this.
+//! Reads the monitors with Desktop Duplication, reusing one D3D11 staging texture per monitor
+//! and copying only DXGI dirty + move-destination rectangles whenever possible. Windows lets a
+//! program read each monitor only once at a time, so all viewers share this.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use labtether_agent_windows_sys::duplication::{
+    AcquireOutcome, AcquiredFrame, Duplication, FrameData,
+};
 use labtether_agent_windows_sys::screen::{self, Monitor};
 use labtether_rfb::Rect;
-use windows_capture::dxgi_duplication_api::{
-    DxgiDuplicationApi, DxgiDuplicationFormat, Error as Failure,
-};
+
+use crate::dirty::{DirtyRing, blit_rotated_crop, rotate_rect, upright_size};
 
 const PIXEL_BYTES: usize = 4;
 /// Windows takes the screen away while it asks for a password or changes its size.
@@ -32,14 +34,15 @@ pub struct Desk {
     tried: Instant,
 }
 
-/// One monitor.
+/// One monitor's persistent upright BGRA buffer and recent dirty-rect delta history.
 pub struct View {
     pub place: Rect,
-    /// The last picture, and its number. 0 before the first one.
+    /// Persistent upright BGRA pixels (`place.width * place.height * 4`).
     pub pixels: Vec<u8>,
     pub stride: usize,
     pub number: u64,
-    frames: DxgiDuplicationApi,
+    pub history: DirtyRing,
+    dupl: Duplication,
 }
 
 /// The monitors that others watch already, or else opens them.
@@ -96,15 +99,14 @@ impl Desk {
         };
         self.monitors = found.iter().map(place).collect();
         let views = found.iter().map(|monitor| -> Result<View, String> {
-            let handle = windows_capture::monitor::Monitor::from_raw_hmonitor(monitor.handle);
-            let formats = [DxgiDuplicationFormat::Bgra8];
-            let frames = DxgiDuplicationApi::new_options(handle, &formats);
+            let dupl = Duplication::open(monitor.handle)?;
             Ok(View {
                 place: place(monitor),
                 pixels: Vec::new(),
                 stride: 0,
                 number: 0,
-                frames: frames.map_err(|error| error.to_string())?,
+                history: DirtyRing::default(),
+                dupl,
             })
         });
         self.views = views.collect::<Result<_, _>>()?;
@@ -128,12 +130,16 @@ impl Desk {
         let mut is_lost = false;
         for view in &mut self.views {
             match view.collect(share) {
-                Ok(true) => {
+                Ok(Some(dirty)) => {
                     self.count += 1;
                     view.number = self.count;
+                    view.history.push(self.count, dirty);
                 }
-                Ok(false) => {}
-                Err(_) => is_lost = true,
+                Ok(None) => {}
+                Err(why) => {
+                    log::info!("Windows took the screen away: {why}");
+                    is_lost = true;
+                }
             }
         }
         if is_lost {
@@ -143,56 +149,72 @@ impl Desk {
 }
 
 impl View {
-    /// `true` when there is a new picture.
-    fn collect(&mut self, most: Duration) -> Result<bool, Failure> {
-        let turn = self.frames.duplication_desc().Rotation.0;
-        let mut frame = match self.frames.acquire_next_frame(most.as_millis() as u32) {
-            Ok(frame) => frame,
-            Err(Failure::Timeout) => return Ok(false),
-            Err(error) => {
-                log::info!("Windows took the screen away: {error}");
-                return Err(error);
-            }
+    /// Returns `Ok(Some(dirty_rects_or_full))` when a new frame arrived, `Ok(None)` on no change.
+    fn collect(&mut self, most: Duration) -> Result<Option<Option<Vec<Rect>>>, String> {
+        let frame = match self.dupl.acquire(most.as_millis() as u32) {
+            AcquireOutcome::Frame(frame) => frame,
+            AcquireOutcome::NoChange => return Ok(None),
+            AcquireOutcome::Lost(why) => return Err(why),
         };
-        // Only the pointer moved.
-        if frame.frame_info().LastPresentTime == 0 {
-            return Ok(false);
-        }
-        let (width, height) = (frame.width() as usize, frame.height() as usize);
-        let mut pixels = frame.buffer()?;
-        let stride = pixels.row_pitch() as usize;
-        let pixels: &[u8] = pixels.as_raw_buffer();
-        if turn > 1 {
-            (self.pixels, self.stride) = turned(pixels, stride, (width, height), turn);
-        } else {
-            self.pixels.clear();
-            self.pixels.extend_from_slice(pixels);
-            self.stride = stride;
-        }
-        Ok(true)
+        Ok(Some(self.apply(frame)))
     }
-}
 
-/// Windows gives the picture of an upright monitor as if the monitor lay on its side. `turn` is
-/// 2, 3 or 4 for one, two or three quarters of a circle.
-fn turned(
-    pixels: &[u8],
-    stride: usize,
-    (width, height): (usize, usize),
-    turn: i32,
-) -> (Vec<u8>, usize) {
-    let across = if turn == 3 { width } else { height };
-    let mut upright = vec![0; width * height * PIXEL_BYTES];
-    for (y, row) in pixels.chunks(stride).take(height).enumerate() {
-        for (x, pixel) in row.chunks_exact(PIXEL_BYTES).take(width).enumerate() {
-            let (to_x, to_y) = match turn {
-                2 => (height - 1 - y, x),
-                3 => (width - 1 - x, height - 1 - y),
-                _ => (y, width - 1 - x),
-            };
-            let start = (to_y * across + to_x) * PIXEL_BYTES;
-            upright[start..start + PIXEL_BYTES].copy_from_slice(pixel);
+    fn apply(&mut self, frame: AcquiredFrame) -> Option<Vec<Rect>> {
+        let (uw, uh) = upright_size(frame.width, frame.height, frame.rotation);
+        let needed_stride = uw as usize * PIXEL_BYTES;
+        let needed_bytes = uh as usize * needed_stride;
+        let resized = self.stride != needed_stride || self.pixels.len() != needed_bytes;
+        if resized {
+            self.pixels.resize(needed_bytes, 0);
+            self.stride = needed_stride;
+            self.history.clear();
+        }
+
+        match frame.data {
+            FrameData::Full { stride, pixels } => {
+                let whole = Rect {
+                    x: 0,
+                    y: 0,
+                    width: frame.width,
+                    height: frame.height,
+                };
+                blit_rotated_crop(
+                    &mut self.pixels,
+                    self.stride,
+                    (frame.width, frame.height),
+                    whole,
+                    &pixels,
+                    stride,
+                    frame.rotation,
+                );
+                None
+            }
+            FrameData::Crops(crops) => {
+                let mut upright_dirty = Vec::with_capacity(crops.len());
+                for crop in crops {
+                    let src_rect = Rect {
+                        x: crop.rect.x,
+                        y: crop.rect.y,
+                        width: crop.rect.width,
+                        height: crop.rect.height,
+                    };
+                    blit_rotated_crop(
+                        &mut self.pixels,
+                        self.stride,
+                        (frame.width, frame.height),
+                        src_rect,
+                        &crop.pixels,
+                        crop.stride,
+                        frame.rotation,
+                    );
+                    upright_dirty.push(rotate_rect(
+                        src_rect,
+                        (frame.width, frame.height),
+                        frame.rotation,
+                    ));
+                }
+                if resized { None } else { Some(upright_dirty) }
+            }
         }
     }
-    (upright, across * PIXEL_BYTES)
 }
