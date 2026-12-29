@@ -30,7 +30,6 @@ are in the tag `v2.0.0` and in the [docs](https://labtether.com/docs).
   local users are Linux-only. Readings, disks, network, processes, services,
   terminal, files, package updates, restart and shut down, Docker Compose
   stacks, and Remote View work on Linux, macOS, and Windows.
-- **Stacks:** no sign-in to a private registry, and no `.env` file.
 - **Remote View:** the login screen and a locked screen are not shown, unless
   the device has its own VNC server. On Linux with Wayland the person at the
   device allows it each time.

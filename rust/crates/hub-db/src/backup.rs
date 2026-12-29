@@ -26,6 +26,7 @@ pub const ALL_BACKUP_TABLES: &[&str] = &[
     "agent_certificates",
     "agent_credentials",
     "docker_hosts",
+    "docker_registries",
     "connections",
     "user_two_factor",
     "sso_identities",

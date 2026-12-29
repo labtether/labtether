@@ -51,6 +51,9 @@ mod fake_docker;
 #[path = "suite/docker_hosts.rs"]
 mod docker_hosts;
 
+#[path = "suite/docker_registries.rs"]
+mod docker_registries;
+
 #[path = "suite/browser_session.rs"]
 mod browser_session;
 #[path = "suite/fake_servers.rs"]

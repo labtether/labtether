@@ -4018,6 +4018,7 @@ name = "labtether-connector-docker"
 version = "3.0.0-rc.1"
 dependencies = [
  "axum",
+ "data-encoding",
  "http",
  "http-body-util",
  "hyper",

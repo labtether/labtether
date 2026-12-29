@@ -9,6 +9,7 @@ use labtether_client_core::containers::{
     ContainerChange, ContainerDetailRecord, ImageList, LogLineRecord, LogMessage, UsageRecord,
     VariableRecord, log_path,
 };
+use labtether_client_core::docker_registries::DockerRegistryRecord;
 use labtether_client_core::stacks::{StackAnswer, StackList, StackText};
 use labtether_ui_state::HubFailure;
 use labtether_ui_state::docker::{DockerRequest, StackKey};
@@ -43,6 +44,7 @@ pub struct DockerWatch {
     pub looks_inside: bool,
     pub stacks: bool,
     pub images: bool,
+    pub registries: bool,
     /// The stack whose last run is shown, with the start of that run and whether it goes on.
     pub output: Option<(StackKey, i64, bool)>,
     /// Something is being created or updated.
@@ -99,6 +101,7 @@ pub enum DockerUpdate {
     Submitted(u64, Answer<DockerAnswer>),
     Stacks(Answer<StackList>),
     Images(Answer<ImageList>),
+    Registries(Answer<Vec<DockerRegistryRecord>>),
     Changes(Vec<ContainerChange>),
     Lines {
         log: u64,
@@ -219,6 +222,12 @@ impl LiveDocker {
         });
         start(|asked| asked.watch.images.then_some((Question::Images, IMAGES)));
         start(|asked| {
+            asked
+                .watch
+                .registries
+                .then_some((Question::Registries, IMAGES))
+        });
+        start(|asked| {
             let pause = if asked.watch.is_busy { OFTEN } else { SELDOM };
             asked.watch.is_open.then_some((Question::Changes, pause))
         });
@@ -241,6 +250,7 @@ enum Question {
     Usage((String, String)),
     Stacks,
     Images,
+    Registries,
     Changes,
     Output(StackKey),
 }
@@ -298,6 +308,9 @@ impl Asker {
             }
             Question::Stacks => DockerUpdate::Stacks(self.finish(client.stacks()).await),
             Question::Images => DockerUpdate::Images(self.finish(client.images()).await),
+            Question::Registries => {
+                DockerUpdate::Registries(self.finish(client.list_docker_registries()).await)
+            }
             Question::Changes => {
                 let Ok(changes) = self.finish(client.container_changes()).await else {
                     return;

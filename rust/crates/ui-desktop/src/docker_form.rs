@@ -12,11 +12,9 @@ use labtether_ui_state::{Dialog, HubFailure, Target, ToastLevel};
 
 use crate::DesktopShell;
 use crate::docker_calls::DockerAnswer;
-use crate::file_dialogs::choose_text;
+use crate::docker_registry_form::new_registry_input;
 use crate::live_docker::DockerCommand;
 
-/// A larger file is not a Compose file.
-const MAX_FILE: u64 = 1024 * 1024;
 const CHECKED: &str = "Compose accepts this file.";
 /// A small image that answers with its own name.
 const SAMPLE: &str =
@@ -24,6 +22,12 @@ const SAMPLE: &str =
 
 fn new_input(field: DockerField, cx: &mut Context<TextInput>) -> TextInput {
     use DockerField as F;
+    if matches!(
+        field,
+        F::RegistryName | F::RegistryServer | F::RegistryUsername | F::RegistryPassword
+    ) {
+        return new_registry_input(field, cx);
+    }
     let (id, label, placeholder) = match field {
         F::Image => ("docker-image", "Image", "nginx:1.29"),
         F::Name => ("docker-name", "Name", "web"),
@@ -38,11 +42,16 @@ fn new_input(field: DockerField, cx: &mut Context<TextInput>) -> TextInput {
         F::Network => ("docker-network", "Network", "bridge"),
         F::StackName => ("docker-stack-name", "Name", "web"),
         F::Compose => ("docker-compose", "Compose file", SAMPLE),
+        F::StackEnv => ("docker-stack-env", ".env file", "DB_PASSWORD=change-me"),
+        F::RegistryName | F::RegistryServer | F::RegistryUsername | F::RegistryPassword => {
+            unreachable!()
+        }
     };
     let input = TextInput::new(id, label, cx).placeholder(placeholder);
     match field {
         F::Ports | F::Volumes | F::Environment => input.lines(3),
-        F::Compose => input.lines(14).numbered(),
+        F::Compose => input.lines(11).numbered(),
+        F::StackEnv => input.lines(4).mono(),
         _ => input,
     }
 }
@@ -51,18 +60,27 @@ fn new_input(field: DockerField, cx: &mut Context<TextInput>) -> TextInput {
 pub(crate) const fn field_name(field: DockerField) -> &'static str {
     match field {
         DockerField::Image => "Image",
-        DockerField::Name | DockerField::StackName => "Name",
+        DockerField::Name | DockerField::StackName | DockerField::RegistryName => "Name",
         DockerField::Ports => "Ports",
         DockerField::Volumes => "Volumes",
         DockerField::Environment => "Environment",
         DockerField::Command => "Command",
         DockerField::Network => "Network",
         DockerField::Compose => "Compose file",
+        DockerField::StackEnv => ".env file (optional)",
+        DockerField::RegistryServer => "Registry server",
+        DockerField::RegistryUsername => "Username",
+        DockerField::RegistryPassword => "Password or token",
     }
 }
 
 impl DesktopShell {
-    fn open_docker_form(&mut self, form: DockerForm, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_docker_form(
+        &mut self,
+        form: DockerForm,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let id = self.docker.next_number();
         let fields = form.fields();
         let open = OpenDockerForm {
@@ -93,7 +111,7 @@ impl DesktopShell {
         }
     }
 
-    fn docker_field_changed(&mut self, field: DockerField, cx: &mut Context<Self>) {
+    pub(crate) fn docker_field_changed(&mut self, field: DockerField, cx: &mut Context<Self>) {
         if let Some(open) = self.docker_form() {
             open.news = None;
             if open
@@ -107,14 +125,14 @@ impl DesktopShell {
         cx.notify();
     }
 
-    fn docker_form(&mut self) -> Option<&mut OpenDockerForm> {
+    pub(crate) fn docker_form(&mut self) -> Option<&mut OpenDockerForm> {
         match &mut self.state.dialog {
             Some(Dialog::Docker(open)) => Some(open),
             _ => None,
         }
     }
 
-    fn docker_form_with(&mut self, id: u64) -> Option<&mut OpenDockerForm> {
+    pub(crate) fn docker_form_with(&mut self, id: u64) -> Option<&mut OpenDockerForm> {
         self.docker_form().filter(|open| open.id == id)
     }
 
@@ -282,6 +300,7 @@ impl DesktopShell {
                     form.version = text.version;
                 }
                 self.fill_compose(text.text, cx);
+                self.fill_stack_env(text.env, cx);
             }
             // The form stays closed for changes: an empty text would replace the real one.
             Err(message) => {
@@ -294,35 +313,11 @@ impl DesktopShell {
         true
     }
 
-    fn fill_compose(&mut self, text: String, cx: &mut Context<Self>) {
+    pub(crate) fn fill_compose(&mut self, text: String, cx: &mut Context<Self>) {
         if let Some(input) = self.docker.field(DockerField::Compose) {
             input.update(cx, |input, cx| input.set_text(text, cx));
             self.docker_field_changed(DockerField::Compose, cx);
         }
-    }
-
-    /// Takes the text of a file on this computer.
-    pub(crate) fn choose_compose_file(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.docker_form().map(|open| open.id) else {
-            return;
-        };
-        let chosen = choose_text(MAX_FILE, cx);
-        cx.spawn(async move |shell, cx| {
-            let Some(text) = chosen.await else {
-                return;
-            };
-            let _ = shell.update(cx, |shell, cx| {
-                if shell.docker_form_with(id).is_none() {
-                    return;
-                }
-                match text {
-                    Ok(text) => shell.fill_compose(text, cx),
-                    Err(message) => shell.notify_person(ToastLevel::Error, message, cx),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     pub(crate) fn ask_to_remove_stack(
@@ -418,6 +413,7 @@ impl DesktopShell {
         let is_check = matches!(request, DockerRequest::CheckStack { .. });
         let (ok, message, output) = match answer {
             Err(reason) => (Some(false), reason, None),
+            Ok(DockerAnswer::Done) => (Some(true), String::new(), None),
             Ok(DockerAnswer::Container(ContainerChange { ok, message, .. })) => (ok, message, None),
             Ok(DockerAnswer::Stack(StackAnswer { ok, output })) => {
                 let what = if is_check { "accept" } else { "deploy" };
@@ -472,6 +468,7 @@ impl DesktopShell {
             DockerRequest::RemoveStack { device, name, .. } => (device, name, "remove"),
             DockerRequest::DeployStack { device, name, .. }
             | DockerRequest::CheckStack { device, name, .. } => (device, name, "deploy"),
+            DockerRequest::SaveRegistry { .. } | DockerRequest::RemoveRegistry { .. } => return,
         };
         let key = StackKey {
             place: device.id.clone(),
@@ -499,7 +496,9 @@ impl DesktopShell {
                 }));
             }
             DockerRequest::RemoveStack { .. } => docker.select_stack(None),
-            DockerRequest::CheckStack { .. } => {}
+            DockerRequest::CheckStack { .. }
+            | DockerRequest::SaveRegistry { .. }
+            | DockerRequest::RemoveRegistry { .. } => {}
         }
     }
 }

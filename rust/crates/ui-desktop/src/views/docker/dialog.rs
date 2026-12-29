@@ -10,7 +10,8 @@ use labtether_ui_kit::{
 };
 use labtether_ui_state::Target;
 use labtether_ui_state::docker::{
-    ContainerForm, DockerField, DockerForm, OpenDockerForm, RemoveStackForm, StackForm,
+    ContainerForm, DockerField, DockerForm, OpenDockerForm, RegistryForm, RemoveRegistryForm,
+    RemoveStackForm, StackForm,
 };
 
 use super::container::policy_words;
@@ -29,7 +30,9 @@ const MAX_NETWORKS: usize = 8;
 pub(in crate::views) const fn width(form: &DockerForm) -> f32 {
     match form {
         DockerForm::Container(_) | DockerForm::Stack(_) => WIDE,
-        DockerForm::RemoveStack(_) => dialogs::WIDTH,
+        DockerForm::RemoveStack(_) | DockerForm::Registry(_) | DockerForm::RemoveRegistry(_) => {
+            dialogs::WIDTH
+        }
     }
 }
 
@@ -38,6 +41,8 @@ pub(in crate::views) fn render(ui: &Ui, open: &OpenDockerForm, cx: &Context<Desk
         DockerForm::Container(form) => container(ui, open, form, cx),
         DockerForm::Stack(form) => stack(ui, open, form, cx),
         DockerForm::RemoveStack(form) => remove_stack(ui, form, cx),
+        DockerForm::Registry(form) => registry(ui, open, form),
+        DockerForm::RemoveRegistry(form) => remove_registry(form),
     };
     let whole_form = open.error.as_ref().filter(|error| error.field.is_none());
     let output = open.output.as_ref();
@@ -61,7 +66,10 @@ fn footer(ui: &Ui, open: &OpenDockerForm, cx: &Context<DesktopShell>) -> Div {
         DockerForm::Stack(form) => (true, form.is_loading, form.is_overtaken),
         _ => (false, false, false),
     };
-    let is_removal = matches!(open.form, DockerForm::RemoveStack(_));
+    let is_removal = matches!(
+        open.form,
+        DockerForm::RemoveStack(_) | DockerForm::RemoveRegistry(_)
+    );
     let kind = if is_removal {
         ButtonKind::Danger
     } else {
@@ -227,6 +235,18 @@ fn stack(ui: &Ui, open: &OpenDockerForm, form: &StackForm, cx: &Context<DesktopS
         .then(|| field(ui, open, DockerField::StackName));
     let file = small(quiet_button("compose-file", "Choose file"))
         .on_click(on_click(cx, |shell, _, cx| shell.choose_compose_file(cx)));
+    let env_buttons = div()
+        .flex()
+        .flex_row()
+        .gap(px(4.0))
+        .child(
+            small(quiet_button("stack-env-file", "Choose .env"))
+                .on_click(on_click(cx, |shell, _, cx| shell.choose_env_file(cx))),
+        )
+        .child(
+            small(quiet_button("stack-env-clear", "Clear"))
+                .on_click(on_click(cx, |shell, _, cx| shell.clear_env_file(cx))),
+        );
     let has_first_row = name.is_some() || devices.is_some();
     column()
         .when(has_first_row, |column| {
@@ -239,6 +259,44 @@ fn stack(ui: &Ui, open: &OpenDockerForm, form: &StackForm, cx: &Context<DesktopS
                 .child(field(ui, open, DockerField::Compose))
                 .child(div().absolute().right(px(0.0)).top(px(-8.0)).child(file)),
         )
+        .child(
+            div()
+                .relative()
+                .flex()
+                .child(field(ui, open, DockerField::StackEnv))
+                .child(
+                    div()
+                        .absolute()
+                        .right(px(0.0))
+                        .top(px(-8.0))
+                        .child(env_buttons),
+                ),
+        )
+}
+
+fn registry(ui: &Ui, open: &OpenDockerForm, form: &RegistryForm) -> Div {
+    let hint = form
+        .editing
+        .is_some()
+        .then(|| meaning("Leave the password blank to keep the saved secret."));
+    column()
+        .child(field(ui, open, DockerField::RegistryName))
+        .child(field(ui, open, DockerField::RegistryServer))
+        .child(field(ui, open, DockerField::RegistryUsername))
+        .child(field(ui, open, DockerField::RegistryPassword))
+        .children(hint)
+}
+
+fn remove_registry(form: &RemoveRegistryForm) -> Div {
+    column().child(
+        div()
+            .text_body()
+            .text_color(solid(theme().text2))
+            .child(format!(
+                "Pulls and Compose stacks will no longer sign in to {} with {}.",
+                form.server, form.name
+            )),
+    )
 }
 
 fn remove_stack(ui: &Ui, form: &RemoveStackForm, cx: &Context<DesktopShell>) -> Div {

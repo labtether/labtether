@@ -4,9 +4,11 @@ use std::path::Path;
 use std::time::Duration;
 
 use labtether_agent_security::{Capture, RunRequest};
+use labtether_protocol::RegistryAuth;
 
 use super::HubStacks;
 use super::files;
+use super::registry_auth::EphemeralDockerConfig;
 use crate::docker::compose_actions::{compose_daemon_host, compose_env_overrides};
 use crate::docker::compose_tls::ComposeTlsMaterial;
 
@@ -54,6 +56,7 @@ impl HubStacks {
         folder: Option<&Path>,
         action: &[&str],
         limit: Duration,
+        registries: &[RegistryAuth],
     ) -> Ended {
         let host = match compose_daemon_host(self.endpoint.raw(), self.endpoint.outbound()) {
             Ok(host) => host,
@@ -66,6 +69,14 @@ impl HubStacks {
                 Err(reason) => return Ended::could_not(reason),
             }
         }
+        let docker_auth = if registries.is_empty() {
+            None
+        } else {
+            match EphemeralDockerConfig::prepare(registries) {
+                Ok(cfg) => Some(cfg),
+                Err(reason) => return Ended::could_not(reason),
+            }
+        };
         let mut args = vec!["--host".to_owned(), host.clone()];
         args.extend(trust.iter().flat_map(ComposeTlsMaterial::flags));
         args.push("compose".to_owned());
@@ -89,8 +100,14 @@ impl HubStacks {
             std::env::temp_dir()
         };
         request.current_dir = Some(folder.map_or(fallback_dir, Path::to_owned));
-        request.env_overrides = compose_env_overrides(&host, name);
+        let mut env_overrides = compose_env_overrides(&host, name);
+        if let Some(ref auth) = docker_auth {
+            env_overrides.push(("DOCKER_CONFIG".to_owned(), text_of(auth.dir())));
+        }
+        request.env_overrides = env_overrides;
         let ran = self.policy.run(&request);
+        let auth_dir_text = docker_auth.as_ref().map(|a| text_of(a.dir()));
+        drop(docker_auth);
         if let Some(mut trust) = trust
             && trust.close().is_err()
         {
@@ -101,6 +118,9 @@ impl HubStacks {
                 let mut output = String::from_utf8_lossy(&finished.output).into_owned();
                 if let Some(folder) = folder {
                     output = output.replace(&format!("{}/", text_of(folder)), "");
+                }
+                if let Some(auth_dir) = auth_dir_text {
+                    output = output.replace(&auth_dir, "<registry-config>");
                 }
                 let mut ended = Ended {
                     ok: finished.status.success() && !finished.timed_out,

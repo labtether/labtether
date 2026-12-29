@@ -13,7 +13,7 @@ use super::CommandReply;
 /// Bounded outbound frame queue depth per connected agent WebSocket.
 pub const DEFAULT_OUTBOUND_CAPACITY: usize = 128;
 /// Maximum serialized byte size accepted for one inbound JSON WebSocket frame.
-pub const MAX_WS_FRAME_BYTES: usize = 256 * 1024;
+pub const MAX_WS_FRAME_BYTES: usize = 512 * 1024;
 /// Maximum time allowed for a newly accepted socket to send `register`.
 pub const REGISTER_TIMEOUT: Duration = Duration::from_secs(10);
 /// Write timeout applied to each outbound WebSocket frame.

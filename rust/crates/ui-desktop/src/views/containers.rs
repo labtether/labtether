@@ -81,25 +81,40 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
         return page;
     }
     if infra.container_hosts.is_empty() {
-        return if ui.state.is_full_admin() {
+        let page = page.action(docker::registries_button(cx));
+        let page = if ui.state.is_full_admin() {
             page.action(add_host(primary_button, cx))
         } else {
             page
         };
+        return if infra.docker.show_registries {
+            page.panel("docker-registries", Some(docker::registries_panel(ui, cx)))
+        } else {
+            page
+        };
     }
-    let page = page.action(
-        secondary_button("docker-hosts", "Docker hosts").on_click(on_click(cx, |shell, _, cx| {
-            let shown = &mut shell.state.infra.show_container_hosts;
-            *shown = !*shown;
-            cx.notify();
-        })),
-    );
+    let page = page
+        .action(
+            secondary_button("docker-hosts", "Docker hosts").on_click(on_click(
+                cx,
+                |shell, _, cx| {
+                    shell.state.infra.docker.show_registries = false;
+                    let shown = &mut shell.state.infra.show_container_hosts;
+                    *shown = !*shown;
+                    cx.notify();
+                },
+            )),
+        )
+        .action(docker::registries_button(cx));
     let page = match docker::run_button(ui, cx) {
         Some(button) => page.action(button),
         None => page,
     };
     if infra.show_container_hosts {
         return page.panel("docker-hosts", Some(hosts(ui, cx)));
+    }
+    if infra.docker.show_registries {
+        return page.panel("docker-registries", Some(docker::registries_panel(ui, cx)));
     }
     let chosen = infra.docker.selected.as_ref();
     let chosen = chosen.map(|key| format!("container-{}-{}", key.host, key.name));
@@ -176,7 +191,7 @@ fn add_host(
 /// The panel needs a third of a small window. The ports are in it too, so their column goes.
 fn has_panel(ui: &Ui) -> bool {
     let infra = &ui.state.infra;
-    infra.show_container_hosts || infra.docker.selected.is_some()
+    infra.show_container_hosts || infra.docker.show_registries || infra.docker.selected.is_some()
 }
 
 fn headings(ui: &Ui) -> Div {

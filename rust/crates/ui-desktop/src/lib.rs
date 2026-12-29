@@ -34,6 +34,7 @@ mod device_watch;
 mod docker;
 mod docker_calls;
 mod docker_form;
+mod docker_registry_form;
 mod file_dialogs;
 mod files;
 mod form_dialog;

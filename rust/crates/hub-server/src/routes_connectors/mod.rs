@@ -4,6 +4,7 @@
 mod containers;
 mod docker;
 mod docker_hosts;
+mod docker_registries;
 mod errors;
 mod handlers;
 mod models;
@@ -19,7 +20,7 @@ use std::sync::{Arc, RwLock};
 
 use axum::Router;
 use axum::http::HeaderMap;
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use labtether_connector_docker::{DockerClient, PortainerClient};
 use labtether_connector_integrations::{HomeAssistantClient, ProbeConfig, WebServiceProbe};
 use labtether_connector_proxmox::ProxmoxClient;
@@ -33,6 +34,7 @@ use crate::http_util;
 use crate::pg_backing::PgHubRepos;
 
 use docker_hosts::DockerHosts;
+use docker_registries::DockerRegistries;
 use errors::ApiError;
 use handlers::{
     docker_container_action, docker_containers, homeassistant_states, list_connectors,
@@ -86,6 +88,7 @@ pub struct ConnectorsApiState {
     audit: AuditLog,
     inner: Arc<RwLock<ConnectorRegistry>>,
     hosts: DockerHosts,
+    registries: DockerRegistries,
     connections: Option<Connections>,
     changes: docker::ContainerChanges,
     demo: Arc<RwLock<Option<Arc<DemoConnectorsData>>>>,
@@ -119,6 +122,7 @@ impl ConnectorsApiState {
             audit: AuditLog::default(),
             inner: Arc::new(RwLock::new(ConnectorRegistry::default())),
             hosts: DockerHosts::default(),
+            registries: DockerRegistries::default(),
             connections: None,
             changes: docker::ContainerChanges::default(),
             demo: Arc::default(),
@@ -170,7 +174,8 @@ impl ConnectorsApiState {
             .list_services()
             .await
             .map_err(|e| format!("hydrate connectors metadata: {e}"))?;
-        self.load_docker_hosts().await
+        self.load_docker_hosts().await?;
+        self.load_docker_registries().await
     }
 
     pub fn allow_token(&self, token: &str) {
@@ -343,6 +348,14 @@ pub fn connectors_router(state: ConnectorsApiState) -> Router {
         .route(
             "/api/v2/connectors/docker/{id}/test",
             post(docker_hosts::test_saved),
+        )
+        .route(
+            "/api/v2/connectors/docker-registries",
+            get(docker_registries::list).post(docker_registries::add),
+        )
+        .route(
+            "/api/v2/connectors/docker-registries/{id}",
+            put(docker_registries::update).delete(docker_registries::remove),
         )
         .route(
             "/api/v2/connectors/docker/{id}/containers",

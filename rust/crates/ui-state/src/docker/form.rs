@@ -5,12 +5,15 @@ use labtether_client_core::container_spec::{
     RESTART_POLICIES, container_name, lines, port, stack_name, variable, volume, words,
 };
 use labtether_client_core::containers::NewContainer;
+use labtether_client_core::docker_registries::NewDockerRegistry;
 use labtether_client_core::stacks::StackText;
 
+use super::registry::{RegistryForm, RemoveRegistryForm, build_registry_request};
 use crate::hub_action::Target;
 
 /// The Hub and the agent refuse more.
 const MAX_STACK_TEXT: usize = 100 * 1024;
+const MAX_STACK_ENV: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DockerField {
@@ -23,6 +26,11 @@ pub enum DockerField {
     Network,
     StackName,
     Compose,
+    StackEnv,
+    RegistryName,
+    RegistryServer,
+    RegistryUsername,
+    RegistryPassword,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,7 +40,7 @@ pub struct DockerFormError {
 }
 
 impl DockerFormError {
-    fn at(field: DockerField, message: impl Into<String>) -> Self {
+    pub(super) fn at(field: DockerField, message: impl Into<String>) -> Self {
         Self {
             field: Some(field),
             message: message.into(),
@@ -94,6 +102,8 @@ pub enum DockerForm {
     Container(ContainerForm),
     Stack(StackForm),
     RemoveStack(RemoveStackForm),
+    Registry(RegistryForm),
+    RemoveRegistry(RemoveRegistryForm),
 }
 
 /// What goes to the Hub.
@@ -117,6 +127,14 @@ pub enum DockerRequest {
         device: Target,
         name: String,
         volumes: bool,
+    },
+    SaveRegistry {
+        id: Option<String>,
+        registry: NewDockerRegistry,
+    },
+    RemoveRegistry {
+        id: String,
+        name: String,
     },
 }
 
@@ -143,6 +161,12 @@ impl DockerForm {
                 saved: Some(name), ..
             }) => format!("Edit {name}"),
             Self::RemoveStack(form) => format!("Remove {}?", form.name),
+            Self::Registry(RegistryForm {
+                editing_name: Some(name),
+                ..
+            }) => format!("Edit {name}"),
+            Self::Registry(_) => "Add registry".to_owned(),
+            Self::RemoveRegistry(form) => format!("Remove {}?", form.name),
         }
     }
 
@@ -153,7 +177,11 @@ impl DockerForm {
                 is_overtaken: true, ..
             }) => "Deploy anyway",
             Self::Stack(_) => "Deploy",
-            Self::RemoveStack(_) => "Remove",
+            Self::RemoveStack(_) | Self::RemoveRegistry(_) => "Remove",
+            Self::Registry(RegistryForm {
+                editing: Some(_), ..
+            }) => "Save",
+            Self::Registry(_) => "Add",
         }
     }
 
@@ -169,9 +197,15 @@ impl DockerForm {
                 F::Command,
                 F::Network,
             ],
-            Self::Stack(StackForm { saved: None, .. }) => &[F::StackName, F::Compose],
-            Self::Stack(_) => &[F::Compose],
-            Self::RemoveStack(_) => &[],
+            Self::Stack(StackForm { saved: None, .. }) => &[F::StackName, F::Compose, F::StackEnv],
+            Self::Stack(_) => &[F::Compose, F::StackEnv],
+            Self::Registry(_) => &[
+                F::RegistryName,
+                F::RegistryServer,
+                F::RegistryUsername,
+                F::RegistryPassword,
+            ],
+            Self::RemoveStack(_) | Self::RemoveRegistry(_) => &[],
         }
     }
 
@@ -190,20 +224,27 @@ impl DockerForm {
                 };
                 stack_name(&name).map_err(|why| DockerFormError::at(field, why))?;
                 let field = DockerField::Compose;
-                let text = text(field);
-                if text.trim().is_empty() {
+                let compose = text(field);
+                if compose.trim().is_empty() {
                     return Err(DockerFormError::at(field, "The Compose file is empty."));
                 }
-                if text.len() > MAX_STACK_TEXT {
+                if compose.len() > MAX_STACK_TEXT {
                     let why = "The Compose file can have at most 100 KB.";
                     return Err(DockerFormError::at(field, why));
                 }
+                let env_text = text(DockerField::StackEnv);
+                if env_text.len() > MAX_STACK_ENV {
+                    let why = "The .env file can have at most 64 KB.";
+                    return Err(DockerFormError::at(DockerField::StackEnv, why));
+                }
+                let env = (!env_text.trim().is_empty()).then_some(env_text);
                 let device = form.devices.get(form.device).cloned();
                 Ok(DockerRequest::DeployStack {
                     device: device.ok_or_else(|| nowhere(field))?,
                     name,
                     text: StackText {
-                        text,
+                        text: compose,
+                        env,
                         replace: form.saved.is_some(),
                         version: form.version.clone().filter(|_| !form.is_overtaken),
                     },
@@ -213,6 +254,11 @@ impl DockerForm {
                 device: form.device.clone(),
                 name: form.name.clone(),
                 volumes: form.volumes,
+            }),
+            Self::Registry(form) => build_registry_request(form, text),
+            Self::RemoveRegistry(form) => Ok(DockerRequest::RemoveRegistry {
+                id: form.id.clone(),
+                name: form.name.clone(),
             }),
         }
     }
@@ -275,6 +321,15 @@ impl DockerRequest {
             Self::CheckStack { .. } => String::new(),
             Self::DeployStack { name, .. } => format!("Deployed {name}."),
             Self::RemoveStack { name, .. } => format!("Removed {name}."),
+            Self::SaveRegistry {
+                id: None, registry, ..
+            } => format!("Added {}.", registry.name),
+            Self::SaveRegistry {
+                id: Some(_),
+                registry,
+                ..
+            } => format!("Saved {}.", registry.name),
+            Self::RemoveRegistry { name, .. } => format!("Removed {name}."),
         }
     }
 
@@ -285,6 +340,8 @@ impl DockerRequest {
             Self::CheckStack { .. } => String::new(),
             Self::DeployStack { name, .. } => format!("{name} is being deployed."),
             Self::RemoveStack { name, .. } => format!("{name} is being removed."),
+            Self::SaveRegistry { registry, .. } => format!("Saving {}.", registry.name),
+            Self::RemoveRegistry { name, .. } => format!("Removing {name}."),
         }
     }
 }

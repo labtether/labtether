@@ -61,6 +61,10 @@ pub(crate) const BACKUP_TABLES: &[BackupTableSpec] = &[
         order_by: "id ASC",
     },
     BackupTableSpec {
+        name: "docker_registries",
+        order_by: "id ASC",
+    },
+    BackupTableSpec {
         name: "connections",
         order_by: "id ASC",
     },

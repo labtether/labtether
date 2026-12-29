@@ -7,7 +7,9 @@
 //! `docker --host H compose [--project-directory D] -p NAME [-f FILE] ACTION`.
 
 mod command;
+mod discovery;
 mod files;
+mod registry_auth;
 mod runs;
 
 use std::path::PathBuf;
@@ -15,27 +17,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use data_encoding::HEXLOWER;
 use labtether_agent_config::{DockerMode, Settings};
 use labtether_agent_core::v3_loop::V3StackService;
 use labtether_agent_security::CommandPolicy;
 use labtether_agent_security::outbound::Outbound;
-use labtether_protocol::{
-    ComposeText, DeviceStack, DeviceStackContainer, MAX_STACK_TEXT_BYTES, StackRefusal, StackReply,
-    StackRequest,
-};
-use sha2::{Digest, Sha256};
+use labtether_protocol::{ComposeText, RegistryAuth, StackRefusal, StackReply, StackRequest};
 
-use super::compose::{self, PROJECT_LABEL, valid_project_name};
+use super::compose::valid_project_name;
 use super::compose_actions::detect_compose_cli;
 use super::compose_deploy::default_compose_stacks_root;
-use super::engine::{self, block_on_once};
-use super::inventory::container_name;
-use super::raw;
+use super::engine;
 use super::transport::EngineEndpoint;
 use crate::Commands;
 use command::Ended;
-use files::StackFiles;
+use discovery::Known;
+use files::{StackFiles, checked_env, checked_text, non_empty_env, version_of};
 use runs::{Run, Runs};
 
 const PING_LIMIT: Duration = Duration::from_secs(5);
@@ -60,14 +56,6 @@ pub(crate) struct HubStacks {
     runs: Runs,
     available: AtomicBool,
     compose_seen: Mutex<Option<Instant>>,
-}
-
-/// Who made a stack with a name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Known {
-    No,
-    Own,
-    Foreign,
 }
 
 fn refused(code: StackRefusal, message: impl Into<String>) -> StackReply {
@@ -116,104 +104,18 @@ impl HubStacks {
         found
     }
 
-    fn containers(&self) -> Result<Vec<raw::Container>, StackReply> {
-        let found = block_on_once(self.endpoint.get("/containers/json?all=1"));
-        let found = found.map(|answer| answer.map(|body| raw::parse_list(&body)));
-        match found {
-            Ok(Ok(Ok(rows))) => Ok(rows),
-            _ => Err(refused(
-                StackRefusal::Failed,
-                "Docker did not list its containers.",
-            )),
-        }
-    }
-
-    fn list(&self) -> Result<StackReply, StackReply> {
-        let mut stacks: Vec<DeviceStack> = Vec::new();
-        let rows = self.containers()?;
-        let mut room = MAX_CONTAINERS;
-        for row in &rows {
-            let Some(project) = row.labels.get(PROJECT_LABEL).filter(|it| !it.is_empty()) else {
-                continue;
-            };
-            let at = stacks.iter().position(|stack| stack.name == *project);
-            let at = at.unwrap_or_else(|| {
-                let (selection, _) = compose::from_labels(&row.labels);
-                stacks.push(DeviceStack {
-                    name: project.clone(),
-                    managed: self.is_own(project, &rows),
-                    file: short(&selection.files.join(", "), 2 * MAX_FIELD),
-                    ..DeviceStack::default()
-                });
-                stacks.len() - 1
-            });
-            if room > 0 {
-                room -= 1;
-                stacks[at].containers.push(DeviceStackContainer {
-                    id: row.id.clone(),
-                    name: short(&container_name(&row.names), MAX_FIELD),
-                    image: short(&row.image, MAX_FIELD),
-                    state: short(&row.state, MAX_FIELD),
-                    status: short(&row.status, MAX_FIELD),
-                });
-            }
-        }
-        for name in self.files.names() {
-            if !stacks.iter().any(|stack| stack.name == name) {
-                stacks.push(DeviceStack {
-                    name,
-                    managed: true,
-                    ..DeviceStack::default()
-                });
-            }
-        }
-        for stack in &mut stacks {
-            if stack.managed {
-                stack.file.clear();
-            }
-            stack.containers.sort_by(|a, b| a.name.cmp(&b.name));
-            stack.last_run = self.runs.last(&stack.name).map(|run| run.record);
-        }
-        stacks.sort_by(|a, b| a.name.cmp(&b.name));
-        stacks.truncate(MAX_STACKS);
-        Ok(StackReply::Stacks { stacks })
-    }
-
-    /// A stack is the agent's own when it holds the file and no container was made from
-    /// another one.
-    fn is_own(&self, name: &str, rows: &[raw::Container]) -> bool {
-        let Some(folder) = self.files.folder_of(name) else {
-            return false;
-        };
-        let mut rows = rows
-            .iter()
-            .filter(|row| row.labels.get(PROJECT_LABEL).is_some_and(|it| it == name));
-        rows.all(|row| {
-            let (selection, _) = compose::from_labels(&row.labels);
-            super::compose_deploy::same_compose_dir(&selection.dir, &folder)
-        })
-    }
-
-    fn known(&self, name: &str) -> Result<Known, StackReply> {
-        let rows = self.containers()?;
-        let has_rows = rows
-            .iter()
-            .any(|row| row.labels.get(PROJECT_LABEL).is_some_and(|it| it == name));
-        Ok(if self.is_own(name, &rows) {
-            Known::Own
-        } else if has_rows {
-            Known::Foreign
-        } else {
-            Known::No
-        })
-    }
-
-    fn check(&self, name: &str, text: &ComposeText) -> Ended {
-        let folder = match self.files.temporary(&text.0) {
+    fn check(&self, name: &str, text: &ComposeText, env: Option<&ComposeText>) -> Ended {
+        let folder = match self.files.temporary(&text.0, non_empty_env(env)) {
             Ok(folder) => folder,
             Err(reason) => return Ended::could_not(reason),
         };
-        self.compose(name, Some(folder.path()), &["config", "--quiet"], SHORT)
+        self.compose(
+            name,
+            Some(folder.path()),
+            &["config", "--quiet"],
+            SHORT,
+            &[],
+        )
     }
 
     /// `expected` is the version of the text that is replaced. `None` replaces any.
@@ -221,8 +123,10 @@ impl HubStacks {
         &self,
         name: &str,
         text: &ComposeText,
+        env: Option<&ComposeText>,
         replace: bool,
         expected: Option<&str>,
+        registries: &[RegistryAuth],
     ) -> Result<Ended, StackReply> {
         let known = self.known(name)?;
         match known {
@@ -235,28 +139,32 @@ impl HubStacks {
             Known::Own | Known::No => {}
         }
         let before = self.files.read(name);
-        if expected.is_some_and(|it| before.as_deref().map(version_of).as_deref() != Some(it)) {
+        let before_env = self.files.read_env(name);
+        let current_ver = before
+            .as_deref()
+            .map(|compose| version_of(compose, before_env.as_deref()));
+        if expected.is_some_and(|it| current_ver.as_deref() != Some(it)) {
             let message = format!("The Compose file of {name} has changed since you opened it.");
             return Err(refused(StackRefusal::Changed, message));
         }
-        let checked = self.check(name, text);
+        let checked = self.check(name, text, env);
         if !checked.ok {
             return Ok(checked);
         }
-        let folder = match self.files.write(name, &text.0) {
+        let folder = match self.files.write(name, &text.0, non_empty_env(env)) {
             Ok(folder) => folder,
             Err(reason) => return Ok(Ended::could_not(reason)),
         };
         // A service that was taken out of the text goes away with its container.
         const UP: [&str; 3] = ["up", "--detach", "--remove-orphans"];
-        let mut ended = self.compose(name, Some(&folder), &UP, LONG);
+        let mut ended = self.compose(name, Some(&folder), &UP, LONG, registries);
         if ended.ok {
             return Ok(ended);
         }
         match before {
             Some(before) => {
-                let back = match self.files.write(name, &before) {
-                    Ok(folder) => self.compose(name, Some(&folder), &UP, LONG),
+                let back = match self.files.write(name, &before, before_env.as_deref()) {
+                    Ok(folder) => self.compose(name, Some(&folder), &UP, LONG, registries),
                     Err(reason) => Ended::could_not(reason),
                 };
                 if back.ok {
@@ -268,7 +176,7 @@ impl HubStacks {
             }
             None => {
                 let down = ["down", "--remove-orphans"];
-                let cleaned = self.compose(name, Some(&folder), &down, SHORT);
+                let cleaned = self.compose(name, Some(&folder), &down, SHORT, &[]);
                 if cleaned.ok {
                     self.files.remove(name);
                     ended.add("Nothing of the stack is left.");
@@ -282,7 +190,12 @@ impl HubStacks {
     }
 
     /// Carries out what needs no text.
-    fn act(&self, name: &str, action: &Action) -> Result<Ended, StackReply> {
+    fn act(
+        &self,
+        name: &str,
+        action: &Action,
+        registries: &[RegistryAuth],
+    ) -> Result<Ended, StackReply> {
         let known = self.known(name)?;
         let folder = match known {
             Known::No => return Err(missing(name)),
@@ -290,26 +203,34 @@ impl HubStacks {
             Known::Foreign => None,
         };
         let folder = folder.as_deref();
-        let run = |action: &[&str], limit| self.compose(name, folder, action, limit);
+        let run = |args: &[&str], limit, auth: &[RegistryAuth]| {
+            self.compose(name, folder, args, limit, auth)
+        };
         Ok(match action {
             // `up` also brings back a container that somebody removed.
-            Action::Start if known == Known::Own => run(&["up", "--detach", "--no-recreate"], LONG),
-            Action::Start => run(&["start"], SHORT),
-            Action::Stop => run(&["stop"], SHORT),
+            Action::Start if known == Known::Own => {
+                run(&["up", "--detach", "--no-recreate"], LONG, registries)
+            }
+            Action::Start => run(&["start"], SHORT, &[]),
+            Action::Stop => run(&["stop"], SHORT, &[]),
             Action::Update if known == Known::Foreign => return Err(foreign(name)),
             Action::Update => {
-                let pulled = run(&["pull"], LONG);
+                let pulled = run(&["pull"], LONG, registries);
                 if !pulled.ok {
                     return Ok(pulled);
                 }
-                pulled.and(run(&["up", "--detach", "--remove-orphans"], LONG))
+                pulled.and(run(
+                    &["up", "--detach", "--remove-orphans"],
+                    LONG,
+                    registries,
+                ))
             }
             Action::Remove { volumes } => {
                 let mut action = vec!["down", "--remove-orphans"];
                 if *volumes {
                     action.push("--volumes");
                 }
-                let mut ended = run(&action, SHORT);
+                let mut ended = run(&action, SHORT, &[]);
                 if ended.ok && known == Known::Own && !self.files.remove(name) {
                     ended.add("The folder of the stack still has files, so it stays.");
                 }
@@ -351,9 +272,9 @@ impl HubStacks {
             | StackRequest::Output { name }
             | StackRequest::Check { name, .. }
             | StackRequest::Deploy { name, .. }
-            | StackRequest::Start { name }
+            | StackRequest::Start { name, .. }
             | StackRequest::Stop { name }
-            | StackRequest::Update { name }
+            | StackRequest::Update { name, .. }
             | StackRequest::Remove { name, .. } => name.clone(),
         };
         if !valid_project_name(&name) || name.len() > MAX_NAME {
@@ -362,8 +283,12 @@ impl HubStacks {
                 "Use lowercase letters, numbers, dashes and underscores.",
             ));
         }
-        if let StackRequest::Check { text, .. } | StackRequest::Deploy { text, .. } = &request {
-            checked_text(text)?;
+        match &request {
+            StackRequest::Check { text, env, .. } | StackRequest::Deploy { text, env, .. } => {
+                checked_text(text)?;
+                checked_env(env.as_ref())?;
+            }
+            _ => {}
         }
         Ok(match &request {
             StackRequest::List => return self.list(),
@@ -375,9 +300,11 @@ impl HubStacks {
                         let message = format!("The Compose file of {name} could not be read.");
                         refused(StackRefusal::Failed, message)
                     })?;
+                    let env = self.files.read_env(&name);
                     StackReply::Text {
-                        version: version_of(&text),
+                        version: version_of(&text, env.as_deref()),
                         text: ComposeText(text),
+                        env: env.map(ComposeText),
                     }
                 }
             },
@@ -394,30 +321,39 @@ impl HubStacks {
                     output: last.output,
                 }
             }
-            StackRequest::Check { text, .. } => {
-                let Ended { ok, output } = self.check(&name, text);
+            StackRequest::Check { text, env, .. } => {
+                let Ended { ok, output } = self.check(&name, text, env.as_ref());
                 StackReply::Ran { ok, output }
             }
             StackRequest::Deploy {
                 text,
+                env,
                 replace,
                 version,
+                registries,
                 ..
             } => self.change(&name, "deploy", || {
-                self.deploy(&name, text, *replace, version.as_deref())
+                self.deploy(
+                    &name,
+                    text,
+                    env.as_ref(),
+                    *replace,
+                    version.as_deref(),
+                    registries,
+                )
             }),
-            StackRequest::Start { .. } => {
-                self.change(&name, "start", || self.act(&name, &Action::Start))
-            }
+            StackRequest::Start { registries, .. } => self.change(&name, "start", || {
+                self.act(&name, &Action::Start, registries)
+            }),
             StackRequest::Stop { .. } => {
-                self.change(&name, "stop", || self.act(&name, &Action::Stop))
+                self.change(&name, "stop", || self.act(&name, &Action::Stop, &[]))
             }
-            StackRequest::Update { .. } => {
-                self.change(&name, "update", || self.act(&name, &Action::Update))
-            }
+            StackRequest::Update { registries, .. } => self.change(&name, "update", || {
+                self.act(&name, &Action::Update, registries)
+            }),
             StackRequest::Remove { volumes, .. } => {
                 let action = Action::Remove { volumes: *volumes };
-                self.change(&name, "remove", || self.act(&name, &action))
+                self.change(&name, "remove", || self.act(&name, &action, &[]))
             }
         })
     }
@@ -439,31 +375,6 @@ fn foreign(name: &str) -> StackReply {
 fn missing(name: &str) -> StackReply {
     let message = format!("There is no stack named {name}.");
     refused(StackRefusal::NotFound, message)
-}
-
-fn version_of(text: &str) -> String {
-    HEXLOWER.encode(&Sha256::digest(text))
-}
-
-fn checked_text(text: &ComposeText) -> Result<(), StackReply> {
-    let invalid = |message: &str| Err(refused(StackRefusal::Invalid, message));
-    if text.0.trim().is_empty() {
-        return invalid("The Compose file is empty.");
-    }
-    if text.0.len() > MAX_STACK_TEXT_BYTES {
-        let kilobytes = MAX_STACK_TEXT_BYTES / 1024;
-        return invalid(&format!(
-            "The Compose file can have at most {kilobytes} KB."
-        ));
-    }
-    if text.0.contains('\0') {
-        return invalid("The Compose file is not text.");
-    }
-    Ok(())
-}
-
-fn short(text: &str, most: usize) -> String {
-    text.chars().take(most).collect()
 }
 
 impl V3StackService for HubStacks {

@@ -10,6 +10,7 @@ pub mod containers;
 pub mod device_details;
 mod diagnose;
 pub mod docker_hosts;
+pub mod docker_registries;
 pub mod endpoints;
 pub mod enrollment;
 pub mod files;

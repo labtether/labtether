@@ -36,7 +36,7 @@ mod remote_view;
 pub use remote_view::open_remote_view_socket;
 
 /// Maximum serialized byte size for one JSON WebSocket frame.
-pub const MAX_WS_FRAME_BYTES: usize = 256 * 1024;
+pub const MAX_WS_FRAME_BYTES: usize = 512 * 1024;
 
 /// Errors returned while configuring, opening, or driving an agent WebSocket session.
 #[derive(Debug, thiserror::Error)]

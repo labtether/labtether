@@ -11,6 +11,7 @@ use crate::live::ActionAnswer;
 /// What came back for a form.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DockerAnswer {
+    Done,
     Container(ContainerChange),
     Stack(StackAnswer),
 }
@@ -87,6 +88,23 @@ pub(crate) async fn submit(
             name,
             volumes,
         } => client.remove_stack(&device.id, &name, volumes).await?,
+        DockerRequest::SaveRegistry {
+            id: None, registry, ..
+        } => {
+            client.add_docker_registry(&registry).await?;
+            return Ok(DockerAnswer::Done);
+        }
+        DockerRequest::SaveRegistry {
+            id: Some(id),
+            registry,
+        } => {
+            client.update_docker_registry(&id, &registry).await?;
+            return Ok(DockerAnswer::Done);
+        }
+        DockerRequest::RemoveRegistry { id, .. } => {
+            client.remove_docker_registry(&id).await?;
+            return Ok(DockerAnswer::Done);
+        }
     };
     Ok(DockerAnswer::Stack(answer))
 }

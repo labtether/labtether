@@ -103,7 +103,8 @@ impl ConnectorsApiState {
     /// The client keys of the hosts are encrypted with `key`.
     pub fn with_docker_hosts(mut self, collector: CollectorSupervisor, key: KeySlot) -> Self {
         self.hosts.collector = Some(collector);
-        self.hosts.key = key;
+        self.hosts.key = key.clone();
+        self.registries.set_key(key);
         self
     }
 

@@ -118,6 +118,7 @@ fn an_update_waits_for_a_compose_run() {
     let offered = updates.commands(device).stacks().unwrap();
     let start = || StackRequest::Start {
         name: "media".to_owned(),
+        registries: Vec::new(),
     };
     let run = {
         let offered = Arc::clone(&offered);
