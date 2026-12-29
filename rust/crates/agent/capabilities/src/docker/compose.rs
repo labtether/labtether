@@ -28,8 +28,24 @@ pub(crate) fn valid_project_name(name: &str) -> bool {
     bytes.next().is_some_and(plain) && bytes.all(|c| plain(c) || c == b'_' || c == b'-')
 }
 
-/// Go's `filepath.IsAbs` on Linux, with Go's NUL check.
-fn absolute(path: &str) -> bool {
+/// Go's `filepath.IsAbs` with NUL check, supporting Unix `/` and Windows drive/UNC paths.
+#[cfg(windows)]
+pub(crate) fn is_absolute_path(path: &str) -> bool {
+    if path.contains('\0') {
+        return false;
+    }
+    let bytes = path.as_bytes();
+    path.starts_with('/')
+        || (bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'\\' | b'/'))
+        || path.starts_with(r"\\")
+}
+
+/// Go's `filepath.IsAbs` with NUL check.
+#[cfg(not(windows))]
+pub(crate) fn is_absolute_path(path: &str) -> bool {
     path.starts_with('/') && !path.contains('\0')
 }
 
@@ -47,11 +63,11 @@ pub(crate) fn from_labels(labels: &BTreeMap<String, String>) -> (Selection, &'st
     if selection.name.is_empty() || selection.dir.is_empty() || files.is_empty() {
         return (selection, "missing_labels");
     }
-    if !valid_project_name(&selection.name) || !absolute(&selection.dir) {
+    if !valid_project_name(&selection.name) || !is_absolute_path(&selection.dir) {
         return (selection, "invalid_labels");
     }
     selection.files = files.split(',').map(str::to_owned).collect();
-    if !selection.files.iter().all(|file| absolute(file)) {
+    if !selection.files.iter().all(|file| is_absolute_path(file)) {
         return (selection, "invalid_labels");
     }
     (selection, "")

@@ -37,14 +37,21 @@ impl PtyMasterHandle {
     }
 
     /// The process group in front of the terminal: the shell, or the program
-    /// it runs. `None` once closed.
+    /// it runs. `None` once closed or on non-Unix platforms.
     pub fn front_group(&self) -> Option<u32> {
-        let guard = self
-            .master
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let group = guard.as_ref()?.process_group_leader()?;
-        u32::try_from(group).ok().filter(|group| *group > 0)
+        #[cfg(unix)]
+        {
+            let guard = self
+                .master
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let group = guard.as_ref()?.process_group_leader()?;
+            u32::try_from(group).ok().filter(|group| *group > 0)
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
     }
 
     /// Drops the PTY master handle (releasing the master fd).

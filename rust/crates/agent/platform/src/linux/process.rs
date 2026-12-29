@@ -109,19 +109,41 @@ pub fn current_euid() -> u32 {
     geteuid().as_raw()
 }
 
-/// Returns `(username, home_dir)` for the current real user on Linux by
-/// matching `getuid()` against `/etc/passwd` (with `HOME` env taking priority
-/// for the home directory, matching Go's `os.UserHomeDir` + `user.Current`).
+/// Returns `(username, home_dir)` for the current real user.
+/// On Linux reads `/etc/passwd`; on macOS queries OpenDirectory via `getpwuid_r`.
+/// `HOME` env takes priority for the home directory, matching Go's `os.UserHomeDir`.
 pub fn current_user_account() -> (String, Option<PathBuf>) {
     let uid = getuid().as_raw();
-    let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
-    let (username, passwd_home) = parse_passwd_for_uid(&passwd, uid);
+    #[cfg(target_os = "macos")]
+    let (username, dir_home) = labtether_agent_macos_sys::user_account(uid);
+    #[cfg(target_os = "linux")]
+    let (username, dir_home) = {
+        let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+        parse_passwd_for_uid(&passwd, uid)
+    };
     let env_home = std::env::var_os("HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from);
-    (username, env_home.or(passwd_home))
+    (username, env_home.or(dir_home))
 }
 
+/// Returns the session ID (`sid`) of `pid`, or `None` when unavailable.
+pub fn session_of(pid: u32) -> Option<u32> {
+    #[cfg(target_os = "linux")]
+    {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let (_, rest) = stat.rsplit_once(')')?;
+        rest.split_whitespace().nth(3)?.parse().ok()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let target = i32::try_from(pid).ok().and_then(Pid::from_raw)?;
+        let sid = rustix::process::getsid(Some(target)).ok()?;
+        u32::try_from(sid.as_raw_nonzero().get()).ok()
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn parse_passwd_for_uid(passwd: &str, uid: u32) -> (String, Option<PathBuf>) {
     for line in passwd.lines() {
         let line = line.trim();

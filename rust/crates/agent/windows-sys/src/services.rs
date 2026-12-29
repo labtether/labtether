@@ -2,8 +2,9 @@
 
 use std::io;
 use std::ptr::{null, null_mut};
+use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, GetLastError};
+use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SERVICE_NOT_ACTIVE, GetLastError};
 use windows_sys::Win32::System::Services::{
     CloseServiceHandle, ControlService, ENUM_SERVICE_STATUS_PROCESSW, EnumServicesStatusExW,
     OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, SC_ENUM_PROCESS_INFO, SC_HANDLE,
@@ -80,9 +81,10 @@ fn wide_ptr_to_string(ptr: *const u16) -> String {
     }
     let mut len = 0usize;
     loop {
-        // SAFETY: `ptr` comes from Windows SCM's `ENUM_SERVICE_STATUS_PROCESSW`
-        // buffer and points to a NUL-terminated UTF-16 string within that buffer.
-        let unit = unsafe { *ptr.add(len) };
+        let cell = ptr.wrapping_add(len);
+        // SAFETY: `cell` points inside Windows SCM's NUL-terminated UTF-16
+        // string buffer owned by our live `ENUM_SERVICE_STATUS_PROCESSW` slice.
+        let unit = unsafe { *cell };
         if unit == 0 {
             break;
         }
@@ -177,8 +179,8 @@ pub fn list_services() -> io::Result<Vec<ServiceEntry>> {
                 null(),
             )
         };
-        // SAFETY: reads the last Win32 error for the `EnumServicesStatusExW` call above.
         let last_err = if ok == 0 {
+            // SAFETY: reads the last Win32 error for the `EnumServicesStatusExW` call above.
             unsafe { GetLastError() }
         } else {
             0
@@ -244,6 +246,48 @@ pub fn stop_service(name: &str) -> io::Result<()> {
     };
     // SAFETY: `svc.0` is open for `SERVICE_STOP` and `status` is a valid out pointer.
     if unsafe { ControlService(svc.0, SERVICE_CONTROL_STOP, &mut status) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Restarts a Windows service: stops it if running, waits up to 20 seconds for
+/// `SERVICE_STOPPED`, and starts it again via `StartServiceW`.
+pub fn restart_service(name: &str) -> io::Result<()> {
+    let scm = open_scm(SC_MANAGER_CONNECT)?;
+    let svc = open_service(
+        &scm,
+        name,
+        SERVICE_STOP | SERVICE_START | SERVICE_QUERY_STATUS,
+    )?;
+    let mut status = SERVICE_STATUS {
+        dwServiceType: 0,
+        dwCurrentState: 0,
+        dwControlsAccepted: 0,
+        dwWin32ExitCode: 0,
+        dwServiceSpecificExitCode: 0,
+        dwCheckPoint: 0,
+        dwWaitHint: 0,
+    };
+    // SAFETY: `svc.0` is open for `SERVICE_STOP` and `status` is a valid out pointer.
+    if unsafe { ControlService(svc.0, SERVICE_CONTROL_STOP, &mut status) } == 0 {
+        let err = io::Error::last_os_error();
+        if err.raw_os_error() != Some(ERROR_SERVICE_NOT_ACTIVE as i32) {
+            return Err(err);
+        }
+    }
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while query_service_state(name)? != ServiceState::Stopped {
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "service did not stop within 20 seconds",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    // SAFETY: `svc.0` is open for `SERVICE_START`; passing 0/null starts with no args.
+    if unsafe { StartServiceW(svc.0, 0, null()) } == 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(())

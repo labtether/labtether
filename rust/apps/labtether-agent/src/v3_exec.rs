@@ -200,6 +200,16 @@ fn kernel_release() -> String {
             return trimmed.to_owned();
         }
     }
+    #[cfg(target_os = "macos")]
+    if let Some(release) = labtether_agent_platform::kernel_release() {
+        return release;
+    }
+    #[cfg(target_os = "windows")]
+    if let Ok(info) = labtether_agent_platform::windows::read_windows_host_info()
+        && !info.os_build.is_empty()
+    {
+        return info.os_build;
+    }
     "unknown".to_owned()
 }
 
@@ -250,5 +260,8 @@ fn read_uptime(started_at: Instant) -> AgentCommandReply {
 
 #[cfg(target_os = "macos")]
 fn read_uptime(started_at: Instant) -> AgentCommandReply {
-    ok_reply(format!("agent up {}s", started_at.elapsed().as_secs()))
+    match labtether_agent_platform::uptime_seconds() {
+        Ok(secs) => ok_reply(format!("up {secs}s")),
+        Err(_) => ok_reply(format!("agent up {}s", started_at.elapsed().as_secs())),
+    }
 }

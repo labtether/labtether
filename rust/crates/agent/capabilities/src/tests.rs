@@ -8,20 +8,20 @@ use labtether_agent_platform::interfaces::InterfaceRow;
 #[cfg(target_os = "linux")]
 use labtether_agent_platform::mounts::MountListError;
 use labtether_agent_platform::mounts::{MountList, MountUsage};
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 use labtether_agent_platform::processes::ProcessRow;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 use labtether_protocol::ProcessListData;
 use labtether_protocol::{DiskListData, Message, NetworkListData};
 use serde_json::{Value, json};
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 use crate::processes;
 use crate::{Commands, disks, network};
 
 #[cfg(target_os = "linux")]
 mod connectors;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub(crate) mod fakebin;
 #[cfg(target_os = "linux")]
 mod log_stream;
@@ -29,9 +29,9 @@ mod log_stream;
 mod logs;
 #[cfg(target_os = "linux")]
 mod power;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 mod process_kill;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 mod process_stop;
 #[cfg(target_os = "linux")]
 mod remote_command;
@@ -43,9 +43,13 @@ mod tailscale;
 mod wol;
 
 /// The command rules over the test machine's usual `PATH`.
-#[cfg(target_os = "linux")]
 pub(crate) fn commands() -> Commands {
-    let env = Environment::from_pairs([("PATH", "/usr/local/bin:/usr/bin:/bin")]);
+    let default_path = if cfg!(windows) {
+        std::env::var("PATH").unwrap_or_default()
+    } else {
+        "/usr/local/bin:/usr/bin:/bin".to_owned()
+    };
+    let env = Environment::from_pairs([("PATH", default_path)]);
     let policy = labtether_agent_security::CommandPolicy::new(&settings().command_security, &env);
     Commands::new(policy)
 }
@@ -53,7 +57,7 @@ pub(crate) fn commands() -> Commands {
 /// Returns a short writable base directory for tests that bind Unix sockets
 /// (`sun_path` max 107 bytes), falling back from `/tmp` to `/var/tmp` when
 /// `/tmp` is full on a shared host.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub(crate) fn short_temp_base() -> std::path::PathBuf {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -79,12 +83,6 @@ pub(crate) fn short_temp_base() -> std::path::PathBuf {
     env_tmp
 }
 
-/// Non-Linux builds start no program through `Commands`.
-#[cfg(not(target_os = "linux"))]
-pub(crate) fn commands() -> Commands {
-    Commands::none()
-}
-
 pub(crate) fn settings() -> Settings {
     let dir = std::env::temp_dir().join("lt-capabilities-unused");
     let path = |name: &str| dir.join(name).display().to_string();
@@ -101,7 +99,7 @@ pub(crate) fn settings() -> Settings {
     load(&env, &host).unwrap().settings
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 fn row(pid: i64, cpu: f64, mem: f64) -> ProcessRow {
     ProcessRow {
         pid,
@@ -114,12 +112,12 @@ fn row(pid: i64, cpu: f64, mem: f64) -> ProcessRow {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 fn pids(reply: &labtether_protocol::ProcessListedData) -> Vec<i64> {
     reply.processes.iter().map(|p| p.pid).collect()
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 fn process_request(sort_by: &str, limit: i64) -> ProcessListData {
     ProcessListData {
         request_id: "r1".into(),
@@ -131,7 +129,7 @@ fn process_request(sort_by: &str, limit: i64) -> ProcessListData {
 // Fault: the default sort is not CPU, the sort is ascending, `memory` sorts
 // by CPU, the default limit is not 25, a limit of 0 or below is used as
 // given, or equal values are reordered (this port keeps PID order).
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[test]
 fn process_reply_sorts_and_cuts_like_go() {
     let rows: Vec<ProcessRow> = (1..=30)
@@ -154,7 +152,7 @@ fn process_reply_sorts_and_cuts_like_go() {
 // (the Hub shows it), or keeps partial rows.
 #[test]
 fn error_replies_carry_the_reason() {
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
         let failed = processes::answer(process_request("", 0), Err(io::Error::other("no /proc")));
         assert_eq!(
@@ -180,7 +178,7 @@ fn error_replies_carry_the_reason() {
         assert!(failed.mounts.is_empty());
         assert!(failed.error.contains("no df fallback"), "{}", failed.error);
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
         let missing = labtether_agent_platform::mounts::MountListError::MountTable(
             io::Error::from(io::ErrorKind::PermissionDenied),
@@ -250,15 +248,15 @@ fn list_replies_carry_every_field() {
 #[test]
 fn registered_handlers_reply_with_their_types() {
     // It starts the real tools; no fake script may be open for writing then.
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     let _serial = fakebin::serial();
     let features = crate::all(&settings(), &commands());
     for (request, reply) in [
         ("disk.list", "disk.listed"),
         ("network.list", "network.listed"),
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         ("process.list", "process.listed"),
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         ("service.list", "service.listed"),
         #[cfg(target_os = "linux")]
         ("users.list", "users.listed"),

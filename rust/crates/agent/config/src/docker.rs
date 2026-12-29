@@ -17,7 +17,11 @@ use std::time::Duration;
 
 use crate::env::{Environment, parse_duration_or};
 
-/// Go's `DefaultDockerEndpoint` on Linux and macOS.
+/// Go's `DefaultDockerEndpoint` on Linux, macOS, and Windows.
+#[cfg(windows)]
+pub const DEFAULT_DOCKER_ENDPOINT: &str = "npipe:////./pipe/docker_engine";
+/// Go's `DefaultDockerEndpoint` on Linux, macOS, and Windows.
+#[cfg(not(windows))]
 pub const DEFAULT_DOCKER_ENDPOINT: &str = "/var/run/docker.sock";
 const DEFAULT_INTERVAL: Duration = Duration::from_secs(30);
 const LOW_POWER_INTERVAL: Duration = Duration::from_secs(300);

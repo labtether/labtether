@@ -1,3 +1,5 @@
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+
 //! Fake programs for the pages that start one: a folder that is the whole
 //! `PATH` of a [`CommandPolicy`], holding small `/bin/sh` scripts named
 //! like the real tools. Each script writes its arguments to

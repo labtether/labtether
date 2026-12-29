@@ -32,6 +32,8 @@ pub(crate) const EXECUTION_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// The fixed Linux power executable path (Go's `powerCommandForPlatform`).
 pub(crate) const LINUX_SYSTEMCTL_PATH: &str = "/usr/bin/systemctl";
+/// The fixed macOS power executable path.
+pub(crate) const MACOS_SHUTDOWN_PATH: &str = "/sbin/shutdown";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PowerError {
@@ -46,11 +48,13 @@ pub(crate) trait PowerBackend: Send + Sync {
 }
 
 /// Linux power backend running the closed table `systemctl reboot|poweroff --no-wall`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) struct LinuxPowerBackend {
     policy: Arc<CommandPolicy>,
     executable: PathBuf,
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 impl LinuxPowerBackend {
     pub(crate) fn new(policy: Arc<CommandPolicy>) -> Self {
         Self::with_executable(policy, PathBuf::from(LINUX_SYSTEMCTL_PATH))
@@ -78,14 +82,118 @@ impl PowerBackend for LinuxPowerBackend {
 
     fn execute(&self, action: &PowerAction, timeout: Duration) -> Result<(), PowerError> {
         let args = Self::args_for(action).ok_or(PowerError::Unsupported)?;
-        match self
-            .policy
-            .run_fixed_power_command(&self.executable, args, timeout)
-        {
-            Ok(finished) if finished.timed_out => Err(PowerError::Timeout),
-            Ok(finished) if finished.status.success() => Ok(()),
-            Ok(_) | Err(_) => Err(PowerError::Failed),
+        run_power(&self.policy, &self.executable, args, timeout)
+    }
+}
+
+/// macOS power backend running the closed table `/sbin/shutdown -r|-h now`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) struct MacOsPowerBackend {
+    policy: Arc<CommandPolicy>,
+    executable: PathBuf,
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+impl MacOsPowerBackend {
+    pub(crate) fn new(policy: Arc<CommandPolicy>) -> Self {
+        Self::with_executable(policy, PathBuf::from(MACOS_SHUTDOWN_PATH))
+    }
+
+    pub(crate) fn with_executable(policy: Arc<CommandPolicy>, executable: PathBuf) -> Self {
+        Self { policy, executable }
+    }
+
+    pub(crate) fn args_for(action: &PowerAction) -> Option<&'static [&'static str]> {
+        if *action == PowerAction::REBOOT {
+            Some(&["-r", "now"])
+        } else if *action == PowerAction::SHUTDOWN {
+            Some(&["-h", "now"])
+        } else {
+            None
         }
+    }
+}
+
+impl PowerBackend for MacOsPowerBackend {
+    fn supported(&self, action: &PowerAction) -> bool {
+        Self::args_for(action).is_some() && file_exists(&self.executable)
+    }
+
+    fn execute(&self, action: &PowerAction, timeout: Duration) -> Result<(), PowerError> {
+        let args = Self::args_for(action).ok_or(PowerError::Unsupported)?;
+        run_power(&self.policy, &self.executable, args, timeout)
+    }
+}
+
+/// Windows power backend running `%SystemRoot%\System32\shutdown.exe /r|/s /t 1 /f`.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) struct WindowsPowerBackend {
+    policy: Arc<CommandPolicy>,
+    executable: PathBuf,
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+impl WindowsPowerBackend {
+    pub(crate) fn new(policy: Arc<CommandPolicy>) -> Self {
+        let root = std::env::var("SystemRoot")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| r"C:\Windows".to_owned());
+        let exe = PathBuf::from(root).join("System32").join("shutdown.exe");
+        Self::with_executable(policy, exe)
+    }
+
+    pub(crate) fn with_executable(policy: Arc<CommandPolicy>, executable: PathBuf) -> Self {
+        Self { policy, executable }
+    }
+
+    pub(crate) fn args_for(action: &PowerAction) -> Option<&'static [&'static str]> {
+        if *action == PowerAction::REBOOT {
+            Some(&["/r", "/t", "1", "/f"])
+        } else if *action == PowerAction::SHUTDOWN {
+            Some(&["/s", "/t", "1", "/f"])
+        } else {
+            None
+        }
+    }
+}
+
+impl PowerBackend for WindowsPowerBackend {
+    fn supported(&self, action: &PowerAction) -> bool {
+        Self::args_for(action).is_some() && file_exists(&self.executable)
+    }
+
+    fn execute(&self, action: &PowerAction, timeout: Duration) -> Result<(), PowerError> {
+        let args = Self::args_for(action).ok_or(PowerError::Unsupported)?;
+        run_power(&self.policy, &self.executable, args, timeout)
+    }
+}
+
+fn run_power(
+    policy: &CommandPolicy,
+    executable: &Path,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<(), PowerError> {
+    match policy.run_fixed_power_command(executable, args, timeout) {
+        Ok(finished) if finished.timed_out => Err(PowerError::Timeout),
+        Ok(finished) if finished.status.success() => Ok(()),
+        Ok(_) | Err(_) => Err(PowerError::Failed),
+    }
+}
+
+fn platform_backend(policy: Arc<CommandPolicy>) -> Arc<dyn PowerBackend> {
+    #[cfg(target_os = "linux")]
+    {
+        Arc::new(LinuxPowerBackend::new(policy))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Arc::new(MacOsPowerBackend::new(policy))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Arc::new(WindowsPowerBackend::new(policy))
     }
 }
 
@@ -94,7 +202,7 @@ pub(crate) fn file_exists(path: &Path) -> bool {
 }
 
 pub fn register(features: &mut Features, _settings: &Settings, commands: &Commands) {
-    let backend = Arc::new(LinuxPowerBackend::new(Arc::clone(&commands.policy)));
+    let backend = platform_backend(Arc::clone(&commands.policy));
     if !(backend.supported(&PowerAction::REBOOT) && backend.supported(&PowerAction::SHUTDOWN)) {
         return;
     }

@@ -82,31 +82,18 @@ fn run_with_io<R: BufRead, W: Write>(
 }
 
 fn normalize_for_cli(settings: &Settings, key: &str, raw: &str) -> Result<String, String> {
-    #[cfg(target_os = "linux")]
-    {
-        let outbound = labtether_agent_security::Outbound::new(&settings.outbound);
-        let check = |url: &str| outbound.validate_url(url);
-        normalize_value_with_outbound(key, raw, Some(&check))
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = settings;
-        normalize_value_with_outbound(key, raw, None)
-    }
+    let outbound = labtether_agent_security::Outbound::new(&settings.outbound);
+    let check = |url: &str| outbound.validate_url(url);
+    normalize_value_with_outbound(key, raw, Some(&check))
 }
 
 fn save_settings_map(
     settings: &Settings,
     values: &std::collections::BTreeMap<String, String>,
 ) -> Result<(), String> {
-    #[cfg(target_os = "linux")]
-    let bytes = {
-        let outbound = labtether_agent_security::Outbound::new(&settings.outbound);
-        let check = |url: &str| outbound.validate_url(url);
-        settings_file::encode_settings_file(values, Some(&check))?
-    };
-    #[cfg(not(target_os = "linux"))]
-    let bytes = settings_file::encode_settings_file(values, None)?;
+    let outbound = labtether_agent_security::Outbound::new(&settings.outbound);
+    let check = |url: &str| outbound.validate_url(url);
+    let bytes = settings_file::encode_settings_file(values, Some(&check))?;
     fsutil::write_atomic(&settings.settings_file, &bytes, fsutil::PRIVATE)
         .map_err(|err| err.to_string())
 }
@@ -279,39 +266,27 @@ fn run_settings_test<W: Write>(settings: &Settings, args: &[String], out: &mut W
         let _ = writeln!(out, "unknown test target: {sub}");
         return 1;
     }
-    #[cfg(target_os = "linux")]
-    {
-        let endpoint = if args.len() >= 2 {
-            let raw = args[1..].join(" ");
-            match normalize_for_cli(settings, KEY_DOCKER_ENDPOINT, raw.trim()) {
-                Ok(v) => v,
-                Err(err) => {
-                    let _ = writeln!(out, "invalid docker endpoint: {err}");
-                    return 1;
-                }
-            }
-        } else {
-            settings.docker.endpoint.trim().to_owned()
-        };
-        match labtether_agent_capabilities::test_docker_endpoint(&endpoint, &settings.outbound) {
-            Ok(()) => {
-                let _ = writeln!(out, "docker endpoint reachable: {endpoint}");
-                0
-            }
+    let endpoint = if args.len() >= 2 {
+        let raw = args[1..].join(" ");
+        match normalize_for_cli(settings, KEY_DOCKER_ENDPOINT, raw.trim()) {
+            Ok(v) => v,
             Err(err) => {
-                let _ = writeln!(out, "docker endpoint check failed: {err}");
-                1
+                let _ = writeln!(out, "invalid docker endpoint: {err}");
+                return 1;
             }
         }
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = settings;
-        let _ = writeln!(
-            out,
-            "docker endpoint testing is not available in the monitoring edition"
-        );
-        1
+    } else {
+        settings.docker.endpoint.trim().to_owned()
+    };
+    match labtether_agent_capabilities::test_docker_endpoint(&endpoint, &settings.outbound) {
+        Ok(()) => {
+            let _ = writeln!(out, "docker endpoint reachable: {endpoint}");
+            0
+        }
+        Err(err) => {
+            let _ = writeln!(out, "docker endpoint check failed: {err}");
+            1
+        }
     }
 }
 

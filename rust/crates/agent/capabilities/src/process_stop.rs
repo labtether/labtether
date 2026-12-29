@@ -14,7 +14,22 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::Commands;
-use crate::processes::text_mode;
+
+fn text_mode(settings: &Settings) -> TextMode {
+    if settings.utf8_locale {
+        TextMode::Utf8
+    } else {
+        TextMode::Plain
+    }
+}
+
+fn names_match(actual: &str, expected: &str) -> bool {
+    if cfg!(windows) {
+        actual.eq_ignore_ascii_case(expected)
+    } else {
+        actual == expected
+    }
+}
 
 /// How long a process gets to end. Shorter than the Hub waits for the answer.
 const END_WITHIN: Duration = Duration::from_secs(8);
@@ -65,7 +80,7 @@ pub(crate) fn stop(request: &StopRequest, mode: TextMode, within: Duration) -> R
     // Read after the handle is open, so the name belongs to the process the handle holds.
     match process_name(*pid, mode) {
         None => return Err(ended()),
-        Some(now) if now != *name => return Err(format!("Process {pid} is {now} now")),
+        Some(now) if !names_match(&now, name) => return Err(format!("Process {pid} is {now} now")),
         Some(_) => {}
     }
     match process.signal(*force) {

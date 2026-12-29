@@ -83,7 +83,12 @@ impl HubStacks {
         request.output_limit = READ_OUTPUT;
         request.timeout = Some(limit);
         // Without a file, Compose would take one from the folder it runs in.
-        request.current_dir = Some(folder.unwrap_or(Path::new("/")).to_owned());
+        let fallback_dir = if cfg!(unix) {
+            Path::new("/").to_owned()
+        } else {
+            std::env::temp_dir()
+        };
+        request.current_dir = Some(folder.map_or(fallback_dir, Path::to_owned));
         request.env_overrides = compose_env_overrides(&host, name);
         let ran = self.policy.run(&request);
         if let Some(mut trust) = trust

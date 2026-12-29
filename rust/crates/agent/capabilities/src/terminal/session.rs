@@ -1,6 +1,5 @@
-//! Active terminal session backend, output streaming, shell detection, and
-//! tmux detach / kill helpers, ported from Go's `terminal.go`, `terminal_io.go`,
-//! `terminal_start.go`, and `terminal_tmux_exit.go`.
+//! Active terminal session backend, output streaming, and shell detection
+//! across Linux, macOS (POSIX PTY + tmux), and Windows (ConPTY).
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -13,22 +12,22 @@ use data_encoding::BASE64;
 use labtether_agent_core::ReplySink;
 use labtether_agent_platform::look_path;
 use labtether_agent_platform::process::current_user_account;
-use labtether_agent_platform::tool_output::gotext::{lossy, trim_space};
 use labtether_agent_security::{CommandPolicy, PtyKiller, PtyMasterHandle, RunRequest};
 use labtether_protocol::{
-    CommandResultData, MSG_COMMAND_RESULT, MSG_TERMINAL_CLOSED, MSG_TERMINAL_DATA,
-    MSG_TERMINAL_PROBED, MSG_TERMINAL_STARTED, Message, TerminalCloseData, TerminalDataPayload,
-    TerminalProbeResponse, TerminalStartData, TerminalStartedData, TerminalTmuxKillData,
+    MSG_TERMINAL_CLOSED, MSG_TERMINAL_DATA, MSG_TERMINAL_PROBED, MSG_TERMINAL_STARTED, Message,
+    TerminalCloseData, TerminalDataPayload, TerminalProbeResponse, TerminalStartData,
+    TerminalStartedData,
 };
-
-use crate::remote_command::{MAX_COMMAND_OUTPUT_BYTES, remote_command_timeout};
 
 use super::shell_end::Shell;
 use super::stream_input::StreamInputWriter;
+#[cfg(unix)]
 use super::tmux_protocol::tmux_start_args;
+#[cfg(unix)]
 use super::tmux_start::{
     TmuxControlStartError, TmuxControlStartOptions, start_tmux_control_terminal,
 };
+#[cfg(unix)]
 use super::tmux_terminal::TmuxControlTerminal;
 
 pub const TERMINAL_OUTPUT_CHUNK_BYTES: usize = 4096;
@@ -36,7 +35,6 @@ pub const TERMINAL_OUTPUT_DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 pub const TERMINAL_SHELL_EXITED_REASON: &str = "shell exited";
 pub const TERMINAL_TMUX_DETACHED_REASON: &str = "tmux client detached";
 pub const TERMINAL_REPORTS_TMUX_DETACH_META: &str = "terminal_reports_tmux_detach";
-const TMUX_SESSION_CHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub fn clamp_u16(value: i64) -> u16 {
     if value <= 0 {
@@ -54,9 +52,8 @@ pub enum BackendControl {
         killer: PtyKiller,
         shell: Shell,
     },
-    TmuxControl {
-        terminal: Arc<TmuxControlTerminal>,
-    },
+    #[cfg(unix)]
+    TmuxControl { terminal: Arc<TmuxControlTerminal> },
 }
 
 impl BackendControl {
@@ -65,6 +62,7 @@ impl BackendControl {
             Self::Pty { master, .. } => {
                 master.resize(cols, rows);
             }
+            #[cfg(unix)]
             Self::TmuxControl { terminal } => terminal.resize(cols, rows),
         }
     }
@@ -72,6 +70,7 @@ impl BackendControl {
     pub fn close_streams(&self) {
         match self {
             Self::Pty { master, .. } => master.close(),
+            #[cfg(unix)]
             Self::TmuxControl { terminal } => terminal.close(),
         }
     }
@@ -80,6 +79,7 @@ impl BackendControl {
     fn front_group(&self) -> Option<u32> {
         match self {
             Self::Pty { master, .. } => master.front_group(),
+            #[cfg(unix)]
             Self::TmuxControl { .. } => None,
         }
     }
@@ -92,6 +92,7 @@ impl BackendControl {
                     shell.stop_later(front);
                 }
             }
+            #[cfg(unix)]
             Self::TmuxControl { terminal } => terminal.close(),
         }
     }
@@ -145,7 +146,7 @@ pub struct StartedBackend {
     pub attached_tmux_path: Option<String>,
 }
 
-/// Starts either tmux control mode, tmux PTY fallback, or a plain PTY shell.
+/// Starts either tmux control mode / PTY fallback (Unix) or a plain PTY shell.
 pub fn start_backend(
     policy: &CommandPolicy,
     req: &TerminalStartData,
@@ -156,6 +157,7 @@ pub fn start_backend(
     let rows = clamp_u16(if req.rows > 0 { req.rows } else { 40 });
     let start_dir = terminal_start_dir();
 
+    #[cfg(unix)]
     if req.use_tmux && !req.tmux_session.is_empty() {
         if let Ok(tmux_path_buf) = look_path("tmux", policy.search_path()) {
             let tmux_path = tmux_path_buf.to_string_lossy().into_owned();
@@ -213,6 +215,8 @@ pub fn start_backend(
             req.session_id
         );
     }
+    #[cfg(not(unix))]
+    let _ = cancelled;
 
     let env = build_term_env(tmux_env);
     let pty = if !req.shell.is_empty() {
@@ -297,8 +301,8 @@ pub fn stream_output(
             }
             Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(err) => {
-                // Linux master PTY returns EIO (raw OS error 5) when the slave closes.
-                if err.raw_os_error() != Some(5) {
+                // Unix PTY returns EIO (5); Windows ConPTY returns ERROR_BROKEN_PIPE (109).
+                if !matches!(err.raw_os_error(), Some(5 | 109)) {
                     log::debug!("terminal: read ended for session {session_id}: {err}");
                 }
                 return;
@@ -308,8 +312,7 @@ pub fn stream_output(
 }
 
 /// Waits for process exit then waits up to `drain_timeout` for `output_done`
-/// before closing orphaned streams and calling `abandoned`: a program left in
-/// the background still holds the terminal, so its output never ends.
+/// before closing orphaned streams and calling `abandoned`.
 pub fn spawn_exit_watcher(
     waiter: Box<dyn FnOnce() + Send>,
     session: Arc<TerminalSession>,
@@ -337,7 +340,8 @@ pub fn spawn_exit_watcher(
         });
 }
 
-/// Resolves the best available shell on Linux that the command rules allow.
+/// Resolves the best available shell on this OS that the command rules allow.
+#[cfg(unix)]
 pub fn detect_shell(policy: &CommandPolicy) -> String {
     if let Some((_, shell)) = policy.child_env().iter().find(|(key, _)| key == "SHELL")
         && !shell.is_empty()
@@ -359,6 +363,33 @@ pub fn detect_shell(policy: &CommandPolicy) -> String {
     "/bin/sh".to_owned()
 }
 
+/// Resolves the best available shell on Windows (`pwsh`, `powershell`, `cmd`).
+#[cfg(windows)]
+pub fn detect_shell(policy: &CommandPolicy) -> String {
+    for candidate in ["pwsh", "powershell"] {
+        if let Ok(found) = look_path(candidate, policy.search_path()) {
+            let path = found.to_string_lossy().into_owned();
+            if policy.allows_program(&path) {
+                return path;
+            }
+        }
+    }
+    if let Some((_, comspec)) = policy
+        .child_env()
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("COMSPEC"))
+        && !comspec.is_empty()
+        && Path::new(comspec).exists()
+        && policy.allows_program(comspec)
+    {
+        return comspec.clone();
+    }
+    if let Ok(found) = look_path("cmd", policy.search_path()) {
+        return found.to_string_lossy().into_owned();
+    }
+    "cmd.exe".to_owned()
+}
+
 /// Starting directory for a new terminal: current user's home directory if present.
 pub fn terminal_start_dir() -> String {
     let (_, home) = current_user_account();
@@ -368,114 +399,22 @@ pub fn terminal_start_dir() -> String {
     }
 }
 
-/// Distinguishes shell exit from client detach for a tmux terminal.
-pub fn tmux_client_close_reason(
-    policy: &CommandPolicy,
-    tmux_path: &str,
-    session: &str,
-    tmux_env: &[(String, String)],
-) -> &'static str {
-    let mut req = RunRequest::new(tmux_path, ["has-session", "-t", &format!("={session}")]);
-    req.timeout = Some(TMUX_SESSION_CHECK_TIMEOUT);
-    req.env_overrides = tmux_env.to_vec();
-    if let Ok(fin) = policy.run(&req)
-        && !fin.timed_out
-        && fin.status.code() == Some(1)
-    {
-        return TERMINAL_SHELL_EXITED_REASON;
-    }
-    TERMINAL_TMUX_DETACHED_REASON
-}
-
 pub fn handle_terminal_probe(policy: &CommandPolicy) -> Option<Message> {
+    #[cfg(unix)]
     let tmux_path = look_path("tmux", policy.search_path())
         .ok()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
+    #[cfg(not(unix))]
+    let tmux_path = {
+        let _ = policy;
+        String::new()
+    };
     let resp = TerminalProbeResponse {
         has_tmux: !tmux_path.is_empty(),
         tmux_path,
     };
     Message::with_data(MSG_TERMINAL_PROBED, "", &resp).ok()
-}
-
-pub fn handle_terminal_tmux_kill(
-    policy: &CommandPolicy,
-    tmux_env: &[(String, String)],
-    message: &Message,
-) -> Option<Message> {
-    let req: TerminalTmuxKillData = match message.decode() {
-        Ok(req) => req,
-        Err(err) => {
-            log::warn!("terminal: invalid tmux kill request: {err}");
-            return None;
-        }
-    };
-    let reply = |status: &str, output: String| -> Option<Message> {
-        let data = CommandResultData {
-            job_id: req.job_id.clone(),
-            session_id: req.session_id.clone(),
-            command_id: req.command_id.clone(),
-            status: status.to_owned(),
-            output,
-            exit_code: None,
-        };
-        Message::with_data(MSG_COMMAND_RESULT, &req.job_id, &data).ok()
-    };
-
-    let tmux_session = req.tmux_session.trim();
-    if tmux_session.is_empty() {
-        return reply("failed", "tmux session name is required".to_owned());
-    }
-    let Ok(tmux_path_buf) = look_path("tmux", policy.search_path()) else {
-        return reply("failed", "tmux not available".to_owned());
-    };
-    let tmux_path = tmux_path_buf.to_string_lossy().into_owned();
-    let timeout = remote_command_timeout(req.timeout);
-
-    let mut check_req = RunRequest::new(&tmux_path, ["has-session", "-t", tmux_session]);
-    check_req.timeout = Some(timeout);
-    check_req.output_limit = MAX_COMMAND_OUTPUT_BYTES;
-    check_req.env_overrides = tmux_env.to_vec();
-    match policy.run(&check_req) {
-        Ok(fin) if fin.timed_out => {
-            return reply("failed", "tmux session check timed out".to_owned());
-        }
-        Ok(fin) if !fin.status.success() => {
-            // Session already absent -> idempotent success (matches Go).
-            return reply("succeeded", String::new());
-        }
-        Ok(_) => {}
-        Err(err) => return reply("failed", err.to_string()),
-    }
-
-    let mut kill_req = RunRequest::new(&tmux_path, ["kill-session", "-t", tmux_session]);
-    kill_req.timeout = Some(timeout);
-    kill_req.output_limit = MAX_COMMAND_OUTPUT_BYTES;
-    kill_req.env_overrides = tmux_env.to_vec();
-    match policy.run(&kill_req) {
-        Ok(fin) if fin.timed_out => reply("failed", "tmux session kill timed out".to_owned()),
-        Ok(fin) if fin.status.success() => reply("succeeded", truncate_output(&fin.output)),
-        Ok(fin) => {
-            let trimmed = truncate_output(&fin.output);
-            let msg = if trimmed.is_empty() {
-                format!("exit status {}", fin.status)
-            } else {
-                trimmed
-            };
-            reply("failed", msg)
-        }
-        Err(err) => reply("failed", err.to_string()),
-    }
-}
-
-fn truncate_output(bytes: &[u8]) -> String {
-    let slice = if bytes.len() > MAX_COMMAND_OUTPUT_BYTES {
-        &bytes[..MAX_COMMAND_OUTPUT_BYTES]
-    } else {
-        bytes
-    };
-    lossy(trim_space(slice))
 }
 
 pub fn send_terminal_started(sink: &dyn ReplySink, session_id: &str, tmux_attached: bool) {

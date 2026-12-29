@@ -122,13 +122,13 @@ impl FileManager {
     }
 
     /// Returns whether `request_id` currently has an in-progress upload.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn has_pending_write(&self, request_id: &str) -> bool {
         let table = self.inner.uploads.lock().unwrap_or_else(|e| e.into_inner());
         table.writers.contains_key(request_id)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn set_idle_ttl(&self, ttl: Duration) {
         let mut table = self.inner.uploads.lock().unwrap_or_else(|e| e.into_inner());
         table.idle_ttl = ttl;

@@ -35,9 +35,12 @@ pub(crate) struct ComposeMemory {
 /// Go's `validRememberedSelection`.
 fn valid(selection: &Selection) -> bool {
     valid_project_name(&selection.name)
-        && selection.dir.starts_with('/')
+        && super::compose::is_absolute_path(&selection.dir)
         && !selection.files.is_empty()
-        && selection.files.iter().all(|file| file.starts_with('/'))
+        && selection
+            .files
+            .iter()
+            .all(|file| super::compose::is_absolute_path(file))
 }
 
 /// Go's `validateComposeFiles`: the folder is a folder and each file a
@@ -187,12 +190,12 @@ impl ComposeMemory {
 
 fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
+    #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    opts.mode(0o600);
+    let mut file = opts.open(path)?;
     file.write_all(data)
 }

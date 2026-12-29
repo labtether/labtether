@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use labtether_agent_windows_sys::{
     CpuTimes, ServiceState, list_services, query_service_state, read_fixed_drives,
-    read_memory_info, read_os_version, read_system_cpu_times, start_service, stop_service,
-    uptime_seconds,
+    read_memory_info, read_os_version, read_system_cpu_times, restart_service, start_service,
+    stop_service, uptime_seconds,
 };
 
 use super::{
@@ -56,6 +56,11 @@ pub fn start_windows_service(name: &str) -> io::Result<()> {
 /// Stops a Windows service via Win32 SCM.
 pub fn stop_windows_service(name: &str) -> io::Result<()> {
     stop_service(validated_service_name(name)?)
+}
+
+/// Restarts a Windows service via Win32 SCM.
+pub fn restart_windows_service(name: &str) -> io::Result<()> {
+    restart_service(validated_service_name(name)?)
 }
 
 /// Reads Windows OS edition and build number from the registry.

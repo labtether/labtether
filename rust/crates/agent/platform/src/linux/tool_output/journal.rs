@@ -11,7 +11,7 @@
 use serde::Deserialize;
 
 use super::gotext::lossy;
-use crate::linux::gotime::rfc3339;
+use crate::gotime::rfc3339;
 
 /// Go's `scanner.Buffer(nil, 256*1024)` for journal output: a line of this
 /// many bytes or more ends a query's read with `bufio.ErrTooLong`; the live

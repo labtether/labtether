@@ -44,7 +44,7 @@ fn docker(env: &[(&str, &str)], file: Option<&str>) -> (DockerMode, String, Dura
     (docker.mode, docker.endpoint, docker.discovery_interval)
 }
 
-const SOCKET: &str = "/var/run/docker.sock";
+const SOCKET: &str = crate::docker::DEFAULT_DOCKER_ENDPOINT;
 
 fn secs(n: u64) -> Duration {
     Duration::from_secs(n)

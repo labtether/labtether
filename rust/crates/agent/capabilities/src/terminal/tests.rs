@@ -20,8 +20,9 @@ use labtether_protocol::{
 };
 
 use super::TerminalManager;
-use super::session::{handle_terminal_probe, handle_terminal_tmux_kill};
+use super::session::handle_terminal_probe;
 use super::stream_input::{ERR_BACKLOG, MAX_QUEUED_MESSAGES, StreamInputWriter};
+use super::tmux_kill::handle_terminal_tmux_kill;
 use super::tmux_output::TmuxOutputQueue;
 use super::tmux_protocol::{
     append_tmux_unescaped, tmux_first_pane, tmux_guard_is_own, tmux_guard_stamp,

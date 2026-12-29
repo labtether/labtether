@@ -2,17 +2,30 @@
 //! `CaptureCombinedOutput` or `CaptureOutput`, plus the process-group stop
 //! of the Go agent's remote command path (`exec_capture.go`).
 
+#[cfg(unix)]
 use std::os::unix::process::{CommandExt, ExitStatusExt};
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
+#[cfg(unix)]
 use std::sync::mpsc::{RecvTimeoutError, channel};
+#[cfg(unix)]
 use std::thread;
 use std::time::Duration;
+#[cfg(windows)]
+use std::time::Instant;
 
 use labtether_agent_config::gopath;
-use labtether_agent_platform::{LookPathError, look_path, process};
+#[cfg(unix)]
+use labtether_agent_platform::process;
+use labtether_agent_platform::{LookPathError, look_path};
 
-use crate::capture::{join, reader_channel, spawn_reader, wait_for_readers};
+#[cfg(windows)]
+use crate::capture::spawn_windows_reader;
+#[cfg(unix)]
+use crate::capture::{join, spawn_reader};
+use crate::capture::{reader_channel, wait_for_readers};
 use crate::error::Refusal;
 use crate::gotext::quote;
 use crate::lists::{COMMAND_STDERR_CAPTURE_LIMIT, DEFAULT_COMMAND_OUTPUT_LIMIT};
@@ -102,7 +115,14 @@ impl Finished {
 
     /// The signal that ended the command, if one did.
     pub fn signal(&self) -> Option<i32> {
-        self.status.signal()
+        #[cfg(unix)]
+        {
+            self.status.signal()
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
     }
 }
 
@@ -175,8 +195,11 @@ impl CommandPolicy {
             .args(args)
             .env_clear()
             .envs(self.child_env.iter().map(|(key, value)| (key, value)))
-            .stdin(Stdio::null())
-            .process_group(0);
+            .stdin(Stdio::null());
+        #[cfg(unix)]
+        command.process_group(0);
+        #[cfg(windows)]
+        command.creation_flags(WINDOWS_CREATE_NO_WINDOW);
         spawn_and_wait(
             command,
             Capture::Combined,
@@ -201,8 +224,9 @@ impl CommandPolicy {
         // The one place a process is built (see rust/clippy.toml).
         #[allow(clippy::disallowed_methods)]
         let mut command = Command::new(path);
+        #[cfg(unix)]
+        command.arg0(&request.program);
         command
-            .arg0(&request.program)
             .args(&request.args)
             .env_clear()
             .envs(self.child_env.iter().map(|(key, value)| (key, value)))
@@ -212,8 +236,11 @@ impl CommandPolicy {
                     .iter()
                     .map(|(key, value)| (key, value)),
             )
-            .stdin(Stdio::null())
-            .process_group(0);
+            .stdin(Stdio::null());
+        #[cfg(unix)]
+        command.process_group(0);
+        #[cfg(windows)]
+        command.creation_flags(WINDOWS_CREATE_NO_WINDOW);
         if let Some(dir) = &request.current_dir {
             command.current_dir(dir);
         }
@@ -223,7 +250,7 @@ impl CommandPolicy {
     /// Go's `exec.Command` lookup: only a bare name (its own `Base`) is
     /// looked up in the agent's `PATH`; anything else is used as given.
     pub(crate) fn resolve(&self, program: &str) -> Result<PathBuf, RunError> {
-        if gopath::base(program) != program {
+        if program.contains(['/', '\\']) || gopath::base(program) != program {
             return Ok(PathBuf::from(program));
         }
         look_path(program, &self.search_path).map_err(|error| match error {
@@ -235,6 +262,10 @@ impl CommandPolicy {
     }
 }
 
+#[cfg(windows)]
+const WINDOWS_CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[cfg(unix)]
 fn spawn_and_wait(
     mut command: Command,
     capture: Capture,
@@ -321,6 +352,84 @@ fn spawn_and_wait(
     let output = join(output);
     let stderr = stderr.map(join);
     let status = status.map_err(RunError::Wait)?;
+    Ok(Finished {
+        truncated: output.truncated(),
+        output: output.bytes().to_vec(),
+        stderr: stderr.map(|s| s.bytes().to_vec()).unwrap_or_default(),
+        status,
+        timed_out,
+        output_held: !closed,
+    })
+}
+
+#[cfg(windows)]
+fn spawn_and_wait(
+    mut command: Command,
+    capture: Capture,
+    output_limit: usize,
+    timeout: Option<Duration>,
+    wait_delay: Option<Duration>,
+) -> Result<Finished, RunError> {
+    let (done, done_rx) = reader_channel();
+    let (output, stderr, readers);
+    let mut child;
+    match capture {
+        Capture::Combined => {
+            let (reader, writer) = std::io::pipe().map_err(RunError::Start)?;
+            let writer_err = writer.try_clone().map_err(RunError::Start)?;
+            command.stdout(writer).stderr(writer_err);
+            child = command.spawn().map_err(RunError::Start)?;
+            drop(command);
+            output = spawn_windows_reader(reader, output_limit, &done);
+            stderr = None;
+            readers = 1;
+        }
+        Capture::Stdout => {
+            command.stdout(Stdio::piped()).stderr(Stdio::piped());
+            child = command.spawn().map_err(RunError::Start)?;
+            drop(command);
+            let out = child.stdout.take().ok_or_else(missing_pipe)?;
+            let err = child.stderr.take().ok_or_else(missing_pipe)?;
+            output = spawn_windows_reader(out, output_limit, &done);
+            stderr = Some(spawn_windows_reader(
+                err,
+                COMMAND_STDERR_CAPTURE_LIMIT,
+                &done,
+            ));
+            readers = 2;
+        }
+    }
+
+    let (status, timed_out) = match timeout {
+        None => (child.wait().map_err(RunError::Wait)?, false),
+        Some(limit) => {
+            let deadline = Instant::now() + limit;
+            loop {
+                match child.try_wait().map_err(RunError::Wait)? {
+                    Some(status) => break (status, false),
+                    None if Instant::now() >= deadline => {
+                        let _ = child.kill();
+                        break (child.wait().map_err(RunError::Wait)?, true);
+                    }
+                    None => {
+                        let step = deadline
+                            .saturating_duration_since(Instant::now())
+                            .min(Duration::from_millis(20));
+                        std::thread::sleep(step);
+                    }
+                }
+            }
+        }
+    };
+
+    let bound = if timed_out {
+        Some(wait_delay.unwrap_or(DEFAULT_WAIT_DELAY))
+    } else {
+        wait_delay
+    };
+    let closed = wait_for_readers(&done_rx, readers, bound);
+    let output = output.finish(closed);
+    let stderr = stderr.map(|s| s.finish(closed));
     Ok(Finished {
         truncated: output.truncated(),
         output: output.bytes().to_vec(),

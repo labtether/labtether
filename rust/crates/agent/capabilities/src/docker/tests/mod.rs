@@ -71,10 +71,13 @@ pub(crate) struct Folder(pub PathBuf);
 
 impl Folder {
     pub fn new(name: &str, files: &BTreeMap<String, String>) -> Self {
-        // A Unix socket path holds at most 107 bytes; the lab runner's
-        // temporary folder can be too long for one.
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        // A Unix socket path holds at most 104 bytes on macOS / 108 on Linux;
+        // add a sequence number so parallel tests in one process never collide.
         let base = crate::tests::short_temp_base();
-        let dir = base.join(format!("lt-docker-{name}-{}", std::process::id()));
+        let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = base.join(format!("lt-d-{name}-{}-{seq}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for (path, body) in files {
             let path = dir.join(path);

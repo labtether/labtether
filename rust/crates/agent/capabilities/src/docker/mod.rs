@@ -377,5 +377,5 @@ pub fn test_endpoint(
         .map_err(|_| format!("docker endpoint unreachable: {endpoint}"))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;

@@ -14,7 +14,7 @@ mod search;
 mod upload;
 mod upload_queue;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
 
 use std::io::ErrorKind;
@@ -50,6 +50,7 @@ const MAX_FILE_LIST_REQUEST_ID_LEN: usize = 256;
 const ERR_FILE_LIST_LIMIT: &str = "directory listing exceeds safe limits";
 
 struct ScopeState {
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     root_mode: String,
     scope: FileScope,
 }
@@ -103,7 +104,7 @@ impl FileManager {
 
     /// Creates a `FileManager` pinned to an explicit `(base, home)` directory
     /// for isolated tests.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn with_scope(base: &Path, home: &Path, state_dir: Option<&Path>) -> Self {
         let scope = FileScope {
             base: scope::clean_path(&base.to_string_lossy()),
@@ -125,6 +126,7 @@ impl FileManager {
 
     /// Switches between `"home"` and `"full"` access while the agent runs,
     /// aborting any in-progress uploads so none commits outside the new scope.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub fn set_root_mode(&self, file_root_mode: &str) {
         let mode = file_root_mode.trim().to_ascii_lowercase();
         let home = resolve_agent_file_home_dir();
@@ -144,7 +146,7 @@ impl FileManager {
         log::info!("file: access scope is now {mode} ({base})");
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn root_mode(&self) -> String {
         self.inner
             .scope

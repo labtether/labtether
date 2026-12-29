@@ -5,8 +5,11 @@
 //! the temporary file is removed.
 
 use std::collections::HashMap;
-use std::fs::{File, Permissions};
+use std::fs::File;
+#[cfg(unix)]
+use std::fs::Permissions;
 use std::io::{ErrorKind, Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{PermissionsExt, fchown};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -297,6 +300,7 @@ impl Reading {
 }
 
 /// Who a finished file belongs to and what others may do with it.
+#[cfg_attr(not(unix), allow(dead_code))]
 #[derive(Clone, Copy)]
 struct Owner {
     uid: u32,
@@ -308,12 +312,13 @@ struct Owner {
 struct Writing {
     manager: FileManager,
     root: ScopedRoot,
-    file: File,
+    file: Option<File>,
     path: String,
     base: String,
     rel: String,
     temp_path: String,
     temp_rel: String,
+    #[cfg_attr(not(unix), allow(dead_code))]
     owner: Owner,
     size: u64,
     written: u64,
@@ -362,7 +367,7 @@ impl Writing {
         Ok(Self {
             manager,
             root,
-            file,
+            file: Some(file),
             path,
             base,
             rel,
@@ -385,9 +390,10 @@ impl Writing {
         if offset != self.written || part.len() > MAX_FILE_PART_BYTES || after > self.size {
             return Err(out_of_order());
         }
-        self.file
-            .write_all(&part)
-            .map_err(|err| self.failure(&err))?;
+        let Some(file) = self.file.as_mut() else {
+            return Err(ended());
+        };
+        file.write_all(&part).map_err(|err| self.failure(&err))?;
         self.hash.update(&part);
         self.written = after;
         Ok(FileAnswer::Done)
@@ -401,19 +407,25 @@ impl Writing {
                 format!("{} did not arrive whole and was not saved.", self.path),
             ));
         }
-        // An agent that is not root cannot give files away; then they stay its own.
-        let _ = fchown(&self.file, Some(self.owner.uid), Some(self.owner.gid));
-        self.file
-            .set_permissions(Permissions::from_mode(self.owner.mode))
-            .and_then(|()| self.file.sync_all())
-            .and_then(|()| {
-                if self.overwrite {
-                    self.root.rename(&self.temp_rel, &self.rel)
-                } else {
-                    self.root.rename_new(&self.temp_rel, &self.rel)
-                }
-            })
-            .map_err(|err| self.failure(&err))?;
+        let Some(file) = self.file.take() else {
+            return Err(ended());
+        };
+        #[cfg(unix)]
+        {
+            // An agent that is not root cannot give files away; then they stay its own.
+            let _ = fchown(&file, Some(self.owner.uid), Some(self.owner.gid));
+            file.set_permissions(Permissions::from_mode(self.owner.mode))
+                .map_err(|err| self.failure(&err))?;
+        }
+        file.sync_all().map_err(|err| self.failure(&err))?;
+        // Close the handle before renaming so Windows does not fail with sharing violation.
+        drop(file);
+        let renamed = if self.overwrite {
+            self.root.rename(&self.temp_rel, &self.rel)
+        } else {
+            self.root.rename_new(&self.temp_rel, &self.rel)
+        };
+        renamed.map_err(|err| self.failure(&err))?;
         self.in_place = true;
         self.manager.inner.records.forget(&self.temp_path);
         Ok(FileAnswer::Finished {
@@ -429,6 +441,7 @@ impl Writing {
 
 impl Drop for Writing {
     fn drop(&mut self) {
+        self.file.take();
         if self.in_place {
             return;
         }

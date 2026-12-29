@@ -73,31 +73,40 @@ fn log_warning(warning: &ConfigWarning) {
 
 /// The command rules every page that starts a program goes through, built
 /// once from the settings and the environment read at start.
-#[cfg(target_os = "linux")]
 fn commands(
     settings: &labtether_agent_config::Settings,
     env: &Environment,
 ) -> labtether_agent_capabilities::Commands {
+    #[cfg(target_os = "macos")]
+    let env_owned = with_macos_homebrew_path(env);
+    #[cfg(target_os = "macos")]
+    let env = &env_owned;
     let policy = labtether_agent_security::CommandPolicy::new(&settings.command_security, env);
     labtether_agent_capabilities::Commands::new(policy)
 }
 
-/// The macOS edition starts no program.
+/// LaunchAgents and LaunchDaemons inherit a minimal `PATH` that omits Homebrew
+/// on Apple Silicon (`/opt/homebrew/bin`) and Intel (`/usr/local/bin`).
 #[cfg(target_os = "macos")]
-fn commands(
-    _settings: &labtether_agent_config::Settings,
-    _env: &Environment,
-) -> labtether_agent_capabilities::Commands {
-    labtether_agent_capabilities::Commands::none()
-}
-
-/// The Windows build starts no shell commands directly via this policy handle.
-#[cfg(target_os = "windows")]
-fn commands(
-    _settings: &labtether_agent_config::Settings,
-    _env: &Environment,
-) -> labtether_agent_capabilities::Commands {
-    windows_host::windows_commands()
+fn with_macos_homebrew_path(env: &Environment) -> Environment {
+    let mut pairs: Vec<(String, String)> = env
+        .raw_pairs()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+    let current = env.raw("PATH").unwrap_or("");
+    let mut dirs: Vec<&str> = current.split(':').filter(|s| !s.is_empty()).collect();
+    for extra in ["/opt/homebrew/bin", "/usr/local/bin"] {
+        if !dirs.contains(&extra) && std::path::Path::new(extra).is_dir() {
+            dirs.push(extra);
+        }
+    }
+    let merged = dirs.join(":");
+    if let Some((_, value)) = pairs.iter_mut().find(|(k, _)| k == "PATH") {
+        *value = merged;
+    } else if !merged.is_empty() {
+        pairs.push(("PATH".to_owned(), merged));
+    }
+    Environment::from_pairs(pairs)
 }
 
 #[cfg(unix)]

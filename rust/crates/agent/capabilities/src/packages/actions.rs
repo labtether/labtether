@@ -49,14 +49,17 @@ pub(crate) fn truncate_command_output(payload: &[u8], max_bytes: usize) -> Strin
     )
 }
 
-/// Go's `BuildLinuxPackageActionCommands`: validates package tokens and builds
-/// the ordered command list (prepending `apt-get update` for `apt-get` install
-/// and upgrade).
+/// Validates package tokens and builds the ordered command list (prepending
+/// `apt-get update` for `apt-get` install/upgrade, and one invocation per
+/// package for `winget` targeted actions).
 pub(crate) fn build_action_commands(
     manager: &str,
     action: &str,
     packages: &[String],
 ) -> Result<Vec<ActionCommand>, String> {
+    if manager == "winget" {
+        return build_winget_commands(action, packages);
+    }
     let args = build_action_args(manager, action, packages)?;
     let mut commands = Vec::with_capacity(2);
     if manager == "apt-get" && (action == "install" || action == "upgrade") {
@@ -69,6 +72,68 @@ pub(crate) fn build_action_commands(
         program: manager.to_owned(),
         args,
     });
+    Ok(commands)
+}
+
+fn build_winget_commands(action: &str, packages: &[String]) -> Result<Vec<ActionCommand>, String> {
+    let packages = normalize_and_validate(packages)?;
+    if action == "upgrade" && packages.is_empty() {
+        return Ok(vec![ActionCommand {
+            program: "winget".to_owned(),
+            args: [
+                "upgrade",
+                "--all",
+                "--silent",
+                "--accept-package-agreements",
+                "--accept-source-agreements",
+                "--disable-interactivity",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        }]);
+    }
+    let mut commands = Vec::with_capacity(packages.len());
+    for pkg in packages {
+        let args: Vec<String> = match action {
+            "install" => vec![
+                "install",
+                "--exact",
+                "--id",
+                &pkg,
+                "--silent",
+                "--accept-package-agreements",
+                "--accept-source-agreements",
+                "--disable-interactivity",
+            ],
+            "remove" => vec![
+                "uninstall",
+                "--exact",
+                "--id",
+                &pkg,
+                "--silent",
+                "--disable-interactivity",
+            ],
+            "upgrade" => vec![
+                "upgrade",
+                "--exact",
+                "--id",
+                &pkg,
+                "--silent",
+                "--accept-package-agreements",
+                "--accept-source-agreements",
+                "--disable-interactivity",
+            ],
+            _ => return Err("unsupported package action for winget".to_owned()),
+        }
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        commands.push(ActionCommand {
+            program: "winget".to_owned(),
+            args,
+        });
+    }
     Ok(commands)
 }
 
@@ -110,6 +175,21 @@ fn build_action_args(
         ("apk", "remove") => with_pkgs(&["del"]),
         ("apk", "upgrade") if !packages.is_empty() => with_pkgs(&["add", "--upgrade"]),
         ("apk", "upgrade") => with_pkgs(&["upgrade"]),
+
+        ("brew", "install") => with_pkgs(&["install", "--"]),
+        ("brew", "remove") => with_pkgs(&["uninstall", "--"]),
+        ("brew", "upgrade") if !packages.is_empty() => with_pkgs(&["upgrade", "--"]),
+        ("brew", "upgrade") => vec!["upgrade".to_owned()],
+
+        ("choco", "install") => with_pkgs(&["install", "-y", "--no-progress"]),
+        ("choco", "remove") => with_pkgs(&["uninstall", "-y", "--no-progress"]),
+        ("choco", "upgrade") if !packages.is_empty() => {
+            with_pkgs(&["upgrade", "-y", "--no-progress"])
+        }
+        ("choco", "upgrade") => ["upgrade", "all", "-y", "--no-progress"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
 
         _ => return Err(format!("unsupported package action for {manager}")),
     };

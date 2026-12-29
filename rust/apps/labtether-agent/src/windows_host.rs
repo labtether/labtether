@@ -48,13 +48,6 @@ fn clean_hostname(raw: Option<&str>) -> String {
         .to_owned()
 }
 
-/// Returns the Windows command policy: no program execution until Windows
-/// exec allowlists are wired, matching the sandboxed macOS edition.
-#[cfg(not(target_os = "linux"))]
-pub fn windows_commands() -> labtether_agent_capabilities::Commands {
-    labtether_agent_capabilities::Commands::none()
-}
-
 /// Waits for Ctrl-C shutdown without relying on `tokio::signal::unix`.
 pub async fn wait_for_windows_shutdown() {
     if let Err(error) = tokio::signal::ctrl_c().await {

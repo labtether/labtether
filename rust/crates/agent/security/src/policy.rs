@@ -47,6 +47,36 @@ fn name_set<'a>(names: impl Iterator<Item = &'a str>) -> HashSet<String> {
         .collect()
 }
 
+#[cfg(windows)]
+fn is_abs_program_path(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    gopath::is_abs(name)
+        || (bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'\\' | b'/'))
+        || name.starts_with(r"\\")
+}
+
+#[cfg(not(windows))]
+fn is_abs_program_path(name: &str) -> bool {
+    gopath::is_abs(name)
+}
+
+fn read_search_path(env: &Environment) -> String {
+    if let Some(path) = env.raw("PATH") {
+        return path.to_owned();
+    }
+    #[cfg(windows)]
+    if let Some((_, path)) = env
+        .raw_pairs()
+        .find(|(key, _)| key.eq_ignore_ascii_case("PATH"))
+    {
+        return path.to_owned();
+    }
+    String::new()
+}
+
 fn owned(list: &Option<Vec<String>>, default: &[&str]) -> Vec<String> {
     match list {
         Some(items) => items.clone(),
@@ -80,7 +110,7 @@ impl CommandPolicy {
             ),
             protected_read_paths: clean_protected_paths(&settings.secret_paths),
             child_env: sanitized_child_env(env),
-            search_path: env.raw("PATH").unwrap_or("").to_owned(),
+            search_path: read_search_path(env),
         }
     }
 
@@ -125,11 +155,12 @@ impl CommandPolicy {
         if !check_path || !name.contains(['/', '\\']) {
             return Ok(None);
         }
-        if !gopath::is_abs(name) {
+        if !is_abs_program_path(name) {
             return Err(Refusal::ExecNotFullPath(name.to_owned()));
         }
         let not_path = || Refusal::ExecNotPathProgram(name.to_owned(), normalized.clone());
-        let found = look_path(&gopath::base(name), &self.search_path).map_err(|_| not_path())?;
+        let base_name = gopath::base(&name.replace('\\', "/"));
+        let found = look_path(&base_name, &self.search_path).map_err(|_| not_path())?;
         match (std::fs::canonicalize(name), std::fs::canonicalize(&found)) {
             (Ok(given), Ok(want)) if given == want => Ok(Some(found)),
             _ => Err(not_path()),
@@ -142,7 +173,7 @@ impl CommandPolicy {
     /// Never pass Hub message input here.
     pub(crate) fn validate_agent_path(&self, name: &str) -> Result<(), Refusal> {
         self.validate_exec_name(name)?;
-        if name.contains(['/', '\\']) && !gopath::is_abs(name) {
+        if name.contains(['/', '\\']) && !is_abs_program_path(name) {
             return Err(Refusal::ExecNotFullPath(name.to_owned()));
         }
         Ok(())
