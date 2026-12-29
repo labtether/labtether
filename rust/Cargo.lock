@@ -4075,6 +4075,7 @@ name = "labtether-connector-storage"
 version = "3.0.0-rc.1"
 dependencies = [
  "axum",
+ "futures-util",
  "http",
  "http-body-util",
  "hyper",
@@ -4082,10 +4083,13 @@ dependencies = [
  "hyper-util",
  "labtether-pq-crypto",
  "rustls",
+ "rustls-pki-types",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite 0.30.0",
  "url",
 ]
 

@@ -1,8 +1,10 @@
-//! Post-quantum HTTPS connectors for TrueNAS REST API v2.0 and Proxmox Backup Server.
+//! Post-quantum HTTPS/WSS connectors for TrueNAS (JSON-RPC 2.0 WebSocket and
+//! REST API v2.0) and Proxmox Backup Server.
 
 pub mod models;
 pub mod pbs;
 pub mod truenas;
+mod truenas_ws;
 
 use std::fmt;
 use std::time::Duration;
@@ -34,10 +36,10 @@ pub use truenas::TrueNasClient;
 pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Maximum response body accepted from a storage endpoint (16 MiB).
-const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 
 /// Maximum length of an HTTP error body included in [`StorageError::HttpStatus`].
-const MAX_ERROR_MESSAGE_CHARS: usize = 512;
+pub(crate) const MAX_ERROR_MESSAGE_CHARS: usize = 512;
 
 /// Errors returned by TrueNAS and Proxmox Backup Server connector operations.
 #[derive(Debug, Error)]
