@@ -50,6 +50,18 @@ pub(crate) fn compose_daemon_host(
 ) -> Result<String, String> {
     let mut endpoint = raw_endpoint.trim();
     if endpoint.to_ascii_lowercase().starts_with("npipe://") {
+        #[cfg(windows)]
+        {
+            let rest = &endpoint["npipe://".len()..];
+            if rest.starts_with("//./pipe/")
+                && rest.len() > "//./pipe/".len()
+                && !rest.contains('\\')
+            {
+                return Ok(format!("npipe://{rest}"));
+            }
+            return Err("Docker endpoint cannot be represented by Compose".to_owned());
+        }
+        #[cfg(not(windows))]
         return Err("Docker named pipes require Windows".to_owned());
     }
     if let Some(stripped) = trim_unix_scheme(endpoint) {

@@ -6,7 +6,7 @@
 mod transfer;
 mod words;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
 
 use std::fs::File;

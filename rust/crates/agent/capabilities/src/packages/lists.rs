@@ -12,8 +12,13 @@ use labtether_agent_platform::tool_output::packages::{Lister, Package, validate}
 use labtether_agent_platform::tool_output::upgradable::{self, RawUpgrade, Upgrade, normalize};
 use labtether_agent_security::{CommandPolicy, GoOutcome, RunRequest, go_outcome};
 
-/// Go's `DetectLinuxPackageManager` order.
-const MANAGERS: [&str; 6] = ["apt-get", "dnf", "yum", "zypper", "pacman", "apk"];
+/// Supported package managers per OS, in detection priority order.
+#[cfg(target_os = "linux")]
+const MANAGERS: &[&str] = &["apt-get", "dnf", "yum", "zypper", "pacman", "apk"];
+#[cfg(target_os = "macos")]
+const MANAGERS: &[&str] = &["brew"];
+#[cfg(target_os = "windows")]
+const MANAGERS: &[&str] = &["winget", "choco"];
 
 /// Go's `MaxPackageInventoryOutputBytes`: the upgradable queries keep 2 MiB.
 pub(crate) const UPGRADABLE_OUTPUT_LIMIT: usize = 2 * 1024 * 1024;
@@ -24,22 +29,31 @@ pub(crate) const UPGRADABLE_TIMEOUT: Duration = Duration::from_secs(45);
 /// The first package manager in the agent's `PATH`, as Go detects it.
 pub(crate) fn detect_manager(search_path: &str) -> Option<&'static str> {
     MANAGERS
-        .into_iter()
+        .iter()
+        .copied()
         .find(|name| command_exists(name, search_path))
 }
 
-/// Go's `detectLinuxPackageCapability`: the backend name the heartbeat
-/// carries, or `None` when the host has no supported tool.
+/// The backend name the heartbeat carries, or `None` when the host has no
+/// supported tool.
 pub(crate) fn detect_backend(search_path: &str) -> Option<&'static str> {
-    detect_manager(search_path).or_else(|| {
+    if let Some(manager) = detect_manager(search_path) {
+        return Some(manager);
+    }
+    #[cfg(target_os = "linux")]
+    {
         ["dpkg-query", "rpm"]
             .into_iter()
             .find(|name| command_exists(name, search_path))
-    })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
 }
 
-/// Go's choice of installed-list tool: the database of the detected
-/// manager when its query tool is there, else the first query tool found.
+/// Choice of installed-list tool: the database of the detected manager when
+/// its query tool is there, else the first query tool found.
 pub(crate) fn installed_lister(search_path: &str) -> Option<Lister> {
     let found = |name: &str| command_exists(name, search_path);
     let preferred = match detect_manager(search_path) {
@@ -47,13 +61,24 @@ pub(crate) fn installed_lister(search_path: &str) -> Option<Lister> {
         Some("dnf" | "yum" | "zypper") if found("rpm") => Some(Lister::Rpm),
         Some("pacman") => Some(Lister::Pacman),
         Some("apk") => Some(Lister::Apk),
+        Some("brew") => Some(Lister::Brew),
+        Some("choco") => Some(Lister::Choco),
+        Some("winget") => Some(Lister::Winget),
         _ => None,
     };
-    preferred.or_else(|| {
+    if preferred.is_some() {
+        return preferred;
+    }
+    #[cfg(target_os = "linux")]
+    {
         [Lister::Dpkg, Lister::Rpm, Lister::Pacman, Lister::Apk]
             .into_iter()
             .find(|lister| found(lister.program()))
-    })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
 }
 
 /// The installed packages, checked as Go checks them, or Go's error text.
@@ -163,6 +188,16 @@ pub(crate) fn list_upgradable(
         // pacman exits 1 when no updates are available.
         "pacman" => upgradable::parse_pacman(&run(&["-Qu"], &[1])?)?,
         "apk" => upgradable::parse_apk(&run(&["version", "-l", "<"], &[])?)?,
+        "brew" => upgradable::parse_brew(&run(&["outdated", "--verbose"], &[])?)?,
+        "choco" => upgradable::parse_choco(&run(&["outdated", "--limit-output"], &[2])?)?,
+        "winget" => upgradable::parse_winget(&run(
+            &[
+                "upgrade",
+                "--disable-interactivity",
+                "--accept-source-agreements",
+            ],
+            &[],
+        )?)?,
         other => {
             return Err(format!(
                 "upgradable package listing is not supported for {other}"

@@ -3,7 +3,8 @@
 //! Ported from Go's `internal/agentcore/docker/{client.go,client_stream.go}`
 //! and `normalizeDockerEndpointValue`.
 
-use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr};
+#[cfg(unix)]
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,11 +20,16 @@ use labtether_agent_core::tls::{client_config_for_roots, system_root_certs};
 use labtether_agent_security::outbound::{Outbound, check_ip, normalize_host};
 use rustls::ClientConfig;
 use rustls::pki_types::{CertificateDer, ServerName};
-use tokio::net::{TcpStream, UnixStream};
+use tokio::net::TcpStream;
+#[cfg(unix)]
+use tokio::net::UnixStream;
+#[cfg(windows)]
+use tokio::net::windows::named_pipe::ClientOptions;
 use tokio_rustls::TlsConnector;
 
 use super::engine::{BODY_LIMIT, DIAL_TIMEOUT, EngineError, REQUEST_TIMEOUT};
 use super::transport_stream::UpgradeIo;
+pub(crate) use super::transport_stream::normalize_docker_endpoint;
 
 const DELETE_ERROR_BODY_LIMIT: usize = 64 * 1024;
 
@@ -45,10 +51,19 @@ pub(crate) struct TlsBundle {
     pub roots: Vec<CertificateDer<'static>>,
 }
 
-/// A configured Docker Engine endpoint (Unix domain socket or HTTP(S) URL).
+/// A configured Docker Engine endpoint (Unix socket, Windows named pipe, or HTTP(S)).
 #[derive(Debug, Clone)]
 pub(crate) enum EngineEndpoint {
-    Unix { raw: String, path: PathBuf },
+    #[cfg(unix)]
+    Unix {
+        raw: String,
+        path: PathBuf,
+    },
+    #[cfg(windows)]
+    NamedPipe {
+        raw: String,
+        pipe_path: String,
+    },
     Http(Box<HttpTarget>),
 }
 
@@ -63,14 +78,14 @@ impl Drop for Connection {
 
 impl EngineEndpoint {
     /// Creates a local Unix domain socket endpoint directly.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn unix(path: PathBuf) -> Self {
         let raw = path.display().to_string();
         Self::Unix { raw, path }
     }
 
-    /// Parses a Docker endpoint string (`unix://`, absolute path, `http://`,
-    /// or `https://`). Outbound policy applies on every HTTP(S) connection.
+    /// Parses a Docker endpoint string (`unix://`, absolute path, `npipe://`,
+    /// `http://`, or `https://`). Outbound policy applies on every HTTP(S) connection.
     pub fn parse(endpoint: &str, outbound: &Outbound) -> Result<Self, String> {
         let trimmed = endpoint.trim();
         if trimmed.is_empty() {
@@ -80,10 +95,13 @@ impl EngineEndpoint {
             if !stripped.starts_with('/') {
                 return Err("docker unix path must be absolute".to_owned());
             }
+            #[cfg(unix)]
             return Ok(Self::Unix {
                 raw: trimmed.to_owned(),
                 path: PathBuf::from(stripped),
             });
+            #[cfg(not(unix))]
+            return Err("Docker Unix sockets require Linux or macOS".to_owned());
         }
         if trimmed.starts_with('/') {
             if trimmed.starts_with("//") || trimmed.starts_with("/\\") {
@@ -91,13 +109,31 @@ impl EngineEndpoint {
                     "docker absolute path must not begin with a network-path prefix".to_owned(),
                 );
             }
+            #[cfg(unix)]
             return Ok(Self::Unix {
                 raw: trimmed.to_owned(),
                 path: PathBuf::from(trimmed),
             });
+            #[cfg(not(unix))]
+            return Err("Docker Unix sockets require Linux or macOS".to_owned());
         }
         let lower = trimmed.to_ascii_lowercase();
         if lower.starts_with("npipe://") {
+            #[cfg(windows)]
+            {
+                let rest = &trimmed["npipe://".len()..];
+                let Some(name) = rest.strip_prefix("//./pipe/") else {
+                    return Err("docker_endpoint: invalid canonical npipe endpoint".to_owned());
+                };
+                if name.is_empty() || name.contains(['\\', '/']) {
+                    return Err("docker_endpoint: invalid canonical npipe endpoint".to_owned());
+                }
+                return Ok(Self::NamedPipe {
+                    raw: format!("npipe://{rest}"),
+                    pipe_path: format!(r"\\.\pipe\{name}"),
+                });
+            }
+            #[cfg(not(windows))]
             return Err("Docker named pipes require Windows".to_owned());
         }
         if !lower.starts_with("http://") && !lower.starts_with("https://") {
@@ -141,7 +177,10 @@ impl EngineEndpoint {
 
     pub fn raw(&self) -> &str {
         match self {
+            #[cfg(unix)]
             Self::Unix { raw, .. } => raw,
+            #[cfg(windows)]
+            Self::NamedPipe { raw, .. } => raw,
             Self::Http(target) => &target.raw_url,
         }
     }
@@ -152,21 +191,30 @@ impl EngineEndpoint {
 
     pub fn exists_if_unix(&self) -> bool {
         match self {
+            #[cfg(unix)]
             Self::Unix { path, .. } => path.exists(),
+            #[cfg(windows)]
+            Self::NamedPipe { .. } => true,
             Self::Http(_) => true,
         }
     }
 
     pub fn outbound(&self) -> Option<&Outbound> {
         match self {
+            #[cfg(unix)]
             Self::Unix { .. } => None,
+            #[cfg(windows)]
+            Self::NamedPipe { .. } => None,
             Self::Http(target) => Some(&target.outbound),
         }
     }
 
     pub(crate) fn request_uri(&self, path: &str) -> String {
         match self {
+            #[cfg(unix)]
             Self::Unix { .. } => path.to_owned(),
+            #[cfg(windows)]
+            Self::NamedPipe { .. } => path.to_owned(),
             Self::Http(target) => {
                 if target.base_path.is_empty() {
                     path.to_owned()
@@ -179,19 +227,39 @@ impl EngineEndpoint {
 
     pub(crate) fn host_header(&self) -> &str {
         match self {
+            #[cfg(unix)]
             Self::Unix { .. } => "localhost",
+            #[cfg(windows)]
+            Self::NamedPipe { .. } => "localhost",
             Self::Http(target) => &target.authority,
         }
     }
 
     pub(crate) async fn connect_io(&self) -> Result<UpgradeIo, EngineError> {
         match self {
+            #[cfg(unix)]
             Self::Unix { path, .. } => {
                 let stream = tokio::time::timeout(DIAL_TIMEOUT, UnixStream::connect(path))
                     .await
                     .map_err(|_| EngineError::Timeout)?
                     .map_err(EngineError::Io)?;
                 Ok(UpgradeIo::Unix(stream))
+            }
+            #[cfg(windows)]
+            Self::NamedPipe { pipe_path, .. } => {
+                let deadline = tokio::time::Instant::now() + DIAL_TIMEOUT;
+                loop {
+                    match ClientOptions::new().open(pipe_path) {
+                        Ok(client) => return Ok(UpgradeIo::NamedPipe(client)),
+                        Err(err) if err.raw_os_error() == Some(231) => {
+                            if tokio::time::Instant::now() >= deadline {
+                                return Err(EngineError::Timeout);
+                            }
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                        }
+                        Err(err) => return Err(EngineError::Io(err)),
+                    }
+                }
             }
             Self::Http(target) => {
                 let tcp = dial_http_validated(target, DIAL_TIMEOUT).await?;
@@ -410,63 +478,4 @@ pub(crate) async fn read_limited(mut body: Incoming, limit: usize) -> Result<Vec
         }
     }
     Ok(data)
-}
-
-/// Normalizes and validates a Docker endpoint value, matching Go's
-/// `normalizeDockerEndpointValue`.
-pub(crate) fn normalize_docker_endpoint(raw: &str, outbound: &Outbound) -> Result<String, String> {
-    let value = raw.trim();
-    if value.is_empty() {
-        return Err("docker_endpoint cannot be empty".to_owned());
-    }
-    if value.to_ascii_lowercase().starts_with("npipe://") {
-        let rest = &value["npipe://".len()..];
-        if !rest.starts_with("//./pipe/") || rest.len() <= "//./pipe/".len() || rest.contains('\\')
-        {
-            return Err("docker_endpoint: invalid canonical npipe endpoint".to_owned());
-        }
-        return Ok(format!("npipe://{rest}"));
-    }
-    if value.starts_with('/') {
-        if value.starts_with("//") || value.starts_with("/\\") {
-            return Err(
-                "docker_endpoint absolute path must not begin with a network-path prefix"
-                    .to_owned(),
-            );
-        }
-        return Ok(value.to_owned());
-    }
-    if let Some(path) = trim_unix_scheme(value) {
-        if path.is_empty() || !path.starts_with('/') {
-            return Err("docker_endpoint unix path must be absolute".to_owned());
-        }
-        return Ok(format!("unix://{path}"));
-    }
-    let parsed = gourl::parse(value).ok_or_else(|| {
-        "docker_endpoint must be an absolute unix path, unix:// path, canonical npipe path, or http(s) URL".to_owned()
-    })?;
-    if parsed.scheme.is_empty() || parsed.host.is_empty() {
-        return Err(
-            "docker_endpoint must be an absolute unix path, unix:// path, canonical npipe path, or http(s) URL".to_owned(),
-        );
-    }
-    let scheme = parsed.scheme.trim().to_ascii_lowercase();
-    if scheme != "http" && scheme != "https" {
-        return Err("docker_endpoint URL scheme must be http or https".to_owned());
-    }
-    let resolved = Outbound::name_to_resolve(value).and_then(|host| {
-        (host.as_str(), 0u16)
-            .to_socket_addrs()
-            .ok()
-            .map(|iter| iter.map(|a| a.ip()).collect::<Vec<_>>())
-    });
-    outbound
-        .check_url(value, resolved.as_deref())
-        .map_err(|err| format!("docker_endpoint is not allowed by outbound policy: {err}"))?;
-    let stripped = value
-        .split(['?', '#'])
-        .next()
-        .unwrap_or(value)
-        .trim_end_matches('/');
-    Ok(stripped.to_owned())
 }

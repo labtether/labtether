@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::io::Read;
+#[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
@@ -106,11 +107,11 @@ impl StackFiles {
 
     fn make_root(&self) -> Result<(), String> {
         if let Some(parent) = self.root.parent() {
-            fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(parent)
-                .map_err(|err| err.to_string())?;
+            let mut builder = fs::DirBuilder::new();
+            builder.recursive(true);
+            #[cfg(unix)]
+            builder.mode(0o700);
+            builder.create(parent).map_err(|err| err.to_string())?;
         }
         ensure_private_compose_dir(&self.root)
     }

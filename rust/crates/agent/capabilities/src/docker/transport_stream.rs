@@ -1,6 +1,7 @@
 //! Upgraded duplex exec stream (`Upgrade: tcp`) and verified HTTPS root-CA
 //! probing on top of [`EngineEndpoint`].
 
+use std::net::ToSocketAddrs;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
@@ -11,12 +12,19 @@ use http_body_util::Full;
 use hyper::body::Bytes;
 use hyper::client::conn::http1;
 use hyper_util::rt::TokioIo;
+use labtether_agent_config::docker::trim_unix_scheme;
+use labtether_agent_config::gourl;
 use labtether_agent_core::tls::verified_root_certs;
+use labtether_agent_security::outbound::Outbound;
 use rustls::pki_types::{CertificateDer, ServerName};
 use tokio::io::{
     AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, ReadBuf,
 };
-use tokio::net::{TcpStream, UnixStream};
+use tokio::net::TcpStream;
+#[cfg(unix)]
+use tokio::net::UnixStream;
+#[cfg(windows)]
+use tokio::net::windows::named_pipe::NamedPipeClient;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
@@ -29,7 +37,10 @@ const EXEC_HEADER_MAX_BYTES: usize = 64 * 1024;
 
 /// Bidirectional stream obtained after an HTTP/1.1 `Upgrade: tcp` hijack.
 pub(crate) enum UpgradeIo {
+    #[cfg(unix)]
     Unix(UnixStream),
+    #[cfg(windows)]
+    NamedPipe(NamedPipeClient),
     Tcp(TcpStream),
     Tls(Box<TlsStream<TcpStream>>),
 }
@@ -41,7 +52,10 @@ impl AsyncRead for UpgradeIo {
         buf: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
         match self.get_mut() {
+            #[cfg(unix)]
             Self::Unix(s) => Pin::new(s).poll_read(cx, buf),
+            #[cfg(windows)]
+            Self::NamedPipe(s) => Pin::new(s).poll_read(cx, buf),
             Self::Tcp(s) => Pin::new(s).poll_read(cx, buf),
             Self::Tls(s) => Pin::new(s.as_mut()).poll_read(cx, buf),
         }
@@ -55,7 +69,10 @@ impl AsyncWrite for UpgradeIo {
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
         match self.get_mut() {
+            #[cfg(unix)]
             Self::Unix(s) => Pin::new(s).poll_write(cx, buf),
+            #[cfg(windows)]
+            Self::NamedPipe(s) => Pin::new(s).poll_write(cx, buf),
             Self::Tcp(s) => Pin::new(s).poll_write(cx, buf),
             Self::Tls(s) => Pin::new(s.as_mut()).poll_write(cx, buf),
         }
@@ -63,7 +80,10 @@ impl AsyncWrite for UpgradeIo {
 
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         match self.get_mut() {
+            #[cfg(unix)]
             Self::Unix(s) => Pin::new(s).poll_flush(cx),
+            #[cfg(windows)]
+            Self::NamedPipe(s) => Pin::new(s).poll_flush(cx),
             Self::Tcp(s) => Pin::new(s).poll_flush(cx),
             Self::Tls(s) => Pin::new(s.as_mut()).poll_flush(cx),
         }
@@ -71,7 +91,10 @@ impl AsyncWrite for UpgradeIo {
 
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         match self.get_mut() {
+            #[cfg(unix)]
             Self::Unix(s) => Pin::new(s).poll_shutdown(cx),
+            #[cfg(windows)]
+            Self::NamedPipe(s) => Pin::new(s).poll_shutdown(cx),
             Self::Tcp(s) => Pin::new(s).poll_shutdown(cx),
             Self::Tls(s) => Pin::new(s.as_mut()).poll_shutdown(cx),
         }
@@ -255,4 +278,63 @@ impl EngineEndpoint {
             .await
             .map_err(|_| "HTTPS Compose verification timed out".to_owned())?
     }
+}
+
+/// Normalizes and validates a Docker endpoint value, matching Go's
+/// `normalizeDockerEndpointValue`.
+pub(crate) fn normalize_docker_endpoint(raw: &str, outbound: &Outbound) -> Result<String, String> {
+    let value = raw.trim();
+    if value.is_empty() {
+        return Err("docker_endpoint cannot be empty".to_owned());
+    }
+    if value.to_ascii_lowercase().starts_with("npipe://") {
+        let rest = &value["npipe://".len()..];
+        if !rest.starts_with("//./pipe/") || rest.len() <= "//./pipe/".len() || rest.contains('\\')
+        {
+            return Err("docker_endpoint: invalid canonical npipe endpoint".to_owned());
+        }
+        return Ok(format!("npipe://{rest}"));
+    }
+    if value.starts_with('/') {
+        if value.starts_with("//") || value.starts_with("/\\") {
+            return Err(
+                "docker_endpoint absolute path must not begin with a network-path prefix"
+                    .to_owned(),
+            );
+        }
+        return Ok(value.to_owned());
+    }
+    if let Some(path) = trim_unix_scheme(value) {
+        if path.is_empty() || !path.starts_with('/') {
+            return Err("docker_endpoint unix path must be absolute".to_owned());
+        }
+        return Ok(format!("unix://{path}"));
+    }
+    let parsed = gourl::parse(value).ok_or_else(|| {
+        "docker_endpoint must be an absolute unix path, unix:// path, canonical npipe path, or http(s) URL".to_owned()
+    })?;
+    if parsed.scheme.is_empty() || parsed.host.is_empty() {
+        return Err(
+            "docker_endpoint must be an absolute unix path, unix:// path, canonical npipe path, or http(s) URL".to_owned(),
+        );
+    }
+    let scheme = parsed.scheme.trim().to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return Err("docker_endpoint URL scheme must be http or https".to_owned());
+    }
+    let resolved = Outbound::name_to_resolve(value).and_then(|host| {
+        (host.as_str(), 0u16)
+            .to_socket_addrs()
+            .ok()
+            .map(|iter| iter.map(|a| a.ip()).collect::<Vec<_>>())
+    });
+    outbound
+        .check_url(value, resolved.as_deref())
+        .map_err(|err| format!("docker_endpoint is not allowed by outbound policy: {err}"))?;
+    let stripped = value
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(value)
+        .trim_end_matches('/');
+    Ok(stripped.to_owned())
 }

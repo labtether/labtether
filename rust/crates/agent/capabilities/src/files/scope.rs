@@ -2,6 +2,7 @@
 //! Ported from Go's `internal/agentcore/files/{scope.go,paths.go}` for Linux.
 
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 
@@ -34,12 +35,13 @@ impl FileScope {
 
     /// Expands `""` to `base`, `"~"` / `"~/..."` to `home`, and relative paths
     /// under `base`, then lexically cleans the result identically to Go's
-    /// `filepath.Clean`.
+    /// `filepath.Clean`. On Windows, drive paths (`C:\foo` or `C:/foo`) are
+    /// normalized into canonical slash-rooted form (`/C:/foo`).
     pub fn expand(&self, raw_path: &str) -> Result<String, String> {
         let mut path = if raw_path.is_empty() {
             self.base.clone()
         } else {
-            raw_path.to_owned()
+            normalize_input_path(raw_path)
         };
         if is_home_relative(&path) {
             let home = if self.home.is_empty() {
@@ -90,59 +92,116 @@ fn is_home_relative(path: &str) -> bool {
     path == "~" || path.starts_with("~/")
 }
 
+/// Converts an OS path into the canonical slash-rooted wire display form
+/// (`/home/demo` on Unix, `/C:/Users/demo` on Windows).
+pub fn os_path_to_display(path: &Path) -> String {
+    normalize_input_path(&path.to_string_lossy())
+}
+
+fn normalize_input_path(raw: &str) -> String {
+    #[cfg(windows)]
+    {
+        let slashed = raw.replace('\\', "/");
+        let bytes = slashed.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0] == b'/'
+            && bytes[1].is_ascii_alphabetic()
+            && bytes[2] == b':'
+        {
+            let drive = char::from(bytes[1]).to_ascii_uppercase();
+            let rest = slashed[3..].trim_start_matches('/');
+            return if rest.is_empty() {
+                format!("/{drive}:")
+            } else {
+                clean_path(&format!("/{drive}:/{rest}"))
+            };
+        }
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            let drive = char::from(bytes[0]).to_ascii_uppercase();
+            let rest = slashed[2..].trim_start_matches('/');
+            return if rest.is_empty() {
+                format!("/{drive}:")
+            } else {
+                clean_path(&format!("/{drive}:/{rest}"))
+            };
+        }
+        slashed
+    }
+    #[cfg(not(windows))]
+    {
+        raw.to_owned()
+    }
+}
+
+#[cfg(windows)]
+fn full_root_display() -> String {
+    let drive = std::env::var("SystemDrive")
+        .ok()
+        .and_then(|v| {
+            let trimmed = v.trim();
+            let b = trimmed.as_bytes();
+            (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':')
+                .then(|| char::from(b[0]).to_ascii_uppercase())
+        })
+        .unwrap_or('C');
+    format!("/{drive}:")
+}
+
+#[cfg(not(windows))]
+fn full_root_display() -> String {
+    "/".to_owned()
+}
+
 /// Resolves the agent's effective home directory, matching Go's
 /// `ResolveAgentFileHomeDir`.
 pub fn resolve_agent_file_home_dir() -> String {
     let process_home = current_user_account()
         .1
-        .map(|p| p.to_string_lossy().into_owned())
-        .filter(|p| !p.is_empty());
+        .filter(|p| !p.as_os_str().is_empty());
     if let Some(ref home) = process_home
-        && is_writable_directory(Path::new(home))
+        && is_writable_directory(home)
     {
-        return clean_path(home);
+        return clean_path(&os_path_to_display(home));
     }
 
     let staging = std::env::temp_dir().join("labtether-agent-home");
-    if fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o750)
-        .create(&staging)
-        .is_ok()
-        && is_writable_directory(&staging)
-    {
-        return clean_path(&staging.to_string_lossy());
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    builder.mode(0o750);
+    if builder.create(&staging).is_ok() && is_writable_directory(&staging) {
+        return clean_path(&os_path_to_display(&staging));
     }
 
     if let Ok(cwd) = std::env::current_dir()
         && is_writable_directory(&cwd)
     {
-        return clean_path(&cwd.to_string_lossy());
+        return clean_path(&os_path_to_display(&cwd));
     }
 
     if let Some(home) = process_home {
-        return clean_path(&home);
+        return clean_path(&os_path_to_display(&home));
     }
 
-    "/".to_owned()
+    full_root_display()
 }
 
-/// Resolves the file base directory for `mode` (`"full"` -> `"/"`, else `home`).
+/// Resolves the file base directory for `mode` (`"full"` -> system root, else `home`).
 pub fn resolve_file_base_dir_with_home(file_root_mode: &str, home_dir: &str) -> String {
     let mode = file_root_mode.trim().to_ascii_lowercase();
     if mode == "full" {
-        return "/".to_owned();
+        return full_root_display();
     }
     if !home_dir.is_empty() {
-        return clean_path(home_dir);
+        return clean_path(&normalize_input_path(home_dir));
     }
     if let Ok(cwd) = std::env::current_dir() {
-        let s = cwd.to_string_lossy();
+        let s = os_path_to_display(&cwd);
         if !s.is_empty() {
             return clean_path(&s);
         }
     }
-    "/".to_owned()
+    full_root_display()
 }
 
 /// Reports whether `path` is an existing writable directory by creating and

@@ -4,9 +4,11 @@
 
 use std::fs;
 use std::io::{ErrorKind, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
+#[cfg(unix)]
 use labtether_agent_platform::process::{current_euid, current_user_account};
 use labtether_agent_platform::scoped_fs::ScopedRoot;
 use labtether_protocol::DockerComposeActionData;
@@ -18,20 +20,28 @@ use super::transport::EngineEndpoint;
 pub(crate) const COMPOSE_DEPLOY_FILE_NAME: &str = "docker-compose.yml";
 const ERR_COMPOSE_DEPLOY_DIR: &str = "config_dir must be the stack's managed directory or the working directory of its existing Compose project";
 
-/// Returns the persistent managed stacks root directory (root agent:
-/// `/var/lib/labtether/stacks`; non-root: `$XDG_CONFIG_HOME/labtether/stacks`
-/// or `$HOME/.config/labtether/stacks`).
+/// Returns the persistent managed stacks root directory.
 pub(crate) fn default_compose_stacks_root() -> PathBuf {
-    if current_euid() == 0 {
-        return PathBuf::from("/var/lib/labtether/stacks");
+    #[cfg(unix)]
+    {
+        if current_euid() == 0 {
+            return PathBuf::from("/var/lib/labtether/stacks");
+        }
+        if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+            return PathBuf::from(xdg).join("labtether").join("stacks");
+        }
+        if let (_, Some(home)) = current_user_account() {
+            return home.join(".config").join("labtether").join("stacks");
+        }
+        std::env::temp_dir().join("labtether-stacks")
     }
-    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
-        return PathBuf::from(xdg).join("labtether").join("stacks");
+    #[cfg(windows)]
+    {
+        let program_data = std::env::var("ProgramData").ok();
+        let base =
+            labtether_agent_platform::windows::windows_default_config_dir(program_data.as_deref());
+        base.join("stacks")
     }
-    if let (_, Some(home)) = current_user_account() {
-        return home.join(".config").join("labtether").join("stacks");
-    }
-    std::env::temp_dir().join("labtether-stacks")
 }
 
 /// Prepares the target directory and writes `docker-compose.yml` for a
@@ -77,11 +87,11 @@ pub(crate) fn prepare_compose_deploy(
 
     if managed {
         if let Some(parent) = stacks_root.parent() {
-            fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(parent)
-                .map_err(|e| e.to_string())?;
+            let mut builder = fs::DirBuilder::new();
+            builder.recursive(true);
+            #[cfg(unix)]
+            builder.mode(0o700);
+            builder.create(parent).map_err(|e| e.to_string())?;
             ensure_private_compose_dir(parent)?;
         }
         ensure_private_compose_dir(stacks_root)?;
@@ -106,12 +116,21 @@ pub(crate) fn same_compose_dir(named: &str, dir: &Path) -> bool {
     if Path::new(named) == dir {
         return true;
     }
-    if !named.starts_with('/') {
-        return false;
+    #[cfg(unix)]
+    {
+        if !named.starts_with('/') {
+            return false;
+        }
+        let clean_named = crate::files::clean_path_for_docker(named);
+        if clean_named != named {
+            return false;
+        }
     }
-    let clean_named = crate::files::clean_path_for_docker(named);
-    if clean_named != named {
-        return false;
+    #[cfg(windows)]
+    {
+        if !Path::new(named).is_absolute() {
+            return false;
+        }
     }
     let Ok(named_real) = fs::canonicalize(named) else {
         return false;
@@ -123,9 +142,13 @@ pub(crate) fn same_compose_dir(named: &str, dir: &Path) -> bool {
 }
 
 /// Creates or verifies a private agent-owned directory (`uid == euid` and
-/// `mode & 0o022 == 0`).
+/// `mode & 0o022 == 0` on Unix).
 pub(crate) fn ensure_private_compose_dir(path: &Path) -> Result<(), String> {
-    match fs::DirBuilder::new().mode(0o700).create(path) {
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    builder.mode(0o700);
+    match builder.create(path) {
         Ok(()) => {}
         Err(err) if err.kind() == ErrorKind::AlreadyExists => {}
         Err(err) => return Err(err.to_string()),
@@ -141,7 +164,15 @@ pub(crate) fn ensure_private_compose_dir(path: &Path) -> Result<(), String> {
 }
 
 fn compose_dir_is_private(meta: &fs::Metadata) -> bool {
-    meta.uid() == current_euid() && (meta.mode() & 0o022 == 0)
+    #[cfg(unix)]
+    {
+        meta.uid() == current_euid() && (meta.mode() & 0o022 == 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        true
+    }
 }
 
 /// Writes `docker-compose.yml` inside `dir` through kernel-scoped

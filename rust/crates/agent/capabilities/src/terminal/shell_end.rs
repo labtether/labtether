@@ -7,17 +7,22 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(unix)]
 use std::thread;
+#[cfg(unix)]
 use std::time::Duration;
 
-use labtether_agent_platform::process::kill_group;
+#[cfg(unix)]
+use labtether_agent_platform::process::{kill_group, session_of};
 
 /// Time a shell gets to end by itself.
+#[cfg(unix)]
 const GRACE: Duration = Duration::from_secs(2);
 
 /// The shell of one terminal: the leader of its session and group.
 #[derive(Clone, Default)]
 pub struct Shell {
+    #[cfg_attr(not(unix), allow(dead_code))]
     pid: Option<u32>,
     ended: Arc<AtomicBool>,
 }
@@ -40,7 +45,9 @@ impl Shell {
     }
 
     /// Stops the shell and the program `front` when they still run after
-    /// [`GRACE`].
+    /// [`GRACE`]. On Windows ConPTY handles terminate attached children when
+    /// closed, so no second signal is needed.
+    #[cfg(unix)]
     pub fn stop_later(&self, front: Option<u32>) {
         let Some(pid) = self.pid else { return };
         let shell = self.clone();
@@ -59,13 +66,7 @@ impl Shell {
                 }
             });
     }
-}
 
-/// The session a process belongs to, from `/proc/<pid>/stat`.
-fn session_of(pid: u32) -> Option<u32> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    // The name is in brackets and may hold spaces; state, parent, group and
-    // session follow it.
-    let (_, rest) = stat.rsplit_once(')')?;
-    rest.split_whitespace().nth(3)?.parse().ok()
+    #[cfg(not(unix))]
+    pub fn stop_later(&self, _front: Option<u32>) {}
 }

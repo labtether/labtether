@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::PathBuf;
 
@@ -26,9 +27,19 @@ struct FileIdentity {
 
 impl FileIdentity {
     fn from_meta(meta: &fs::Metadata) -> Self {
-        Self {
-            dev: meta.dev(),
-            ino: meta.ino(),
+        #[cfg(unix)]
+        {
+            Self {
+                dev: meta.dev(),
+                ino: meta.ino(),
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            Self {
+                dev: 0,
+                ino: meta.len(),
+            }
         }
     }
 }
@@ -62,11 +73,11 @@ impl ComposeTlsMaterial {
         let dir_id = FileIdentity::from_meta(&dir_meta);
         let file_path = dir.join("ca.pem");
 
-        let opened = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&file_path);
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+        let opened = opts.open(&file_path);
         let mut file = match opened {
             Ok(f) => f,
             Err(_) => {
@@ -74,6 +85,12 @@ impl ComposeTlsMaterial {
                 return Err("could not create Compose TLS trust file".to_owned());
             }
         };
+        if file.write_all(certificates).is_err() || file.sync_all().is_err() {
+            drop(file);
+            let _ = fs::remove_file(&file_path);
+            let _ = fs::remove_dir(&dir);
+            return Err("could not write Compose TLS trust file".to_owned());
+        }
         let file_meta = match file.metadata() {
             Ok(m) => m,
             Err(_) => {
@@ -84,12 +101,6 @@ impl ComposeTlsMaterial {
             }
         };
         let file_id = FileIdentity::from_meta(&file_meta);
-        if file.write_all(certificates).is_err() || file.sync_all().is_err() {
-            drop(file);
-            let _ = fs::remove_file(&file_path);
-            let _ = fs::remove_dir(&dir);
-            return Err("could not write Compose TLS trust file".to_owned());
-        }
         Ok(Self {
             dir,
             file: file_path,

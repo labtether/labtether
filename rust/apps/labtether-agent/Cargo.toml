@@ -21,6 +21,7 @@ labtether-agent-config.workspace = true
 labtether-agent-core.workspace = true
 labtether-agent-platform.workspace = true
 labtether-agent-screen = { workspace = true, optional = true }
+labtether-agent-security.workspace = true
 labtether-agent-update.workspace = true
 labtether-protocol.workspace = true
 labtether-release-trust.workspace = true
@@ -34,9 +35,6 @@ tokio = { workspace = true, features = ["macros", "rt", "sync", "test-util", "ti
 
 [target.'cfg(unix)'.dependencies]
 rustix.workspace = true
-
-[target.'cfg(target_os = "linux")'.dependencies]
-labtether-agent-security.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 labtether-agent-windows-sys.workspace = true

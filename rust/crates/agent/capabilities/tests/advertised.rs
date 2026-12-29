@@ -74,7 +74,7 @@ const BACKENDS: &[(&str, &[&str])] = &[
     ("network_backend", &["ifconfig"]),
     ("network_action_backend", &["netplan", "nmcli", "none"]),
     ("power_actions", &["reboot,shutdown"]),
-    ("service_backend", &["systemd", "scm", "none"]),
+    ("service_backend", &["systemd", "launchd", "scm", "none"]),
     ("terminal_reports_tmux_detach", &["true"]),
     (
         "package_backend",
@@ -87,6 +87,9 @@ const BACKENDS: &[(&str, &[&str])] = &[
             "apk",
             "dpkg-query",
             "rpm",
+            "brew",
+            "choco",
+            "winget",
             "none",
         ],
     ),
@@ -123,13 +126,10 @@ fn features_with(search_path: &str, extra: &[(&str, &str)]) -> labtether_agent_c
         version: "0.1.0".into(),
     };
     let settings = load(&env, &host).unwrap().settings;
-    #[cfg(target_os = "linux")]
     let commands = Commands::new(labtether_agent_security::CommandPolicy::new(
         &settings.command_security,
         &env,
     ));
-    #[cfg(target_os = "macos")]
-    let commands = Commands::none();
     all(&settings, &commands)
 }
 
@@ -138,12 +138,19 @@ struct Tools(std::path::PathBuf);
 
 impl Tools {
     fn new(name: &str, tools: &[&str]) -> Self {
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("lt-tools-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for tool in tools {
-            let path = dir.join(tool);
+            let file_name = if cfg!(windows) {
+                format!("{tool}.exe")
+            } else {
+                (*tool).to_owned()
+            };
+            let path = dir.join(file_name);
             std::fs::write(&path, "#!/bin/sh\n").unwrap();
+            #[cfg(unix)]
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         Self(dir)

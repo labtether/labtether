@@ -216,10 +216,8 @@ pub fn parse_windows_process_csv(csv: &str, max_rows: usize) -> Vec<WindowsProce
     rows
 }
 
-/// Validates a Windows service action verb and service name before calling `sc.exe`.
-///
-/// Accepts only `"start"`, `"stop"`, or `"query"` and checks `service_name`
-/// with [`validate_windows_service_name`].
+/// Validates a Windows service action verb and service name before calling SCM.
+/// Accepts `"start"`, `"stop"`, `"restart"`, or `"query"`.
 pub fn validate_windows_service_action(
     service_name: &str,
     action: &str,
@@ -227,10 +225,11 @@ pub fn validate_windows_service_action(
     let verb = match action {
         "start" => "start",
         "stop" => "stop",
+        "restart" => "restart",
         "query" => "query",
         _ => {
             return Err(format!(
-                "unsupported Windows service action {action:?}; expected start, stop, or query"
+                "unsupported Windows service action {action:?}; expected start, stop, restart, or query"
             ));
         }
     };
@@ -423,6 +422,7 @@ mod tests {
         for (name, action) in [
             ("LabTetherAgent", "start"),
             ("W32Time", "stop"),
+            ("W32Time", "restart"),
             ("com.docker.service", "query"),
         ] {
             assert_eq!(
@@ -432,7 +432,7 @@ mod tests {
             );
         }
 
-        for bad_verb in ["", "START", "start ", "restart", "delete", "config"] {
+        for bad_verb in ["", "START", "start ", "delete", "config"] {
             assert!(
                 validate_windows_service_action("LabTetherAgent", bad_verb).is_err(),
                 "expected verb rejection for {bad_verb:?}"

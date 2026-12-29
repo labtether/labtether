@@ -17,10 +17,12 @@
 mod actions;
 mod lists;
 mod policy;
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests;
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests_actions;
+#[cfg(test)]
+mod tests_cross_os;
 
 use std::sync::Arc;
 use std::time::Duration;

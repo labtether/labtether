@@ -11,15 +11,23 @@ mod hub_link;
 mod session;
 mod shell_end;
 mod stream_input;
+#[cfg(unix)]
 mod tmux_client;
+mod tmux_kill;
+#[cfg(unix)]
 mod tmux_output;
+#[cfg(unix)]
 mod tmux_protocol;
+#[cfg(unix)]
 mod tmux_queries;
+#[cfg(unix)]
 mod tmux_seed;
+#[cfg(unix)]
 mod tmux_start;
+#[cfg(unix)]
 mod tmux_terminal;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
 
 use std::collections::HashMap;
@@ -44,11 +52,11 @@ pub use self::hub_link::HubTerminals;
 
 use self::session::{
     TERMINAL_REPORTS_TMUX_DETACH_META, TERMINAL_SHELL_EXITED_REASON, TerminalSession, clamp_u16,
-    handle_terminal_probe, handle_terminal_tmux_kill, send_terminal_closed, send_terminal_started,
-    spawn_exit_watcher, start_backend, stream_output, tmux_client_close_reason,
-    try_send_terminal_closed,
+    handle_terminal_probe, send_terminal_closed, send_terminal_started, spawn_exit_watcher,
+    start_backend, stream_output, try_send_terminal_closed,
 };
 use self::stream_input::StreamInputWriter;
+use self::tmux_kill::{handle_terminal_tmux_kill, tmux_client_close_reason};
 
 /// Maximum simultaneous terminal sessions (active + pending start).
 pub const MAX_TERMINAL_SESSIONS: usize = 10;

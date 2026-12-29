@@ -1,10 +1,10 @@
 //! Real shells behind a link, with the test in the place of the Hub.
 
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use data_encoding::BASE64;
 use labtether_agent_config::{Environment, HostFacts, load};
+use labtether_agent_platform::process_handle::ProcessHandle;
 
 use super::*;
 
@@ -137,11 +137,11 @@ fn no_shell_outlives_its_connection() {
             .last()
     };
     assert!(hub.read(LIMIT, |hub| pid_of(&hub.text()).is_some()));
-    let shell = format!("/proc/{}", pid_of(&hub.text()).unwrap());
-    assert!(Path::new(&shell).exists());
+    let pid = i64::from(pid_of(&hub.text()).unwrap());
+    assert!(ProcessHandle::open(pid).is_ok());
     hub.link = None;
     let started = Instant::now();
-    while Path::new(&shell).exists() {
+    while ProcessHandle::open(pid).is_ok() {
         assert!(started.elapsed() < LIMIT, "the shell still runs");
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -152,7 +152,9 @@ fn no_shell_outlives_its_connection() {
 #[test]
 fn a_background_program_does_not_keep_an_ended_shell_open() {
     let mut hub = Hub::open();
-    hub.type_text("sleep 20 & exit\n");
+    // Subshell avoids zsh's interactive CHECK_JOBS prompt while keeping the
+    // background process attached to the PTY slave descriptor.
+    hub.type_text("(sleep 20 &) && exit\n");
     assert!(hub.read(LIMIT, |hub| hub.closed.is_some()));
     assert_eq!(hub.closed.as_deref(), Some("shell exited"));
 }

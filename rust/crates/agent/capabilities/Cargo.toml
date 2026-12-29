@@ -19,20 +19,15 @@ labtether-agent-platform.workspace = true
 labtether-agent-security.workspace = true
 labtether-protocol.workspace = true
 
-log.workspace = true
-serde_json.workspace = true
-
-# Linux only: the Docker page reads the engine over its Unix socket or TCP/TLS
-# endpoint with hyper's HTTP/1 client, and Files/Stacks hash payloads with
-# SHA-256 and encode bytes with base64/hex.
-[target.'cfg(target_os = "linux")'.dependencies]
 data-encoding.workspace = true
 http.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
+log.workspace = true
 rustls.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-rustls.workspace = true

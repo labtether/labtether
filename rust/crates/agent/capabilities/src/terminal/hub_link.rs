@@ -12,6 +12,7 @@ use labtether_agent_core::ReplySink;
 use labtether_agent_core::outbox::SendError;
 use labtether_agent_core::v3_loop::{V3TerminalLink, V3Terminals};
 use labtether_agent_core::ws_transport::AgentWsFrame;
+#[cfg(unix)]
 use labtether_agent_platform::process::current_user_account;
 use labtether_agent_security::CommandPolicy;
 use labtether_protocol::{
@@ -70,28 +71,36 @@ impl V3Terminals for HubTerminals {
 
 /// What a login gives a shell and a system service does not have.
 fn shell_env(policy: &CommandPolicy, shell: &str) -> Vec<(String, String)> {
-    let (user, home) = current_user_account();
-    let home = home.map(|home| home.to_string_lossy().into_owned());
-    let known = policy.child_env();
-    let has = |name: &str| {
-        known
-            .iter()
-            .any(|(key, value)| key == name && !value.is_empty())
-    };
-    let mut env = vec![("COLORTERM".to_owned(), "truecolor".to_owned())];
-    let mut add = |name: &str, value: &str| {
-        if !value.is_empty() && !has(name) {
-            env.push((name.to_owned(), value.to_owned()));
+    #[cfg(unix)]
+    {
+        let (user, home) = current_user_account();
+        let home = home.map(|home| home.to_string_lossy().into_owned());
+        let known = policy.child_env();
+        let has = |name: &str| {
+            known
+                .iter()
+                .any(|(key, value)| key == name && !value.is_empty())
+        };
+        let mut env = vec![("COLORTERM".to_owned(), "truecolor".to_owned())];
+        let mut add = |name: &str, value: &str| {
+            if !value.is_empty() && !has(name) {
+                env.push((name.to_owned(), value.to_owned()));
+            }
+        };
+        add("HOME", home.as_deref().unwrap_or_default());
+        add("USER", &user);
+        add("LOGNAME", &user);
+        add("SHELL", shell);
+        if !has("LC_ALL") && !has("LC_CTYPE") {
+            add("LANG", "C.UTF-8");
         }
-    };
-    add("HOME", home.as_deref().unwrap_or_default());
-    add("USER", &user);
-    add("LOGNAME", &user);
-    add("SHELL", shell);
-    if !has("LC_ALL") && !has("LC_CTYPE") {
-        add("LANG", "C.UTF-8");
+        env
     }
-    env
+    #[cfg(not(unix))]
+    {
+        let _ = (policy, shell);
+        vec![("COLORTERM".to_owned(), "truecolor".to_owned())]
+    }
 }
 
 struct HubLink {
@@ -315,5 +324,5 @@ impl ReplySink for HubSink {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
