@@ -86,7 +86,7 @@ root_only() {
       [ "${owner}" = 0 ] || return 1
       case "${mode}" in ????????w*) return 1 ;; esac
       # Members of Debian's group staff (50) count as root there.
-      case "${OS}:${group}:${mode}" in *:0:*|linux:50:*) ;; *:?????w*) return 1 ;; esac
+      case "${OS}:${group}:${mode}" in *:0:*|linux:50:*) ;; *:*:?????w*) return 1 ;; esac
       [ "${dir}" != / ] || break
       dir="$(dirname "${dir}")"
     done
