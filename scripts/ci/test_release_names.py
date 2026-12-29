@@ -147,6 +147,30 @@ class ReleaseNames(unittest.TestCase):
         )
         self.assertNotEqual(bad.returncode, 0)
 
+    def test_install_agent_sh_root_only_handles_two_digit_gids(self):
+        # Risk: missing colon in root_only rejected 0755 root dirs with 2-digit GIDs (e.g. macOS /Users 0:80).
+        script = (REPO / "rust/deploy/install-agent.sh").read_text(encoding="utf-8")
+        start = script.index("root_only() {")
+        end = script.index("\n}\n", start) + 3
+        root_only_fn = script[start:end]
+        cases = [
+            ("darwin", "drwxr-xr-x 5 0 80 160 Jan 1 00:00 /Users", 0),
+            ("linux", "drwxr-xr-x 5 0 10 160 Jan 1 00:00 /opt", 0),
+            ("linux", "drwxrwxr-x 5 0 50 160 Jan 1 00:00 /usr/local", 0),
+            ("darwin", "drwxrwxr-x 5 0 80 160 Jan 1 00:00 /Users", 1),
+            ("darwin", "drwxr-xrwx 5 0 0 160 Jan 1 00:00 /tmp", 1),
+            ("darwin", "drwxr-xr-x 5 501 80 160 Jan 1 00:00 /Users/demo", 1),
+        ]
+        for os_name, ls_line, expected_rc in cases:
+            probe = f"""set -eu
+OS="{os_name}"
+ls() {{ printf '%s\\n' "{ls_line}"; }}
+{root_only_fn}
+root_only /
+"""
+            done = subprocess.run(["bash", "-c", probe], capture_output=True, text=True)
+            self.assertEqual(done.returncode, expected_rc, (os_name, ls_line, done.stderr))
+
 
 if __name__ == "__main__":
     unittest.main()

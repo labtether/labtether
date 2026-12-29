@@ -103,6 +103,28 @@ function Set-AdminOnlyAccess([string]$Path, [switch]$UsersMayRead) {
     Set-Acl -LiteralPath $Path -AclObject $acl
 }
 
+# Returns SYSTEM, BUILTIN\Administrators, and local administrator account SIDs.
+# Folders made by an administrator in OpenSSH or older installs carry that account's SID.
+function Get-AdminSids {
+    $sids = New-Object "System.Collections.Generic.HashSet[string]" ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($sid in @($System, $Administrators)) { [void]$sids.Add($sid) }
+    $current = [Security.Principal.WindowsIdentity]::GetCurrent()
+    if ((New-Object Security.Principal.WindowsPrincipal($current)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -and $current.User) {
+        [void]$sids.Add($current.User.Value)
+    }
+    try {
+        $groupName = (New-Object Security.Principal.SecurityIdentifier($Administrators)).Translate([Security.Principal.NTAccount]).Value.Split("\")[-1]
+        $group = [ADSI]"WinNT://./$groupName,group"
+        foreach ($member in @($group.Invoke("Members"))) {
+            try {
+                $raw = $member.GetType().InvokeMember("objectSid", "GetProperty", $null, $member, $null)
+                if ($raw) { [void]$sids.Add((New-Object Security.Principal.SecurityIdentifier($raw, 0)).Value) }
+            } catch {}
+        }
+    } catch {}
+    return [string[]]@($sids)
+}
+
 # Every account may make folders in ProgramData. Settings from a folder that another
 # account made would tell the agent, which runs as SYSTEM, what to do.
 function Assert-AdminOwned([string]$Path, [string[]]$Owners) {
@@ -117,7 +139,7 @@ function Assert-AdminOwned([string]$Path, [string[]]$Owners) {
 }
 
 function Assert-AdminOwnedTree([string]$Path) {
-    Assert-AdminOwned $Path @($System, $Administrators)
+    Assert-AdminOwned $Path $AdminOwners
     if (Test-Path -LiteralPath $Path -PathType Container) {
         foreach ($child in @(Get-ChildItem -LiteralPath $Path -Force)) { Assert-AdminOwnedTree $child.FullName }
     }
@@ -125,7 +147,7 @@ function Assert-AdminOwnedTree([string]$Path) {
 
 # The program runs as SYSTEM, so no other account may be able to swap it.
 function Assert-OnlyAdminsCanChange([string]$Path) {
-    $trusted = @($System, $Administrators, $TrustedInstaller, $CreatorOwner)
+    $trusted = @($AdminOwners) + @($TrustedInstaller, $CreatorOwner)
     Assert-AdminOwned $Path $trusted
     $rules = (Get-Acl -LiteralPath $Path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
     foreach ($rule in $rules) {
@@ -140,7 +162,7 @@ function Assert-OnlyAdminsCanChange([string]$Path) {
 # away can put another program there. Making new folders beside it is harmless, and Windows
 # lets every account do that on drive C. A drive itself cannot be moved away.
 function Assert-OnlyAdminsCanMove([string]$Path) {
-    $trusted = @($System, $Administrators, $TrustedInstaller, $CreatorOwner)
+    $trusted = @($AdminOwners) + @($TrustedInstaller, $CreatorOwner)
     $folder = ([IO.DirectoryInfo]$Path).Parent
     while ($folder) {
         $name = $folder.FullName
@@ -335,6 +357,7 @@ if ($DryRun) {
 }
 
 Assert-Administrator
+$AdminOwners = Get-AdminSids
 if ($TokenFile) { $Token = (Get-Content -LiteralPath $TokenFile -Raw) }
 if (-not $Token -and -not (Test-Path -LiteralPath $TokenDest) -and -not (Test-Path -LiteralPath $Credential) -and
     -not (Test-Path -LiteralPath $OldAccess)) {
@@ -375,7 +398,7 @@ try {
     # Once more, because another account could make a missing folder in the meantime.
     Assert-OnlyAdminsCanMove $InstallDir
     if (Test-Path -LiteralPath $ConfigDir) {
-        Assert-AdminOwned $ConfigDir @($System, $Administrators)
+        Assert-AdminOwned $ConfigDir $AdminOwners
     } else {
         New-Item -ItemType Directory -Path $ConfigDir | Out-Null
     }
