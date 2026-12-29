@@ -9,8 +9,12 @@ use serde::{Deserialize, Serialize};
 pub const STACKS_CAPABILITY: &str = "stacks";
 /// Longest Compose text. It fits in one frame even when half of it needs escaping.
 pub const MAX_STACK_TEXT_BYTES: usize = 100 * 1024;
+/// Longest `.env` text beside a Compose file.
+pub const MAX_STACK_ENV_BYTES: usize = 64 * 1024;
+/// Most private registry credentials carried with one Compose run.
+pub const MAX_STACK_REGISTRIES: usize = 32;
 
-/// The text of a Compose file, which can hold passwords. It is never printed.
+/// The text of a Compose or `.env` file, which can hold passwords. It is never printed.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ComposeText(pub String);
@@ -21,12 +25,31 @@ impl fmt::Debug for ComposeText {
     }
 }
 
+/// Ephemeral Docker registry credentials passed to an agent for one Compose run.
+/// Never logged or persisted on the device.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegistryAuth {
+    pub server: String,
+    pub username: String,
+    pub password: String,
+}
+
+impl fmt::Debug for RegistryAuth {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RegistryAuth")
+            .field("server", &self.server)
+            .field("username", &self.username)
+            .field("password", &"[REDACTED]")
+            .finish()
+    }
+}
+
 /// What the Hub asks. Every request has one answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "ask", rename_all = "snake_case")]
 pub enum StackRequest {
     List,
-    /// The Compose text of a stack that this agent made.
+    /// The Compose text (and optional `.env`) of a stack that this agent made.
     Text {
         name: String,
     },
@@ -38,19 +61,30 @@ pub enum StackRequest {
     Check {
         name: String,
         text: ComposeText,
+        /// Optional `.env` text checked alongside the Compose file.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        env: Option<ComposeText>,
     },
     Deploy {
         name: String,
         text: ComposeText,
+        /// Optional `.env` text stored beside the Compose file (`0600`). Empty removes `.env`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        env: Option<ComposeText>,
         /// Change a stack that this agent made. Without it, a known name is refused.
         #[serde(default)]
         replace: bool,
         /// The version of the text that the person changed. Without it, any text is replaced.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         version: Option<String>,
+        /// Ephemeral private registry sign-in credentials for image pulls during deploy.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        registries: Vec<RegistryAuth>,
     },
     Start {
         name: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        registries: Vec<RegistryAuth>,
     },
     Stop {
         name: String,
@@ -58,6 +92,8 @@ pub enum StackRequest {
     /// Pull newer images and use them.
     Update {
         name: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        registries: Vec<RegistryAuth>,
     },
     Remove {
         name: String,
@@ -74,7 +110,10 @@ pub enum StackReply {
     },
     Text {
         text: ComposeText,
-        /// Another one whenever the text is another one.
+        /// Optional `.env` text stored beside the Compose file.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        env: Option<ComposeText>,
+        /// Another one whenever the text (or `.env`) is another one.
         #[serde(default)]
         version: String,
     },
@@ -116,6 +155,9 @@ pub struct DeviceStack {
     pub name: String,
     /// This agent made it and holds its file.
     pub managed: bool,
+    /// True when the managed stack has a `.env` file beside `docker-compose.yml`.
+    #[serde(default)]
+    pub has_env: bool,
     /// The file of a stack that was made elsewhere, as Compose noted it.
     pub file: String,
     pub containers: Vec<DeviceStackContainer>,

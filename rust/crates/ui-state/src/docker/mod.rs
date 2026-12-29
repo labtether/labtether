@@ -3,12 +3,14 @@
 mod action;
 mod form;
 mod log;
+mod registry;
 
 use std::collections::BTreeMap;
 
 use labtether_client_core::containers::{
     ContainerChange, ContainerDetailRecord, ImageList, ImageRecord, UsageRecord, VariableRecord,
 };
+use labtether_client_core::docker_registries::DockerRegistryRecord;
 use labtether_client_core::stacks::{StackAnswer, StackList, StackRecord};
 
 use crate::infra::ContainerItem;
@@ -19,6 +21,7 @@ pub use form::{
     RemoveStackForm, StackForm,
 };
 pub use log::{LOG_TAILS, LogChange, LogLine, LogState, LogView};
+pub use registry::{RegistryForm, RemoveRegistryForm};
 
 /// The parts of the Containers page.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -95,6 +98,8 @@ pub struct DockerState {
     pub output: Told<StackAnswer>,
     pub images: Told<ImageList>,
     pub unused_images_only: bool,
+    pub registries: Told<Vec<DockerRegistryRecord>>,
+    pub show_registries: bool,
     pub changes: Vec<ContainerChange>,
     /// Changes that were still going on when the Hub answered. The app says how they end.
     pub followed: Vec<ContainerKey>,

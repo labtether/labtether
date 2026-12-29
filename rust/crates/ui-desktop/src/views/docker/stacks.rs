@@ -13,7 +13,7 @@ use labtether_ui_state::docker::{ContainerKey, DockerAction, DockerVerb, StackKe
 use labtether_ui_state::{HubAction, Target};
 
 use super::container::row_of_buttons;
-use super::{line, not_there, toolbar};
+use super::{line, not_there, registries, toolbar};
 use crate::DesktopShell;
 use crate::views::long_list::{Row, equal_rows};
 use crate::views::parts::{
@@ -45,6 +45,7 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
         0 => not_there(ui, &docker.stacks, empty, cx),
         count => equal_rows("stacks", count, None, stack_row, cx),
     };
+    let page = page.action(registries::button(cx));
     let page = if can_run && ui.state.can("docker-admin:write") {
         page.action(
             primary_button("deploy-stack", "Deploy stack")
@@ -57,13 +58,16 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     };
     let problems = list.into_iter().flat_map(|list| &list.problems);
     let problems = problems.map(|problem| line(Tone::Bad, problem.clone()));
+    let page = page.toolbar(toolbar(ui, None, cx).children(problems));
+    if docker.show_registries {
+        return page.panel("docker-registries", Some(registries::panel(ui, cx)));
+    }
     let key = docker.selected_stack.as_ref();
     let key = key.map_or_else(String::new, |key| {
         format!("stack-{}-{}", key.place, key.name)
     });
     let chosen = docker.selected_stack();
-    page.toolbar(toolbar(ui, None, cx).children(problems))
-        .panel(key, chosen.map(|stack| details(ui, stack, cx)))
+    page.panel(key, chosen.map(|stack| details(ui, stack, cx)))
 }
 
 fn is_running(container: &StackContainer) -> bool {
@@ -117,6 +121,10 @@ fn row(ui: &Ui, stack: &StackRecord, cx: &Context<DesktopShell>) -> impl IntoEle
         1 => format!("{}{DOT}1 container", stack.host_name),
         count => format!("{}{DOT}{count} containers", stack.host_name),
     };
+    if stack.has_env {
+        place.push_str(DOT);
+        place.push_str(".env");
+    }
     if !stack.managed {
         place.push_str(DOT);
         place.push_str("Made elsewhere");
@@ -128,6 +136,7 @@ fn row(ui: &Ui, stack: &StackRecord, cx: &Context<DesktopShell>) -> impl IntoEle
         .child(state_word(tone, state))
         .on_click(on_click(cx, move |shell, _, cx| {
             let docker = &mut shell.state.infra.docker;
+            docker.show_registries = false;
             docker.select_stack(Some(key.clone()));
             cx.notify();
         }))
@@ -140,6 +149,9 @@ fn details(ui: &Ui, stack: &StackRecord, cx: &Context<DesktopShell>) -> Div {
         None => div().child(stack.host_name.clone()).into_any_element(),
     };
     let mut facts = vec![key_value("Host", host)];
+    if stack.has_env {
+        facts.push(key_value("Environment", ".env file saved"));
+    }
     if !stack.managed {
         facts.push(key_value("Made", "Not with LabTether"));
     }

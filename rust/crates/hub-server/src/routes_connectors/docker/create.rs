@@ -8,6 +8,7 @@ use labtether_client_core::container_spec::{self, RESTART_POLICIES};
 use labtether_client_core::containers::{ContainerChange, NewContainer};
 use labtether_connector_docker::{
     ConnectorError, ContainerAction, DockerClient, ImageReference, PullProgress,
+    RegistryCredentials,
 };
 use serde_json::{Map, Value, json};
 
@@ -127,6 +128,7 @@ pub(super) async fn pull(
     client: &DockerClient,
     host: &str,
     image: &ImageReference,
+    auth: Option<&RegistryCredentials>,
     change: &Change,
 ) -> Result<(), ApiError> {
     change.step(format!("Pulling {image}"));
@@ -137,7 +139,7 @@ pub(super) async fn pull(
         } = progress;
         change.step(format!("Pulling {image}, {layers_done} of {layers} layers"));
     };
-    let pulled = client.pull_image(image, said).await;
+    let pulled = client.pull_image_with_auth(image, auth, said).await;
     pulled.map_err(|err| refusal(host, &format!("pull {image}"), &err))
 }
 
@@ -145,13 +147,14 @@ async fn create_and_start(
     client: &DockerClient,
     host: &str,
     wanted: &Wanted,
+    auth: Option<&RegistryCredentials>,
     change: &Change,
 ) -> Result<(), ApiError> {
     let Wanted { name, image, .. } = wanted;
     let known = client.image(&image.to_string()).await;
     let known = known.map_err(|err| refusal(host, &format!("find {image}"), &err))?;
     if known.is_none() {
-        pull(client, host, image, change).await?;
+        pull(client, host, image, auth, change).await?;
     }
     change.step(format!("Starting {name}"));
     let id = client.create_container(name, &wanted.body).await;
@@ -179,13 +182,14 @@ pub(in super::super) async fn create(
     let new: NewContainer = read_json_body(body, MAX_REQUEST_BYTES).await?;
     let wanted = Wanted::read(&new)?;
     let (host, client) = state.docker_host(&id)?;
+    let auth = state.registry_auth_for_image(&wanted.image);
     let client = client.with_timeout(ACTION_TIMEOUT);
     let change = state.changes.begin((&id, &host), &wanted.name, "create")?;
     let running = change.record();
     let actor = access::actor();
     let audit = state.audit.clone();
     let work = async move {
-        let result = create_and_start(&client, &host, &wanted, &change).await;
+        let result = create_and_start(&client, &host, &wanted, auth.as_ref(), &change).await;
         let target = format!("{} on {host}", wanted.name);
         let (outcome, detail, message) = match &result {
             Ok(()) => (

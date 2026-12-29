@@ -177,6 +177,7 @@ pub(crate) fn is_demo_viewer_read_route(method: &Method, path: &str) -> bool {
             | ["api", "v2", "users"]
             | ["api", "v2", "api-keys"]
             | ["api", "v2", "connectors", "docker"]
+            | ["api", "v2", "connectors", "docker-registries"]
     )
 }
 

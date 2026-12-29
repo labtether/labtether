@@ -34,7 +34,10 @@ pub use container_logs::{LogLine, LogRequest, LogStream};
 pub use containers::Recreation;
 pub use details::{ContainerDetails, ContainerUsage, EnvVariable, MountPoint, NetworkAttachment};
 pub use docker::{DockerClient, validate_container_id};
-pub use images::{ImageDetails, ImageReference, NetworkSummary, PullProgress, validate_image_id};
+pub use images::{
+    ImageDetails, ImageReference, NetworkSummary, PullProgress, RegistryCredentials,
+    validate_image_id,
+};
 pub use models::{
     ContainerAction, ContainerPort, DockerContainer, DockerContainerConfig, DockerContainerInspect,
     DockerContainerState, DockerImage, DockerVersion, PortainerEndpoint, PortainerStack,
@@ -207,12 +210,26 @@ pub(crate) async fn open(
     api_key: Option<&HeaderValue>,
     json: Option<Vec<u8>>,
 ) -> Result<Response<Incoming>, ConnectorError> {
+    open_with_headers(http, method, target, api_key, &[], json).await
+}
+
+pub(crate) async fn open_with_headers(
+    http: &HttpClient,
+    method: Method,
+    target: &Url,
+    api_key: Option<&HeaderValue>,
+    extra_headers: &[(HeaderName, HeaderValue)],
+    json: Option<Vec<u8>>,
+) -> Result<Response<Incoming>, ConnectorError> {
     let mut builder = Request::builder()
         .method(method)
         .uri(target.as_str())
         .header(ACCEPT, "application/json");
     if let Some(key) = api_key {
         builder = builder.header(API_KEY_HEADER, key.clone());
+    }
+    for (name, value) in extra_headers {
+        builder = builder.header(name.clone(), value.clone());
     }
     if json.is_some() {
         builder = builder.header(CONTENT_TYPE, "application/json");

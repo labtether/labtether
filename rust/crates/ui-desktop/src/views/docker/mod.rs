@@ -4,6 +4,7 @@ mod container;
 mod dialog;
 mod images;
 mod log;
+mod registries;
 mod stacks;
 
 use gpui::{Context, Div, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px};
@@ -18,6 +19,7 @@ use crate::DesktopShell;
 
 pub(super) use container::details;
 pub(super) use dialog::{render as dialog, width as dialog_width};
+pub(super) use registries::{button as registries_button, panel as registries_panel};
 
 /// The page while something else than the list of containers is on it.
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> Option<PageView> {

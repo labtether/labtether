@@ -18,6 +18,7 @@ use super::engine::block_on_once;
 use super::transport::EngineEndpoint;
 
 pub(crate) const COMPOSE_DEPLOY_FILE_NAME: &str = "docker-compose.yml";
+pub(crate) const COMPOSE_ENV_FILE_NAME: &str = ".env";
 const ERR_COMPOSE_DEPLOY_DIR: &str = "config_dir must be the stack's managed directory or the working directory of its existing Compose project";
 
 /// Returns the persistent managed stacks root directory.
@@ -178,20 +179,44 @@ fn compose_dir_is_private(meta: &fs::Metadata) -> bool {
 /// Writes `docker-compose.yml` inside `dir` through kernel-scoped
 /// [`ScopedRoot`], refusing symlinks or non-regular files.
 pub(crate) fn write_compose_deploy_file(dir: &Path, data: &[u8]) -> Result<(), String> {
+    write_private_stack_file(dir, COMPOSE_DEPLOY_FILE_NAME, data)
+}
+
+/// Writes `.env` inside `dir` through [`ScopedRoot`] with `0600` permissions,
+/// refusing symlinks or non-regular files.
+pub(crate) fn write_compose_env_file(dir: &Path, data: &[u8]) -> Result<(), String> {
+    write_private_stack_file(dir, COMPOSE_ENV_FILE_NAME, data)
+}
+
+/// Removes `.env` inside `dir` through [`ScopedRoot`] when present.
+pub(crate) fn remove_compose_env_file(dir: &Path) -> Result<(), String> {
     let root = ScopedRoot::open(dir)
         .map_err(|err| format!("Compose project directory is unavailable: {err}"))?;
-    match root.lstat(COMPOSE_DEPLOY_FILE_NAME) {
+    match root.lstat(COMPOSE_ENV_FILE_NAME) {
+        Ok(info) if !info.is_regular() => Err(format!(
+            "existing {COMPOSE_ENV_FILE_NAME} is not a regular file"
+        )),
+        Ok(_) => root
+            .remove(COMPOSE_ENV_FILE_NAME)
+            .map_err(|e| e.to_string()),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err.to_string()),
+    }
+}
+
+fn write_private_stack_file(dir: &Path, file_name: &str, data: &[u8]) -> Result<(), String> {
+    let root = ScopedRoot::open(dir)
+        .map_err(|err| format!("Compose project directory is unavailable: {err}"))?;
+    match root.lstat(file_name) {
         Ok(info) if !info.is_regular() => {
-            return Err(format!(
-                "existing {COMPOSE_DEPLOY_FILE_NAME} is not a regular file"
-            ));
+            return Err(format!("existing {file_name} is not a regular file"));
         }
         Ok(_) => {}
         Err(err) if err.kind() == ErrorKind::NotFound => {}
         Err(err) => return Err(err.to_string()),
     }
     let mut file = root
-        .open_file_write_trunc(COMPOSE_DEPLOY_FILE_NAME, 0o600)
+        .open_file_write_trunc(file_name, 0o600)
         .map_err(|e| e.to_string())?;
     file.write_all(data).map_err(|e| e.to_string())?;
     file.sync_all().map_err(|e| e.to_string())

@@ -8,7 +8,8 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use labtether_client_core::containers::ContainerChange;
 use labtether_connector_docker::{
-    ConnectorError, ContainerAction, ContainerDetails, DockerClient, Recreation, plain_reason,
+    ConnectorError, ContainerAction, ContainerDetails, DockerClient, Recreation,
+    RegistryCredentials, plain_reason,
 };
 use tokio::time::sleep;
 
@@ -165,6 +166,7 @@ async fn replace(
     client: &DockerClient,
     host: &str,
     old: &ContainerDetails,
+    auth: Option<&RegistryCredentials>,
     change: &Change,
     audit: &AuditLog,
     actor: &str,
@@ -181,7 +183,7 @@ async fn replace(
              of {name} cannot be carried over. Remove it and run it again."
         ))
     })?;
-    pull(client, host, &image, change).await?;
+    pull(client, host, &image, auth, change).await?;
     let newest = client.image(&image.to_string()).await.map_err(find)?;
     let newest = newest.ok_or_else(|| {
         ApiError::bad_gateway(format!("{host} pulled {image} but does not have it."))
@@ -220,7 +222,8 @@ pub(super) async fn update(
     require_bearer(&state, &headers)?;
     let (host, client) = state.docker_host(&id)?;
     let old = inspect(&client, &host, &container_id).await?;
-    newer_image(&old).map_err(ApiError::conflict)?;
+    let image = newer_image(&old).map_err(ApiError::conflict)?;
+    let auth = state.registry_auth_for_image(&image);
     let client = client.with_timeout(STOP_TIMEOUT);
     let change = state.changes.begin((&id, &host), &old.name, "update")?;
     let running = change.record();
@@ -228,7 +231,7 @@ pub(super) async fn update(
     let audit = state.audit.clone();
     let work = async move {
         let (name, image) = (&old.name, &old.image);
-        let result = replace(&client, &host, &old, &change, &audit, &actor).await;
+        let result = replace(&client, &host, &old, auth.as_ref(), &change, &audit, &actor).await;
         let target = format!("{name} on {host}");
         let (outcome, detail, message) = match &result {
             Ok(Outcome::Updated) => (

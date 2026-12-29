@@ -39,6 +39,8 @@ pub struct StackRecord {
     pub host_name: String,
     /// LabTether made it and holds its Compose file.
     pub managed: bool,
+    /// Whether this managed stack has a saved `.env` file beside its Compose file.
+    pub has_env: bool,
     /// Compose file of a stack that was made elsewhere.
     pub file: Option<String>,
     pub containers: Vec<StackContainer>,
@@ -67,11 +69,14 @@ pub struct StackRun {
     pub finished_unix: Option<i64>,
 }
 
-/// Compose text of a stack. It can hold passwords.
+/// Compose text and optional `.env` file of a stack. Both can hold passwords.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StackText {
     pub text: String,
+    /// Optional `.env` file written beside `docker-compose.yml` on the agent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
     /// The stack may take the place of one with the same name.
     pub replace: bool,
     /// Which text this one was made from. The Hub refuses it with the code `changed` when the
@@ -83,6 +88,7 @@ pub struct StackText {
 impl fmt::Debug for StackText {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("StackText")
+            .field("has_env", &self.env.is_some())
             .field("replace", &self.replace)
             .finish_non_exhaustive()
     }

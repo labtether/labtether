@@ -2,6 +2,7 @@
 
 use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
 use labtether_client_core::containers::{ContainerDetailRecord, LogLineRecord};
+use labtether_client_core::docker_registries::DockerRegistryRecord;
 use labtether_client_core::stacks::{StackAnswer, StackDevice, StackList, StackRecord, StackText};
 use labtether_ui_state::docker::{DockerRequest, LogState};
 use labtether_ui_state::{
@@ -162,6 +163,7 @@ fn a_stack_that_changed_meanwhile_is_replaced_only_on_purpose(cx: &mut TestAppCo
     let text = |text: &str, version: &str| {
         let text = StackText {
             text: text.to_owned(),
+            env: None,
             replace: true,
             version: Some(version.to_owned()),
         };
@@ -312,4 +314,74 @@ fn buttons_follow_the_rights_of_the_person(cx: &mut TestAppContext) {
     assert_eq!(shown_for("operator"), operator);
     // Logs can hold secrets.
     assert_eq!(shown_for("viewer"), [false; 6]);
+}
+
+/// Risk: `.env` text is dropped when deploying a stack, or private registry forms fail to submit
+/// normalized server hosts and masked secrets.
+#[gpui::test]
+fn stack_env_and_registry_dialog_submit_checked_requests(cx: &mut TestAppContext) {
+    let (_view, hub, answers, cx) = mount(state(), cx);
+    click(cx, "nav-containers");
+    click(cx, "view-stacks");
+    let list = StackList {
+        devices: vec![StackDevice {
+            id: "node-nas01".to_owned(),
+            name: "nas01".to_owned(),
+        }],
+        ..StackList::default()
+    };
+    say(&answers, DockerUpdate::Stacks(Ok(list)), cx);
+    click(cx, "deploy-stack");
+    cx.simulate_input("web");
+    click(cx, "docker-compose");
+    cx.simulate_input("services:\n  web:\n    image: ghcr.io/demo/app:1");
+    click(cx, "docker-stack-env");
+    cx.simulate_input("API_KEY=env-secret");
+    click(cx, "form-submit");
+    let (id, request) = sent(&hub);
+    let DockerRequest::DeployStack { text, .. } = request else {
+        panic!("sent {request:?}");
+    };
+    assert_eq!(text.env.as_deref(), Some("API_KEY=env-secret"));
+    say(
+        &answers,
+        DockerUpdate::Submitted(
+            id,
+            Ok(DockerAnswer::Stack(StackAnswer {
+                ok: Some(true),
+                output: String::new(),
+            })),
+        ),
+        cx,
+    );
+
+    say(
+        &answers,
+        DockerUpdate::Registries(Ok(vec![DockerRegistryRecord {
+            id: "existing".to_owned(),
+            name: "Existing".to_owned(),
+            server: "index.docker.io".to_owned(),
+            username: "hubuser".to_owned(),
+            ..DockerRegistryRecord::default()
+        }])),
+        cx,
+    );
+    click(cx, "docker-registries");
+    click(cx, "add-docker-registry");
+    cx.simulate_input("GHCR");
+    click(cx, "docker-registry-server");
+    cx.simulate_input("https://GHCR.IO/");
+    click(cx, "docker-registry-username");
+    cx.simulate_input("bot");
+    click(cx, "docker-registry-password");
+    cx.simulate_input("tok-123");
+    click(cx, "form-submit");
+    let (_, request) = sent(&hub);
+    let DockerRequest::SaveRegistry { id, registry } = request else {
+        panic!("sent {request:?}");
+    };
+    assert_eq!(id, None);
+    assert_eq!(registry.server, "ghcr.io");
+    assert_eq!(registry.username, "bot");
+    assert_eq!(registry.password.as_deref(), Some("tok-123"));
 }

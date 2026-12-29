@@ -15,7 +15,7 @@ use labtether_client_core::container_spec::stack_name;
 use labtether_client_core::stacks::{StackAnswer, StackText};
 use labtether_hub_core::TokenRegistry;
 use labtether_protocol::{
-    ComposeText, MAX_STACK_TEXT_BYTES, StackRefusal, StackReply, StackRequest,
+    ComposeText, MAX_STACK_ENV_BYTES, MAX_STACK_TEXT_BYTES, StackRefusal, StackReply, StackRequest,
 };
 
 use crate::access;
@@ -29,8 +29,8 @@ use crate::ws_broker::{AgentBroker, NoStackAnswer};
 const READ_LIMIT: Duration = Duration::from_secs(15);
 /// The agent stops Compose itself after less time than this.
 const RUN_LIMIT: Duration = Duration::from_secs(90 * 60);
-/// Escapes can double the length of a text.
-const MAX_BODY_BYTES: usize = 2 * MAX_STACK_TEXT_BYTES + 1024;
+/// Escapes can double the length of Compose and `.env` text.
+const MAX_BODY_BYTES: usize = 2 * (MAX_STACK_TEXT_BYTES + MAX_STACK_ENV_BYTES) + 4096;
 
 #[derive(Clone)]
 pub struct StacksApiState {
@@ -181,7 +181,19 @@ async fn posted_text(body: Body) -> Result<StackText, ApiError> {
             "The Compose file can have at most {kilobytes} KB."
         )));
     }
+    if let Some(env) = &text.env
+        && env.len() > MAX_STACK_ENV_BYTES
+    {
+        let kilobytes = MAX_STACK_ENV_BYTES / 1024;
+        return Err(ApiError::bad_request(format!(
+            "The .env file can have at most {kilobytes} KB."
+        )));
+    }
     Ok(text)
+}
+
+fn non_empty_env(env: Option<String>) -> Option<ComposeText> {
+    env.filter(|raw| !raw.trim().is_empty()).map(ComposeText)
 }
 
 async fn text(
@@ -192,8 +204,9 @@ async fn text(
     let target = state.target(&headers, named).await?;
     let name = target.name.clone();
     match state.read(&target, StackRequest::Text { name }).await? {
-        StackReply::Text { text, version } => Ok(Json(StackText {
+        StackReply::Text { text, env, version } => Ok(Json(StackText {
             text: text.0,
+            env: env.map(|env| env.0),
             replace: true,
             version: Some(version).filter(|version| !version.is_empty()),
         })),
@@ -220,9 +233,12 @@ async fn check(
     body: Body,
 ) -> Result<Json<StackAnswer>, ApiError> {
     let target = state.target(&headers, named).await?;
-    let text = ComposeText(posted_text(body).await?.text);
-    let name = target.name.clone();
-    let request = StackRequest::Check { name, text };
+    let posted = posted_text(body).await?;
+    let request = StackRequest::Check {
+        name: target.name.clone(),
+        text: ComposeText(posted.text),
+        env: non_empty_env(posted.env),
+    };
     Ok(Json(ran(state.read(&target, request).await?)?))
 }
 
@@ -235,12 +251,16 @@ async fn deploy(
     let target = state.target(&headers, named).await?;
     let StackText {
         text,
+        env,
         replace,
         version,
     } = posted_text(body).await?;
+    let registries = state.connectors.stack_registry_auth();
     let request = StackRequest::Deploy {
         name: target.name.clone(),
         text: ComposeText(text),
+        env: non_empty_env(env),
+        registries,
         replace,
         version,
     };
@@ -255,7 +275,8 @@ async fn start(
 ) -> Result<(StatusCode, Json<StackAnswer>), ApiError> {
     let target = state.target(&headers, named).await?;
     let name = target.name.clone();
-    let request = StackRequest::Start { name };
+    let registries = state.connectors.stack_registry_auth();
+    let request = StackRequest::Start { name, registries };
     state.run(target, "start", "", request).await
 }
 
@@ -278,7 +299,8 @@ async fn update(
 ) -> Result<(StatusCode, Json<StackAnswer>), ApiError> {
     let target = state.target(&headers, named).await?;
     let name = target.name.clone();
-    let request = StackRequest::Update { name };
+    let registries = state.connectors.stack_registry_auth();
+    let request = StackRequest::Update { name, registries };
     state.run(target, "update", "", request).await
 }
 

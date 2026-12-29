@@ -117,6 +117,62 @@ pub fn stack_name(name: &str) -> Result<&str, &'static str> {
     Ok(name)
 }
 
+/// Normalized Docker registry host (`index.docker.io` for Docker Hub aliases).
+pub fn registry_server(raw: &str) -> Result<String, &'static str> {
+    const FORM: &str = "Enter a registry host like ghcr.io or registry.example.com:5000.";
+    let lower = raw.trim().to_ascii_lowercase();
+    let without_scheme = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+        .unwrap_or(&lower);
+    let trimmed = without_scheme.trim_end_matches('/');
+    if matches!(
+        trimmed,
+        "docker.io" | "index.docker.io" | "index.docker.io/v1" | "registry-1.docker.io"
+    ) {
+        return Ok("index.docker.io".to_owned());
+    }
+    if trimmed.is_empty()
+        || trimmed.len() > 253
+        || trimmed
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '/' | '@' | '?' | '#'))
+    {
+        return Err(FORM);
+    }
+    let (host, port) = if let Some(rest) = trimmed.strip_prefix('[') {
+        let (addr, tail) = rest.split_once(']').ok_or(FORM)?;
+        let _: std::net::Ipv6Addr = addr.parse().map_err(|_| FORM)?;
+        match tail {
+            "" => (addr, None),
+            port => (addr, Some(port.strip_prefix(':').ok_or(FORM)?)),
+        }
+    } else if let Some((host, port)) = trimmed.rsplit_once(':') {
+        (host, Some(port))
+    } else {
+        (trimmed, None)
+    };
+    if let Some(port) = port
+        && (port.is_empty()
+            || !port.bytes().all(|b| b.is_ascii_digit())
+            || port.parse::<u16>().ok().filter(|p| *p > 0).is_none())
+    {
+        return Err("Registry ports run from 1 to 65535.");
+    }
+    if !trimmed.starts_with('[') {
+        let valid_part = |part: &str| {
+            !part.is_empty()
+                && part.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && part.ends_with(|c: char| c.is_ascii_alphanumeric())
+                && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        };
+        if !host.split('.').all(valid_part) {
+            return Err(FORM);
+        }
+    }
+    Ok(trimmed.to_owned())
+}
+
 /// Cuts a command into words. Quotes keep a word together, as in a shell.
 pub fn words(command: &str) -> Result<Vec<String>, &'static str> {
     let mut out = Vec::new();
@@ -147,7 +203,7 @@ pub fn words(command: &str) -> Result<Vec<String>, &'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{port, stack_name, variable, volume, words};
+    use super::{port, registry_server, stack_name, variable, volume, words};
 
     /// Risk: a line that a person typed is understood as another port, folder or name, and the
     /// container opens or mounts something else.
@@ -193,5 +249,38 @@ mod tests {
         let expected = ["sh", "-c", "echo \"a b\"", ""];
         assert_eq!(words(r#"sh -c 'echo "a b"' """#).expect("words"), expected);
         assert!(words("sh -c 'open").is_err());
+
+        assert_eq!(
+            registry_server("https://GHCR.IO/").as_deref(),
+            Ok("ghcr.io")
+        );
+        for hub in [
+            "docker.io",
+            "index.docker.io",
+            "https://index.docker.io/v1/",
+            "registry-1.docker.io",
+        ] {
+            assert_eq!(
+                registry_server(hub).as_deref(),
+                Ok("index.docker.io"),
+                "{hub}"
+            );
+        }
+        assert_eq!(
+            registry_server("registry.example.test:5000").as_deref(),
+            Ok("registry.example.test:5000")
+        );
+        assert_eq!(registry_server("[::1]:5000").as_deref(), Ok("[::1]:5000"));
+        for bad in [
+            "",
+            "ghcr.io/org",
+            "user@ghcr.io",
+            "ghcr.io:0",
+            "ghcr.io:70000",
+            "bad host",
+            "-bad.example",
+        ] {
+            assert!(registry_server(bad).is_err(), "{bad}");
+        }
     }
 }

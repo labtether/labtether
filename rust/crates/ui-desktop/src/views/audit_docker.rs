@@ -19,6 +19,21 @@ pub(super) fn words(event: &str) -> Option<Words> {
         "stack.stop" => say("stopped the stack {}", "stop the stack {}", ""),
         "stack.update" => say("updated the stack {}", "update the stack {}", ""),
         "stack.remove" => say("removed the stack {}", "remove the stack {}", ""),
+        "docker.registry.added" => say(
+            "added the Docker registry {}",
+            "add the Docker registry {}",
+            "a Docker registry",
+        ),
+        "docker.registry.updated" => say(
+            "updated the Docker registry {}",
+            "update the Docker registry {}",
+            "a Docker registry",
+        ),
+        "docker.registry.removed" => say(
+            "removed the Docker registry {}",
+            "remove the Docker registry {}",
+            "a Docker registry",
+        ),
         _ => return None,
     })
 }

@@ -4,13 +4,18 @@ use std::collections::HashMap;
 use std::fmt;
 use std::time::Duration;
 
+use data_encoding::BASE64;
 use http::Method;
+use http::header::{HeaderName, HeaderValue};
 use http_body_util::BodyExt;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::docker::DockerClient;
-use crate::{ConnectorError, access, decode_list, format_error_message, open};
+use crate::{ConnectorError, access, decode_list, format_error_message, open_with_headers};
+
+const REGISTRY_AUTH_HEADER: HeaderName = HeaderName::from_static("x-registry-auth");
+const DEFAULT_REGISTRY: &str = "index.docker.io";
 
 /// Longest time for one image to arrive.
 const PULL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
@@ -80,6 +85,63 @@ impl ImageReference {
     /// It names one exact image, so there is never a newer one.
     pub fn is_pinned(&self) -> bool {
         self.version.starts_with("sha256:")
+    }
+
+    /// Normalized registry host for this image (`index.docker.io` when implicit).
+    pub fn registry(&self) -> String {
+        let host = match self.repository.split_once('/') {
+            Some((first, _)) if first.contains(['.', ':']) || first == "localhost" => {
+                first.to_ascii_lowercase()
+            }
+            _ => return DEFAULT_REGISTRY.to_owned(),
+        };
+        if matches!(host.as_str(), "docker.io" | "registry-1.docker.io") {
+            DEFAULT_REGISTRY.to_owned()
+        } else {
+            host
+        }
+    }
+}
+
+/// Private registry credentials passed to Docker Engine's `X-Registry-Auth` header.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RegistryCredentials {
+    pub server: String,
+    pub username: String,
+    pub password: String,
+}
+
+impl fmt::Debug for RegistryCredentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RegistryCredentials")
+            .field("server", &self.server)
+            .field("username", &self.username)
+            .field("password", &"[REDACTED]")
+            .finish()
+    }
+}
+
+#[derive(Serialize)]
+struct DockerRegistryAuthPayload<'a> {
+    username: &'a str,
+    password: &'a str,
+    serveraddress: &'a str,
+}
+
+impl RegistryCredentials {
+    /// Encodes the standard Docker Engine `X-Registry-Auth` header (base64 JSON, marked sensitive).
+    pub(crate) fn header_value(&self) -> Result<HeaderValue, ConnectorError> {
+        let payload = DockerRegistryAuthPayload {
+            username: &self.username,
+            password: &self.password,
+            serveraddress: &self.server,
+        };
+        let encoded = BASE64.encode(&serde_json::to_vec(&payload)?);
+        let mut value = HeaderValue::from_str(&encoded).map_err(|_| {
+            ConnectorError::InvalidCredential("invalid registry auth header".to_owned())
+        })?;
+        value.set_sensitive(true);
+        Ok(value)
     }
 }
 
@@ -153,7 +215,17 @@ impl DockerClient {
         image: &ImageReference,
         said: impl FnMut(PullProgress) + Send,
     ) -> Result<(), ConnectorError> {
-        tokio::time::timeout(PULL_TIMEOUT, self.pull(image, said))
+        self.pull_image_with_auth(image, None, said).await
+    }
+
+    /// Fetches an image from its registry, sending `X-Registry-Auth` when `auth` is provided.
+    pub async fn pull_image_with_auth(
+        &self,
+        image: &ImageReference,
+        auth: Option<&RegistryCredentials>,
+        said: impl FnMut(PullProgress) + Send,
+    ) -> Result<(), ConnectorError> {
+        tokio::time::timeout(PULL_TIMEOUT, self.pull(image, auth, said))
             .await
             .map_err(|_| ConnectorError::Timeout)?
     }
@@ -161,6 +233,7 @@ impl DockerClient {
     async fn pull(
         &self,
         image: &ImageReference,
+        auth: Option<&RegistryCredentials>,
         mut said: impl FnMut(PullProgress) + Send,
     ) -> Result<(), ConnectorError> {
         let query = [
@@ -168,9 +241,13 @@ impl DockerClient {
             ("tag", image.version.as_str()),
         ];
         let target = self.target("images/create", &query)?;
+        let extra = match auth {
+            Some(creds) => vec![(REGISTRY_AUTH_HEADER, creds.header_value()?)],
+            None => Vec::new(),
+        };
         let quiet = |_| ConnectorError::Timeout;
         // Docker asks the registry before it answers.
-        let answer = open(&self.http, Method::POST, &target, self.key(), None);
+        let answer = open_with_headers(&self.http, Method::POST, &target, self.key(), &extra, None);
         let answer = tokio::time::timeout(PULL_QUIET_TIMEOUT, answer);
         let mut body = answer.await.map_err(quiet)??.into_body();
         let mut reader = PullReader::default();

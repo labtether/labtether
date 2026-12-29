@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, State};
-use axum::http::{StatusCode, Uri};
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -30,6 +30,8 @@ struct World {
     containers: Vec<Item>,
     /// ID of each image by its name.
     images: HashMap<String, String>,
+    /// `(image:tag, x-registry-auth header)` recorded on each pull.
+    pull_auth_headers: Vec<(String, Option<String>)>,
     last: u8,
 }
 
@@ -50,11 +52,16 @@ fn refuse(status: StatusCode, message: &str) -> Refused {
     Refused(status, message.to_owned())
 }
 
-/// A value of the query. The names in these tests need no decoding.
+/// A value of the query, decoding `%2F` and `%3A` for namespaced image references.
 fn asked(uri: &Uri, key: &str) -> String {
     let mut pairs = uri.query().unwrap_or_default().split('&');
     let found = pairs.find_map(|pair| pair.strip_prefix(key)?.strip_prefix('='));
-    found.unwrap_or_default().to_owned()
+    found
+        .unwrap_or_default()
+        .replace("%2F", "/")
+        .replace("%2f", "/")
+        .replace("%3A", ":")
+        .replace("%3a", ":")
 }
 
 fn hex(number: u8) -> String {
@@ -80,6 +87,10 @@ impl Engine {
 
     pub fn containers(&self) -> Vec<Item> {
         self.world().containers.clone()
+    }
+
+    pub fn pull_auth_headers(&self) -> Vec<(String, Option<String>)> {
+        self.world().pull_auth_headers.clone()
     }
 
     /// A container that runs an image which the registry has a newer version of.
@@ -116,7 +127,7 @@ impl Engine {
             .route("/containers/{id}/rename", post(rename))
             .route("/containers/{id}/{action}", post(act))
             .route("/images/create", post(pull))
-            .route("/images/{name}/json", get(image))
+            .route("/images/{*rest}", get(image))
             .with_state(self.clone());
         FakeDocker::serving(routes, false).await
     }
@@ -204,9 +215,14 @@ async fn act(State(engine): State<Engine>, Path((id, action)): Path<(String, Str
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-async fn pull(State(engine): State<Engine>, uri: Uri) -> String {
+async fn pull(State(engine): State<Engine>, headers: HeaderMap, uri: Uri) -> String {
     let mut world = engine.world();
     let name = format!("{}:{}", asked(&uri, "fromImage"), asked(&uri, "tag"));
+    let auth = headers
+        .get("x-registry-auth")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    world.pull_auth_headers.push((name.clone(), auth));
     if name == "gone:1" {
         // Docker has answered 200 by the time that it hears this from the registry.
         let error = "manifest for gone:1 not found";
@@ -218,10 +234,13 @@ async fn pull(State(engine): State<Engine>, uri: Uri) -> String {
         .to_owned()
 }
 
-async fn image(State(engine): State<Engine>, Path(name): Path<String>) -> Answer {
+async fn image(State(engine): State<Engine>, Path(rest): Path<String>) -> Answer {
+    let Some(name) = rest.strip_suffix("/json") else {
+        return Err(refuse(StatusCode::NOT_FOUND, "No such image"));
+    };
     let world = engine.world();
     let by_id = world.images.values().find(|id| **id == name);
-    let id = world.images.get(&name).or(by_id);
+    let id = world.images.get(name).or(by_id);
     let id = id.ok_or_else(|| refuse(StatusCode::NOT_FOUND, "No such image"))?;
     Ok(Json(json!({"Id": id, "Config": {}})).into_response())
 }

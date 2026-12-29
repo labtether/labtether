@@ -29,6 +29,7 @@ fn record(device: &StackDevice, stack: DeviceStack) -> StackRecord {
         device_id: Some(device.id.clone()),
         host_name: device.name.clone(),
         managed: stack.managed,
+        has_env: stack.has_env,
         file: Some(stack.file).filter(|file| !file.is_empty()),
         containers: containers.collect(),
         last_run: stack.last_run.map(|run| StackRun {

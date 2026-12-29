@@ -118,6 +118,7 @@ impl DesktopShell {
             looks_inside: self.state.can_look_inside("docker:read"),
             stacks: stacks || !docker.followed_stacks.is_empty(),
             images: docker.view == DockerView::Images,
+            registries: true,
             output,
             is_busy: runs
                 || !docker.followed.is_empty()
@@ -136,12 +137,14 @@ impl DesktopShell {
         self.close_container_log(cx);
         self.state.infra.docker.view = view;
         self.state.infra.show_container_hosts = false;
+        self.state.infra.docker.show_registries = false;
         cx.notify();
     }
 
     pub(crate) fn select_container(&mut self, key: ContainerKey, cx: &mut Context<Self>) {
         let infra = &mut self.state.infra;
         infra.show_container_hosts = false;
+        infra.docker.show_registries = false;
         infra.docker.view = DockerView::Containers;
         infra.docker.select(Some(key));
         cx.notify();
@@ -151,6 +154,11 @@ impl DesktopShell {
         let infra = &mut self.state.infra;
         if infra.docker.log.is_some() {
             return self.close_container_log(cx);
+        }
+        if infra.docker.show_registries {
+            infra.docker.show_registries = false;
+            cx.notify();
+            return;
         }
         match infra.docker.view {
             DockerView::Containers if infra.show_container_hosts => {
@@ -389,6 +397,10 @@ impl DesktopShell {
             DockerUpdate::Images(answer) => {
                 let answer = Some(answer.map_err(|failure| self.reason(&failure)));
                 replace(&mut self.state.infra.docker.images, answer)
+            }
+            DockerUpdate::Registries(answer) => {
+                let answer = Some(answer.map_err(|failure| self.reason(&failure)));
+                replace(&mut self.state.infra.docker.registries, answer)
             }
             DockerUpdate::Output(key, answer) => {
                 let docker = &self.state.infra.docker;

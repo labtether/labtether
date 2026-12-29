@@ -85,10 +85,13 @@ fn needed_v2(method: &Method, segments: &[&str]) -> Need {
         ["connectors", "docker"]
         | ["connectors", "docker", _]
         | ["connectors", "docker", _, "test"]
+        | ["connectors", "docker-registries"]
+        | ["connectors", "docker-registries", _]
             if *method != Method::GET =>
         {
             Need::Admin
         }
+        ["connectors", "docker-registries"] => scope("docker", "read"),
         ["connections", ..] => Need::Admin,
         ["storage"] => scope("assets", "read"),
         ["guests", _, _] => scope("assets", "run"),
