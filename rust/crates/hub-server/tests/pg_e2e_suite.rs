@@ -83,3 +83,6 @@ mod pg_rollouts;
 
 #[path = "suite/pg_recordings.rs"]
 mod pg_recordings;
+
+#[path = "suite/pg_live_activities_and_account.rs"]
+mod pg_live_activities_and_account;

@@ -17,7 +17,7 @@ const COOKIE: &str = "__Host-labtether-session";
 const ATTRIBUTES: &str = "Path=/; Secure; HttpOnly; SameSite=Strict";
 /// The app in the browser sends this header. Then the answer to a sign-in sets the cookie and
 /// does not hold the token.
-const FROM_BROWSER: HeaderName = HeaderName::from_static("x-labtether-browser");
+pub(crate) const FROM_BROWSER: HeaderName = HeaderName::from_static("x-labtether-browser");
 const FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
 const SIGN_IN_ROUTES: &str = "/api/v2/auth/";
 const SIGN_OUT: &str = "/api/v2/auth/logout";
@@ -106,7 +106,7 @@ async fn answer(mut request: Request, next: Next) -> Response {
     }
     let response = next.run(request).await;
     if ends && (response.status().is_success() || response.status() == StatusCode::UNAUTHORIZED) {
-        return with_cookie(response, &format!("{COOKIE}=; Max-Age=0; {ATTRIBUTES}"));
+        return with_cookie(response, &clear_session_cookie_value());
     }
     if signs_in && response.status().is_success() {
         return token_to_cookie(response).await;
@@ -216,13 +216,19 @@ async fn token_to_cookie(response: Response) -> Response {
     let lasts = ends.map_or(0, |ends| (ends - unix_now()).max(0));
     parts.headers.remove(header::CONTENT_LENGTH);
     let response = Response::from_parts(parts, Body::from(rest));
-    with_cookie(
-        response,
-        &format!("{COOKIE}={token}; Max-Age={lasts}; {ATTRIBUTES}"),
-    )
+    with_cookie(response, &set_session_cookie_value(&token, lasts))
 }
 
-fn with_cookie(mut response: Response, cookie: &str) -> Response {
+pub(crate) fn set_session_cookie_value(token: &str, max_age_secs: i64) -> String {
+    let lasts = max_age_secs.max(0);
+    format!("{COOKIE}={token}; Max-Age={lasts}; {ATTRIBUTES}")
+}
+
+pub(crate) fn clear_session_cookie_value() -> String {
+    format!("{COOKIE}=; Max-Age=0; {ATTRIBUTES}")
+}
+
+pub(crate) fn with_cookie(mut response: Response, cookie: &str) -> Response {
     match HeaderValue::from_str(cookie) {
         Ok(mut cookie) => {
             cookie.set_sensitive(true);

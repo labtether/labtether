@@ -174,6 +174,19 @@ impl Notifications {
         Ok(())
     }
 
+    /// Removes every push phone registered by `user_id` (used during account deletion).
+    pub(crate) async fn remove_phones_for_user(&self, user_id: &str) -> Result<(), ApiError> {
+        let _one_at_a_time = self.0.saving.lock().await;
+        if let Some(pg) = &self.parts().pg {
+            let deleted = pg.notifications.delete_phones_for_user(user_id).await;
+            deleted.map_err(|err| not_saved(&err))?;
+        }
+        self.write(|data| {
+            data.phones.retain(|_, phone| phone.user_id != user_id);
+        });
+        Ok(())
+    }
+
     /// With `relay_id`, only while the phone still has it. It may have signed up again.
     async fn forget_phone(&self, device_id: &str, relay_id: Option<&str>) -> Result<(), ApiError> {
         let _one_at_a_time = self.0.saving.lock().await;

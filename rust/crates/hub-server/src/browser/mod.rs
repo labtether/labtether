@@ -10,5 +10,8 @@ mod tests;
 mod web_app;
 
 pub use session::known_as;
-pub(crate) use session::{OverTls, PageOrigin, with_cookie_sessions};
+pub(crate) use session::{
+    FROM_BROWSER, OverTls, PageOrigin, clear_session_cookie_value, set_session_cookie_value,
+    with_cookie, with_cookie_sessions,
+};
 pub use web_app::{WebApp, WebFile};

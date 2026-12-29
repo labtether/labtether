@@ -182,6 +182,17 @@ export LABTETHER_AGENT_TOKEN="replace-with-agent-token"
 
 `docker-compose.v3.yml` probes `/healthz` with `/usr/local/bin/labtether-hub-rs healthcheck`, which negotiates strict post-quantum TLS 1.3 (`X25519MLKEM768`) directly without shipping `curl` in the container image.
 
+### Demo mode
+
+Set `LABTETHER_DEMO_MODE=true` to run a read-only demo Hub with sample devices, charts, containers, alerts, and incidents in memory. It does not connect to PostgreSQL or run external collectors.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `LABTETHER_DEMO_MODE` | `false` | Starts the Hub in read-only demo mode. Browser visitors are signed in as the `demo` viewer; all writes, Terminal, Files, and Remote View return `403`. |
+| `LABTETHER_DEMO_PASSWORD` | `demo-viewer` | Password for explicit `POST /api/v2/auth/login` sign-in as `demo` (at least 8 characters). |
+
+`/healthz` and `/api/v1/discover` include `"demo_mode": true` when demo mode is enabled.
+
 ## Notifications
 
 An admin or operator adds channels in the desktop app under Settings: email (SMTP), ntfy, Gotify, Slack and iPhone. Test sends a message with the settings in the form before they are saved. Each channel gets all alerts of all devices until it is limited to warnings, critical alerts, or some devices and groups.

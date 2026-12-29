@@ -124,66 +124,93 @@ async fn main() {
             std::process::exit(2);
         });
     let agent_token = std::env::var("LABTETHER_AGENT_TOKEN").unwrap_or_default();
+    let demo_mode = env_bootstrap::parse_bool_env_with(&env_get, "LABTETHER_DEMO_MODE", false)
+        .unwrap_or_else(|err| {
+            eprintln!("labtether-hub: {err}");
+            std::process::exit(2);
+        });
+    let demo_password = non_empty_env("LABTETHER_DEMO_PASSWORD");
 
-    let state = match non_empty_env("DATABASE_URL") {
-        Some(url) => {
-            let instance_lock = match PgInstanceLock::try_acquire(&url).await {
-                Ok(lock) => lock,
-                Err(err) => {
-                    eprintln!("labtether-hub: {err}");
-                    std::process::exit(1);
-                }
-            };
-            match PostgresStore::connect_and_migrate(&url).await {
-                Ok(pg) => {
-                    eprintln!("labtether-hub: store backend = postgres (migrations applied)");
-                    let app_state = AppState::with_postgres(
-                        Arc::new(pg),
-                        &api_token,
-                        &agent_token,
-                        tls_enabled,
-                        strict_pq,
-                    )
-                    .with_trusted_proxies(trusted_proxies);
-                    app_state.attach_instance_lock(instance_lock).await;
-                    if let Err(err) = encryption_key::prepare(&app_state, &env_get).await {
-                        app_state.release_instance_lock().await;
+    let state = if demo_mode {
+        eprintln!("labtether-hub: demo mode enabled (read-only in-memory sample homelab)");
+        let app_state = AppState::with_store_and_tls(
+            Arc::new(MemoryStore::new()),
+            &api_token,
+            &agent_token,
+            tls_enabled,
+            strict_pq,
+        )
+        .with_trusted_proxies(trusted_proxies);
+        if let Err(err) = app_state.enable_demo_mode(demo_password.as_deref()).await {
+            eprintln!("labtether-hub: failed to initialize demo mode: {err}");
+            std::process::exit(2);
+        }
+        app_state
+    } else {
+        match non_empty_env("DATABASE_URL") {
+            Some(url) => {
+                let instance_lock = match PgInstanceLock::try_acquire(&url).await {
+                    Ok(lock) => lock,
+                    Err(err) => {
                         eprintln!("labtether-hub: {err}");
                         std::process::exit(1);
                     }
-                    if let Err(err) = app_state.hydrate_from_postgres().await {
-                        app_state.release_instance_lock().await;
-                        eprintln!("labtether-hub: failed to hydrate postgres domain state: {err}");
+                };
+                match PostgresStore::connect_and_migrate(&url).await {
+                    Ok(pg) => {
+                        eprintln!("labtether-hub: store backend = postgres (migrations applied)");
+                        let app_state = AppState::with_postgres(
+                            Arc::new(pg),
+                            &api_token,
+                            &agent_token,
+                            tls_enabled,
+                            strict_pq,
+                        )
+                        .with_trusted_proxies(trusted_proxies);
+                        app_state.attach_instance_lock(instance_lock).await;
+                        if let Err(err) = encryption_key::prepare(&app_state, &env_get).await {
+                            app_state.release_instance_lock().await;
+                            eprintln!("labtether-hub: {err}");
+                            std::process::exit(1);
+                        }
+                        if let Err(err) = app_state.hydrate_from_postgres().await {
+                            app_state.release_instance_lock().await;
+                            eprintln!(
+                                "labtether-hub: failed to hydrate postgres domain state: {err}"
+                            );
+                            std::process::exit(1);
+                        }
+                        app_state
+                    }
+                    Err(err) => {
+                        instance_lock.release().await;
+                        eprintln!("labtether-hub: failed to initialize postgres store: {err}");
                         std::process::exit(1);
                     }
-                    app_state
                 }
-                Err(err) => {
-                    instance_lock.release().await;
-                    eprintln!("labtether-hub: failed to initialize postgres store: {err}");
+            }
+            None => {
+                eprintln!("labtether-hub: store backend = in-memory (DATABASE_URL not set)");
+                let app_state = AppState::with_store_and_tls(
+                    Arc::new(MemoryStore::new()),
+                    &api_token,
+                    &agent_token,
+                    tls_enabled,
+                    strict_pq,
+                )
+                .with_trusted_proxies(trusted_proxies);
+                if let Err(err) = encryption_key::prepare(&app_state, &env_get).await {
+                    eprintln!("labtether-hub: {err}");
                     std::process::exit(1);
                 }
+                app_state
             }
-        }
-        None => {
-            eprintln!("labtether-hub: store backend = in-memory (DATABASE_URL not set)");
-            let app_state = AppState::with_store_and_tls(
-                Arc::new(MemoryStore::new()),
-                &api_token,
-                &agent_token,
-                tls_enabled,
-                strict_pq,
-            )
-            .with_trusted_proxies(trusted_proxies);
-            if let Err(err) = encryption_key::prepare(&app_state, &env_get).await {
-                eprintln!("labtether-hub: {err}");
-                std::process::exit(1);
-            }
-            app_state
         }
     };
 
-    first_start::create_admin_account(&state, &env_get).await;
+    if !demo_mode {
+        first_start::create_admin_account(&state, &env_get).await;
+    }
 
     let ca_pem = first_start::load_ca_pem(&env_get, tls_material.as_ref());
     state.parity().set_ca_pem(ca_pem.clone());
@@ -205,27 +232,34 @@ async fn main() {
     let (daemon_shutdown_tx, daemon_shutdown_rx) = watch::channel(false);
     let mut daemon_handles = Vec::new();
 
-    // Wire AlertEvaluatorDaemon to live shared AlertingEngine and GroupManager.
-    let alert_daemon = AlertEvaluatorDaemon::new(
-        AlertEvaluatorConfig::default(),
-        Arc::clone(state.store()),
-        Arc::clone(state.alerting()),
-        Arc::clone(state.groups()),
-        state.events().clone(),
-    )
-    .with_measurements(Arc::clone(state.engine()));
-    daemon_handles.push(alert_daemon.spawn(daemon_shutdown_rx.clone()));
+    if demo_mode {
+        daemon_handles.push(labtether_hub_server::demo::spawn_keepalive(
+            state.clone(),
+            daemon_shutdown_rx.clone(),
+        ));
+    } else {
+        // Wire AlertEvaluatorDaemon to live shared AlertingEngine and GroupManager.
+        let alert_daemon = AlertEvaluatorDaemon::new(
+            AlertEvaluatorConfig::default(),
+            Arc::clone(state.store()),
+            Arc::clone(state.alerting()),
+            Arc::clone(state.groups()),
+            state.events().clone(),
+        )
+        .with_measurements(Arc::clone(state.engine()));
+        daemon_handles.push(alert_daemon.spawn(daemon_shutdown_rx.clone()));
 
-    // Schedules, webhooks and health checks.
-    daemon_handles.extend(state.spawn_workers(daemon_shutdown_rx.clone()));
+        // Schedules, webhooks and health checks.
+        daemon_handles.extend(state.spawn_workers(daemon_shutdown_rx.clone()));
 
-    // Spawn CollectorDaemon sharing HubStore, TelemetryStore, and SyntheticRegistry.
-    daemon_handles.push(
-        state
-            .collector()
-            .clone()
-            .spawn(Duration::from_secs(60), daemon_shutdown_rx.clone()),
-    );
+        // Spawn CollectorDaemon sharing HubStore, TelemetryStore, and SyntheticRegistry.
+        daemon_handles.push(
+            state
+                .collector()
+                .clone()
+                .spawn(Duration::from_secs(60), daemon_shutdown_rx.clone()),
+        );
+    }
 
     // Spawn cleanly-cancellable maintenance loops (sessions, retention).
     let maintenance = MaintenanceDaemon::new(

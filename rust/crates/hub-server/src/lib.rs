@@ -10,6 +10,7 @@ mod browser;
 pub mod connections;
 pub mod daemons;
 pub mod data_key;
+pub mod demo;
 pub mod device_token;
 pub mod devices;
 mod edits;
@@ -122,11 +123,14 @@ pub fn router(state: AppState) -> Router {
     let incidents = state.incidents().clone();
     let recordings = state.recordings().clone();
     let trusted_proxies = state.trusted_proxies().clone();
+    let demo_mode = state.is_demo_mode();
+    let demo_routes = demo::demo_router(state.clone());
     let gate = AccessGate::new(
         state.api_tokens().clone(),
         state.auth().auth().clone(),
         state.pg_repos().cloned(),
         state.restore_hold().clone(),
+        demo_mode,
     );
     let routes = Router::new()
         .route("/", get(routes_core::identity))
@@ -146,6 +150,7 @@ pub fn router(state: AppState) -> Router {
             post(routes_core::post_heartbeat),
         )
         .with_state(state)
+        .merge(demo_routes)
         .merge(fleet_router(fleet))
         .merge(admin_router(admin))
         .merge(auth_router(auth))
@@ -165,7 +170,13 @@ pub fn router(state: AppState) -> Router {
         .merge(incidents::router(incidents))
         .merge(recordings::router(recordings))
         .layer(axum::middleware::from_fn(not_modified::answer));
-    browser::with_cookie_sessions(gate.protect(routes)).layer(axum::Extension(trusted_proxies))
+    let protected = gate.protect(routes);
+    let guarded = if demo_mode {
+        demo::enforce_read_only(protected)
+    } else {
+        protected
+    };
+    browser::with_cookie_sessions(guarded).layer(axum::Extension(trusted_proxies))
 }
 
 #[cfg(test)]

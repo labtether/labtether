@@ -14,6 +14,7 @@ use crate::access::{self, HUB_TOKEN_NAME};
 use crate::http_util::{ApiError, read_json_body, require_bearer};
 use crate::notifications::{SavedPhone, preferences, whole};
 
+use super::live_activities_pg::{delete_live_activity_row, persist_live_activity};
 use super::push_relay::is_valid_relay_id;
 pub use super::push_relay::{Push, PushRelayForwarder, PushRelayOutcome, PushType};
 use super::{MAX_REQUEST_BYTES, ParityApiState};
@@ -86,6 +87,8 @@ pub(super) struct StoredLiveActivity {
     pub(super) device_id: String,
     pub(super) push_transport: String,
     pub(super) relay_registration_id: Option<String>,
+    pub(super) owner_user_id: String,
+    pub(super) updated_unix: i64,
     pub(super) expires_unix: i64,
 }
 
@@ -97,6 +100,8 @@ impl fmt::Debug for StoredLiveActivity {
             .field("activity_id", &self.activity_id)
             .field("device_id", &self.device_id)
             .field("push_transport", &self.push_transport)
+            .field("owner_user_id", &self.owner_user_id)
+            .field("updated_unix", &self.updated_unix)
             .field("expires_unix", &self.expires_unix)
             .finish_non_exhaustive()
     }
@@ -109,13 +114,17 @@ impl ParityApiState {
         incident_id: &str,
         payload: &Value,
     ) -> Vec<PushRelayOutcome> {
-        let Some(relay) = self.push_relay.as_ref() else {
+        let relay = self
+            .read_records(|r| r.live_activity_relay_override.clone())
+            .or_else(|| self.push_relay.clone());
+        let Some(relay) = relay else {
             return Vec::new();
         };
+        let now = unix_now();
         let targets: Vec<((String, String), String)> = self.read_records(|r| {
             r.live_activities
                 .iter()
-                .filter(|((inc, _), _)| inc == incident_id)
+                .filter(|((inc, _), item)| inc == incident_id && item.expires_unix > now)
                 .filter_map(|(key, item)| {
                     item.relay_registration_id
                         .as_ref()
@@ -135,12 +144,20 @@ impl ParityApiState {
                     payload,
                 })
                 .await;
-            if outcome.unregistered {
+            if outcome.unregistered || matches!(outcome.status_code, Some(404 | 410)) {
                 to_prune.push(key);
             }
             outcomes.push(outcome);
         }
         if !to_prune.is_empty() {
+            for (inc, act) in &to_prune {
+                if let Err(err) = delete_live_activity_row(self.pg.as_deref(), inc, act).await {
+                    eprintln!(
+                        "labtether-hub: could not prune stale live activity ({inc}/{act}): {}",
+                        err.message()
+                    );
+                }
+            }
             self.write_records(|r| {
                 for key in to_prune {
                     r.live_activities.remove(&key);
@@ -250,26 +267,34 @@ pub(super) async fn register_live_activity(
     )?;
     let _ = normalize_environment(req.environment.as_deref())?;
 
-    let expires_unix = unix_now().saturating_add(LIVE_ACTIVITY_TTL_SECS);
-    let registration_id = state.write_records(|r| {
-        let reg_id = r
-            .live_activities
-            .get(&(incident_id.to_owned(), activity_id.to_owned()))
-            .map(|existing| existing.registration_id.clone())
-            .unwrap_or_else(|| r.next_id("lat"));
-        r.live_activities.insert(
-            (incident_id.to_owned(), activity_id.to_owned()),
-            StoredLiveActivity {
-                registration_id: reg_id.clone(),
-                incident_id: incident_id.to_owned(),
-                activity_id: activity_id.to_owned(),
-                device_id: device_id.to_owned(),
-                push_transport: push_transport.to_owned(),
-                relay_registration_id: relay_id,
-                expires_unix,
-            },
-        );
-        reg_id
+    let now = unix_now();
+    let expires_unix = now.saturating_add(LIVE_ACTIVITY_TTL_SECS);
+    let key = (incident_id.to_owned(), activity_id.to_owned());
+    let owner_user_id = caller_id();
+    let existing = state.read_records(|r| r.live_activities.get(&key).cloned());
+    if let Some(prev) = &existing
+        && prev.owner_user_id != owner_user_id
+    {
+        access::require("users:write")?;
+    }
+    let registration_id = match existing {
+        Some(prev) => prev.registration_id,
+        None => state.write_records(|r| r.next_id("lat")),
+    };
+    let stored = StoredLiveActivity {
+        registration_id: registration_id.clone(),
+        incident_id: incident_id.to_owned(),
+        activity_id: activity_id.to_owned(),
+        device_id: device_id.to_owned(),
+        push_transport: push_transport.to_owned(),
+        relay_registration_id: relay_id,
+        owner_user_id,
+        updated_unix: now,
+        expires_unix,
+    };
+    persist_live_activity(state.pg.as_deref(), &stored).await?;
+    state.write_records(|r| {
+        r.live_activities.insert(key, stored);
     });
 
     Ok(Json(LiveActivityRegisterResponse {
@@ -288,9 +313,16 @@ pub(super) async fn deregister_live_activity(
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
     require_bearer(&state.api_tokens, &headers)?;
+    let key = (incident_id.trim().to_owned(), activity_id.trim().to_owned());
+    let existing = state.read_records(|r| r.live_activities.get(&key).cloned());
+    if let Some(prev) = existing
+        && prev.owner_user_id != caller_id()
+    {
+        access::require("users:write")?;
+    }
+    delete_live_activity_row(state.pg.as_deref(), &key.0, &key.1).await?;
     state.write_records(|r| {
-        r.live_activities
-            .remove(&(incident_id.trim().to_owned(), activity_id.trim().to_owned()));
+        r.live_activities.remove(&key);
     });
     Ok(StatusCode::NO_CONTENT)
 }

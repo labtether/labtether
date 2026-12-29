@@ -165,6 +165,18 @@ impl PgAuthRepo {
         Ok(())
     }
 
+    /// Permanently deletes a user, their sealed two-factor secret, and cascaded auth rows.
+    pub async fn delete_user(&self, user_id: &str) -> Result<bool, StoreError> {
+        let mut tx = self.pool().begin().await?;
+        delete_secret(&mut tx, TWO_FACTOR_SCOPE, user_id).await?;
+        let deleted = sqlx::query::<Postgres>("DELETE FROM users WHERE id = $1")
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(deleted.rows_affected() > 0)
+    }
+
     pub async fn list_sso_identities(&self) -> Result<Vec<PgSsoIdentityRow>, StoreError> {
         let rows = sqlx::query_as::<Postgres, PgSsoIdentityRow>(
             "SELECT issuer, subject, user_id, created_unix FROM sso_identities \

@@ -130,6 +130,13 @@ impl Incidents {
         self.items().get(id).cloned()
     }
 
+    pub(crate) fn seed_demo_incidents(&self, incidents: Vec<Incident>) {
+        let mut items = self.items_mut();
+        for incident in incidents {
+            items.insert(incident.id.clone(), Arc::new(incident));
+        }
+    }
+
     pub(crate) async fn hydrate_from_pg(&self) -> Result<(), String> {
         let Some(pg) = &self.inner.pg else {
             return Ok(());

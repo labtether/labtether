@@ -126,6 +126,19 @@ impl AdminApiState {
         self
     }
 
+    pub(crate) fn seed_demo_records(
+        &self,
+        rules: Vec<AlertRule>,
+        silences: Vec<AlertSilence>,
+        logs: Vec<LogEntry>,
+    ) {
+        let mut guard = self.inner.write().unwrap_or_else(PoisonError::into_inner);
+        guard.rules = rules;
+        guard.silences = silences;
+        guard.logs = logs;
+        guard.advance_id_past_existing();
+    }
+
     pub fn in_memory(bearer_token: impl Into<String>) -> Self {
         Self::new(Arc::new(MemoryStore::new()), bearer_token)
     }

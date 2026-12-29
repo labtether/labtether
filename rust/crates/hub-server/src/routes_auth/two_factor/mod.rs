@@ -21,7 +21,8 @@ use crate::http_util::ApiError;
 use crate::pg_backing::PgHubRepos;
 
 pub(super) use routes::{
-    end_sign_in, new_recovery_codes, reset_for_user, set_up, state_of_mine, turn_off, turn_on,
+    check_password, end_sign_in, new_recovery_codes, reset_for_user, set_up, state_of_mine,
+    turn_off, turn_on,
 };
 
 /// Time to type the code after the password was right.

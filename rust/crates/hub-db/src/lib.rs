@@ -15,6 +15,7 @@ pub mod pg_groups;
 mod pg_hold;
 pub mod pg_incidents;
 mod pg_instance_lock;
+pub mod pg_live_activities;
 pub mod pg_notifications;
 pub mod pg_record_edits;
 pub mod pg_recordings;

@@ -57,7 +57,8 @@ impl AuthState {
             user.record.id != user_id
                 && user.record.role == Role::Admin
                 && !user.record.disabled
-                && user.password_hash.is_some()
+                && (user.password_hash.is_some()
+                    || self.identities.values().any(|id| id == &user.record.id))
         })
     }
 }
@@ -97,15 +98,34 @@ impl AuthService {
         Ok(guard.users.values().any(|u| u.password_hash.is_some()))
     }
 
+    /// Returns whether this account has a local password hash.
+    pub fn has_password(&self, user_id: &str) -> bool {
+        self.inner.read().is_ok_and(|guard| {
+            guard
+                .users
+                .get(user_id)
+                .is_some_and(|u| u.password_hash.is_some())
+        })
+    }
+
     /// Returns whether this account has a password or belongs to a person at a provider.
     pub fn can_sign_in(&self, user_id: &str) -> bool {
-        self.uses_sso(user_id)
-            || self.inner.read().is_ok_and(|guard| {
-                guard
-                    .users
-                    .get(user_id)
-                    .is_some_and(|u| u.password_hash.is_some())
-            })
+        self.uses_sso(user_id) || self.has_password(user_id)
+    }
+
+    /// Refuses removal or disabling when `user_id` is the sole remaining active admin.
+    pub fn ensure_not_last_admin(&self, user_id: &str) -> Result<(), AuthError> {
+        let guard = self.inner.read().map_err(|_| AuthError::LockPoisoned)?;
+        let role = guard
+            .users
+            .get(user_id)
+            .ok_or_else(|| AuthError::UserNotFound(user_id.to_owned()))?
+            .record
+            .role;
+        if role == Role::Admin && !guard.other_admin_can_sign_in(user_id) {
+            return Err(AuthError::LastAdmin);
+        }
+        Ok(())
     }
 
     /// Returns the encoded password hash so the account can be saved. Never the password.

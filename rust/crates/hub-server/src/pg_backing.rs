@@ -6,6 +6,7 @@ use labtether_hub_db::pg_alerting::PgAlertingRepo;
 use labtether_hub_db::pg_auth::PgAuthRepo;
 use labtether_hub_db::pg_automation::PgAutomationRepo;
 use labtether_hub_db::pg_groups::PgGroupsRepo;
+use labtether_hub_db::pg_live_activities::PgLiveActivitiesRepo;
 use labtether_hub_db::pg_notifications::PgNotificationsRepo;
 use labtether_hub_db::pg_secrets::PgSecretsRepo;
 use labtether_hub_db::pg_telemetry_ops::{PgAuditChainRow, PgTelemetryOpsRepo};
@@ -34,6 +35,7 @@ pub struct PgHubRepos {
     pub groups: PgGroupsRepo,
     pub alerting: PgAlertingRepo,
     pub automation: PgAutomationRepo,
+    pub live_activities: PgLiveActivitiesRepo,
     pub notifications: PgNotificationsRepo,
     pub telemetry_ops: PgTelemetryOpsRepo,
 }
@@ -47,6 +49,7 @@ impl PgHubRepos {
             groups: PgGroupsRepo::new(pool.clone()),
             alerting: PgAlertingRepo::new(pool.clone()),
             automation: PgAutomationRepo::new(pool.clone()),
+            live_activities: PgLiveActivitiesRepo::new(pool.clone()),
             notifications: PgNotificationsRepo::new(pool.clone()),
             telemetry_ops: PgTelemetryOpsRepo::new(pool),
         }

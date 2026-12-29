@@ -413,6 +413,9 @@ pub(super) async fn list(
     headers: HeaderMap,
 ) -> Result<Json<Vec<DockerHostRecord>>, ApiError> {
     require_bearer(&state, &headers)?;
+    if let Some(demo) = state.demo_data() {
+        return Ok(Json(demo.docker_hosts.clone()));
+    }
     let hosts = state.hosts.all().into_iter();
     Ok(Json(hosts.map(|host| state.record(host)).collect()))
 }

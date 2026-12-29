@@ -71,10 +71,13 @@ impl MaintenanceDaemon {
         if let Ok(guard) = self.auth.read() {
             removed += guard.prune_expired_sessions(now_unix).unwrap_or(0);
         }
-        if let Some(pg) = &self.pg
-            && let Ok(pg_removed) = pg.auth.prune_expired_sessions(now_unix).await
-        {
-            removed += usize::try_from(pg_removed).unwrap_or(0);
+        if let Some(pg) = &self.pg {
+            if let Ok(pg_removed) = pg.auth.prune_expired_sessions(now_unix).await {
+                removed += usize::try_from(pg_removed).unwrap_or(0);
+            }
+            if let Ok(la_removed) = pg.live_activities.prune_expired(now_unix).await {
+                removed += usize::try_from(la_removed).unwrap_or(0);
+            }
         }
         removed
     }

@@ -1,6 +1,5 @@
 //! Hub identity, devices, their alerts and the HTTP heartbeat.
 
-use std::collections::HashSet;
 use std::sync::PoisonError;
 
 use axum::Json;
@@ -36,6 +35,8 @@ pub(crate) struct Health {
     status: &'static str,
     service: &'static str,
     version: &'static str,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    demo_mode: bool,
 }
 
 pub(crate) async fn identity() -> Json<Identity> {
@@ -46,11 +47,12 @@ pub(crate) async fn identity() -> Json<Identity> {
     })
 }
 
-pub(crate) async fn healthz() -> Json<Health> {
+pub(crate) async fn healthz(State(state): State<AppState>) -> Json<Health> {
     Json(Health {
         status: "ok",
         service: "labtether",
         version: VERSION,
+        demo_mode: state.is_demo_mode(),
     })
 }
 
@@ -61,8 +63,7 @@ pub(crate) async fn list_nodes(
     let token = extract_bearer(&headers).ok_or_else(ApiError::unauthorized)?;
     let assets = state.engine().list_assets(token).await;
     let assets = assets.map_err(map_hub_error)?;
-    let connected = state.ws().agents().list_connected_agents();
-    let connected: HashSet<String> = connected.into_iter().map(|agent| agent.asset_id).collect();
+    let connected = state.devices().connected();
     let now = unix_now();
     let alerting = state.alerting().read();
     let alerting = alerting.unwrap_or_else(PoisonError::into_inner);

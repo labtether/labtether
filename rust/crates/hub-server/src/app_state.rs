@@ -21,6 +21,7 @@ use crate::agent_updates::{AgentUpdateState, Parts as UpdateParts};
 use crate::audit_log::AuditLog;
 use crate::daemons::collector::CollectorSupervisor;
 use crate::data_key::{KeySlot, is_sealed_text};
+use crate::demo::{DEFAULT_DEMO_PASSWORD, DemoControl};
 use crate::devices::Devices;
 use crate::incidents::{FleetView, Incidents};
 use crate::notifications::{Notifications, Parts as NotificationParts};
@@ -79,6 +80,7 @@ pub struct AppState {
     restore_hold: RestoreHold,
     instance_lock: Arc<AsyncMutex<Option<PgInstanceLock>>>,
     trusted_proxies: TrustedProxies,
+    demo: DemoControl,
     applied_migrations: Arc<BTreeMap<u32, String>>,
 }
 
@@ -214,11 +216,7 @@ impl AppState {
                 accounts.clone(),
             )
             .with_fleet(fleet.clone());
-        let auth = AuthApiState::with_components(Arc::clone(&api_tokens), auth_service, enrollment)
-            .with_pg(pg.clone())
-            .with_accounts_and_agents(accounts.clone(), Arc::clone(&agents))
-            .with_limit(limit)
-            .with_key(key.clone());
+        let demo = DemoControl::default();
         let connectors = ConnectorsApiState::with_tokens(Arc::clone(&api_tokens))
             .with_pg(pg.clone())
             .with_audit(audit.clone())
@@ -295,12 +293,14 @@ impl AppState {
         let parity = ParityApiState::new(
             Arc::clone(&api_tokens),
             Arc::clone(&store),
-            agents,
+            Arc::clone(&agents),
             connectors.clone(),
             v2_compat.clone(),
             tls_enabled,
             strict_pq,
         )
+        .with_pg(pg.clone())
+        .with_devices(devices.clone())
         .with_audit(audit.clone());
         let notifications = Notifications::new(NotificationParts {
             pg: pg.clone(),
@@ -315,6 +315,13 @@ impl AppState {
             health_checks: v2_compat.clone(),
         });
         let parity = parity.with_notifications(notifications.clone());
+        let auth = AuthApiState::with_components(Arc::clone(&api_tokens), auth_service, enrollment)
+            .with_pg(pg.clone())
+            .with_accounts_and_agents(accounts.clone(), agents)
+            .with_limit(limit)
+            .with_key(key.clone())
+            .with_account_cleanup(fleet.clone(), notifications.clone(), parity.clone())
+            .with_demo(demo.clone());
         let agent_updates = AgentUpdateState::new(UpdateParts {
             api_tokens: Arc::clone(&api_tokens),
             access: access.clone(),
@@ -378,8 +385,25 @@ impl AppState {
             restore_hold,
             instance_lock,
             trusted_proxies: TrustedProxies::default(),
+            demo,
             applied_migrations: Arc::new(applied_migrations),
         }
+    }
+
+    /// Enables read-only demo mode and seeds the in-memory sample homelab fleet.
+    pub async fn enable_demo_mode(&self, password: Option<&str>) -> Result<(), String> {
+        let password = password
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .unwrap_or(DEFAULT_DEMO_PASSWORD);
+        self.demo.set_enabled(true);
+        self.parity.set_demo_mode(true);
+        crate::demo::seed::seed_demo_hub(self, password).await
+    }
+
+    /// Returns whether this Hub runs in read-only demo mode (`LABTETHER_DEMO_MODE=true`).
+    pub fn is_demo_mode(&self) -> bool {
+        self.demo.is_enabled()
     }
 
     /// Hydrates all sub-routers and shared domain managers from PostgreSQL on startup.
@@ -399,6 +423,7 @@ impl AppState {
         self.ops_control.hydrate_from_pg().await?;
         self.v2_compat.hydrate_from_pg().await?;
         self.notifications.hydrate_from_pg().await?;
+        self.parity.hydrate_from_pg().await?;
         pg.load_domain_summary().await
     }
 

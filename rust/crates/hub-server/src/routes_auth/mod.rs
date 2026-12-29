@@ -1,6 +1,7 @@
 //! Authenticated identity, session, enrollment token, and agent certificate
 //! API sub-router for the LabTether Rust Hub.
 
+mod account;
 mod enrollment;
 mod models;
 mod pg_sync;
@@ -33,8 +34,12 @@ use crate::access::{self, Caller};
 use crate::accounts::Accounts;
 use crate::audit_log::AuditLog;
 use crate::data_key::KeySlot;
+use crate::demo::DemoControl;
 use crate::http_util::{ApiError, no_store_json, read_json_body};
+use crate::notifications::Notifications;
 use crate::pg_backing::PgHubRepos;
+use crate::routes_fleet::FleetApiState;
+use crate::routes_parity::ParityApiState;
 use crate::sign_in_limit::{Client, SignInLimit};
 use crate::ws_broker::AgentBroker;
 use enrollment::{
@@ -59,6 +64,14 @@ pub const DEFAULT_CERT_TTL_SECS: i64 = 365 * 24 * 60 * 60;
 
 const MAX_REQUEST_BYTES: usize = 64 * 1024;
 
+/// Shared handles cleaned up when a user deletes their own account.
+#[derive(Clone)]
+pub(crate) struct AccountCleanup {
+    pub(crate) fleet: FleetApiState,
+    pub(crate) notifications: Notifications,
+    pub(crate) parity: ParityApiState,
+}
+
 /// Shared state backing [`auth_router`].
 #[derive(Clone)]
 pub struct AuthApiState {
@@ -71,6 +84,8 @@ pub struct AuthApiState {
     limit: SignInLimit,
     two_factor: TwoFactor,
     sso: SingleSignOn,
+    account_cleanup: Option<AccountCleanup>,
+    demo: DemoControl,
 }
 
 impl Default for AuthApiState {
@@ -109,7 +124,32 @@ impl AuthApiState {
             limit: SignInLimit::default(),
             two_factor: TwoFactor::default(),
             sso: SingleSignOn::default(),
+            account_cleanup: None,
+            demo: DemoControl::default(),
         }
+    }
+
+    pub(crate) fn with_account_cleanup(
+        mut self,
+        fleet: FleetApiState,
+        notifications: Notifications,
+        parity: ParityApiState,
+    ) -> Self {
+        self.account_cleanup = Some(AccountCleanup {
+            fleet,
+            notifications,
+            parity,
+        });
+        self
+    }
+
+    pub(crate) fn with_demo(mut self, demo: DemoControl) -> Self {
+        self.demo = demo;
+        self
+    }
+
+    pub(crate) fn demo(&self) -> &DemoControl {
+        &self.demo
     }
 
     /// Shares the accounts and audit log of the whole Hub, and lets a revoked device be
@@ -196,6 +236,7 @@ pub fn auth_router(state: AuthApiState) -> Router {
         .route("/api/v2/auth/login", post(login))
         .route("/api/v2/auth/login/2fa", post(two_factor::end_sign_in))
         .route("/api/v2/auth/logout", post(logout))
+        .route("/api/v2/auth/account", delete(account::delete_own))
         .route(
             "/api/v2/auth/2fa",
             get(two_factor::state_of_mine).delete(two_factor::turn_off),

@@ -58,6 +58,7 @@ pub const ALL_BACKUP_TABLES: &[&str] = &[
     "notification_channels",
     "notification_deliveries",
     "push_phones",
+    "live_activity_registrations",
 ];
 
 /// Point-in-time JSON backup snapshot of Hub storage.

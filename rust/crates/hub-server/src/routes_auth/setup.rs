@@ -9,6 +9,8 @@ use labtether_hub_core::auth::Role;
 use super::models::{AuthKind, BeforeSignIn, OwnerCreated, OwnerSetupStatus, SetupRequest};
 use super::{AuthApiState, MAX_REQUEST_BYTES, auth_err, require_caller};
 use crate::accounts::{AccountError, NewAccount};
+use crate::browser::{FROM_BROWSER, set_session_cookie_value, with_cookie};
+use crate::demo::{DEMO_USERNAME, issue_demo_session};
 use crate::http_util::{ApiError, extract_bearer, no_store_json, read_json_body};
 use crate::sign_in_limit::Client;
 
@@ -34,10 +36,24 @@ pub(super) async fn setup_status(
 /// still takes the Hub API token.
 pub(super) async fn before_sign_in(
     State(state): State<AuthApiState>,
+    client: Client,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let caller = require_caller(&state, &headers).ok();
     let person = caller.filter(|caller| caller.kind == AuthKind::Session);
+    let demo_mode = state.demo().is_enabled();
+    if demo_mode && person.is_none() && headers.contains_key(&FROM_BROWSER) {
+        let (token, ttl) = issue_demo_session(&state, client)?;
+        let resp = no_store_json(
+            StatusCode::OK,
+            BeforeSignIn {
+                account_exists: true,
+                username: Some(DEMO_USERNAME.to_owned()),
+                demo_mode: true,
+            },
+        );
+        return Ok(with_cookie(resp, &set_session_cookie_value(&token, ttl)));
+    }
     let account_exists = state
         .accounts
         .service()
@@ -48,6 +64,7 @@ pub(super) async fn before_sign_in(
         BeforeSignIn {
             account_exists,
             username: person.map(|person| person.name),
+            demo_mode,
         },
     ))
 }
