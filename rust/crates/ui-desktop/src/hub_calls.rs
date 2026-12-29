@@ -248,6 +248,9 @@ pub(crate) async fn submit(
         FormRequest::ChangeRecording { now, wanted } => {
             client.change_recording_settings(now, wanted).await?;
         }
+        FormRequest::SetTailscaleServe(update) => {
+            client.set_tailscale_serve(&update).await?;
+        }
     }
     Ok(FormAnswer::Done)
 }

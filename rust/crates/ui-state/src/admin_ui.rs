@@ -7,6 +7,7 @@ use labtether_client_core::connections::ConnectionRecord;
 use labtether_client_core::consoles::ConsoleRecord;
 use labtether_client_core::recordings::RecordingList;
 use labtether_client_core::sso::SsoSettings;
+use labtether_client_core::tailscale::TailscaleStatus;
 use labtether_client_core::two_factor::{SessionSummary, TwoFactorStatus};
 
 use crate::rows::{RowFilter, Rows};
@@ -161,6 +162,8 @@ pub struct AdminUiState {
     /// The person's own sign-ins.
     pub sessions: Vec<SessionSummary>,
     pub single_sign_on: Option<SsoSettings>,
+    /// Live Tailscale LocalAPI and Serve/Funnel status. `None` until the Hub has answered.
+    pub tailscale: Option<TailscaleStatus>,
     /// `None` until the Hub has answered.
     pub agent_updates: Option<AgentUpdates>,
     /// `None` until the Hub has answered.

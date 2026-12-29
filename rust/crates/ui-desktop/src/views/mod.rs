@@ -59,6 +59,7 @@ mod settings;
 mod sidebar;
 mod sign_in_forms;
 mod sign_in_sections;
+mod tailscale;
 mod terminal;
 mod topology;
 mod users;

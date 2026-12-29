@@ -12,6 +12,9 @@ mod pq_https_hub;
 #[path = "suite/acme_tls.rs"]
 mod acme_tls;
 
+#[path = "suite/tailscale_funnel.rs"]
+mod tailscale_funnel;
+
 #[path = "suite/live_client_wire_contract.rs"]
 mod live_client_wire_contract;
 

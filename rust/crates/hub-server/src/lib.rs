@@ -44,6 +44,7 @@ pub mod routes_v2_compat;
 pub mod routes_ws;
 pub mod sign_in_limit;
 mod startup;
+pub mod tailscale;
 mod test_hub;
 pub mod tls;
 pub mod topology_edges;
@@ -81,6 +82,7 @@ pub use routes_v2_compat::{SecurityPostureResponse, V2CompatState, v2_compat_rou
 pub use routes_ws::{WsApiState, ws_router};
 pub use sign_in_limit::TrustedProxies;
 pub use startup::OwnerSetup;
+pub use tailscale::{TailscaleConfig, TailscaleManager, tailscale_router};
 pub use test_hub::TestHub;
 pub use tls::{
     TlsServeLimits, serve_pq_tls, serve_pq_tls_with_limits, serve_pq_tls_with_resolver,
@@ -117,6 +119,7 @@ pub fn router(state: AppState) -> Router {
     let connectors = state.connectors().clone();
     let connections = state.connections().clone();
     let consoles = state.consoles().clone();
+    let tailscale = state.tailscale().clone();
     let realtime = state.realtime().clone();
     let remote_view = state.remote_view().clone();
     let ops_control = state.ops_control().clone();
@@ -167,6 +170,7 @@ pub fn router(state: AppState) -> Router {
         .merge(connectors_router(connectors))
         .merge(connections_router(connections))
         .merge(consoles_router(consoles))
+        .merge(tailscale_router(tailscale))
         .merge(realtime_router(realtime))
         .merge(remote_view_router(remote_view))
         .merge(ops_control_router(ops_control))

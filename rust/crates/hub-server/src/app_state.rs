@@ -35,7 +35,7 @@ use crate::ws_broker::{AgentBroker, RealtimeEventBus, TerminalSessionBroker};
 use crate::{
     AdminApiState, AuthApiState, Connections, ConnectorsApiState, Consoles, FilesApiState,
     FleetApiState, McpState, OpsControlState, ParityApiState, PgDomainSummary, PgHubRepos,
-    RealtimeApiState, RemoteViewState, StacksApiState, V2CompatState, WsApiState,
+    RealtimeApiState, RemoteViewState, StacksApiState, TailscaleManager, V2CompatState, WsApiState,
     apply_builtin_migrations,
 };
 
@@ -61,6 +61,7 @@ pub struct AppState {
     connectors: ConnectorsApiState,
     connections: Connections,
     consoles: Consoles,
+    tailscale: TailscaleManager,
     realtime: RealtimeApiState,
     remote_view: RemoteViewState,
     ops_control: OpsControlState,
@@ -244,6 +245,7 @@ impl AppState {
         .with_devices(devices.clone())
         .with_recordings(recordings.clone());
         let consoles = Consoles::new(pg.clone(), key.clone(), realtime.clone());
+        let tailscale = TailscaleManager::new(Arc::clone(&api_tokens), audit.clone());
         let remote_view =
             RemoteViewState::new(Arc::clone(&api_tokens), Arc::clone(&agents), audit.clone())
                 .with_recordings(recordings.clone());
@@ -368,6 +370,7 @@ impl AppState {
             connectors,
             connections,
             consoles,
+            tailscale,
             realtime,
             remote_view,
             ops_control,

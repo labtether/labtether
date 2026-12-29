@@ -21,6 +21,7 @@ use labtether_client_core::notifications::{NOTIFICATIONS_PATH, Notifications};
 use labtether_client_core::record_edits::AlertRuleRecord;
 use labtether_client_core::recordings::{RECORDINGS_PATH, RecordingList};
 use labtether_client_core::sso::SsoSettings;
+use labtether_client_core::tailscale::{TAILSCALE_SETTINGS_PATH, TailscaleStatus};
 use labtether_client_core::two_factor::{SessionSummary, TwoFactorStatus};
 use labtether_client_core::v3_mutations::SecurityPostureDto;
 use labtether_client_core::{ClientError, HubClient};
@@ -153,6 +154,7 @@ impl ListSet {
                 List::Posture,
                 List::Connections,
                 List::Consoles,
+                List::Tailscale,
                 List::Notifications,
                 List::Groups,
                 List::AgentUpdates,
@@ -261,6 +263,7 @@ lists! {
     two_factor, TwoFactor: TwoFactorStatus = "api/v2/auth/2fa", Some(Page::Security);
     sessions, Sessions: Vec<SessionSummary> = "api/v2/auth/sessions", Some(Page::Security);
     single_sign_on, SingleSignOn: SsoSettings = "api/v2/settings/oidc", Some(Page::Security);
+    tailscale, Tailscale: TailscaleStatus = TAILSCALE_SETTINGS_PATH, None;
     recordings, Recordings: RecordingList = RECORDINGS_PATH, None;
 }
 

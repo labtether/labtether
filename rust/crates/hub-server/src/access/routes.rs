@@ -70,8 +70,8 @@ fn needed_v2(method: &Method, segments: &[&str]) -> Need {
         ["backup", ..] => Need::Admin,
         // A limited key must not make a stronger key or account.
         ["users" | "api-keys", ..] if *method != Method::GET => Need::Admin,
-        // Decides who becomes an admin.
-        ["settings", "oidc", ..] => Need::Admin,
+        // Decides who becomes an admin or exposes the Hub over Tailscale.
+        ["settings", "oidc" | "tailscale", ..] => Need::Admin,
         // Read-only AI keys and viewers may connect; each MCP tool checks its own data scope.
         ["mcp"] => Need::AnyScope(&["hub:read", "hub:write"]),
         ["health", ..] => scope("hub", "read"),

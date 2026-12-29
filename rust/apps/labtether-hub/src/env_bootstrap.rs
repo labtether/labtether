@@ -13,6 +13,9 @@ use labtether_hub_server::TrustedProxies;
 use labtether_hub_server::acme::{
     AcmeConfig, DEFAULT_ACME_HTTP_BIND, parse_acme_domains, resolve_directory_url,
 };
+use labtether_hub_server::tailscale::{
+    DEFAULT_TAILSCALE_SOCKET, TailscaleConfig, TailscaleServeMode, validate_funnel_port,
+};
 use labtether_pq_crypto::{load_pem_certs, load_pem_private_key};
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 
@@ -26,6 +29,8 @@ pub struct TlsMaterial {
     pub auto_ca_path: Option<PathBuf>,
     /// Live Let's Encrypt / ACME v2 configuration when `LABTETHER_TLS_MODE=acme`.
     pub acme: Option<AcmeConfig>,
+    /// True when `LABTETHER_TLS_MODE=tailscale` hot-reloads the node's `.ts.net` certificate.
+    pub tailscale_tls: bool,
 }
 
 pub fn non_empty_env_with(get: &impl Fn(&str) -> Option<String>, name: &str) -> Option<String> {
@@ -114,6 +119,7 @@ pub fn resolve_tls_material_with(
                 strict_pq,
                 auto_ca_path: None,
                 acme: None,
+                tailscale_tls: false,
             }));
         }
         (Some(_), None) | (None, Some(_)) => {
@@ -166,11 +172,23 @@ pub fn resolve_tls_material_with(
             strict_pq,
             auto_ca_path: None,
             acme: Some(acme),
+            tailscale_tls: false,
+        }));
+    }
+    if mode == "tailscale" {
+        let (certs, key) = ensure_auto_certs(&certs_dir, None, ca_share_dir.as_deref())?;
+        return Ok(Some(TlsMaterial {
+            certs,
+            key,
+            strict_pq,
+            auto_ca_path: None,
+            acme: None,
+            tailscale_tls: true,
         }));
     }
     if mode != "auto" {
         return Err(format!(
-            "invalid LABTETHER_TLS_MODE '{mode}': expected auto, acme, or disabled"
+            "invalid LABTETHER_TLS_MODE '{mode}': expected auto, acme, tailscale, or disabled"
         ));
     }
 
@@ -182,7 +200,44 @@ pub fn resolve_tls_material_with(
         strict_pq,
         auto_ca_path: Some(certs_dir.join("ca.crt")),
         acme: None,
+        tailscale_tls: false,
     }))
+}
+
+/// Resolves optional Tailscale LocalAPI socket and Serve/Funnel startup configuration.
+pub fn resolve_tailscale_config_with(
+    get: &impl Fn(&str) -> Option<String>,
+    target_port: u16,
+    hub_tls_enabled: bool,
+    tailscale_tls: bool,
+) -> Result<TailscaleConfig, String> {
+    let socket = non_empty_env_with(get, "LABTETHER_TAILSCALE_SOCKET")
+        .unwrap_or_else(|| DEFAULT_TAILSCALE_SOCKET.to_owned());
+    let initial_mode = match non_empty_env_with(get, "LABTETHER_TAILSCALE_SERVE") {
+        Some(raw) => Some(TailscaleServeMode::parse(&raw).ok_or_else(|| {
+            format!("invalid LABTETHER_TAILSCALE_SERVE '{raw}': expected off, serve, or funnel")
+        })?),
+        None => None,
+    };
+    let initial_port = match non_empty_env_with(get, "LABTETHER_TAILSCALE_PORT") {
+        Some(raw) => {
+            let port = raw
+                .parse::<u16>()
+                .map_err(|_| format!("invalid LABTETHER_TAILSCALE_PORT '{raw}'"))?;
+            validate_funnel_port(port)?
+        }
+        None => 443,
+    };
+    let cache_dir = tailscale_tls.then(|| auto_certs_dir(get).join("tailscale"));
+    Ok(TailscaleConfig {
+        socket,
+        target_port,
+        hub_tls_enabled,
+        tls_passthrough: tailscale_tls,
+        cache_dir,
+        initial_mode,
+        initial_port,
+    })
 }
 
 fn auto_certs_dir(get: &impl Fn(&str) -> Option<String>) -> PathBuf {
@@ -202,6 +257,7 @@ pub fn healthcheck_args_with_auto_ca(
             mode.eq_ignore_ascii_case("auto")
                 || mode.eq_ignore_ascii_case("acme")
                 || mode.eq_ignore_ascii_case("letsencrypt")
+                || mode.eq_ignore_ascii_case("tailscale")
         }) && !is_set("LABTETHER_TLS_CERT");
     if args.first().map(String::as_str) != Some("healthcheck")
         || !uses_local_loopback_ca
@@ -374,6 +430,43 @@ mod tests {
         assert!(acme.directory_url.contains("staging"));
         assert_eq!(acme.http_bind.to_string(), "127.0.0.1:8081");
         assert_eq!(acme.cache_dir, data_dir.join("certs/acme"));
+        let ca_path = data_dir.join("certs/ca.crt");
+        assert_eq!(
+            healthcheck_args_with_auto_ca(&|k| env.get(k).cloned(), vec!["healthcheck".to_owned()]),
+            [
+                "healthcheck".to_owned(),
+                "--ca-cert".to_owned(),
+                ca_path.display().to_string(),
+            ]
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Risk: `LABTETHER_TLS_MODE=tailscale` or `LABTETHER_TAILSCALE_SERVE` fails to parse or breaks healthcheck.
+    #[test]
+    fn tailscale_mode_bootstraps_tls_config_and_funnel_port() {
+        let dir = temp_dir("tailscale-tls");
+        let data_dir = dir.join("data");
+        let env = HashMap::from([
+            ("LABTETHER_TLS_MODE", "tailscale".to_owned()),
+            ("LABTETHER_DATA_DIR", data_dir.display().to_string()),
+            ("LABTETHER_TAILSCALE_SERVE", "funnel".to_owned()),
+            ("LABTETHER_TAILSCALE_PORT", "8443".to_owned()),
+            ("LABTETHER_TAILSCALE_SOCKET", "/tmp/ts.sock".to_owned()),
+        ]);
+        let mat = resolve_tls_material_with(&|k| env.get(k).cloned())
+            .expect("resolve tailscale tls")
+            .expect("tls material");
+        assert!(mat.strict_pq);
+        assert!(mat.tailscale_tls);
+        assert!(mat.acme.is_none());
+        let ts_cfg = resolve_tailscale_config_with(&|k| env.get(k).cloned(), 8443, true, true)
+            .expect("tailscale cfg");
+        assert_eq!(ts_cfg.socket, "/tmp/ts.sock");
+        assert_eq!(ts_cfg.initial_mode, Some(TailscaleServeMode::Funnel));
+        assert_eq!(ts_cfg.initial_port, 8443);
+        assert!(ts_cfg.tls_passthrough);
+        assert_eq!(ts_cfg.cache_dir, Some(data_dir.join("certs/tailscale")));
         let ca_path = data_dir.join("certs/ca.crt");
         assert_eq!(
             healthcheck_args_with_auto_ca(&|k| env.get(k).cloned(), vec!["healthcheck".to_owned()]),

@@ -119,6 +119,9 @@ pub fn apply_full_sync_snapshot(state: &mut DesktopState, snapshot: FullSyncSnap
     if let Some(settings) = snapshot.single_sign_on.into_new() {
         admin.single_sign_on = Some(settings);
     }
+    if let Some(tailscale) = snapshot.tailscale.into_new() {
+        admin.tailscale = Some(tailscale);
+    }
     if let Some(whoami) = snapshot.whoami.into_new() {
         let rights = hub_map::rights(&whoami);
         let username = state.settings.username.as_deref();

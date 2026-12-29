@@ -109,6 +109,7 @@ where
             mode.eq_ignore_ascii_case("auto")
                 || mode.eq_ignore_ascii_case("acme")
                 || mode.eq_ignore_ascii_case("letsencrypt")
+                || mode.eq_ignore_ascii_case("tailscale")
         });
 
     if ca_cert_path.is_none() {

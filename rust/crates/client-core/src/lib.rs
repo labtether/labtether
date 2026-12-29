@@ -31,6 +31,7 @@ pub mod recordings;
 pub mod remote_view;
 pub mod sso;
 pub mod stacks;
+pub mod tailscale;
 pub mod terminal;
 pub mod two_factor;
 pub mod v3_mutations;
