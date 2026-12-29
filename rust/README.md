@@ -10,11 +10,11 @@ Unified Cargo workspace for LabTether's protocol, agent, CLI, hub, shared client
 | `crates/pq-crypto` | Post-quantum TLS 1.3 (`X25519MLKEM768` via `aws-lc-rs`) and `AES-256-GCM` at-rest sealing |
 | `crates/release-trust` | The keys that agents trust, and the signatures of a release |
 | `crates/rfb` | The VNC protocol for Remote View |
-| `crates/agent/*` | Agent config, platform readers, security policy, core WS loop, capabilities, screen, self-update, local API |
+| `crates/agent/*` | Agent config, platform readers, security policy, core WS loop, capabilities, `labtether-screen-helper` (`screen`), self-update |
 | `crates/cli/*` | CLI HTTP client and OS config ACL support |
 | `crates/client-core` | Shared typed post-quantum HTTPS Hub API client for CLI, GPUI desktop, and iOS |
 | `crates/mobile-ffi` | UniFFI `0.33` Swift boundary over `client-core` for `LabTetherCore.xcframework` |
-| `crates/hub-db` | `sqlx` Postgres migrations, store traits, and JSON backup/restore snapshots |
+| `crates/hub-db` | `sqlx` SQLite (default, WAL mode) and PostgreSQL 19 migrations, store traits, and JSON backup/restore snapshots |
 | `crates/hub-core` | Hub domain logic (assets, enrollment, heartbeat ingestion, auth, alerts) |
 | `crates/hub-server` | Axum HTTP API and in-process test harness |
 | `crates/ui-state` | Pure client state machines with zero `gpui` dependency |

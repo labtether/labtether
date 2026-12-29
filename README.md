@@ -21,17 +21,18 @@ post-quantum key exchange (`X25519MLKEM768`) and `AES-256-GCM` encryption at res
 
 ## What is in this repo
 
-- **Hub server (`rust/apps/labtether-hub`):** PostgreSQL 19 backend, REST API,
-  WebSocket realtime feed, built-in MCP server, connectors, alerting, schedules,
-  backup and restore.
+- **Hub server (`rust/apps/labtether-hub`):** SQLite (WAL mode, default) or
+  PostgreSQL 19 backend, REST API, WebSocket realtime feed, built-in MCP
+  server, connectors, alerting, schedules, backup and restore.
 - **Desktop app (`rust/apps/labtether-desktop`):** Native GPUI desktop client
   covering Dashboard, Devices, Topology, Services, Containers, Terminal, Files,
   Remote View, Logs, Alerts, Actions, Webhooks, Schedules, Groups, Health,
   Users, Security, Audit Log, and Settings.
 - **Browser (`rust/apps/labtether-web`):** The same app compiled to WebAssembly.
   The Hub serves it from its own address.
-- **Agents (`rust/apps/labtether-agent`):** Native Linux, macOS, and Windows
-  agents connecting over strict post-quantum WSS.
+- **Agents (`rust/apps/labtether-agent`):** Headless native Linux, macOS, and
+  Windows agents connecting over strict post-quantum WSS, plus the optional
+  `labtether-screen-helper` binary (`rust/crates/agent/screen`) for Remote View.
 - **CLI (`rust/apps/labtether-cli`):** Terminal client for hub health, nodes,
   alerts, groups, topology, services, actions, schedules, webhooks, logs, and
   audit events.
@@ -62,14 +63,14 @@ Each release has them for these platforms, with a `SHA256SUMS` file:
 
 | Platform | Binary |
 |---|---|
-| Linux (`amd64`, `arm64`) | `labtether-hub-rs`, `labtether-agent-rs`, `labtether-cli-rs` |
-| macOS (`universal`) | `labtether-agent-rs`, `labtether-cli-rs`, `labtether-desktop` |
-| Windows (`amd64`) | `labtether-agent-rs.exe`, `labtether-cli-rs.exe`, `labtether-desktop.exe` |
+| Linux (`amd64`, `arm64`) | `labtether-hub-rs`, `labtether-agent-rs`, `labtether-screen-helper`, `labtether-cli-rs` |
+| macOS (`universal`) | `labtether-agent-rs`, `labtether-screen-helper`, `labtether-cli-rs`, `labtether-desktop` |
+| Windows (`amd64`) | `labtether-agent-rs.exe`, `labtether-screen-helper.exe`, `labtether-cli-rs.exe`, `labtether-desktop.exe` |
 
 ## Companion repositories
 
 - **[Home Assistant](https://github.com/labtether/labtether-homeassistant):**
-  HACS integration and Supervisor add-on.
+  HACS integration with live push on Hub 3.0.
 - **iOS (`labtether-ios`):** Native SwiftUI app built on `LabTetherCore.xcframework`.
 - **Website (`labtether-website`):** Marketing site and documentation.
 

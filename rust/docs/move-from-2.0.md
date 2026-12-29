@@ -257,7 +257,7 @@ The command only needs these variables. Use them when the old Hub has an externa
 
 | Variable | What it is for |
 | --- | --- |
-| `DATABASE_URL` | The empty database of the new Hub |
+| `DATABASE_URL` | The empty database of the new Hub (omit for default SQLite at `$LABTETHER_DATA_DIR/hub.db`, or set `postgres://...` for PostgreSQL) |
 | `LABTETHER_V2_DATABASE_URL` | The database of the old Hub, `postgres://labtether@192.0.2.10:5432/labtether` |
 | `LABTETHER_V2_DATABASE_PASSWORD_FILE` | A file with its password, when the address has none |
 | `LABTETHER_V2_SECRETS_FILE` | The `install/secrets.json` in the data folder of the old Hub, for its encryption key |

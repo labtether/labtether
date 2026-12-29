@@ -142,7 +142,9 @@ sudo labtether-agent-rs status
 
 ## See the screen of a device
 
-Remote View is off until you turn it on in the settings of the device:
+Remote View uses the companion `labtether-screen-helper` binary so servers stay headless. On Linux, pass `--with-remote-view` to `install-agent.sh` to install it. On macOS and Windows, the installer includes it by default (pass `--no-remote-view` or `-NoRemoteView` to skip it).
+
+Remote View stays off until you turn it on in the settings of the device:
 
 ```text
 LABTETHER_REMOTE_VIEW=ask
@@ -162,7 +164,7 @@ The agent shows the screen of the person who is signed in at the device. The log
 
 - Linux with X11: works after the next sign-in. It needs the package `libxkbcommon-x11-0` (its name on Debian and Ubuntu), which most desktops already have.
 - Linux with Wayland: the desktop asks the person each time, also with `on`. It needs the packages `gstreamer1.0-tools` and `gstreamer1.0-pipewire` (their names on Debian and Ubuntu).
-- macOS: allow `labtether-agent-rs` under System Settings > Privacy & Security, in Screen & System Audio Recording and, for typing and clicking, in Accessibility.
+- macOS: allow `labtether-screen-helper` under System Settings > Privacy & Security, in Screen & System Audio Recording and, for typing and clicking, in Accessibility.
 - Windows: windows of programs that run as administrator are shown and do not take keys and clicks.
 
 ### With a VNC server

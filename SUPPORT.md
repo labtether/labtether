@@ -19,7 +19,7 @@ How to get help with LabTether, and what to put in a report.
 ## What to include
 
 - LabTether version or commit
-- What it runs on: Docker Compose, the Home Assistant add-on or another way
+- What it runs on: Docker Compose, a container, or directly on Linux
 - Which part: Hub, browser, desktop app, agent, CLI, iOS app or Home Assistant
   integration
 - Operating system and processor, and the browser version if it matters
