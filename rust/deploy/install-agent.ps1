@@ -3,7 +3,7 @@
 Installs the LabTether agent on Windows and connects it to a Hub.
 
 .DESCRIPTION
-Run it in PowerShell as an administrator. The agent runs as the scheduled task
+Run it in PowerShell as an administrator. The agent runs as the Windows service
 "LabTetherAgent" from the next start of Windows on, and right away. To update by hand,
 run the script again with -HubUrl.
 
@@ -25,7 +25,7 @@ Folder with the release files. The default is GitHub.
 .PARAMETER DryRun
 Show what would be done, change nothing.
 .PARAMETER Uninstall
-Remove the program and its task, keep the settings.
+Remove the program and its service, keep the settings.
 #>
 param(
     [string]$HubUrl = "",
@@ -45,7 +45,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
-$TaskName = "LabTetherAgent"
+$ServiceName = "LabTetherAgent"
 # The helper for Remote View starts with the session of each person who signs in.
 $ScreenTaskName = "LabTetherScreen"
 $WaitSeconds = 30
@@ -206,22 +206,49 @@ function Assert-Administrator {
     }
 }
 
-function Remove-AgentTask {
-    foreach ($name in @($TaskName, $ScreenTaskName)) {
+function Remove-AgentService {
+    # Remove any legacy LabTetherAgent scheduled task and the screen helper logon task.
+    foreach ($name in @($ServiceName, $ScreenTaskName)) {
         if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) {
-            Stop-ScheduledTask -TaskName $name
+            Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
             Unregister-ScheduledTask -TaskName $name -Confirm:$false
         }
     }
-    # Earlier versions of this script made a service with the same name.
-    if (Get-Service -Name $TaskName -ErrorAction SilentlyContinue) {
-        Stop-Service -Name $TaskName -Force -ErrorAction SilentlyContinue
-        sc.exe delete $TaskName | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "Could not remove the old $TaskName service." }
+    $hadService = $false
+    if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
+        $hadService = $true
+        Stop-Service -Name $ServiceName -Force -ErrorAction SilentlyContinue
+        $stopDeadline = (Get-Date).AddSeconds(15)
+        while ((Get-Date) -lt $stopDeadline) {
+            $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+            if (-not $svc -or $svc.Status -eq "Stopped") { break }
+            Start-Sleep -Milliseconds 250
+        }
+        & "$env:SystemRoot\System32\sc.exe" delete $ServiceName | Out-Null
+        if ($LASTEXITCODE -notin @(0, 1060, 1072)) {
+            throw "Could not remove the existing $ServiceName service (sc.exe exit $LASTEXITCODE)."
+        }
     }
-    Get-Process -Name "labtether-agent-rs", "labtether-screen-helper" -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -in @($DestBinary, $DestHelper) } |
-        ForEach-Object { Stop-Process -Id $_.Id -Force; $_.WaitForExit(5000) | Out-Null }
+    # Terminate any lingering binaries (including aside-*.exe from self-updates and legacy 2.0 agents)
+    # after sc.exe delete so SCM recovery does not restart them and DELETE_PENDING completes promptly.
+    $updatePrefix = "$UpdateDir\"
+    Get-Process -ErrorAction SilentlyContinue |
+        Where-Object {
+            $_.Path -and (
+                $_.Path -in @($DestBinary, $DestHelper, "$InstallDir\labtether-agent.exe") -or
+                $_.Path.StartsWith($updatePrefix, [StringComparison]::OrdinalIgnoreCase)
+            )
+        } |
+        ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue; $_.WaitForExit(5000) | Out-Null }
+    if ($hadService) {
+        $delDeadline = (Get-Date).AddSeconds(15)
+        while ((Get-Date) -lt $delDeadline -and (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue)) {
+            Start-Sleep -Milliseconds 250
+        }
+        if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
+            throw "Timed out waiting for Windows to finish deleting the existing $ServiceName service."
+        }
+    }
 }
 
 function Get-ExpectedHash([string]$SumsPath, [string]$Name) {
@@ -290,25 +317,18 @@ function Restore-OldAccess {
     return $true
 }
 
-function Register-AgentTask {
-    # Each start of the task begins a new log. The agent starts again when it stops. While an
-    # update is open, the earlier program decides before each start which one that is.
-    $previous = "$UpdateDir\previous.exe"
-    $start = "((if exist `"$previous`" `"$previous`" start-guard) & `"$DestBinary`" & ping -n 6 127.0.0.1 >nul)"
-    $command = "/d /q /s /c `"set `"LABTETHER_SERVICE=task`" & (for /l %i in (1,0,2) do $start) > `"$LogFile`" 2>&1`""
-    $task = @{
-        TaskName  = $TaskName
-        Action    = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -Argument $command
-        Trigger   = New-ScheduledTaskTrigger -AtStartup
-        Principal = New-ScheduledTaskPrincipal -UserId "S-1-5-18" -LogonType ServiceAccount -RunLevel Highest
-        Settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-            -StartWhenAvailable -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero)
-    }
-    Register-ScheduledTask @task -Force | Out-Null
-    Start-ScheduledTask -TaskName $TaskName
+function Register-AgentService {
+    $binPath = "`"$DestBinary`" service run"
+    New-Service -Name $ServiceName -BinaryPathName $binPath -DisplayName "LabTether Agent" `
+        -Description "LabTether host monitoring and management agent" -StartupType Automatic | Out-Null
+    & "$env:SystemRoot\System32\sc.exe" failure $ServiceName reset= 86400 actions= restart/2000/restart/5000/restart/10000 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Could not configure recovery for $ServiceName." }
+    & "$env:SystemRoot\System32\sc.exe" failureflag $ServiceName 1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Could not enable failure recovery flag for $ServiceName." }
+    Start-Service -Name $ServiceName
 
     if (-not $NoRemoteView -and (Test-Path -LiteralPath $DestHelper)) {
-        # Runs as the person, without a window of its own and without more rights than they have.
+        # Runs in the interactive session of each signed-in user (Session 0 services cannot capture screens).
         $loop = "for /l %i in (1,0,2) do (`"$DestHelper`" & ping -n 11 127.0.0.1 >nul)"
         $screen = @{
             TaskName  = $ScreenTaskName
@@ -327,11 +347,11 @@ if (-not [IO.Path]::IsPathRooted($InstallDir) -or $InstallDir -match '["%&|<>^\r
 
 if ($Uninstall) {
     if ($DryRun) {
-        Write-Output "Would remove $DestBinary and the tasks $TaskName and $ScreenTaskName, and keep $ConfigDir."
+        Write-Output "Would remove $DestBinary, the $ServiceName service and the $ScreenTaskName task, and keep $ConfigDir."
         return
     }
     Assert-Administrator
-    Remove-AgentTask
+    Remove-AgentService
     foreach ($path in @($DestBinary, $DestHelper, $StatusFile, $UpdateDir)) {
         if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
     }
@@ -421,7 +441,7 @@ try {
     # Closed to other accounts first, so that nothing can be added after the check.
     Set-AdminOnlyAccess $ConfigDir
     Assert-AdminOwnedTree $ConfigDir
-    Remove-AgentTask
+    Remove-AgentService
     # An earlier run was cut off, for example by a power failure.
     if (Test-Path -LiteralPath $OldAccess) { Restore-OldAccess | Out-Null }
     if ($Token -and (Test-Path -LiteralPath $Credential)) {
@@ -441,7 +461,7 @@ try {
     if (Test-Path -LiteralPath $UpdateDir) { Remove-Item -LiteralPath $UpdateDir -Recurse -Force }
     Copy-Item -LiteralPath $newBinary -Destination $DestBinary -Force
     if (-not $NoRemoteView) { Copy-Item -LiteralPath $newHelper -Destination $DestHelper -Force }
-    Register-AgentTask
+    Register-AgentService
 
     Write-Output "Installed agent $Version. Connecting to $HubUrl"
     & $DestBinary status --wait $WaitSeconds
@@ -455,14 +475,14 @@ try {
 } finally {
     # Whatever stopped this script before the new token worked, the device keeps its access.
     if ($switching -and (Test-Path -LiteralPath $OldAccess)) {
-        Remove-AgentTask
+        Remove-AgentService
         if (Restore-OldAccess) {
             Write-Output "This device keeps the access it had."
         } else {
             Write-Output "This device has its new access. The agent keeps trying. Log: $LogCommand"
         }
         if (Test-Path -LiteralPath $StatusFile) { Remove-Item -LiteralPath $StatusFile -Force }
-        if (Test-Path -LiteralPath $DestBinary) { Register-AgentTask }
+        if (Test-Path -LiteralPath $DestBinary) { Register-AgentService }
     }
     Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
 }

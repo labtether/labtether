@@ -205,6 +205,15 @@ root_only /
         self.assertIn("labtether-v3-postgres", pg_compose)
         self.assertIn("@labtether-v3-postgres:5432/", pg_compose)
 
+    def test_windows_installer_registers_native_service_with_recovery(self):
+        # Risk: reverting install-agent.ps1 to a cmd.exe task or omitting failureflag 1
+        # breaks native SCM service startup and non-crash self-update recovery.
+        script = (REPO / "rust/deploy/install-agent.ps1").read_text(encoding="utf-8")
+        self.assertIn("New-Service -Name $ServiceName", script)
+        self.assertIn('"`"$DestBinary`" service run"', script)
+        self.assertIn("failureflag $ServiceName 1", script)
+        self.assertIn("Unregister-ScheduledTask", script)
+
 
 if __name__ == "__main__":
     unittest.main()

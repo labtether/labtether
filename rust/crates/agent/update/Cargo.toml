@@ -21,6 +21,9 @@ tokio = { workspace = true, features = ["rt", "time"] }
 [target.'cfg(unix)'.dependencies]
 rustix.workspace = true
 
+[target.'cfg(target_os = "windows")'.dependencies]
+labtether-agent-windows-sys.workspace = true
+
 [dev-dependencies]
 labtether-release-trust = { workspace = true, features = ["signing"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread"] }
