@@ -149,4 +149,40 @@ impl AppState {
     pub fn key(&self) -> &KeySlot {
         &self.key
     }
+
+    /// Builds a [`PgDomainSummary`] from already-hydrated in-memory managers without
+    /// running redundant full-table queries at startup.
+    pub(super) fn hydrated_domain_summary(&self) -> PgDomainSummary {
+        let users = self
+            .accounts
+            .service()
+            .list_users()
+            .map(|u| u.len())
+            .unwrap_or(0);
+        let groups = self
+            .groups
+            .read()
+            .map(|g| g.list_groups().len())
+            .unwrap_or(0);
+        let topology_edges = self.edges.list().len();
+        let (alert_rules, open_incidents) = self
+            .alerting
+            .read()
+            .map(|a| {
+                (
+                    a.list_rules().len(),
+                    a.list_incidents(Some(labtether_hub_core::alerting::IncidentState::Open))
+                        .len(),
+                )
+            })
+            .unwrap_or((0, 0));
+        PgDomainSummary {
+            users,
+            groups,
+            topology_edges,
+            alert_rules,
+            open_incidents,
+            ..PgDomainSummary::default()
+        }
+    }
 }

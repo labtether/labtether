@@ -9,6 +9,7 @@ mod silences;
 #[cfg(test)]
 mod tests;
 
+use std::collections::VecDeque;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use axum::http::{HeaderMap, StatusCode};
@@ -56,7 +57,7 @@ pub(super) struct AdminRecords {
     next_id: u64,
     pub(super) rules: Vec<AlertRule>,
     pub(super) silences: Vec<AlertSilence>,
-    pub(super) logs: Vec<LogEntry>,
+    pub(super) logs: VecDeque<LogEntry>,
 }
 
 impl AdminRecords {
@@ -135,7 +136,7 @@ impl AdminApiState {
         let mut guard = self.inner.write().unwrap_or_else(PoisonError::into_inner);
         guard.rules = rules;
         guard.silences = silences;
-        guard.logs = logs;
+        guard.logs = logs.into();
         guard.advance_id_past_existing();
     }
 
@@ -254,11 +255,11 @@ pub(crate) fn highest_suffix<T: AsRef<str>>(ids: impl IntoIterator<Item = T>) ->
         .unwrap_or(0)
 }
 
-pub(super) fn push_cap<T>(buf: &mut Vec<T>, item: T) {
+pub(super) fn push_cap<T>(buf: &mut VecDeque<T>, item: T) {
     if buf.len() >= MAX_RECORDS {
-        buf.remove(0);
+        buf.pop_front();
     }
-    buf.push(item);
+    buf.push_back(item);
 }
 
 pub(super) fn err(st: StatusCode, code: &str, msg: &str) -> Response {

@@ -5,6 +5,7 @@ use std::fmt;
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Duration;
 
+mod clients;
 mod connection;
 mod poll;
 #[cfg(test)]
@@ -226,6 +227,7 @@ pub struct CollectorSupervisor {
     targets: Arc<RwLock<BTreeMap<String, ConnectorTarget>>>,
     statuses: Arc<RwLock<BTreeMap<String, ConnectorPollStatus>>>,
     connections: Arc<RwLock<BTreeMap<String, ConnectionTarget>>>,
+    clients: clients::ClientCache,
     inventory: Inventory,
     /// Answers of connections are kept one at a time.
     settling: Arc<AsyncMutex<()>>,
@@ -243,6 +245,7 @@ impl CollectorSupervisor {
             targets: Arc::new(RwLock::new(BTreeMap::new())),
             statuses: Arc::new(RwLock::new(BTreeMap::new())),
             connections: Arc::default(),
+            clients: clients::ClientCache::default(),
             inventory: Inventory::default(),
             settling: Arc::default(),
             timeout: DEFAULT_POLL_TIMEOUT,
@@ -302,6 +305,7 @@ impl CollectorSupervisor {
             enabled: true,
         };
         let _ = write_lock(&self.synthetics).register(check);
+        self.clients.remove(&id);
         write_lock(&self.targets).insert(id, target);
         Ok(())
     }
@@ -309,6 +313,7 @@ impl CollectorSupervisor {
     /// Forgets a Docker host, its last result and its device.
     pub async fn remove_docker_target(&self, id: &str) -> Result<(), StoreError> {
         write_lock(&self.targets).remove(id);
+        self.clients.remove(id);
         write_lock(&self.statuses).remove(id);
         write_lock(&self.synthetics).remove(id);
         self.store.remove_asset(&poll::docker_asset_id(id)).await
@@ -342,9 +347,10 @@ impl CollectorSupervisor {
         let mut tasks = JoinSet::new();
         for target in targets {
             let permit_pool = Arc::clone(&semaphore);
+            let clients = self.clients.clone();
             tasks.spawn(async move {
                 let _permit = permit_pool.acquire_owned().await.ok()?;
-                Some(poll::poll_target_bounded(target, timeout, now_unix).await)
+                Some(poll::poll_target_bounded(target, timeout, now_unix, &clients).await)
             });
         }
         let mut results = Vec::new();

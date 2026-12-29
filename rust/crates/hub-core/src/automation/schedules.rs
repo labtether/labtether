@@ -287,6 +287,13 @@ impl ScheduleManager {
             .ok_or_else(|| AutomationError::ScheduleNotFound(key.to_owned()))
     }
 
+    /// Returns `true` when at least one enabled schedule is due at `now_unix`.
+    pub fn has_due(&self, now_unix: i64) -> bool {
+        self.tasks
+            .values()
+            .any(|task| task.enabled && task.next_run_unix.is_some_and(|next| next <= now_unix))
+    }
+
     /// Claims up to `max_claims` enabled schedules whose `next_run_unix <= now_unix`.
     /// Each task advances strictly past `now_unix` to avoid replay storms after downtime.
     pub fn claim_due(

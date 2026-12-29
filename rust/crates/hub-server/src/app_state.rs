@@ -408,9 +408,9 @@ impl AppState {
 
     /// Hydrates all sub-routers and shared domain managers from PostgreSQL on startup.
     pub async fn hydrate_from_postgres(&self) -> Result<PgDomainSummary, String> {
-        let Some(pg) = &self.pg else {
+        if self.pg.is_none() {
             return Ok(PgDomainSummary::default());
-        };
+        }
         self.audit.hydrate_from_pg().await?;
         self.edges.hydrate_from_pg().await?;
         self.incidents.hydrate_from_pg().await?;
@@ -424,7 +424,7 @@ impl AppState {
         self.v2_compat.hydrate_from_pg().await?;
         self.notifications.hydrate_from_pg().await?;
         self.parity.hydrate_from_pg().await?;
-        pg.load_domain_summary().await
+        Ok(self.hydrated_domain_summary())
     }
 
     /// Whether the database holds something that only the Hub's own key opens.

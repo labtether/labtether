@@ -60,6 +60,8 @@ impl AppState {
                 .spawn(self.events().subscribe(), shutdown.clone()),
             self.agent_updates().spawn(shutdown.clone()),
             self.incidents().clone().spawn(shutdown.clone()),
+            self.parity()
+                .spawn_live_activities(self.incidents().subscribe(), shutdown.clone()),
             self.recordings().clone().spawn(shutdown.clone()),
         ];
         let scheduler = SchedulerDaemon::from_config(

@@ -145,10 +145,15 @@ impl Devices {
     pub async fn find(&self, asset_id: &str) -> Option<StoredAsset> {
         let canonical = canonical_enrollment_asset_id(asset_id);
         let wanted = asset_id.trim();
-        let assets = self.list().await.ok()?;
-        assets
-            .into_iter()
-            .find(|asset| asset.asset_id == canonical || asset.asset_id == wanted)
+        if let Ok(Some(asset)) = self.store.get_asset(&canonical).await {
+            return Some(asset);
+        }
+        if wanted != canonical
+            && let Ok(Some(asset)) = self.store.get_asset(wanted).await
+        {
+            return Some(asset);
+        }
+        None
     }
 
     /// Closes the connection of every agent.

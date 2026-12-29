@@ -135,11 +135,22 @@ pub async fn apply_device_status(
     suppressed: bool,
     now: i64,
 ) -> Result<Option<StoredAlert>, StoreError> {
+    let existing = store.get_alert(&asset.asset_id).await?;
+    apply_device_status_with(store, asset, existing, summary, suppressed, now).await
+}
+
+/// Like [`apply_device_status`], reusing a pre-fetched alert row so periodic sweeps
+/// avoid one `get_alert` query per device.
+pub async fn apply_device_status_with(
+    store: &dyn HubStore,
+    asset: &StoredAsset,
+    existing: Option<StoredAlert>,
+    summary: &str,
+    suppressed: bool,
+    now: i64,
+) -> Result<Option<StoredAlert>, StoreError> {
     let status = asset.status.trim().to_ascii_lowercase();
-    let open = store
-        .get_alert(&asset.asset_id)
-        .await?
-        .filter(|alert| alert.active);
+    let open = existing.filter(|alert| alert.active);
     let changed = if is_alert_status(&status) {
         match open {
             Some(mut alert) => {
@@ -193,8 +204,22 @@ pub async fn apply_rules(
     suppressed: bool,
     now: i64,
 ) -> Result<Option<StoredAlert>, StoreError> {
-    let open = store.get_alert(&asset.asset_id).await?;
-    let open = open.filter(|alert| alert.active);
+    let existing = store.get_alert(&asset.asset_id).await?;
+    apply_rules_with(store, asset, existing, standing, measured, suppressed, now).await
+}
+
+/// Like [`apply_rules`], reusing a pre-fetched alert row so periodic sweeps avoid one
+/// `get_alert` query per online device.
+pub async fn apply_rules_with(
+    store: &dyn HubStore,
+    asset: &StoredAsset,
+    existing: Option<StoredAlert>,
+    standing: Standing,
+    measured: bool,
+    suppressed: bool,
+    now: i64,
+) -> Result<Option<StoredAlert>, StoreError> {
+    let open = existing.filter(|alert| alert.active);
     if let Some(alert) = &open
         && AlertKind::of_summary(&alert.summary) != AlertKind::Rule
     {

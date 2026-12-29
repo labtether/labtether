@@ -263,9 +263,9 @@ pub(super) async fn create_service(
     if let Some(pg) = &state.pg {
         let asset_exists = match &state.store {
             Some(store) => store
-                .list_assets()
+                .get_asset(&record.asset_id)
                 .await
-                .map(|list| list.iter().any(|a| a.asset_id == record.asset_id))
+                .map(|found| found.is_some())
                 .unwrap_or(false),
             None => false,
         };

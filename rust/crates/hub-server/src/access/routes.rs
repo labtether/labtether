@@ -14,6 +14,8 @@ pub(super) enum Need {
     /// `<area>:<read|write|run>`. `groups:write` can change which devices a schedule or
     /// action reaches, because both can target a group.
     Scope(String),
+    /// Any one of the listed scopes allows entry; handlers check narrower per-operation scopes.
+    AnyScope(&'static [&'static str]),
     /// The scope, and more than a viewer: text from inside a device can hold passwords.
     Inside(String),
     /// An admin whose token is not limited by scopes.
@@ -69,7 +71,8 @@ fn needed_v2(method: &Method, segments: &[&str]) -> Need {
         ["users" | "api-keys", ..] if *method != Method::GET => Need::Admin,
         // Decides who becomes an admin.
         ["settings", "oidc", ..] => Need::Admin,
-        ["mcp"] => scope("hub", "write"),
+        // Read-only AI keys and viewers may connect; each MCP tool checks its own data scope.
+        ["mcp"] => Need::AnyScope(&["hub:read", "hub:write"]),
         ["health", ..] => scope("hub", "read"),
         ["nodes"] => scope("assets", "read"),
         ["agents", _, "command"] => scope("shell", "run"),

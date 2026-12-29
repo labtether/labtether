@@ -6,6 +6,7 @@ mod assets_v2;
 mod device_page;
 mod docker;
 mod live_activities_pg;
+mod live_activity_worker;
 pub mod push;
 mod push_relay;
 mod web_services;

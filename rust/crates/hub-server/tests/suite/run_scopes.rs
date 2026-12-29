@@ -165,6 +165,18 @@ async fn mcp_tools_need_the_scope_of_their_data() {
     let refused = use_tool(&reads, "acknowledge_alert").await;
     assert_eq!(refused["error"]["code"], -32001, "{refused}");
     assert!(audit(&hub).await.contains("alert.acknowledged"));
+
+    // Read-only AI keys (`hub:read`) can call read tools while remaining blocked from writes.
+    let read_only = key(&hub, &["hub:read", "assets:read", "alerts:read"]).await;
+    for tool in ["list_nodes", "list_alerts", "export_snapshot_summary"] {
+        let answer = use_tool(&read_only, tool).await;
+        assert_eq!(
+            answer["result"]["isError"], false,
+            "hub:read {tool}: {answer}"
+        );
+    }
+    let denied = use_tool(&read_only, "acknowledge_alert").await;
+    assert_eq!(denied["error"]["code"], -32001, "hub:read ack: {denied}");
 }
 
 /// Risk: a command leaves no trace in the audit log, or the log keeps its password.

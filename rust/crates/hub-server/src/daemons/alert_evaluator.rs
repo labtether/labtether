@@ -1,16 +1,16 @@
 //! Periodic evaluator for stale agent heartbeats and metric alert rules.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use labtether_hub_core::HubEngine;
 use labtether_hub_core::alerting::{AlertingEngine, MetricSample, NotificationEventKind};
 use labtether_hub_core::device_alerts::{
-    AlertSuppression, apply_device_status, is_alert_status, offline_summary, status_summary,
+    AlertSuppression, apply_device_status_with, is_alert_status, offline_summary, status_summary,
 };
 use labtether_hub_core::groups::GroupManager;
-use labtether_hub_db::{HubStore, unix_now};
+use labtether_hub_db::{HubStore, StoredAlert, StoredAsset, unix_now};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -98,19 +98,50 @@ impl AlertEvaluatorDaemon {
         if self.config.heartbeat_timeout_secs < 0 {
             return Err("heartbeat_timeout_secs must be non-negative".to_owned());
         }
-
         let assets = self
             .store
             .list_assets()
             .await
             .map_err(|err| err.to_string())?;
+        self.evaluate_assets(assets, samples, now_unix).await
+    }
+
+    /// Runs one periodic sweep with a single `list_assets` + `list_alerts` pair regardless
+    /// of fleet size.
+    async fn evaluate_tick(&self, now_unix: i64) -> Result<EvaluationCycleReport, String> {
+        if self.config.heartbeat_timeout_secs < 0 {
+            return Err("heartbeat_timeout_secs must be non-negative".to_owned());
+        }
+        let assets = self
+            .store
+            .list_assets()
+            .await
+            .map_err(|err| err.to_string())?;
+        let samples = self.samples_for(&assets, now_unix);
+        self.evaluate_assets(assets, &samples, now_unix).await
+    }
+
+    async fn evaluate_assets(
+        &self,
+        mut assets: Vec<StoredAsset>,
+        samples: &[MetricSample],
+        now_unix: i64,
+    ) -> Result<EvaluationCycleReport, String> {
+        let mut alerts: HashMap<String, StoredAlert> = self
+            .store
+            .list_alerts()
+            .await
+            .map_err(|err| err.to_string())?
+            .into_iter()
+            .map(|alert| (alert.asset_id.clone(), alert))
+            .collect();
         let mut report = EvaluationCycleReport {
             checked_assets: assets.len(),
             ..EvaluationCycleReport::default()
         };
         let known: BTreeSet<String> = assets.iter().map(|asset| asset.asset_id.clone()).collect();
 
-        for mut asset in assets {
+        for asset in &mut assets {
             let age_secs = now_unix.saturating_sub(asset.last_seen_unix);
             if is_heartbeat_tracked_status(&asset.status)
                 && age_secs > self.config.heartbeat_timeout_secs
@@ -130,13 +161,17 @@ impl AlertEvaluatorDaemon {
                 report.suppressed_by_maintenance += 1;
             }
             let summary = if asset.status.trim().eq_ignore_ascii_case("offline") {
-                offline_summary(&asset, age_secs)
+                offline_summary(asset, age_secs)
             } else {
                 status_summary(&asset.status)
             };
+            let existing = alerts.get(&asset.asset_id).cloned();
             let store = self.store.as_ref();
-            let changed = apply_device_status(store, &asset, &summary, suppressed, now_unix).await;
+            let changed =
+                apply_device_status_with(store, asset, existing, &summary, suppressed, now_unix)
+                    .await;
             if let Some(alert) = changed.map_err(|err| err.to_string())? {
+                alerts.insert(alert.asset_id.clone(), alert.clone());
                 self.tell(alert);
             }
         }
@@ -166,7 +201,8 @@ impl AlertEvaluatorDaemon {
         report.metric_notifications = intents.len();
         if let Some(engine) = &self.measured_by {
             // The alert of the device says what the rules found.
-            self.apply_rules(engine, now_unix).await?;
+            self.apply_rules_for(engine, &assets, &mut alerts, now_unix)
+                .await?;
             return Ok(report);
         }
         for intent in intents {
@@ -204,8 +240,7 @@ impl AlertEvaluatorDaemon {
                         if *shutdown.borrow() {
                             break;
                         }
-                        let now = unix_now();
-                        if let Err(err) = self.evaluate_once(&self.samples(now).await, now).await {
+                        if let Err(err) = self.evaluate_tick(unix_now()).await {
                             eprintln!("labtether-hub: alerts not checked: {err}");
                         }
                     }

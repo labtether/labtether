@@ -82,6 +82,7 @@ pub trait HubStore: Send + Sync + fmt::Debug {
     fn upsert_asset(&self, asset: StoredAsset) -> StoreFuture<'_, ()>;
     /// Forgets a device and its alert. A device that does not exist is not an error.
     fn remove_asset<'a>(&'a self, asset_id: &'a str) -> StoreFuture<'a, ()>;
+    fn get_asset<'a>(&'a self, asset_id: &'a str) -> StoreFuture<'a, Option<StoredAsset>>;
     fn list_assets(&self) -> StoreFuture<'_, Vec<StoredAsset>>;
     fn upsert_alert(&self, alert: StoredAlert) -> StoreFuture<'_, ()>;
     fn get_alert<'a>(&'a self, asset_id: &'a str) -> StoreFuture<'a, Option<StoredAlert>>;
@@ -135,6 +136,14 @@ impl HubStore for MemoryStore {
             guard.assets.remove(asset_id);
             guard.alerts.remove(asset_id);
             Ok(())
+        })
+    }
+
+    fn get_asset<'a>(&'a self, asset_id: &'a str) -> StoreFuture<'a, Option<StoredAsset>> {
+        let asset_id = asset_id.to_owned();
+        Box::pin(async move {
+            let guard = self.state.read().map_err(|_| StoreError::LockPoisoned)?;
+            Ok(guard.assets.get(&asset_id).cloned())
         })
     }
 
@@ -277,6 +286,8 @@ mod tests {
         let pve = sample_asset("node-02", "pve01", "online");
         store.upsert_asset(nas.clone()).await.expect("upsert nas");
         store.upsert_asset(pve.clone()).await.expect("upsert pve");
+        assert_eq!(store.get_asset("node-01").await.unwrap(), Some(nas.clone()));
+        assert_eq!(store.get_asset("missing").await.unwrap(), None);
         store
             .upsert_alert(StoredAlert {
                 asset_id: "node-01".to_owned(),

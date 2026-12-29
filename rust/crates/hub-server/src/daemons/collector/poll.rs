@@ -3,15 +3,12 @@
 use std::fmt;
 use std::time::{Duration, Instant};
 
-use labtether_connector_docker::{DockerClient, PortainerClient};
-use labtether_connector_integrations::{HomeAssistantClient, WebServiceProbe};
-use labtether_connector_proxmox::ProxmoxClient;
-use labtether_connector_storage::{PbsClient, TrueNasClient};
 use labtether_hub_core::telemetry::MetricPoint;
 use labtether_hub_db::{NEVER_SEEN, StoredAsset};
 
 use crate::routes_connectors::docker_host_error;
 
+use super::clients::{CachedClient, ClientCache};
 use super::{ConnectorPollStatus, ConnectorTarget, MAX_ERROR_CHARS};
 
 type PollOutput = (Vec<StoredAsset>, Vec<MetricPoint>, String);
@@ -20,6 +17,7 @@ pub(super) async fn poll_target_bounded(
     target: ConnectorTarget,
     timeout: Duration,
     now_unix: i64,
+    clients: &ClientCache,
 ) -> (
     ConnectorPollStatus,
     Vec<StoredAsset>,
@@ -32,7 +30,8 @@ pub(super) async fn poll_target_bounded(
     let kind = raw_kind.to_owned();
     let secrets: Vec<String> = target.secrets().into_iter().map(str::to_owned).collect();
     let started = Instant::now();
-    let result = tokio::time::timeout(timeout, execute_poll(&target, timeout, now_unix)).await;
+    let result =
+        tokio::time::timeout(timeout, execute_poll(&target, timeout, now_unix, clients)).await;
     let latency_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
     let secret_refs: Vec<&str> = secrets.iter().map(String::as_str).collect();
     let (ok, assets, metrics, detail, last_error) = match result {
@@ -75,11 +74,12 @@ async fn execute_poll(
     target: &ConnectorTarget,
     timeout: Duration,
     now_unix: i64,
+    clients: &ClientCache,
 ) -> Result<PollOutput, String> {
     let (id, name) = (target.id().trim(), target.name().trim());
-    match target {
-        ConnectorTarget::Proxmox { config, .. } => {
-            let client = ProxmoxClient::new(config.clone()).map_err(err_string)?;
+    let cached = clients.get_or_build(target, timeout)?;
+    match (&*cached, target) {
+        (CachedClient::Proxmox(client), ConnectorTarget::Proxmox { .. }) => {
             let nodes = client.list_nodes().await.map_err(err_string)?;
             let mut assets = Vec::new();
             let mut metrics = Vec::new();
@@ -103,18 +103,7 @@ async fn execute_poll(
             let detail = format!("{} nodes", assets.len());
             Ok((assets, metrics, detail))
         }
-        ConnectorTarget::Docker {
-            base_url,
-            ca_pem,
-            identity,
-            strict_pq,
-            ..
-        } => {
-            let ca_bytes = clean_pem(ca_pem).map(str::as_bytes);
-            let client =
-                DockerClient::with_identity(base_url, ca_bytes, identity.as_ref(), *strict_pq)
-                    .map_err(err_string)?
-                    .with_timeout(timeout);
+        (CachedClient::Docker(client), ConnectorTarget::Docker { .. }) => {
             let containers = client.list_containers(true).await;
             let containers = containers.map_err(|err| docker_host_error(name, &err))?;
             let running = containers
@@ -150,18 +139,7 @@ async fn execute_poll(
                 format!("{running}/{} running", containers.len()),
             ))
         }
-        ConnectorTarget::Portainer {
-            base_url,
-            api_key,
-            ca_pem,
-            strict_pq,
-            ..
-        } => {
-            let ca_bytes = clean_pem(ca_pem).map(str::as_bytes);
-            let client =
-                PortainerClient::with_tls(base_url, api_key.as_str(), ca_bytes, *strict_pq)
-                    .map_err(err_string)?
-                    .with_timeout(timeout);
+        (CachedClient::Portainer(client), ConnectorTarget::Portainer { .. }) => {
             let assets: Vec<_> = client
                 .list_endpoints()
                 .await
@@ -188,17 +166,7 @@ async fn execute_poll(
             let detail = format!("{} endpoints", assets.len());
             Ok((assets, Vec::new(), detail))
         }
-        ConnectorTarget::TrueNas {
-            base_url,
-            api_key,
-            ca_pem,
-            strict_pq,
-            ..
-        } => {
-            let client =
-                TrueNasClient::with_tls(base_url, api_key.as_str(), clean_pem(ca_pem), *strict_pq)
-                    .map_err(err_string)?
-                    .with_timeout(timeout);
+        (CachedClient::TrueNas(client), ConnectorTarget::TrueNas { .. }) => {
             let info = client.system_info().await.map_err(err_string)?;
             let asset_id = format!("truenas:{id}");
             let metrics = info
@@ -214,23 +182,7 @@ async fn execute_poll(
             )];
             Ok((assets, metrics, detail))
         }
-        ConnectorTarget::Pbs {
-            base_url,
-            token_id,
-            token_secret,
-            ca_pem,
-            strict_pq,
-            ..
-        } => {
-            let client = PbsClient::with_tls(
-                base_url,
-                token_id.as_str(),
-                token_secret.as_str(),
-                clean_pem(ca_pem),
-                *strict_pq,
-            )
-            .map_err(err_string)?
-            .with_timeout(timeout);
+        (CachedClient::Pbs(client), ConnectorTarget::Pbs { .. }) => {
             let count = client.list_datastores().await.map_err(err_string)?.len();
             let asset_id = format!("pbs:{id}");
             let metrics = vec![metric_point(
@@ -244,14 +196,8 @@ async fn execute_poll(
             )];
             Ok((assets, metrics, format!("{count} datastores")))
         }
-        ConnectorTarget::HomeAssistant { config, .. } => {
-            let mut cfg = config.clone();
-            cfg.timeout = bounded_timeout(cfg.timeout, timeout);
-            let status = HomeAssistantClient::new(cfg)
-                .map_err(err_string)?
-                .api_status()
-                .await
-                .map_err(err_string)?;
+        (CachedClient::HomeAssistant(client), ConnectorTarget::HomeAssistant { .. }) => {
+            let status = client.api_status().await.map_err(err_string)?;
             let detail = non_empty_or(&status.message, || "online".to_owned());
             let assets = vec![build_asset(
                 format!("homeassistant:{id}"),
@@ -263,20 +209,15 @@ async fn execute_poll(
             )];
             Ok((assets, Vec::new(), detail))
         }
-        ConnectorTarget::WebService { url, config, .. } => {
-            let mut cfg = config.clone();
-            cfg.timeout = bounded_timeout(cfg.timeout, timeout);
-            let result = WebServiceProbe::new(cfg)
-                .map_err(err_string)?
-                .probe(url)
-                .await
-                .map_err(err_string)?;
+        (CachedClient::WebService(probe), ConnectorTarget::WebService { url, .. }) => {
+            let result = probe.probe(url).await.map_err(err_string)?;
             let detail = format!("HTTP {}", result.status_code);
             if !result.ok {
                 return Err(detail);
             }
             Ok((Vec::new(), Vec::new(), detail))
         }
+        _ => Err("connector client cache mismatch".to_owned()),
     }
 }
 
@@ -336,20 +277,8 @@ pub(super) fn metric_point(
     }
 }
 
-fn bounded_timeout(configured: Duration, limit: Duration) -> Duration {
-    if configured.is_zero() {
-        limit
-    } else {
-        configured.min(limit)
-    }
-}
-
 fn err_string(err: impl fmt::Display) -> String {
     err.to_string()
-}
-
-fn clean_pem(raw: &Option<String>) -> Option<&str> {
-    raw.as_deref().map(str::trim).filter(|s| !s.is_empty())
 }
 
 fn non_empty_or(value: &str, fallback: impl FnOnce() -> String) -> String {

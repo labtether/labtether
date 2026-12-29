@@ -206,6 +206,18 @@ impl JobQueue {
         Ok(job)
     }
 
+    /// Returns `true` when a job is ready to claim or has an expired lease at `now_unix`.
+    pub fn has_work(&self, now_unix: i64, lease_timeout_secs: u64) -> bool {
+        let timeout = i64::try_from(lease_timeout_secs).unwrap_or(i64::MAX);
+        self.jobs.values().any(|job| match job.status {
+            JobStatus::Queued => job.available_unix <= now_unix,
+            JobStatus::Running => job
+                .locked_unix
+                .is_some_and(|at| at.saturating_add(timeout) <= now_unix),
+            _ => false,
+        })
+    }
+
     /// Claims the highest-priority ready job, breaking ties by earliest availability then FIFO.
     pub fn claim_next(
         &mut self,
