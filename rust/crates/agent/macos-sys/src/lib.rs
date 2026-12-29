@@ -18,10 +18,15 @@
 #![cfg(target_os = "macos")]
 
 mod fs;
+#[cfg(feature = "capture")]
 pub mod input;
 pub mod layout;
 mod mach;
+#[cfg(feature = "capture")]
 pub mod screen;
+#[cfg(feature = "capture")]
+mod screen_meta;
+#[cfg(feature = "capture")]
 pub mod session;
 
 use std::ffi::{CString, c_int};

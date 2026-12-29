@@ -179,6 +179,12 @@ arboard = { version = "3.7.0", default-features = false }
 ashpd = { version = "0.14.3", default-features = false, features = ["async-io", "remote_desktop", "screencast"] }
 cosmic-text = "0.19.0"
 softbuffer = { version = "0.4.8", default-features = false, features = ["wayland", "wayland-dlopen", "x11", "x11-dlopen"] }
+windows = { version = "0.62.2", default-features = false, features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Direct3D11",
+  "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Dxgi_Common",
+] }
 windows-capture = "2.0.1"
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "wayland", "wayland-dlopen", "x11"] }
 x11rb = { version = "0.14.0", features = ["damage", "randr", "xfixes", "xkb", "xtest"] }

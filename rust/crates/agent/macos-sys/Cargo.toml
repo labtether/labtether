@@ -7,18 +7,33 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+default = []
+capture = [
+    "dep:block2",
+    "dep:dispatch2",
+    "dep:objc2",
+    "dep:objc2-app-kit",
+    "dep:objc2-core-foundation",
+    "dep:objc2-core-graphics",
+    "dep:objc2-core-media",
+    "dep:objc2-core-video",
+    "dep:objc2-foundation",
+    "dep:objc2-screen-capture-kit",
+]
+
 [target.'cfg(target_os = "macos")'.dependencies]
 libc.workspace = true
-block2.workspace = true
-dispatch2.workspace = true
-objc2.workspace = true
-objc2-app-kit.workspace = true
-objc2-core-foundation.workspace = true
-objc2-core-graphics.workspace = true
-objc2-core-media.workspace = true
-objc2-core-video.workspace = true
-objc2-foundation.workspace = true
-objc2-screen-capture-kit.workspace = true
+block2 = { workspace = true, optional = true }
+dispatch2 = { workspace = true, optional = true }
+objc2 = { workspace = true, optional = true }
+objc2-app-kit = { workspace = true, optional = true }
+objc2-core-foundation = { workspace = true, optional = true }
+objc2-core-graphics = { workspace = true, optional = true }
+objc2-core-media = { workspace = true, optional = true }
+objc2-core-video = { workspace = true, optional = true }
+objc2-foundation = { workspace = true, optional = true }
+objc2-screen-capture-kit = { workspace = true, optional = true }
 
 # The one crate allowed `unsafe`: the workspace forbids it everywhere else.
 # Every block must carry a SAFETY comment and hold one unsafe operation.

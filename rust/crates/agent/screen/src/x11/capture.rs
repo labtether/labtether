@@ -14,6 +14,7 @@ use x11rb::rust_connection::RustConnection;
 
 use super::pointer::Shape;
 use super::{Failure, next_event};
+use crate::dirty::clip_signed_rect;
 use crate::source::{Screen, Stop};
 
 const PIXEL_BYTES: usize = 4;
@@ -88,36 +89,32 @@ impl Capture {
             height: self.size.1,
         };
         let monitors = self.conn.randr_get_monitors(self.root, true)?.reply()?;
-        let monitors = monitors.monitors.iter().map(|monitor| {
-            let monitor = Rect {
-                x: monitor.x.max(0) as u32,
-                y: monitor.y.max(0) as u32,
-                width: monitor.width.into(),
-                height: monitor.height.into(),
-            };
-            monitor.overlap(whole)
-        });
-        self.monitors = monitors.filter(|monitor| !monitor.is_empty()).collect();
+        self.monitors = monitors
+            .monitors
+            .iter()
+            .filter_map(|monitor| {
+                clip_signed_rect(
+                    i32::from(monitor.x),
+                    i32::from(monitor.y),
+                    u32::from(monitor.width),
+                    u32::from(monitor.height),
+                    whole,
+                )
+            })
+            .collect();
         // From left to right, as people count them.
         self.monitors.sort_by_key(|monitor| (monitor.x, monitor.y));
         Ok(())
     }
 
-    fn take_event(&mut self, event: &Event, canvas: &mut Canvas) -> Result<(), Failure> {
+    fn take_event(
+        &mut self,
+        event: &Event,
+        canvas: &mut Canvas,
+        damaged: &mut bool,
+    ) -> Result<(), Failure> {
         match event {
-            Event::DamageNotify(_) => {
-                self.conn
-                    .damage_subtract(self.damage, x11rb::NONE, self.region)?;
-                let region = self.conn.xfixes_fetch_region(self.region)?.reply()?;
-                for part in region.rectangles {
-                    canvas.mark_stale(Rect {
-                        x: part.x.max(0) as u32,
-                        y: part.y.max(0) as u32,
-                        width: part.width.into(),
-                        height: part.height.into(),
-                    });
-                }
-            }
+            Event::DamageNotify(_) => *damaged = true,
             Event::RandrScreenChangeNotify(_) | Event::RandrNotify(_) => {
                 self.look_at_layout()?;
                 self.fit(canvas);
@@ -125,6 +122,31 @@ impl Capture {
             Event::XfixesCursorNotify(_) => self.shape = Shape::read(&self.conn)?,
             Event::Error(error) => return Err(format!("{error:?}").into()),
             _ => {}
+        }
+        Ok(())
+    }
+
+    /// Subtracts accumulated XDamage once per wakeup and clips signed rects to the screen.
+    fn drain_damage(&self, canvas: &mut Canvas) -> Result<(), Failure> {
+        self.conn
+            .damage_subtract(self.damage, x11rb::NONE, self.region)?;
+        let region = self.conn.xfixes_fetch_region(self.region)?.reply()?;
+        let bounds = Rect {
+            x: 0,
+            y: 0,
+            width: self.size.0,
+            height: self.size.1,
+        };
+        for part in region.rectangles {
+            if let Some(clipped) = clip_signed_rect(
+                i32::from(part.x),
+                i32::from(part.y),
+                u32::from(part.width),
+                u32::from(part.height),
+                bounds,
+            ) {
+                canvas.mark_stale(clipped);
+            }
         }
         Ok(())
     }
@@ -143,10 +165,14 @@ impl Capture {
         let until = Instant::now() + most;
         let kind = self.shape.kind;
         while let Some(event) = next_event(&self.conn, until)? {
-            self.take_event(&event, canvas)?;
-            // What else is there already.
+            let mut damaged = false;
+            self.take_event(&event, canvas, &mut damaged)?;
+            // Drain all already-queued events so burst DamageNotify events coalesce into one fetch.
             while let Some(event) = self.conn.poll_for_event()? {
-                self.take_event(&event, canvas)?;
+                self.take_event(&event, canvas, &mut damaged)?;
+            }
+            if damaged {
+                self.drain_damage(canvas)?;
             }
             if canvas.is_stale(area) || self.shape.kind != kind {
                 break;
@@ -185,7 +211,17 @@ impl Screen for Capture {
     }
 
     fn read(&mut self, canvas: &mut Canvas, area: Rect) -> Result<(), Stop> {
+        let bounds = Rect {
+            x: 0,
+            y: 0,
+            width: self.size.0,
+            height: self.size.1,
+        };
         for rect in canvas.take_stale(area) {
+            let rect = rect.overlap(bounds);
+            if rect.is_empty() {
+                continue;
+            }
             for y in (rect.y..rect.bottom()).step_by(ROWS as usize) {
                 let part = Rect {
                     y,

@@ -242,3 +242,48 @@ fn a_recording_shows_what_the_viewer_saw() {
     assert!(pair.is_equal());
     assert_eq!(replay.screen().pixels(), pair.client.screen().pixels());
 }
+
+/// Risk: flipping the unused alpha/padding byte in BGRx/BGRA captures causes full-screen false
+/// dirty updates, or `put_dirty` corrupts untouched blocks / panics on out-of-bounds rects.
+#[test]
+fn alpha_only_changes_are_ignored_and_put_dirty_updates_only_dirty_rects() {
+    let mut canvas = Canvas::new(160, 128);
+    let whole = canvas.whole();
+    let stride = 160 * 4;
+    let mut frame = vec![0_u8; 128 * stride];
+    for px in frame.as_chunks_mut::<4>().0 {
+        *px = [10, 20, 30, 0x00];
+    }
+    canvas.put(whole, &frame, stride);
+    assert!(!canvas.take_changed(whole).is_empty());
+    assert!(!canvas.is_changed(whole));
+
+    // Flipping only the 4th (unused/alpha) byte across the whole screen must mark nothing changed.
+    for px in frame.as_chunks_mut::<4>().0 {
+        px[3] = 0xff;
+    }
+    canvas.put(whole, &frame, stride);
+    assert!(
+        !canvas.is_changed(whole),
+        "unused 4th byte must not trigger dirty blocks"
+    );
+
+    // Mutate two pixels: one inside the dirty rect (block 0,0) and one outside (block 2,1).
+    frame[4..8].copy_from_slice(&[99, 88, 77, 0xaa]);
+    let outside = (70 * stride) + (130 * 4);
+    frame[outside..outside + 4].copy_from_slice(&[1, 2, 3, 0xff]);
+    canvas.put_dirty(
+        whole,
+        &frame,
+        stride,
+        &[rect(0, 0, 8, 8), rect(500, 500, 32, 32)],
+    );
+    let changed = canvas.take_changed(whole);
+    assert_eq!(changed, vec![rect(0, 0, 64, 64)]);
+
+    let mut out = Vec::new();
+    canvas.read(rect(1, 0, 1, 1), &mut out);
+    assert_eq!(out, vec![u32::from_le_bytes([99, 88, 77, 0])]);
+    canvas.read(rect(130, 70, 1, 1), &mut out);
+    assert_eq!(out, vec![u32::from_le_bytes([10, 20, 30, 0])]);
+}

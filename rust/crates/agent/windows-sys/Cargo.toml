@@ -7,7 +7,13 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+default = []
+capture = ["dep:windows", "dep:windows-capture"]
+
 [target.'cfg(target_os = "windows")'.dependencies]
+windows = { workspace = true, optional = true }
+windows-capture = { workspace = true, optional = true }
 windows-sys = { workspace = true, features = [
   "Win32_Foundation",
   "Win32_NetworkManagement_IpHelper",
