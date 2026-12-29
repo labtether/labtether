@@ -1,4 +1,7 @@
-//! Loopback HTTP integration tests for TrueNAS and PBS storage connectors.
+//! Loopback HTTP integration tests for TrueNAS, PBS, and Unraid storage connectors.
+
+#[path = "suite/unraid_loopback.rs"]
+mod unraid_loopback;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
