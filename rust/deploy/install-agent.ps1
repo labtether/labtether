@@ -33,7 +33,7 @@ param(
     [Alias("EnrollTokenFile")][string]$TokenFile = "",
     [string]$CaFingerprint = "",
     [string]$CaCertPath = "",
-    [string]$Version = "v3.0.0-alpha.1",
+    [string]$Version = "v3.0.0-rc.1",
     [string]$DownloadUrl = "",
     [string]$InstallDir = "$env:ProgramFiles\LabTether",
     [switch]$DryRun,
@@ -313,7 +313,7 @@ if ($Uninstall) {
     return
 }
 
-if ($Version -notmatch '^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$') { throw "-Version must look like v3.0.0-alpha.1." }
+if ($Version -notmatch '^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$') { throw "-Version must look like v3.0.0-rc.1." }
 $Version = "v" + $Version.TrimStart("v")
 if (-not $HubUrl) { throw "Give the Hub's address with -HubUrl, like https://192.0.2.10:8443." }
 $HubUrl = $HubUrl.TrimEnd("/")

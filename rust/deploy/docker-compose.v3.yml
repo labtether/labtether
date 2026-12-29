@@ -73,7 +73,7 @@ services:
           pids: 128
 
   labtether-hub-rs:
-    image: ${LABTETHER_HUB_IMAGE:-ghcr.io/labtether/labtether:v3.0.0-alpha.1}
+    image: ${LABTETHER_HUB_IMAGE:-ghcr.io/labtether/labtether:v3.0.0-rc.1}
     user: "65532:65532"
     restart: unless-stopped
     logging: *default-logging

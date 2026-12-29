@@ -80,6 +80,7 @@ class ReleaseNames(unittest.TestCase):
             "REPO_LOWER": "labtether/labtether",
             "GIT_SHA": "0" * 40,
             "IMAGE_DIGEST": "sha256:" + "0" * 64,
+            "POSTGRES_IMAGE_DIGEST": "sha256:" + "1" * 64,
         }
         # Risk: another program than the one that the release built gets the private keys.
         swapped = env | {"KEY_TOOL_SHA256": "0" * 64}
@@ -124,6 +125,27 @@ class ReleaseNames(unittest.TestCase):
             self.assertTrue(inside.endswith("-signed"), inside)
         for end in ("macos-universal", "windows-amd64.exe"):
             self.assertTrue((sealed / f"{AGENT}-3.0.1-{end}").read_text().endswith("-signed"))
+
+    def test_release_seals_digest_pinned_v3_compose(self):
+        # Risk: labtether.com/install.sh fetches docker-compose.v3.yml and rejects unpinned images.
+        sealed = self.release(sign=False)
+        compose = (sealed / "docker-compose.v3.yml").read_text(encoding="utf-8")
+        self.assertIn(
+            f"image: ${{LABTETHER_HUB_IMAGE:-ghcr.io/labtether/labtether:{VERSION}@sha256:{'0' * 64}}}",
+            compose,
+        )
+        self.assertIn(
+            f"image: ${{POSTGRES_IMAGE:-postgres:19-alpine@sha256:{'1' * 64}}}",
+            compose,
+        )
+        bad = self.start_script(
+            "scripts/ci/seal-v3-compose.sh",
+            VERSION=VERSION,
+            REPO_LOWER="labtether/labtether",
+            IMAGE_DIGEST="not-a-digest",
+            POSTGRES_IMAGE_DIGEST="sha256:" + "1" * 64,
+        )
+        self.assertNotEqual(bad.returncode, 0)
 
 
 if __name__ == "__main__":
