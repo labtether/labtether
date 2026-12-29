@@ -71,6 +71,8 @@ async fn verify_saved_actions_and_schedules(repo: &PgAutomationRepo, now: i64) {
         group_id: Some("grp-core".to_owned()),
         enabled: true,
         created_by: "admin-01".to_owned(),
+        owner_user_id: Some("usr-01".to_owned()),
+        created_by_key_id: Some("key-01".to_owned()),
         created_unix: now - 60,
         updated_unix: now - 60,
         last_run_unix: None,
@@ -115,6 +117,8 @@ async fn verify_saved_actions_and_schedules(repo: &PgAutomationRepo, now: i64) {
     assert_eq!(due.len(), 1);
     assert_eq!(due[0].id, "sch-due");
     assert_eq!(due[0].targets, vec!["nas01", "pve01"]);
+    assert_eq!(due[0].owner_user_id.as_deref(), Some("usr-01"));
+    assert_eq!(due[0].created_by_key_id.as_deref(), Some("key-01"));
 
     assert!(
         !repo
@@ -182,6 +186,8 @@ async fn verify_webhooks_and_deliveries(repo: &PgAutomationRepo, pool: &sqlx::Pg
         enabled: true,
         max_attempts: 5,
         created_by: "admin-01".to_owned(),
+        owner_user_id: Some("usr-01".to_owned()),
+        created_by_key_id: Some("key-01".to_owned()),
         created_unix: now - 20,
         updated_unix: now - 20,
         last_triggered_unix: None,
@@ -202,6 +208,8 @@ async fn verify_webhooks_and_deliveries(repo: &PgAutomationRepo, pool: &sqlx::Pg
     assert_eq!(hooks[0].name, "Ops Alert Hook");
     assert_eq!(hooks[0].created_unix, now - 20);
     assert_eq!(hooks[0].last_triggered_unix, Some(now));
+    assert_eq!(hooks[0].owner_user_id.as_deref(), Some("usr-01"));
+    assert_eq!(hooks[0].created_by_key_id.as_deref(), Some("key-01"));
     assert!(!format!("{:?}", hooks[0]).contains("enc-v1:opaque-secret"));
 
     let pending = PgWebhookDeliveryRow {

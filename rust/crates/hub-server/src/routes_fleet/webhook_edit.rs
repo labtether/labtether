@@ -18,6 +18,7 @@ use crate::edits::{
 use crate::http_util::no_store_json;
 
 use super::models::{CreateWebhookRequest, MAX_NAME_LEN, MAX_SECRET_LEN, WebhookRecord};
+use super::ownership::caller_ownership;
 use super::runs::SUCCEEDED;
 use super::validation::{normalize_events, validate_http_url};
 use super::webhooks::NOT_FOUND;
@@ -84,6 +85,7 @@ pub(super) async fn create_webhook(
         None => req.secret,
     };
     optional(&secret, "secret", MAX_SECRET_LEN)?;
+    let (owner_user_id, created_by_key_id) = caller_ownership();
     let mut record = WebhookRecord {
         id: String::new(),
         name: read_name(&req.name)?,
@@ -92,6 +94,8 @@ pub(super) async fn create_webhook(
         has_secret: !secret.is_empty(),
         enabled: req.enabled,
         created_by: access::actor(),
+        owner_user_id,
+        created_by_key_id,
         created_unix: unix_now(),
         last_triggered_unix: None,
         last_delivery: None,

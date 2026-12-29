@@ -140,6 +140,20 @@ async fn an_update_goes_back_when_the_new_container_stops() {
     assert_eq!((now.len(), now[0].name.as_str()), (1, "app"));
     assert!(now[0].id != app && now[0].running);
     assert_eq!(now[0].body["Env"], json!(["TOKEN=s3cret"]));
+
+    // Every swap records container.update.started before the outcome so mid-swap crashes stay audited.
+    let audit = get(&hub, "/api/v2/audit").await;
+    let entries = audit.as_array().expect("audit entries");
+    let app_actions: Vec<&str> = entries
+        .iter()
+        .filter(|entry| entry["target"] == "app on docker01")
+        .filter_map(|entry| entry["event_type"].as_str())
+        .collect();
+    // `/api/v2/audit` returns newest entries first.
+    assert_eq!(
+        app_actions,
+        vec!["container.update", "container.update.started"]
+    );
 }
 
 /// Risk: the old image is gone, so its command and variables count as set by the person. The new

@@ -73,6 +73,7 @@ pub use routes_realtime::{RealtimeApiState, realtime_router};
 pub use routes_stacks::{StacksApiState, stacks_router};
 pub use routes_v2_compat::{SecurityPostureResponse, V2CompatState, v2_compat_router};
 pub use routes_ws::{WsApiState, ws_router};
+pub use sign_in_limit::TrustedProxies;
 pub use startup::OwnerSetup;
 pub use test_hub::TestHub;
 pub use tls::{TlsServeLimits, serve_pq_tls, serve_pq_tls_with_limits};
@@ -120,6 +121,7 @@ pub fn router(state: AppState) -> Router {
     let agent_updates = state.agent_updates().clone();
     let incidents = state.incidents().clone();
     let recordings = state.recordings().clone();
+    let trusted_proxies = state.trusted_proxies().clone();
     let gate = AccessGate::new(
         state.api_tokens().clone(),
         state.auth().auth().clone(),
@@ -163,7 +165,7 @@ pub fn router(state: AppState) -> Router {
         .merge(incidents::router(incidents))
         .merge(recordings::router(recordings))
         .layer(axum::middleware::from_fn(not_modified::answer));
-    browser::with_cookie_sessions(gate.protect(routes))
+    browser::with_cookie_sessions(gate.protect(routes)).layer(axum::Extension(trusted_proxies))
 }
 
 #[cfg(test)]

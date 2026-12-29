@@ -9,6 +9,7 @@ use std::fs;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+use labtether_hub_server::TrustedProxies;
 use labtether_pq_crypto::{load_pem_certs, load_pem_private_key};
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 
@@ -60,6 +61,14 @@ pub fn resolve_api_token_with(get: &impl Fn(&str) -> Option<String>) -> Result<S
         return Ok(content.trim().to_owned());
     }
     Ok(String::new())
+}
+
+/// Parses `LABTETHER_TRUSTED_PROXIES` (comma-separated IPs/CIDRs). Empty means ignore forwarding headers.
+pub fn resolve_trusted_proxies_with(
+    get: &impl Fn(&str) -> Option<String>,
+) -> Result<TrustedProxies, String> {
+    let raw = non_empty_env_with(get, "LABTETHER_TRUSTED_PROXIES").unwrap_or_default();
+    TrustedProxies::parse(&raw)
 }
 
 /// Resolves the bind address honoring `LABTETHER_LISTEN_ADDR`,

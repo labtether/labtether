@@ -251,3 +251,112 @@ async fn a_server_that_hangs_up_gives_no_answer() {
     let why = tested["error"].as_str().unwrap_or_default();
     assert_eq!(why, "No answer from 127.0.0.1.", "{tested}");
 }
+
+/// Risk: two standalone Proxmox hosts that both use default node name `pve` and VMID `100`
+/// collide on asset IDs, route guest actions to the wrong host, or lose each other's assets
+/// when one connection is removed.
+#[tokio::test]
+async fn two_standalone_proxmox_hosts_with_same_node_and_vmid_do_not_collide() {
+    let pve_a = FakeServer::proxmox_standalone("pve", 100, "vm100-a").await;
+    let pve_b = FakeServer::proxmox_standalone("pve", 100, "vm100-b").await;
+    let hub = start().await;
+
+    let mut cfg_a = proxmox(&pve_a.address());
+    cfg_a["name"] = json!("Rack A");
+    let mut cfg_b = proxmox(&pve_b.address());
+    cfg_b["name"] = json!("Rack B");
+
+    let (status_a, added_a) = send(&hub, Method::POST, CONNECTIONS, cfg_a).await;
+    assert_eq!(status_a, StatusCode::CREATED, "{added_a}");
+    let (status_b, added_b) = send(&hub, Method::POST, CONNECTIONS, cfg_b).await;
+    assert_eq!(status_b, StatusCode::CREATED, "{added_b}");
+
+    let id_a = added_a["id"].as_str().expect("id a");
+    let id_b = added_b["id"].as_str().expect("id b");
+    assert_ne!(id_a, id_b);
+
+    let nodes = get(&hub, "/api/v2/nodes").await;
+    let nodes = nodes.as_array().expect("nodes");
+    assert_eq!(
+        nodes.len(),
+        4,
+        "two pve nodes + two VM 100 guests: {nodes:?}"
+    );
+
+    let vm_a_id = format!("proxmox:{id_a}:qemu:100");
+    let vm_b_id = format!("proxmox:{id_b}:qemu:100");
+    let node_a_id = format!("proxmox:{id_a}:node:pve");
+    let node_b_id = format!("proxmox:{id_b}:node:pve");
+    for expected in [&node_a_id, &node_b_id, &vm_a_id, &vm_b_id] {
+        assert!(
+            nodes
+                .iter()
+                .any(|item| item["asset_id"] == expected.as_str()),
+            "missing {expected} in {nodes:?}"
+        );
+    }
+
+    // Stopping VM 100 on Rack A must leave VM 100 on Rack B running.
+    let (status, error) = call(
+        &hub,
+        HUB_TOKEN,
+        Method::POST,
+        &format!("/api/v2/guests/{vm_a_id}/stop"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{error}");
+    assert_eq!(device(&hub, "vm100-a").await["status"], "stopped");
+    assert_eq!(device(&hub, "vm100-b").await["status"], "online");
+
+    let storage = get(&hub, "/api/v2/storage").await;
+    assert_eq!(storage.as_array().map(Vec::len), Some(2), "{storage}");
+    let edges = get(&hub, "/api/v2/edges").await;
+    assert_eq!(edges.as_array().map(Vec::len), Some(2), "{edges}");
+
+    // Removing Rack A removes only Rack A's node, guest, storage, and edge.
+    let (status, _) = call(
+        &hub,
+        HUB_TOKEN,
+        Method::DELETE,
+        &format!("{CONNECTIONS}/{id_a}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let remaining = get(&hub, "/api/v2/nodes").await;
+    let remaining_ids: Vec<&str> = remaining
+        .as_array()
+        .expect("nodes")
+        .iter()
+        .filter_map(|item| item["asset_id"].as_str())
+        .collect();
+    assert_eq!(remaining_ids.len(), 2, "{remaining_ids:?}");
+    assert!(remaining_ids.contains(&node_b_id.as_str()));
+    assert!(remaining_ids.contains(&vm_b_id.as_str()));
+    let storage = get(&hub, "/api/v2/storage").await;
+    assert_eq!(storage.as_array().map(Vec::len), Some(1), "{storage}");
+    assert_eq!(storage[0]["asset_id"], node_b_id);
+    let edges = get(&hub, "/api/v2/edges").await;
+    assert_eq!(edges.as_array().map(Vec::len), Some(1), "{edges}");
+
+    // Removing Rack B leaves zero leftovers.
+    let (status, _) = call(
+        &hub,
+        HUB_TOKEN,
+        Method::DELETE,
+        &format!("{CONNECTIONS}/{id_b}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    for list in [
+        CONNECTIONS,
+        "/api/v2/nodes",
+        "/api/v2/storage",
+        "/api/v2/edges",
+    ] {
+        assert_eq!(get(&hub, list).await, json!([]), "{list}");
+    }
+}

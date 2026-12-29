@@ -106,7 +106,12 @@ async fn set_disabled(s: &AdminApiState, id: &str, h: &HeaderMap, disabled: bool
         return unauthorized();
     }
     match s.accounts.set_user_disabled(id, disabled).await {
-        Ok(user) => Json(user_record(&s.accounts, user)).into_response(),
+        Ok(user) => {
+            if disabled && let Some(fleet) = &s.fleet {
+                fleet.disable_for_user(&user.id, &access::actor()).await;
+            }
+            Json(user_record(&s.accounts, user)).into_response()
+        }
         Err(failure) => refused(failure),
     }
 }
@@ -169,7 +174,12 @@ pub(super) async fn delete_key(
         return unauthorized();
     }
     match s.accounts.delete_key(&id).await {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Ok(()) => {
+            if let Some(fleet) = &s.fleet {
+                fleet.disable_for_key(&id, &access::actor()).await;
+            }
+            StatusCode::NO_CONTENT.into_response()
+        }
         Err(failure) => refused(failure),
     }
 }

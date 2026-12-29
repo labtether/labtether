@@ -297,6 +297,8 @@ async fn seed_all_repos(
             enabled: true,
             max_attempts: 5,
             created_by: "usr-ops-01".to_owned(),
+            owner_user_id: Some("usr-ops-01".to_owned()),
+            created_by_key_id: None,
             created_unix: now,
             updated_unix: now,
             last_triggered_unix: None,

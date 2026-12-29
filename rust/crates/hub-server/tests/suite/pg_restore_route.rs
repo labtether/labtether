@@ -6,8 +6,8 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use http::header::AUTHORIZATION;
 use http::{Method, StatusCode};
-use labtether_hub_db::PostgresStore;
 use labtether_hub_db::pg_test_db::TestPgDb;
+use labtether_hub_db::{InstanceLockError, PgInstanceLock, PostgresStore};
 use labtether_hub_server::TestHub;
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
@@ -49,6 +49,14 @@ async fn a_restored_backup_counts_from_the_next_start_and_is_not_overwritten() {
         return;
     };
     let hub = start(&db).await;
+    let instance_lock = PgInstanceLock::try_acquire(db.database_url())
+        .await
+        .expect("acquire hub instance lock");
+    hub.state.attach_instance_lock(instance_lock).await;
+    assert!(matches!(
+        PgInstanceLock::try_acquire(db.database_url()).await,
+        Err(InstanceLockError::Busy)
+    ));
     add_user(&hub, "alice").await;
     let export = "/api/v2/backup/export";
     let (status, backup) = call(&hub, HUB_TOKEN, Method::GET, export, None).await;
@@ -94,6 +102,11 @@ async fn a_restored_backup_counts_from_the_next_start_and_is_not_overwritten() {
     }
     let (status, _) = call(&hub, "", Method::GET, "/healthz", None).await;
     assert_eq!(status, StatusCode::OK);
+    // After a completed restore the Hub released its instance lock so a new Hub can start.
+    let next_lock = PgInstanceLock::try_acquire(db.database_url())
+        .await
+        .expect("instance lock released after restore");
+    next_lock.release().await;
     drop(hub);
 
     let hub = start(&db).await;

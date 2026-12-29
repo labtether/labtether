@@ -2,7 +2,7 @@
 
 use sqlx::Postgres;
 
-use crate::pg_automation::{PgAutomationRepo, PgWebhookDeliveryRow};
+use crate::pg_automation::{PgAutomationRepo, PgJobRow, PgWebhookDeliveryRow};
 use crate::store::StoreError;
 
 /// When a saved action last ran and how it ended.
@@ -79,6 +79,30 @@ impl PgAutomationRepo {
         Ok(result.rows_affected() > 0)
     }
 
+    /// Turns a webhook on or off and updates its creator ownership columns.
+    pub async fn set_webhook_enabled_with_owner(
+        &self,
+        id: &str,
+        enabled: bool,
+        owner_user_id: Option<&str>,
+        created_by_key_id: Option<&str>,
+        now_unix: i64,
+    ) -> Result<bool, StoreError> {
+        let result = sqlx::query::<Postgres>(
+            "UPDATE webhooks \
+             SET enabled = $2, owner_user_id = $3, created_by_key_id = $4, updated_unix = $5 \
+             WHERE id = $1",
+        )
+        .bind(id)
+        .bind(enabled)
+        .bind(owner_user_id)
+        .bind(created_by_key_id)
+        .bind(now_unix)
+        .execute(self.pool())
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
     /// Stores when a webhook was last sent.
     pub async fn set_webhook_triggered(
         &self,
@@ -127,5 +151,128 @@ impl PgAutomationRepo {
         .execute(self.pool())
         .await?;
         Ok(result.rows_affected())
+    }
+
+    pub async fn enqueue_job(&self, job: &PgJobRow) -> Result<(), StoreError> {
+        sqlx::query::<Postgres>(
+            "INSERT INTO job_queue (id, kind, priority, status, payload, attempts, max_attempts, \
+                 last_error, available_unix, locked_unix, lock_token, completed_unix, \
+                 cancelled_unix, created_unix, updated_unix) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+        )
+        .bind(&job.id)
+        .bind(&job.kind)
+        .bind(job.priority)
+        .bind(&job.status)
+        .bind(&job.payload)
+        .bind(job.attempts)
+        .bind(job.max_attempts)
+        .bind(&job.last_error)
+        .bind(job.available_unix)
+        .bind(job.locked_unix)
+        .bind(&job.lock_token)
+        .bind(job.completed_unix)
+        .bind(job.cancelled_unix)
+        .bind(job.created_unix)
+        .bind(job.updated_unix)
+        .execute(self.pool())
+        .await?;
+        Ok(())
+    }
+
+    /// Atomically claims the highest-priority ready job using `FOR UPDATE SKIP LOCKED`.
+    pub async fn claim_next_job(
+        &self,
+        now_unix: i64,
+        lease_token: &str,
+    ) -> Result<Option<PgJobRow>, StoreError> {
+        let row = sqlx::query_as::<Postgres, PgJobRow>(
+            "WITH candidate AS ( \
+                 SELECT id FROM job_queue \
+                 WHERE status = 'queued' AND available_unix <= $1 \
+                 ORDER BY priority DESC, available_unix ASC, created_unix ASC, id ASC \
+                 LIMIT 1 FOR UPDATE SKIP LOCKED \
+             ) \
+             UPDATE job_queue AS j \
+             SET status = 'running', attempts = j.attempts + 1, locked_unix = $1, \
+                 lock_token = $2, updated_unix = $1 \
+             FROM candidate WHERE j.id = candidate.id \
+             RETURNING j.id, j.kind, j.priority, j.status, j.payload, j.attempts, j.max_attempts, \
+                 j.last_error, j.available_unix, j.locked_unix, j.lock_token, j.completed_unix, \
+                 j.cancelled_unix, j.created_unix, j.updated_unix",
+        )
+        .bind(now_unix)
+        .bind(lease_token)
+        .fetch_optional(self.pool())
+        .await?;
+        Ok(row)
+    }
+
+    pub async fn complete_job(
+        &self,
+        id: &str,
+        lease_token: &str,
+        now_unix: i64,
+    ) -> Result<bool, StoreError> {
+        let result = sqlx::query::<Postgres>(
+            "UPDATE job_queue SET status = 'succeeded', locked_unix = NULL, lock_token = NULL, \
+                 completed_unix = $3, updated_unix = $3 \
+             WHERE id = $1 AND status = 'running' AND lock_token = $2",
+        )
+        .bind(id)
+        .bind(lease_token)
+        .bind(now_unix)
+        .execute(self.pool())
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// Fails a leased job, re-queuing it when `retry_at_unix` is set and attempts remain.
+    pub async fn fail_job(
+        &self,
+        id: &str,
+        lease_token: &str,
+        error: &str,
+        retry_at_unix: Option<i64>,
+        now_unix: i64,
+    ) -> Result<bool, StoreError> {
+        let result = sqlx::query::<Postgres>(
+            "UPDATE job_queue \
+             SET status = CASE WHEN $4::BIGINT IS NOT NULL AND attempts < max_attempts \
+                     THEN 'queued' ELSE 'failed' END, \
+                 available_unix = CASE WHEN $4::BIGINT IS NOT NULL AND attempts < max_attempts \
+                     THEN $4 ELSE available_unix END, \
+                 last_error = $3, locked_unix = NULL, lock_token = NULL, \
+                 completed_unix = CASE WHEN $4::BIGINT IS NOT NULL AND attempts < max_attempts \
+                     THEN NULL ELSE $5 END, \
+                 updated_unix = $5 \
+             WHERE id = $1 AND status = 'running' AND lock_token = $2",
+        )
+        .bind(id)
+        .bind(lease_token)
+        .bind(error)
+        .bind(retry_at_unix)
+        .bind(now_unix)
+        .execute(self.pool())
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    pub async fn list_jobs(
+        &self,
+        status_filter: Option<&str>,
+    ) -> Result<Vec<PgJobRow>, StoreError> {
+        let rows = sqlx::query_as::<Postgres, PgJobRow>(
+            "SELECT id, kind, priority, status, payload, attempts, max_attempts, last_error, \
+                 available_unix, locked_unix, lock_token, completed_unix, cancelled_unix, \
+                 created_unix, updated_unix \
+             FROM job_queue \
+             WHERE ($1::TEXT IS NULL OR status = $1) \
+             ORDER BY priority DESC, available_unix ASC, created_unix ASC, id ASC",
+        )
+        .bind(status_filter)
+        .fetch_all(self.pool())
+        .await?;
+        Ok(rows)
     }
 }

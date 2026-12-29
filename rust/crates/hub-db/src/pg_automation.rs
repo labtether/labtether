@@ -35,6 +35,10 @@ pub struct PgScheduleRow {
     pub group_id: Option<String>,
     pub enabled: bool,
     pub created_by: String,
+    #[serde(default)]
+    pub owner_user_id: Option<String>,
+    #[serde(default)]
+    pub created_by_key_id: Option<String>,
     pub created_unix: i64,
     pub updated_unix: i64,
     pub last_run_unix: Option<i64>,
@@ -58,6 +62,10 @@ pub struct PgWebhookRow {
     pub enabled: bool,
     pub max_attempts: i32,
     pub created_by: String,
+    #[serde(default)]
+    pub owner_user_id: Option<String>,
+    #[serde(default)]
+    pub created_by_key_id: Option<String>,
     pub created_unix: i64,
     pub updated_unix: i64,
     pub last_triggered_unix: Option<i64>,
@@ -185,13 +193,16 @@ impl PgAutomationRepo {
     pub async fn upsert_schedule(&self, schedule: &PgScheduleRow) -> Result<(), StoreError> {
         sqlx::query::<Postgres>(
             "INSERT INTO schedules (id, name, spec_kind, spec_value, action_id, command, targets, \
-                 group_id, enabled, created_by, created_unix, updated_unix, last_run_unix, \
-                 next_run_unix, last_run_status, last_error, last_run_job_id) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) \
+                 group_id, enabled, created_by, owner_user_id, created_by_key_id, created_unix, \
+                 updated_unix, last_run_unix, next_run_unix, last_run_status, last_error, \
+                 last_run_job_id) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19) \
              ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, spec_kind = EXCLUDED.spec_kind, \
                  spec_value = EXCLUDED.spec_value, action_id = EXCLUDED.action_id, \
                  command = EXCLUDED.command, targets = EXCLUDED.targets, group_id = EXCLUDED.group_id, \
                  enabled = EXCLUDED.enabled, created_by = EXCLUDED.created_by, \
+                 owner_user_id = EXCLUDED.owner_user_id, \
+                 created_by_key_id = EXCLUDED.created_by_key_id, \
                  updated_unix = EXCLUDED.updated_unix, last_run_unix = EXCLUDED.last_run_unix, \
                  next_run_unix = EXCLUDED.next_run_unix, last_run_status = EXCLUDED.last_run_status, \
                  last_error = EXCLUDED.last_error, last_run_job_id = EXCLUDED.last_run_job_id",
@@ -206,6 +217,8 @@ impl PgAutomationRepo {
         .bind(&schedule.group_id)
         .bind(schedule.enabled)
         .bind(&schedule.created_by)
+        .bind(&schedule.owner_user_id)
+        .bind(&schedule.created_by_key_id)
         .bind(schedule.created_unix)
         .bind(schedule.updated_unix)
         .bind(schedule.last_run_unix)
@@ -221,8 +234,9 @@ impl PgAutomationRepo {
     pub async fn list_schedules(&self) -> Result<Vec<PgScheduleRow>, StoreError> {
         let rows = sqlx::query_as::<Postgres, PgScheduleRow>(
             "SELECT id, name, spec_kind, spec_value, action_id, command, targets, group_id, \
-                 enabled, created_by, created_unix, updated_unix, last_run_unix, next_run_unix, \
-                 last_run_status, last_error, last_run_job_id \
+                 enabled, created_by, owner_user_id, created_by_key_id, created_unix, \
+                 updated_unix, last_run_unix, next_run_unix, last_run_status, last_error, \
+                 last_run_job_id \
              FROM schedules \
              ORDER BY created_unix DESC, id ASC",
         )
@@ -237,8 +251,9 @@ impl PgAutomationRepo {
     ) -> Result<Vec<PgScheduleRow>, StoreError> {
         let rows = sqlx::query_as::<Postgres, PgScheduleRow>(
             "SELECT id, name, spec_kind, spec_value, action_id, command, targets, group_id, \
-                 enabled, created_by, created_unix, updated_unix, last_run_unix, next_run_unix, \
-                 last_run_status, last_error, last_run_job_id \
+                 enabled, created_by, owner_user_id, created_by_key_id, created_unix, \
+                 updated_unix, last_run_unix, next_run_unix, last_run_status, last_error, \
+                 last_run_job_id \
              FROM schedules \
              WHERE enabled = TRUE AND next_run_unix IS NOT NULL AND next_run_unix <= $1 \
              ORDER BY next_run_unix ASC, id ASC",
@@ -270,12 +285,15 @@ impl PgAutomationRepo {
     pub async fn upsert_webhook(&self, webhook: &PgWebhookRow) -> Result<(), StoreError> {
         sqlx::query::<Postgres>(
             "INSERT INTO webhooks (id, name, url, secret_ciphertext, events, allow_private, \
-                 enabled, max_attempts, created_by, created_unix, updated_unix, last_triggered_unix) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
+                 enabled, max_attempts, created_by, owner_user_id, created_by_key_id, \
+                 created_unix, updated_unix, last_triggered_unix) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) \
              ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, url = EXCLUDED.url, \
                  secret_ciphertext = EXCLUDED.secret_ciphertext, events = EXCLUDED.events, \
                  allow_private = EXCLUDED.allow_private, enabled = EXCLUDED.enabled, \
                  max_attempts = EXCLUDED.max_attempts, created_by = EXCLUDED.created_by, \
+                 owner_user_id = EXCLUDED.owner_user_id, \
+                 created_by_key_id = EXCLUDED.created_by_key_id, \
                  updated_unix = EXCLUDED.updated_unix, last_triggered_unix = EXCLUDED.last_triggered_unix",
         )
         .bind(&webhook.id)
@@ -287,6 +305,8 @@ impl PgAutomationRepo {
         .bind(webhook.enabled)
         .bind(webhook.max_attempts)
         .bind(&webhook.created_by)
+        .bind(&webhook.owner_user_id)
+        .bind(&webhook.created_by_key_id)
         .bind(webhook.created_unix)
         .bind(webhook.updated_unix)
         .bind(webhook.last_triggered_unix)
@@ -316,7 +336,8 @@ impl PgAutomationRepo {
     pub async fn list_webhooks(&self) -> Result<Vec<PgWebhookRow>, StoreError> {
         let rows = sqlx::query_as::<Postgres, PgWebhookRow>(
             "SELECT id, name, url, secret_ciphertext, events, allow_private, enabled, \
-                 max_attempts, created_by, created_unix, updated_unix, last_triggered_unix \
+                 max_attempts, created_by, owner_user_id, created_by_key_id, created_unix, \
+                 updated_unix, last_triggered_unix \
              FROM webhooks ORDER BY created_unix DESC, id ASC",
         )
         .fetch_all(&self.pool)
@@ -378,129 +399,6 @@ impl PgAutomationRepo {
         .await?;
         Ok(())
     }
-
-    pub async fn enqueue_job(&self, job: &PgJobRow) -> Result<(), StoreError> {
-        sqlx::query::<Postgres>(
-            "INSERT INTO job_queue (id, kind, priority, status, payload, attempts, max_attempts, \
-                 last_error, available_unix, locked_unix, lock_token, completed_unix, \
-                 cancelled_unix, created_unix, updated_unix) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
-        )
-        .bind(&job.id)
-        .bind(&job.kind)
-        .bind(job.priority)
-        .bind(&job.status)
-        .bind(&job.payload)
-        .bind(job.attempts)
-        .bind(job.max_attempts)
-        .bind(&job.last_error)
-        .bind(job.available_unix)
-        .bind(job.locked_unix)
-        .bind(&job.lock_token)
-        .bind(job.completed_unix)
-        .bind(job.cancelled_unix)
-        .bind(job.created_unix)
-        .bind(job.updated_unix)
-        .execute(&self.pool)
-        .await?;
-        Ok(())
-    }
-
-    /// Atomically claims the highest-priority ready job using `FOR UPDATE SKIP LOCKED`.
-    pub async fn claim_next_job(
-        &self,
-        now_unix: i64,
-        lease_token: &str,
-    ) -> Result<Option<PgJobRow>, StoreError> {
-        let row = sqlx::query_as::<Postgres, PgJobRow>(
-            "WITH candidate AS ( \
-                 SELECT id FROM job_queue \
-                 WHERE status = 'queued' AND available_unix <= $1 \
-                 ORDER BY priority DESC, available_unix ASC, created_unix ASC, id ASC \
-                 LIMIT 1 FOR UPDATE SKIP LOCKED \
-             ) \
-             UPDATE job_queue AS j \
-             SET status = 'running', attempts = j.attempts + 1, locked_unix = $1, \
-                 lock_token = $2, updated_unix = $1 \
-             FROM candidate WHERE j.id = candidate.id \
-             RETURNING j.id, j.kind, j.priority, j.status, j.payload, j.attempts, j.max_attempts, \
-                 j.last_error, j.available_unix, j.locked_unix, j.lock_token, j.completed_unix, \
-                 j.cancelled_unix, j.created_unix, j.updated_unix",
-        )
-        .bind(now_unix)
-        .bind(lease_token)
-        .fetch_optional(&self.pool)
-        .await?;
-        Ok(row)
-    }
-
-    pub async fn complete_job(
-        &self,
-        id: &str,
-        lease_token: &str,
-        now_unix: i64,
-    ) -> Result<bool, StoreError> {
-        let result = sqlx::query::<Postgres>(
-            "UPDATE job_queue SET status = 'succeeded', locked_unix = NULL, lock_token = NULL, \
-                 completed_unix = $3, updated_unix = $3 \
-             WHERE id = $1 AND status = 'running' AND lock_token = $2",
-        )
-        .bind(id)
-        .bind(lease_token)
-        .bind(now_unix)
-        .execute(&self.pool)
-        .await?;
-        Ok(result.rows_affected() > 0)
-    }
-
-    /// Fails a leased job, re-queuing it when `retry_at_unix` is set and attempts remain.
-    pub async fn fail_job(
-        &self,
-        id: &str,
-        lease_token: &str,
-        error: &str,
-        retry_at_unix: Option<i64>,
-        now_unix: i64,
-    ) -> Result<bool, StoreError> {
-        let result = sqlx::query::<Postgres>(
-            "UPDATE job_queue \
-             SET status = CASE WHEN $4::BIGINT IS NOT NULL AND attempts < max_attempts \
-                     THEN 'queued' ELSE 'failed' END, \
-                 available_unix = CASE WHEN $4::BIGINT IS NOT NULL AND attempts < max_attempts \
-                     THEN $4 ELSE available_unix END, \
-                 last_error = $3, locked_unix = NULL, lock_token = NULL, \
-                 completed_unix = CASE WHEN $4::BIGINT IS NOT NULL AND attempts < max_attempts \
-                     THEN NULL ELSE $5 END, \
-                 updated_unix = $5 \
-             WHERE id = $1 AND status = 'running' AND lock_token = $2",
-        )
-        .bind(id)
-        .bind(lease_token)
-        .bind(error)
-        .bind(retry_at_unix)
-        .bind(now_unix)
-        .execute(&self.pool)
-        .await?;
-        Ok(result.rows_affected() > 0)
-    }
-
-    pub async fn list_jobs(
-        &self,
-        status_filter: Option<&str>,
-    ) -> Result<Vec<PgJobRow>, StoreError> {
-        let rows = sqlx::query_as::<Postgres, PgJobRow>(
-            "SELECT id, kind, priority, status, payload, attempts, max_attempts, last_error, \
-                 available_unix, locked_unix, lock_token, completed_unix, cancelled_unix, \
-                 created_unix, updated_unix \
-             FROM job_queue \
-             WHERE ($1::TEXT IS NULL OR status = $1) \
-             ORDER BY priority DESC, available_unix ASC, created_unix ASC, id ASC",
-        )
-        .bind(status_filter)
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(rows)
-    }
 }
 
 #[cfg(test)]
@@ -521,6 +419,8 @@ mod tests {
             enabled: true,
             max_attempts: 5,
             created_by: "admin-01".to_owned(),
+            owner_user_id: Some("usr-1".to_owned()),
+            created_by_key_id: Some("key-1".to_owned()),
             created_unix: 1_700_000_000,
             updated_unix: 1_700_000_000,
             last_triggered_unix: None,

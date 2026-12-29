@@ -71,7 +71,7 @@ cargo run --release -p labtether-hub-rs -- backup --output /var/lib/labtether/ba
 cargo run --release -p labtether-hub-rs -- restore --input /var/lib/labtether/backups/hub-snapshot.json
 ```
 
-Run one Hub for each database. Device connections, terminals and screens live in its memory, and v3 does not stop a second Hub on the same database.
+Run one Hub for each database. Device connections, terminals and screens live in its memory, and a second Hub on the same PostgreSQL database stops at startup.
 
 In containers, call `/usr/local/bin/labtether-hub-rs` with the same flags (`-o` and `-i` are aliases for `--output` and `--input`).
 
@@ -140,6 +140,7 @@ docker build -f rust/deploy/Dockerfile.agent -t labtether-agent-rs:local rust
 | nothing (`LABTETHER_TLS_MODE=auto`) | Makes its own CA and certificate and keeps them in the `hub-data` volume. The certificate names `localhost` and the host in `LABTETHER_EXTERNAL_URL`. |
 | `LABTETHER_TLS_CERT` and `LABTETHER_TLS_KEY` | Uses your certificate. These win over `LABTETHER_TLS_MODE`. |
 | `LABTETHER_TLS_MODE=disabled` | Serves plain HTTP. Only for a proxy on the same machine that handles HTTPS. Set `LABTETHER_EXTERNAL_URL` to the `https://` address of the proxy, or nobody can sign in with a browser. |
+| `LABTETHER_TRUSTED_PROXIES` | Comma-separated proxy IP addresses or CIDRs (for example `127.0.0.1,172.16.0.0/12`). When empty, forwarded headers are ignored. Set it behind a reverse proxy so sign-in rate limits count per client address. |
 
 To use your own certificate, copy `hub.crt`, `hub.key` and `ca.crt` into the `hub-certs` volume, readable by user `65532`, and add this to `.env`:
 

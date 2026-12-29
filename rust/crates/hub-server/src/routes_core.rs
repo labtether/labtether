@@ -17,6 +17,7 @@ use serde::Serialize;
 
 use crate::daemons::alert_rules::FRESH_SECS;
 use crate::http_util::{ApiError, extract_bearer};
+use crate::routes_v2_compat::HEALTH_CHECK_ALERT_PREFIX;
 use crate::sign_in_limit::Client;
 use crate::ws_broker::HubEvent;
 use crate::{AppState, VERSION};
@@ -115,8 +116,12 @@ pub(crate) async fn list_alerts(
     headers: HeaderMap,
 ) -> Result<Json<Vec<AlertRecord>>, ApiError> {
     let token = extract_bearer(&headers).ok_or_else(ApiError::unauthorized)?;
-    let alerts = state.engine().list_alerts(token).await;
-    let alerts = alerts.map_err(map_hub_error)?;
+    let mut alerts = state
+        .engine()
+        .list_alerts(token)
+        .await
+        .map_err(map_hub_error)?;
+    alerts.extend(state.v2_compat().health_check_alerts());
     let now = unix_now();
     let records = alerts.into_iter().map(|alert| {
         let kind = AlertKind::of_summary(&alert.summary);
@@ -148,8 +153,22 @@ pub(crate) async fn ack_alert(
     headers: HeaderMap,
 ) -> Result<Json<AlertAckResponse>, ApiError> {
     let token = extract_bearer(&headers).ok_or_else(ApiError::unauthorized)?;
-    let acked = state.engine().acknowledge_alert(token, &asset_id).await;
-    let acked = acked.map_err(map_hub_error)?;
+    let acked = if asset_id.starts_with(HEALTH_CHECK_ALERT_PREFIX) {
+        state
+            .api_tokens()
+            .verify(token)
+            .map_err(|_| ApiError::unauthorized())?;
+        state
+            .v2_compat()
+            .acknowledge_health_check_alert(&asset_id)
+            .ok_or_else(|| ApiError::not_found(format!("There is no open alert for {asset_id}.")))?
+    } else {
+        state
+            .engine()
+            .acknowledge_alert(token, &asset_id)
+            .await
+            .map_err(map_hub_error)?
+    };
     let audit = state.audit();
     audit
         .record("alert.acknowledged", &acked.asset_id, "applied", "")

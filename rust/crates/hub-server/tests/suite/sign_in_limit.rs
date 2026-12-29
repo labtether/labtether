@@ -9,7 +9,7 @@ use hyper::body::Bytes;
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
 use labtether_hub_db::MemoryStore;
-use labtether_hub_server::TestHub;
+use labtether_hub_server::{AppState, TestHub, TrustedProxies};
 use labtether_pq_crypto::pq_client_config;
 use rustls_pki_types::ServerName;
 use serde_json::{Value, json};
@@ -164,4 +164,79 @@ async fn the_client_address_is_known_over_tls() {
     let head = format!("GET /api/v2/audit HTTP/1.1\r\nAuthorization: Bearer {HUB_TOKEN}");
     let audit = over_tls(&hub, &head, "").await;
     assert!(audit.contains("From 127.0.0.1."), "{audit}");
+}
+
+async fn sign_in_with_headers(
+    hub: &TestHub,
+    name: &str,
+    password: &str,
+    extra: &[(&str, &str)],
+) -> StatusCode {
+    let body = json!({"username": name, "password": password}).to_string();
+    let mut builder = Request::post(format!("{}{LOGIN}", hub.base_url()))
+        .header(CONTENT_TYPE, "application/json");
+    for (k, v) in extra {
+        builder = builder.header(*k, *v);
+    }
+    let request = builder.body(Full::new(Bytes::from(body))).expect("request");
+    let client = Client::builder(TokioExecutor::new()).build_http();
+    client.request(request).await.expect("answer").status()
+}
+
+/// Risk: spoofed forwarding headers bypass rate limiting when no trusted proxy is set, or
+/// clients behind a trusted reverse proxy all share one address bucket.
+#[tokio::test]
+async fn trusted_proxies_isolate_clients_and_ignore_spoofed_headers_by_default() {
+    // Default (no trusted proxies): X-Forwarded-For is ignored.
+    let direct = TestHub::start(HUB_TOKEN, "agent-token").await;
+    let status = sign_in_with_headers(
+        &direct,
+        "demo",
+        "wrong",
+        &[("x-forwarded-for", "203.0.113.50")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let entries = audit(&direct).await;
+    assert_eq!(entries[0]["summary"], "From 127.0.0.1.");
+
+    // Trusted proxy configured: right-to-left walks past 10.0.0.2 to find real client IPs.
+    let proxies = TrustedProxies::parse("127.0.0.1, 10.0.0.0/8").expect("parse proxies");
+    let state = AppState::with_tokens(HUB_TOKEN, "agent-token").with_trusted_proxies(proxies);
+    let proxied = TestHub::start_with_state(state).await;
+
+    // Exhaust per-address limit (10) for 203.0.113.10 using distinct usernames.
+    for turn in 0..10 {
+        let user = format!("user-{turn}");
+        let status = sign_in_with_headers(
+            &proxied,
+            &user,
+            "wrong",
+            &[("x-forwarded-for", "198.51.100.99, 203.0.113.10, 10.0.0.2")],
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    let blocked = sign_in_with_headers(
+        &proxied,
+        "another",
+        "wrong",
+        &[("x-forwarded-for", "203.0.113.10, 10.0.0.2")],
+    )
+    .await;
+    assert_eq!(blocked, StatusCode::TOO_MANY_REQUESTS);
+
+    // Another client behind the same proxy is not blocked.
+    let other = sign_in_with_headers(
+        &proxied,
+        "another",
+        "wrong",
+        &[("x-real-ip", "203.0.113.20")],
+    )
+    .await;
+    assert_eq!(other, StatusCode::UNAUTHORIZED);
+
+    let entries = audit(&proxied).await;
+    assert!(entries.iter().any(|e| e["summary"] == "From 203.0.113.10."));
+    assert!(entries.iter().any(|e| e["summary"] == "From 203.0.113.20."));
 }

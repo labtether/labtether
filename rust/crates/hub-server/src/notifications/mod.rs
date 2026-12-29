@@ -40,6 +40,7 @@ use crate::data_key::KeySlot;
 use crate::pg_backing::PgHubRepos;
 use crate::restore_hold::RestoreHold;
 use crate::routes_parity::PushRelayForwarder;
+use crate::routes_v2_compat::V2CompatState;
 
 pub(crate) use phones::{SavedPhone, preferences};
 pub(crate) use routes::{router, whole};
@@ -60,6 +61,7 @@ pub(crate) struct Parts {
     pub accounts: Accounts,
     pub hold: RestoreHold,
     pub relay: Option<Arc<PushRelayForwarder>>,
+    pub health_checks: V2CompatState,
 }
 
 /// The secret of a channel.

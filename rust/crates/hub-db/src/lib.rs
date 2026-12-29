@@ -14,6 +14,7 @@ pub mod pg_docker_hosts;
 pub mod pg_groups;
 mod pg_hold;
 pub mod pg_incidents;
+mod pg_instance_lock;
 pub mod pg_notifications;
 pub mod pg_record_edits;
 pub mod pg_recordings;
@@ -30,6 +31,7 @@ pub use backup::{
 };
 pub use migrations::{MIGRATIONS, Migration, MigrationError, plan_migrations};
 pub use pg_hold::PgHold;
+pub use pg_instance_lock::{HUB_INSTANCE_LOCK_KEY, InstanceLockError, PgInstanceLock};
 pub use postgres::{
     ACQUIRE_TIMEOUT, IDLE_IN_TX_TIMEOUT_MS, IDLE_PING_THRESHOLD, PostgresStore,
     STATEMENT_TIMEOUT_MS, build_pool_options, parse_connect_options,

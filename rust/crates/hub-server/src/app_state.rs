@@ -12,8 +12,8 @@ use labtether_hub_core::operations::{PowerController, RuntimeSettingsStore, Upda
 use labtether_hub_core::secrets::EnrollmentManager;
 use labtether_hub_core::telemetry::{SyntheticRegistry, TelemetryStore};
 use labtether_hub_core::{HubEngine, TokenRegistry};
-use labtether_hub_db::{HubStore, MemoryStore, PostgresStore};
-use tokio::sync::RwLock as AsyncRwLock;
+use labtether_hub_db::{HubStore, MemoryStore, PgInstanceLock, PostgresStore};
+use tokio::sync::{Mutex as AsyncMutex, RwLock as AsyncRwLock};
 
 use crate::accounts::Accounts;
 use crate::agent_access::AgentAccess;
@@ -26,7 +26,7 @@ use crate::incidents::{FleetView, Incidents};
 use crate::notifications::{Notifications, Parts as NotificationParts};
 use crate::recordings::Recordings;
 use crate::restore_hold::RestoreHold;
-use crate::sign_in_limit::SignInLimit;
+use crate::sign_in_limit::{SignInLimit, TrustedProxies};
 use crate::topology_edges::TopologyEdges;
 use crate::ws_broker::{AgentBroker, RealtimeEventBus, TerminalSessionBroker};
 use crate::{
@@ -77,6 +77,8 @@ pub struct AppState {
     recordings: Recordings,
     key: KeySlot,
     restore_hold: RestoreHold,
+    instance_lock: Arc<AsyncMutex<Option<PgInstanceLock>>>,
+    trusted_proxies: TrustedProxies,
     applied_migrations: Arc<BTreeMap<u32, String>>,
 }
 
@@ -183,6 +185,7 @@ impl AppState {
         )
         .with_groups(Arc::clone(&groups));
         let (key, restore_hold) = (KeySlot::default(), RestoreHold::default());
+        let instance_lock: Arc<AsyncMutex<Option<PgInstanceLock>>> = Arc::default();
         let devices = Devices::new(Arc::clone(&agents), Arc::clone(&store));
         let edges = TopologyEdges::new(pg.clone()).with_inventory(collector.inventory().clone());
         let connections = Connections::new(
@@ -200,13 +203,17 @@ impl AppState {
                 .with_live_managers(Arc::clone(&groups), Arc::clone(&schedules))
                 .with_alerting(Arc::clone(&alerting))
                 .with_devices(devices.clone(), audit.clone(), edges.clone())
-                .with_key_and_hold(key.clone(), restore_hold.clone());
-        let admin = AdminApiState::new(Arc::clone(&store), api_token).with_tokens_and_pg(
-            Arc::clone(&api_tokens),
-            pg.clone(),
-            Arc::clone(&alerting),
-            accounts.clone(),
-        );
+                .with_key_and_hold(key.clone(), restore_hold.clone())
+                .with_accounts(accounts.clone())
+                .with_instance_lock(Arc::clone(&instance_lock));
+        let admin = AdminApiState::new(Arc::clone(&store), api_token)
+            .with_tokens_and_pg(
+                Arc::clone(&api_tokens),
+                pg.clone(),
+                Arc::clone(&alerting),
+                accounts.clone(),
+            )
+            .with_fleet(fleet.clone());
         let auth = AuthApiState::with_components(Arc::clone(&api_tokens), auth_service, enrollment)
             .with_pg(pg.clone())
             .with_accounts_and_agents(accounts.clone(), Arc::clone(&agents))
@@ -270,7 +277,8 @@ impl AppState {
         .with_pg(pg.clone())
         .with_audit(audit.clone())
         .with_live_data(connectors.clone(), edges.clone())
-        .with_devices(devices.clone());
+        .with_devices(devices.clone())
+        .with_alerting(engine.suppression().clone(), events.clone());
         let ws = WsApiState::new(
             Arc::clone(&api_tokens),
             Arc::clone(&agent_tokens),
@@ -304,6 +312,7 @@ impl AppState {
             accounts: accounts.clone(),
             hold: restore_hold.clone(),
             relay: parity.push_relay().cloned(),
+            health_checks: v2_compat.clone(),
         });
         let parity = parity.with_notifications(notifications.clone());
         let agent_updates = AgentUpdateState::new(UpdateParts {
@@ -367,6 +376,8 @@ impl AppState {
             recordings,
             key,
             restore_hold,
+            instance_lock,
+            trusted_proxies: TrustedProxies::default(),
             applied_migrations: Arc::new(applied_migrations),
         }
     }
@@ -412,6 +423,28 @@ impl AppState {
 
     pub fn restore_hold(&self) -> &RestoreHold {
         &self.restore_hold
+    }
+
+    /// Configures trusted reverse-proxy IPs/CIDRs used for sign-in rate limiting.
+    pub fn with_trusted_proxies(mut self, proxies: TrustedProxies) -> Self {
+        self.trusted_proxies = proxies;
+        self
+    }
+
+    pub fn trusted_proxies(&self) -> &TrustedProxies {
+        &self.trusted_proxies
+    }
+
+    /// Attaches the single-instance PostgreSQL advisory lock held for this Hub's lifetime.
+    pub async fn attach_instance_lock(&self, lock: PgInstanceLock) {
+        *self.instance_lock.lock().await = Some(lock);
+    }
+
+    /// Releases the attached PostgreSQL instance lock, if still held.
+    pub async fn release_instance_lock(&self) {
+        if let Some(lock) = self.instance_lock.lock().await.take() {
+            lock.release().await;
+        }
     }
 
     pub fn applied_migrations(&self) -> &BTreeMap<u32, String> {

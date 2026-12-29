@@ -8,12 +8,14 @@ use tokio::task::JoinHandle;
 
 use crate::devices::Devices;
 use crate::routes_fleet::FleetApiState;
+use crate::routes_v2_compat::V2CompatState;
 use crate::ws_broker::HubEvent;
 
 /// Passes events on until `shutdown` signals `true` or closes.
 pub(crate) fn spawn(
     fleet: FleetApiState,
     devices: Devices,
+    health_checks: V2CompatState,
     mut events: Receiver<HubEvent>,
     mut shutdown: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
@@ -26,7 +28,7 @@ pub(crate) fn spawn(
                     }
                 }
                 event = events.recv() => match event {
-                    Ok(event) => pass_on(&fleet, &devices, event).await,
+                    Ok(event) => pass_on(&fleet, &devices, &health_checks, event).await,
                     Err(RecvError::Lagged(missed)) => {
                         eprintln!("labtether-hub: {missed} events were too fast for webhooks");
                     }
@@ -37,7 +39,12 @@ pub(crate) fn spawn(
     })
 }
 
-async fn pass_on(fleet: &FleetApiState, devices: &Devices, event: HubEvent) {
+async fn pass_on(
+    fleet: &FleetApiState,
+    devices: &Devices,
+    health_checks: &V2CompatState,
+    event: HubEvent,
+) {
     let (name, asset_id, summary) = match event {
         HubEvent::AlertChanged {
             asset_id,
@@ -53,8 +60,12 @@ async fn pass_on(fleet: &FleetApiState, devices: &Devices, event: HubEvent) {
         HubEvent::AgentDisconnected { asset_id } => ("agent.disconnected", asset_id, None),
         HubEvent::HeartbeatReceived { .. } | HubEvent::CommandCompleted { .. } => return,
     };
-    let device = devices.find(&asset_id).await;
-    let device = device.map_or_else(|| asset_id.clone(), |asset| asset.name);
+    let device = match devices.find(&asset_id).await {
+        Some(asset) => asset.name,
+        None => health_checks
+            .health_check_name(&asset_id)
+            .unwrap_or_else(|| asset_id.clone()),
+    };
     let mut data = json!({ "asset_id": asset_id, "device": device });
     if let Some(summary) = summary {
         data["summary"] = summary.into();

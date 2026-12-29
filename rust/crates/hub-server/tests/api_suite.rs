@@ -104,3 +104,9 @@ mod fake_provider;
 mod incidents;
 #[path = "suite/single_sign_on.rs"]
 mod single_sign_on;
+
+#[path = "suite/automation_revocation.rs"]
+mod automation_revocation;
+
+#[path = "suite/health_check_alerts.rs"]
+mod health_check_alerts;

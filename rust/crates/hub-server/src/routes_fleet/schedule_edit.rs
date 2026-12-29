@@ -21,6 +21,7 @@ use super::models::{
     CreateScheduleRequest, MAX_COMMAND_LEN, MAX_CRON_LEN, MAX_LONG_NAME_LEN, MAX_SCHEDULE_TARGETS,
     MAX_TARGET_LEN, ScheduleRecord,
 };
+use super::ownership::caller_ownership;
 use super::runs::SUCCEEDED;
 use super::schedules::NOT_FOUND;
 use super::validation::normalize_unique_list;
@@ -81,6 +82,7 @@ pub(super) async fn create_schedule(
 ) -> Result<(StatusCode, Json<Versioned<ScheduleRecord>>), ApiError> {
     require_bearer(&state, &headers)?;
     let req: CreateScheduleRequest = read_json_body(body, MAX_REQUEST_BYTES).await?;
+    let (owner_user_id, created_by_key_id) = caller_ownership();
     let mut record = ScheduleRecord {
         id: String::new(),
         name: read_name(&req.name)?,
@@ -90,6 +92,8 @@ pub(super) async fn create_schedule(
         targets: read_targets(&req.targets)?,
         enabled: req.enabled,
         created_by: access::actor(),
+        owner_user_id,
+        created_by_key_id,
         created_unix: unix_now(),
         last_run_unix: None,
         next_run_unix: None,

@@ -15,6 +15,10 @@ use crate::*;
 
 const OLD: &str = "3.0.0";
 const NEW: &str = "3.0.1";
+#[cfg(unix)]
+const PROGRAM_NAME: &str = "agent";
+#[cfg(windows)]
+const PROGRAM_NAME: &str = "agent.exe";
 
 /// A device in a folder of its own.
 struct Device {
@@ -28,8 +32,87 @@ impl Drop for Device {
     }
 }
 
+#[cfg(unix)]
 fn program(version: &str) -> Vec<u8> {
     format!("#!/bin/sh\necho 'labtether-agent-rs {version}'\n").into_bytes()
+}
+
+#[cfg(unix)]
+fn dead_program() -> Vec<u8> {
+    b"#!/bin/sh\nexit 1\n".to_vec()
+}
+
+#[cfg(windows)]
+fn base_stub() -> &'static [u8] {
+    static STUB: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    STUB.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!("lt-update-stub-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create stub dir");
+        let src = dir.join("stub.rs");
+        let exe = dir.join("stub.exe");
+        fs::write(
+            &src,
+            r#"use std::io::{Read, Seek, SeekFrom};
+fn main() {
+    let exe = std::env::current_exe().unwrap();
+    let mut file = std::fs::File::open(exe).unwrap();
+    let len = file.metadata().unwrap().len();
+    file.seek(SeekFrom::Start(len - 32)).unwrap();
+    let mut buf = [0_u8; 32];
+    file.read_exact(&mut buf).unwrap();
+    let tag = std::str::from_utf8(&buf).unwrap().trim_end_matches('\0');
+    let Some(version) = tag.strip_prefix("LTVER:") else {
+        std::process::exit(2);
+    };
+    if version == "EXIT1" {
+        std::process::exit(1);
+    }
+    println!("labtether-agent-rs {version}");
+}
+"#,
+        )
+        .expect("write stub source");
+        let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+        #[allow(clippy::disallowed_methods)]
+        let mut cmd = std::process::Command::new(rustc);
+        cmd.args(["--edition=2024", "-C", "opt-level=0", "-o"])
+            .arg(&exe)
+            .arg(&src);
+        for key in [
+            "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER",
+            "CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER",
+        ] {
+            if let Some(linker) = std::env::var_os(key) {
+                let mut arg = std::ffi::OsString::from("linker=");
+                arg.push(linker);
+                cmd.arg("-C").arg(arg);
+                break;
+            }
+        }
+        let status = cmd.status().expect("compile windows test stub");
+        assert!(status.success(), "rustc stub build failed: {status}");
+        let bytes = fs::read(&exe).expect("read compiled stub");
+        let _ = fs::remove_dir_all(&dir);
+        bytes
+    })
+}
+
+#[cfg(windows)]
+fn program(version: &str) -> Vec<u8> {
+    const TRAILER_LEN: usize = 32;
+    let mut bytes = base_stub().to_vec();
+    let mut trailer = [0_u8; TRAILER_LEN];
+    let label = format!("LTVER:{version}");
+    assert!(label.len() <= TRAILER_LEN);
+    trailer[..label.len()].copy_from_slice(label.as_bytes());
+    bytes.extend_from_slice(&trailer);
+    bytes
+}
+
+#[cfg(windows)]
+fn dead_program() -> Vec<u8> {
+    program("EXIT1")
 }
 
 impl Device {
@@ -37,7 +120,7 @@ impl Device {
         let root = std::env::temp_dir().join(format!("lt-update-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join(".labtether-update")).unwrap();
-        let layout = Layout::of_program(root.join("agent")).unwrap();
+        let layout = Layout::of_program(root.join(PROGRAM_NAME)).unwrap();
         fs::write(layout.program(), program(OLD)).unwrap();
         Self { root, layout }
     }
@@ -112,7 +195,7 @@ fn offer(content: &[u8]) -> Offer {
         file: AgentFile {
             system: System::this().unwrap(),
             arch: this_arch().to_owned(),
-            name: "agent".to_owned(),
+            name: PROGRAM_NAME.to_owned(),
             size: content.len() as u64,
             sha256: HEXLOWER.encode(&Sha256::digest(content)),
         },
@@ -185,10 +268,7 @@ async fn a_bad_download_changes_nothing() {
     }
 
     // Signed, but it does not start on this device, or it is another version.
-    for (name, content) in [
-        ("dead", b"#!/bin/sh\nexit 1\n".to_vec()),
-        ("liar", program("3.0.7")),
-    ] {
+    for (name, content) in [("dead", dead_program()), ("liar", program("3.0.7"))] {
         let device = Device::new(name);
         let whole = vec![Ok(content.clone())];
         assert!(

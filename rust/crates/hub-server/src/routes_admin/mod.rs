@@ -23,6 +23,7 @@ use tokio::sync::Mutex as AsyncMutex;
 use crate::accounts::Accounts;
 use crate::http_util::{ct_eq, extract_bearer};
 use crate::pg_backing::PgHubRepos;
+use crate::routes_fleet::FleetApiState;
 
 pub use models::{
     AlertRule, AlertSilence, ApiKeyRecord, AuditEvent, CreateApiKeyRequest, CreateSilenceRequest,
@@ -44,6 +45,7 @@ pub struct AdminApiState {
     pub(super) pg: Option<Arc<PgHubRepos>>,
     pub(super) alerting: Option<Arc<RwLock<AlertingEngine>>>,
     pub(super) accounts: Accounts,
+    pub(super) fleet: Option<FleetApiState>,
     /// Alert rules change one at a time.
     pub(super) rule_changes: Arc<AsyncMutex<()>>,
     pub(super) inner: Arc<RwLock<AdminRecords>>,
@@ -98,6 +100,7 @@ impl AdminApiState {
             pg: None,
             alerting: None,
             accounts: Accounts::default(),
+            fleet: None,
             rule_changes: Arc::default(),
             inner: Arc::new(RwLock::new(AdminRecords::default())),
         }
@@ -114,6 +117,12 @@ impl AdminApiState {
         self.pg = pg;
         self.alerting = Some(alerting);
         self.accounts = accounts;
+        self
+    }
+
+    /// Disables schedules and webhooks created by a user or API key when access is removed.
+    pub fn with_fleet(mut self, fleet: FleetApiState) -> Self {
+        self.fleet = Some(fleet);
         self
     }
 

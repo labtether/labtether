@@ -13,11 +13,10 @@ are in the tag `v2.0.0` and in the [docs](https://labtether.com/docs).
   `X25519MLKEM768`: Chrome and Edge from version 131, Firefox from 132, Safari
   on macOS 26 and iOS 26.
 - **Run one Hub for each database.** Device connections and open sessions live
-  in the memory of the Hub. v3 does not stop a second Hub on the same database.
+  in the memory of the Hub. A second Hub on the same PostgreSQL database stops
+  at startup.
 - **No metrics endpoint.** The Hub has no Prometheus `/metrics` and does not
   send `remote_write`. `/healthz` says whether it runs.
-- **Behind a reverse proxy, everyone shares one limit for wrong passwords.** The
-  Hub sees only the address of the proxy.
 - **The encryption key cannot be replaced.** No command encrypts the saved
   secrets again with a new key.
 - **The Hub does not get certificates from Let's Encrypt.** Use your own

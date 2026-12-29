@@ -18,6 +18,7 @@ use super::create::pull;
 use super::detail::{inspect, newer_image};
 use super::{ApiError, refusal};
 use crate::access;
+use crate::audit_log::AuditLog;
 use crate::http_util::{finish_or_continue, random_id};
 
 /// A container can take minutes to stop when it was made so.
@@ -165,6 +166,8 @@ async fn replace(
     host: &str,
     old: &ContainerDetails,
     change: &Change,
+    audit: &AuditLog,
+    actor: &str,
 ) -> Result<Outcome, ApiError> {
     let image = newer_image(old).map_err(ApiError::conflict)?;
     let find = |err: ConnectorError| refusal(host, &format!("find {image}"), &err);
@@ -195,6 +198,16 @@ async fn replace(
         was_running: state.running || state.restarting || state.paused,
     };
     let again = old.on_new_image(&old.image, &before.config);
+    let target = format!("{} on {host}", old.name);
+    audit
+        .record_for(
+            actor,
+            "container.update.started",
+            &target,
+            "started",
+            &old.image,
+        )
+        .await;
     swap.run(&again, change).await?;
     Ok(Outcome::Updated)
 }
@@ -215,7 +228,7 @@ pub(super) async fn update(
     let audit = state.audit.clone();
     let work = async move {
         let (name, image) = (&old.name, &old.image);
-        let result = replace(&client, &host, &old, &change).await;
+        let result = replace(&client, &host, &old, &change, &audit, &actor).await;
         let target = format!("{name} on {host}");
         let (outcome, detail, message) = match &result {
             Ok(Outcome::Updated) => (

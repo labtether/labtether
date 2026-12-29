@@ -40,6 +40,17 @@ impl FakeServer {
         Self::start("authorization", expected, proxmox_routes()).await
     }
 
+    /// A standalone Proxmox VE server with a chosen node name and single QEMU guest.
+    pub async fn proxmox_standalone(
+        node: &'static str,
+        vmid: u64,
+        guest_name: &'static str,
+    ) -> Self {
+        let expected = format!("PVEAPIToken={TOKEN_ID}={SECRET}");
+        let routes = proxmox_routes_for(node, vec![(vmid, "qemu", guest_name, "running")]);
+        Self::start("authorization", expected, routes).await
+    }
+
     pub async fn portainer() -> Self {
         let expected = PORTAINER_KEY.to_owned();
         Self::start("x-api-key", expected, portainer_routes()).await
@@ -98,12 +109,31 @@ async fn check(
 
 type Guests = Arc<Mutex<Vec<(u64, &'static str, &'static str, &'static str)>>>;
 
+#[derive(Clone)]
+struct ProxmoxFake {
+    node: &'static str,
+    guests: Guests,
+}
+
 /// One node with a VM, a container that nobody can start, and a pool.
 fn proxmox_routes() -> Router {
-    let guests: Guests = Arc::new(Mutex::new(vec![
-        (201, "qemu", "web01", "running"),
-        (202, "lxc", "dns01", "stopped"),
-    ]));
+    proxmox_routes_for(
+        "pve01",
+        vec![
+            (201, "qemu", "web01", "running"),
+            (202, "lxc", "dns01", "stopped"),
+        ],
+    )
+}
+
+fn proxmox_routes_for(
+    node: &'static str,
+    initial: Vec<(u64, &'static str, &'static str, &'static str)>,
+) -> Router {
+    let state = ProxmoxFake {
+        node,
+        guests: Arc::new(Mutex::new(initial)),
+    };
     Router::new()
         .route(
             "/api2/json/version",
@@ -113,12 +143,12 @@ fn proxmox_routes() -> Router {
         )
         .route("/api2/json/cluster/resources", get(resources))
         .route(
-            "/api2/json/nodes/pve01/{kind}/{vmid}/status/{action}",
+            "/api2/json/nodes/{node}/{kind}/{vmid}/status/{action}",
             post(power),
         )
         .route(
-            "/api2/json/nodes/pve01/tasks/{upid}/status",
-            get(|Path(upid): Path<String>| async move {
+            "/api2/json/nodes/{node}/tasks/{upid}/status",
+            get(|Path((_, upid)): Path<(String, String)>| async move {
                 let failed = upid.contains(":202:");
                 let exit = if failed {
                     "storage 'tank' is not online"
@@ -128,38 +158,41 @@ fn proxmox_routes() -> Router {
                 Json(json!({"data": {"status": "stopped", "exitstatus": exit, "upid": upid}}))
             }),
         )
-        .with_state(guests)
+        .with_state(state)
 }
 
-async fn resources(State(guests): State<Guests>) -> Json<Value> {
-    let guests = guests.lock().expect("guests");
+async fn resources(State(state): State<ProxmoxFake>) -> Json<Value> {
+    let node = state.node;
+    let guests = state.guests.lock().expect("guests");
     let mut all = vec![
-        json!({"id": "node/pve01", "type": "node", "node": "pve01", "status": "online",
+        json!({"id": format!("node/{node}"), "type": "node", "node": node, "status": "online",
             "cpu": 0.12, "maxcpu": 8, "mem": 8_000_000_000_u64, "maxmem": 32_000_000_000_u64}),
-        json!({"id": "storage/pve01/tank", "type": "storage", "node": "pve01",
+        json!({"id": format!("storage/{node}/tank"), "type": "storage", "node": node,
             "storage": "tank", "status": "available", "plugintype": "zfspool",
             "disk": 300, "maxdisk": 1000, "shared": 0}),
     ];
     all.extend(guests.iter().map(|(vmid, kind, name, status)| {
-        json!({"id": format!("{kind}/{vmid}"), "type": kind, "node": "pve01", "vmid": vmid,
+        json!({"id": format!("{kind}/{vmid}"), "type": kind, "node": node, "vmid": vmid,
             "name": name, "status": status, "template": 0})
     }));
     Json(json!({ "data": all }))
 }
 
 async fn power(
-    State(guests): State<Guests>,
-    Path((_, vmid, action)): Path<(String, u64, String)>,
+    State(state): State<ProxmoxFake>,
+    Path((node, _, vmid, action)): Path<(String, String, u64, String)>,
 ) -> Json<Value> {
-    let mut guests = guests.lock().expect("guests");
-    if let Some(guest) = guests.iter_mut().find(|it| it.0 == vmid && vmid != 202) {
+    let mut guests = state.guests.lock().expect("guests");
+    if node == state.node
+        && let Some(guest) = guests.iter_mut().find(|it| it.0 == vmid && vmid != 202)
+    {
         guest.3 = if action == "stop" || action == "shutdown" {
             "stopped"
         } else {
             "running"
         };
     }
-    let upid = format!("UPID:pve01:0000A1B2:00C3D4E5:6789ABCD:qm{action}:{vmid}:{TOKEN_ID}:");
+    let upid = format!("UPID:{node}:0000A1B2:00C3D4E5:6789ABCD:qm{action}:{vmid}:{TOKEN_ID}:");
     Json(json!({ "data": upid }))
 }
 
