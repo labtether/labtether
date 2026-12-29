@@ -139,9 +139,19 @@ docker build -f rust/deploy/Dockerfile.agent -t labtether-agent-rs:local rust
 | `.env` | What the Hub does |
 | --- | --- |
 | nothing (`LABTETHER_TLS_MODE=auto`) | Makes its own CA and certificate and keeps them in the `hub-data` volume. The certificate names `localhost` and the host in `LABTETHER_EXTERNAL_URL`. |
+| `LABTETHER_TLS_MODE=acme` (or `letsencrypt`) | Requests and renews a Let's Encrypt certificate over HTTP-01 (`/.well-known/acme-challenge/`) and hot-reloads it over PQ TLS 1.3 without restarting. Persists account keys and PEM files in `$LABTETHER_DATA_DIR/certs/acme/`. |
 | `LABTETHER_TLS_CERT` and `LABTETHER_TLS_KEY` | Uses your certificate. These win over `LABTETHER_TLS_MODE`. |
 | `LABTETHER_TLS_MODE=disabled` | Serves plain HTTP. Only for a proxy on the same machine that handles HTTPS. Set `LABTETHER_EXTERNAL_URL` to the `https://` address of the proxy, or nobody can sign in with a browser. |
 | `LABTETHER_TRUSTED_PROXIES` | Comma-separated proxy IP addresses or CIDRs (for example `127.0.0.1,172.16.0.0/12`). When empty, forwarded headers are ignored. Set it behind a reverse proxy so sign-in rate limits count per client address. |
+
+When using `LABTETHER_TLS_MODE=acme`:
+
+| Setting | Default | What it is for |
+| --- | --- | --- |
+| `LABTETHER_ACME_DOMAINS` | Host from `LABTETHER_EXTERNAL_URL` | Comma-separated public DNS hostnames for the certificate (HTTP-01 does not support wildcards or IPs). |
+| `LABTETHER_ACME_EMAIL` | unset | Contact email registered on your Let's Encrypt account. |
+| `LABTETHER_ACME_DIRECTORY_URL` | Let's Encrypt production | Set `staging` to test against Let's Encrypt staging, or pass a custom ACME v2 directory URL. |
+| `LABTETHER_ACME_HTTP_BIND` | `0.0.0.0:80` | Bind address for the standalone HTTP-01 challenge listener. Inside a rootless container, set e.g. `0.0.0.0:8081` and publish `80:8081`. |
 
 To use your own certificate, copy `hub.crt`, `hub.key` and `ca.crt` into the `hub-certs` volume, readable by user `65532`, and add this to `.env`:
 

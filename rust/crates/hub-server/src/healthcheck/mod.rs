@@ -105,7 +105,11 @@ where
     };
     let tls_from_env = (non_empty("LABTETHER_TLS_CERT").is_some()
         && non_empty("LABTETHER_TLS_KEY").is_some())
-        || non_empty("LABTETHER_TLS_MODE").is_some_and(|mode| mode.eq_ignore_ascii_case("auto"));
+        || non_empty("LABTETHER_TLS_MODE").is_some_and(|mode| {
+            mode.eq_ignore_ascii_case("auto")
+                || mode.eq_ignore_ascii_case("acme")
+                || mode.eq_ignore_ascii_case("letsencrypt")
+        });
 
     if ca_cert_path.is_none() {
         if let Some(ca_env) = non_empty("LABTETHER_HEALTHCHECK_CA") {

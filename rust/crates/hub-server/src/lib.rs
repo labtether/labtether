@@ -2,6 +2,7 @@
 
 pub mod access;
 pub mod accounts;
+pub mod acme;
 pub mod agent_access;
 pub mod agent_updates;
 mod app_state;
@@ -78,7 +79,10 @@ pub use routes_ws::{WsApiState, ws_router};
 pub use sign_in_limit::TrustedProxies;
 pub use startup::OwnerSetup;
 pub use test_hub::TestHub;
-pub use tls::{TlsServeLimits, serve_pq_tls, serve_pq_tls_with_limits};
+pub use tls::{
+    TlsServeLimits, serve_pq_tls, serve_pq_tls_with_limits, serve_pq_tls_with_resolver,
+    serve_pq_tls_with_resolver_and_limits,
+};
 
 /// The LabTether release this Hub belongs to: the release build's tag, else the workspace
 /// version, which `tests::version_is_the_release_version` keeps equal to the `VERSION` file.

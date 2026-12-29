@@ -17,11 +17,13 @@ use labtether_hub_db::cli_migrate::{parse_db_cli_command, run_db_cli_command};
 use labtether_hub_db::{
     DatabaseTarget, InstanceLock, MemoryStore, PersistentStore, resolve_database_target,
 };
+use labtether_hub_server::acme::start_acme;
 use labtether_hub_server::agent_updates::ReleaseSource;
 use labtether_hub_server::daemons::alert_evaluator::{AlertEvaluatorConfig, AlertEvaluatorDaemon};
 use labtether_hub_server::daemons::maintenance::{MaintenanceConfig, MaintenanceDaemon};
 use labtether_hub_server::{
     AppState, known_as, parse_healthcheck_args, router, run_healthcheck, serve_pq_tls,
+    serve_pq_tls_with_resolver,
 };
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -297,7 +299,7 @@ async fn main() {
         Arc::clone(state.ops_control().settings()),
         state.pg_repos().cloned(),
     );
-    daemon_handles.push(maintenance.spawn(daemon_shutdown_rx));
+    daemon_handles.push(maintenance.spawn(daemon_shutdown_rx.clone()));
 
     // After a restored backup nothing may save what the Hub still has in memory.
     let (restore_hold, workers) = (state.restore_hold().clone(), daemon_shutdown_tx.clone());
@@ -310,23 +312,48 @@ async fn main() {
     let app = web::PAGES.in_front_of(router(state));
     let app = known_as(app, non_empty_env("LABTETHER_EXTERNAL_URL").as_deref());
     let server_result = if let Some(tls) = tls_material {
-        eprintln!(
-            "labtether-hub: listening on https://{addr} (PQ TLS 1.3, strict_pq={})",
-            tls.strict_pq
-        );
-        for line in first_start::next_steps(&env_get, addr, true, ca_pem.as_deref()) {
-            eprintln!("labtether-hub: {line}");
+        if let Some(acme_cfg) = tls.acme {
+            match start_acme(acme_cfg, tls.certs, tls.key, daemon_shutdown_rx.clone()).await {
+                Ok((acme_handle, acme_tasks)) => {
+                    daemon_handles.extend(acme_tasks);
+                    eprintln!(
+                        "labtether-hub: listening on https://{addr} (PQ TLS 1.3 + ACME, strict_pq={})",
+                        tls.strict_pq
+                    );
+                    for line in first_start::next_steps(&env_get, addr, true, ca_pem.as_deref()) {
+                        eprintln!("labtether-hub: {line}");
+                    }
+                    serve_pq_tls_with_resolver(
+                        listener,
+                        app,
+                        acme_handle.resolver(),
+                        tls.strict_pq,
+                        shutdown_signal(),
+                    )
+                    .await
+                    .map_err(|err| format!("hub ACME TLS server exited with error: {err}"))
+                }
+                Err(err) => Err(format!("failed to start ACME TLS manager: {err}")),
+            }
+        } else {
+            eprintln!(
+                "labtether-hub: listening on https://{addr} (PQ TLS 1.3, strict_pq={})",
+                tls.strict_pq
+            );
+            for line in first_start::next_steps(&env_get, addr, true, ca_pem.as_deref()) {
+                eprintln!("labtether-hub: {line}");
+            }
+            serve_pq_tls(
+                listener,
+                app,
+                tls.certs,
+                tls.key,
+                tls.strict_pq,
+                shutdown_signal(),
+            )
+            .await
+            .map_err(|err| format!("hub TLS server exited with error: {err}"))
         }
-        serve_pq_tls(
-            listener,
-            app,
-            tls.certs,
-            tls.key,
-            tls.strict_pq,
-            shutdown_signal(),
-        )
-        .await
-        .map_err(|err| format!("hub TLS server exited with error: {err}"))
     } else {
         eprintln!("labtether-hub: listening on http://{addr}");
         for line in first_start::next_steps(&env_get, addr, false, None) {

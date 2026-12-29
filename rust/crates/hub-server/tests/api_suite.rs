@@ -9,6 +9,9 @@ mod in_process_hub;
 #[path = "suite/pq_https_hub.rs"]
 mod pq_https_hub;
 
+#[path = "suite/acme_tls.rs"]
+mod acme_tls;
+
 #[path = "suite/live_client_wire_contract.rs"]
 mod live_client_wire_contract;
 
