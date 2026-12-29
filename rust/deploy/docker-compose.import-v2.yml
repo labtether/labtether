@@ -1,16 +1,19 @@
 # Lets the new Hub read a LabTether 2.0 Hub on the same machine, for the one command that
 # moves it. Guide: rust/docs/move-from-2.0.md
 #
+# Default SQLite target:
 #   docker compose -f compose.yml -f import-v2.yml run --rm labtether-hub-rs import-v2 --check
+# Optional PostgreSQL 19 target:
+#   docker compose -f compose.yml -f docker-compose.postgres.yml -f import-v2.yml run --rm labtether-hub-rs import-v2 --check
 #
 # LABTETHER_V2_PROJECT is the name of the old Hub in the list of `docker compose ls`.
 
 services:
   labtether-hub-rs:
     environment:
-      # Both databases are called "postgres" in their own network, so these are the names
-      # of their containers.
-      DATABASE_URL: postgres://${POSTGRES_USER:-labtether}:${POSTGRES_PASSWORD}@${COMPOSE_PROJECT_NAME}-postgres-1:5432/${POSTGRES_DB:-labtether}
+      # Target DATABASE_URL stays inherited from compose.yml (default SQLite) or
+      # docker-compose.postgres.yml (using the unique labtether-v3-postgres alias so it
+      # never collides with the old 2.0 postgres container on old-database).
       LABTETHER_V2_DATABASE_URL: postgres://${LABTETHER_V2_POSTGRES_USER:-labtether}@${LABTETHER_V2_PROJECT:?set LABTETHER_V2_PROJECT to the name of the old Hub}-postgres-1:5432/${LABTETHER_V2_POSTGRES_DB:-labtether}
       LABTETHER_V2_DATABASE_PASSWORD_FILE: /old/bootstrap/postgres/password
       LABTETHER_V2_SECRETS_FILE: /old/data/install/secrets.json

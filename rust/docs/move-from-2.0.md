@@ -99,6 +99,8 @@ This writes nothing:
 docker compose -f compose.yml -f import-v2.yml run --rm labtether-hub-rs import-v2 --check
 ```
 
+When using PostgreSQL 19 instead of the default SQLite database, include `-f docker-compose.postgres.yml` in both `import-v2` commands and in `docker compose up -d`.
+
 It lists what will move, what will not and why:
 
 ```text
