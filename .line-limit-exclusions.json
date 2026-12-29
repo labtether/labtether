@@ -4,5 +4,35 @@
     "kind": "vendor",
     "reason": "alacritty_terminal 0.26.0 with the upstream commit that builds it for browsers, until a release has it",
     "source": "https://github.com/alacritty/alacritty/commit/aa5d942f46c40184a3f214830ff5f7989f4733a1"
+  },
+  {
+    "path": "rust/crates/vendor/gpui",
+    "kind": "vendor",
+    "reason": "gpui 0.3.0 vendored with startup and frame-time speed patches until upstream adopts them",
+    "source": "https://crates.io/crates/gpui/0.3.0"
+  },
+  {
+    "path": "rust/crates/vendor/gpui_platform_apple",
+    "kind": "vendor",
+    "reason": "gpui_platform_apple 0.3.0 vendored with async Metal startup and glyph/display-link speed patches",
+    "source": "https://crates.io/crates/gpui_platform_apple/0.3.0"
+  },
+  {
+    "path": "rust/crates/vendor/gpui_platform_macos",
+    "kind": "vendor",
+    "reason": "gpui_platform_macos 0.3.0 vendored with early startup, immediate input draw, and async open_url patches",
+    "source": "https://crates.io/crates/gpui_platform_macos/0.3.0"
+  },
+  {
+    "path": "rust/crates/vendor/gpui_renderer_wgpu",
+    "kind": "vendor",
+    "reason": "gpui_renderer_wgpu 0.3.0 vendored with async Vulkan/font startup and shared window pipelines",
+    "source": "https://crates.io/crates/gpui_renderer_wgpu/0.3.0"
+  },
+  {
+    "path": "rust/crates/vendor/gpui_platform_windows",
+    "kind": "vendor",
+    "reason": "gpui_platform_windows 0.3.0 vendored with DirectWrite format cache, early text init, device-lost fix, and immediate input draw",
+    "source": "https://crates.io/crates/gpui_platform_windows/0.3.0"
   }
 ]

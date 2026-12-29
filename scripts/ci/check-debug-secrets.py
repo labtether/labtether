@@ -141,7 +141,7 @@ def findings(path, source):
 def main():
     listed = subprocess.run(["git", "ls-files", "rust/crates/*/src/*.rs"],
                             capture_output=True, text=True, check=True).stdout
-    paths = listed.splitlines()
+    paths = [p for p in listed.splitlines() if not p.startswith("rust/crates/vendor/")]
     if not paths:
         sys.exit("No Rust sources found; run this from the repository root.")
     found = []
