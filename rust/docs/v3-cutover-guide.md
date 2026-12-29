@@ -20,7 +20,7 @@ Rust + GPUI workspace (`rust/Cargo.toml`, edition `2024`, `channel = "stable"`, 
 | Layer | Workspace crates |
 | --- | --- |
 | Wire and crypto | `crates/protocol`, `crates/pq-crypto`, `crates/rfb` |
-| Agent | `crates/agent/{capabilities,config,core,local-api,macos-sys,platform,screen,security,update,windows-sys}`, `crates/release-trust` |
+| Agent | `crates/agent/{capabilities,config,core,macos-sys,platform,screen,security,update,windows-sys}`, `crates/release-trust` |
 | CLI and shared client | `crates/cli/{client,platform}`, `crates/client-core`, `crates/mobile-ffi` |
 | Hub backend | `crates/hub-db`, `crates/hub-core`, `crates/hub-server` |
 | Connectors | `crates/connectors/{proxmox,docker,storage,integrations}` |

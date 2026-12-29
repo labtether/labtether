@@ -12,13 +12,14 @@
 //!   value, and a host that never had one sends none.
 //!
 //! A sample reuses one text buffer, so after the first one it allocates
-//! nothing for `/proc` (the temperature scan allocates every 30 s).
+//! nothing for `/proc` or cached temperature reads (sysfs discovery runs at
+//! most every 15 minutes).
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use super::procfs::{self, CpuTimes};
-use super::temperature::{self, TemperatureError};
+use super::temperature::{TemperatureError, TemperatureProbe};
 use super::{disk, read_into};
 
 const DISK_EVERY: Duration = Duration::from_secs(60);
@@ -76,6 +77,7 @@ pub struct Sampler {
     disk: Option<(f64, Instant)>,
     temperature: Option<f64>,
     temperature_at: Option<Instant>,
+    temperature_probe: TemperatureProbe,
     /// Go's `ReportOnce`: a failing sensor is reported once until it works.
     temperature_reported: bool,
 }
@@ -90,6 +92,7 @@ impl Sampler {
             disk: None,
             temperature: None,
             temperature_at: None,
+            temperature_probe: TemperatureProbe::default(),
             temperature_reported: false,
         }
     }
@@ -162,7 +165,10 @@ impl Sampler {
             return None;
         }
         self.temperature_at = Some(now);
-        match temperature::read_celsius(&self.paths.sys) {
+        match self
+            .temperature_probe
+            .read_celsius(&self.paths.sys, now, &mut self.text)
+        {
             Ok(celsius) => {
                 self.temperature = Some(celsius);
                 self.temperature_reported = false;

@@ -1,7 +1,6 @@
-//! The LabTether Rust agent for Linux and macOS: reads its settings once,
-//! builds its features, starts the Hub connection and the local API, and
-//! stops cleanly on SIGTERM, Ctrl-C or when the process named by
-//! `LABTETHER_PARENT_PID` is gone.
+//! The LabTether Rust agent for Linux, macOS and Windows: reads its settings
+//! once, builds its features, starts the Hub connection, and stops cleanly on
+//! SIGTERM, Ctrl-C or when the process named by `LABTETHER_PARENT_PID` is gone.
 
 #![forbid(unsafe_code)]
 
@@ -21,9 +20,8 @@ mod v3_url;
 mod windows_host;
 
 use std::process::ExitCode;
-use std::sync::Arc;
 
-use labtether_agent_config::{ConfigWarning, Environment, HostFacts, LogLevel};
+use labtether_agent_config::{ConfigWarning, Environment, HostFacts};
 use labtether_agent_core::{Agent, Timing};
 #[cfg(unix)]
 use tokio::signal::unix::{SignalKind, signal};
@@ -137,8 +135,19 @@ fn main() -> ExitCode {
     }
     // Runs as the person who is signed in, who cannot read the settings of the agent.
     if cli_args == ["screen"] {
-        logger::init(LogLevel::Info);
-        return labtether_agent_screen::run();
+        #[cfg(feature = "screen")]
+        {
+            logger::init(labtether_agent_config::LogLevel::Info);
+            return labtether_agent_screen::run();
+        }
+        #[cfg(not(feature = "screen"))]
+        {
+            eprintln!(
+                "labtether-agent-rs: this headless build does not include the screen helper; \
+                 install labtether-screen-helper or a build with the 'screen' feature"
+            );
+            return ExitCode::FAILURE;
+        }
     }
     let hub_env = v3_setup::load_environment(!cli_args.is_empty());
     match cli_args.first().map(String::as_str) {
@@ -327,8 +336,6 @@ async fn run_daemon(loaded: labtether_agent_config::Loaded, env: Environment) ->
 
     let features =
         labtether_agent_capabilities::all(&loaded.settings, &commands(&loaded.settings, &env));
-    let name = loaded.settings.name.clone();
-    let local_api = loaded.settings.local_api.clone();
     let agent = match Agent::start_with(loaded.settings, Timing::default(), features).await {
         Ok(agent) => agent,
         Err(error) => {
@@ -337,11 +344,6 @@ async fn run_daemon(loaded: labtether_agent_config::Loaded, env: Environment) ->
         }
     };
     let (shutdown, receiver) = watch::channel(false);
-    let source: Arc<dyn labtether_agent_local_api::Source> = agent.clone();
-    let local = tokio::spawn({
-        let receiver = receiver.clone();
-        async move { labtether_agent_local_api::run(&name, &local_api, source, receiver).await }
-    });
     let run = tokio::spawn(agent.run(receiver));
     let parent_gone = async {
         match parent_pid {
@@ -358,6 +360,5 @@ async fn run_daemon(loaded: labtether_agent_config::Loaded, env: Environment) ->
     }
     let _ = shutdown.send(true);
     let _ = run.await;
-    let _ = local.await;
     ExitCode::SUCCESS
 }

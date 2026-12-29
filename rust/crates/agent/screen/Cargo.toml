@@ -7,6 +7,10 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[[bin]]
+name = "labtether-screen-helper"
+path = "src/bin/labtether-screen-helper.rs"
+
 [dependencies]
 labtether-agent-platform.workspace = true
 labtether-rfb.workspace = true

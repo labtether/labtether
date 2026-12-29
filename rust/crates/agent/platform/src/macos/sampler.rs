@@ -9,8 +9,7 @@
 //! - Memory: `mem.VirtualMemory().UsedPercent`: pages in use over all pages,
 //!   where free means free plus inactive (`HOST_VM_INFO`, `hw.memsize`).
 //! - Disk: `disk.Usage("/").UsedPercent`: `(f_blocks - f_bfree)` over that
-//!   plus `f_bavail`, read on every sample (Go's macOS provider keeps no
-//!   one-minute cache).
+//!   plus `f_bavail`, cached for one minute between reads (matching Linux).
 //! - Network: `net.IOCounters(false)`: the bytes of every interface,
 //!   loopback included, summed. Go runs `netstat -ibdnW`; the same link
 //!   counters come from `net.link.generic.ifalldata` here (see
@@ -22,11 +21,13 @@
 //!   temperature, as Go's does on a host where every reading fails.
 
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use labtether_agent_macos_sys::{self as sys, CpuTicks};
 
 use super::{disk, route};
+
+const DISK_EVERY: Duration = Duration::from_secs(60);
 
 /// Where the sampler reads: the filesystem whose usage is reported.
 #[derive(Debug, Clone)]
@@ -143,8 +144,11 @@ pub struct Sampler {
     paths: SysPaths,
     clock: f64,
     page_size: u64,
+    /// Total physical RAM (`hw.memsize`), constant for the lifetime of a boot.
+    total_mem: Option<u64>,
     previous_cpu: Option<CpuTicks>,
     previous_net: Option<(f64, f64, Instant)>,
+    disk: Option<(f64, Instant)>,
 }
 
 impl Sampler {
@@ -153,8 +157,10 @@ impl Sampler {
             paths,
             clock: rustix::param::clock_ticks_per_second() as f64,
             page_size: rustix::param::page_size() as u64,
+            total_mem: sys::sysctl_u64("hw.memsize").ok(),
             previous_cpu: sys::cpu_load_ticks().ok(),
             previous_net: None,
+            disk: None,
         }
     }
 
@@ -171,11 +177,23 @@ impl Sampler {
             }
             Err(_) => 0.0,
         };
-        let memory_percent = match (sys::sysctl_u64("hw.memsize"), sys::vm_counts()) {
-            (Ok(total), Ok(counts)) => memory_used_percent(total, self.page_size, counts),
+        let total_mem = self.total_mem.or_else(|| {
+            let total = sys::sysctl_u64("hw.memsize").ok()?;
+            self.total_mem = Some(total);
+            Some(total)
+        });
+        let memory_percent = match (total_mem, sys::vm_counts()) {
+            (Some(total), Ok(counts)) => memory_used_percent(total, self.page_size, counts),
             _ => 0.0,
         };
-        let disk_percent = disk::statfs(&self.paths.root).map_or(0.0, |c| disk_used_percent(&c));
+        let disk_percent = match self.disk {
+            Some((percent, at)) if now.duration_since(at) < DISK_EVERY => percent,
+            _ => {
+                let percent = disk::statfs(&self.paths.root).map_or(0.0, |c| disk_used_percent(&c));
+                self.disk = Some((percent, now));
+                percent
+            }
+        };
         let (rx, tx) = route::links().map_or((0, 0), |links| net_totals(&links));
         let (rx, tx) = (rx as f64, tx as f64);
         let (rx_rate, tx_rate) = match self.previous_net {

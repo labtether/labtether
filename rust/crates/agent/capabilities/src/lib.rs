@@ -19,8 +19,7 @@
 //! [`COMMAND_PAGES`] instead and is also given the [`Commands`] it must
 //! start programs through. A page that sends messages the Hub did not ask
 //! for adds a producer with [`Features::on_start`] (the logs page's live
-//! stream, the Docker inventory, which registers no handler at all, and
-//! the web service report, whose only handler is the page's sync).
+//! stream and the Docker inventory, which registers no handler at all).
 //!
 //! On macOS the agent is the monitoring edition the Mac App Store app
 //! bundles (`agent_edition=monitoring`): it runs in the App Sandbox and
@@ -67,8 +66,6 @@ mod tailscale;
 mod terminal;
 #[cfg(target_os = "linux")]
 mod users;
-#[cfg(target_os = "linux")]
-mod webservices;
 pub mod windows_caps;
 #[cfg(target_os = "windows")]
 mod windows_pages;
@@ -101,14 +98,6 @@ pub const PAGES: &[fn(&mut Features, &Settings)] = &[
     wol::register,
 ];
 
-/// The Docker page, then the web service page, which lists containers
-/// through the Docker page's engine when that one runs.
-#[cfg(target_os = "linux")]
-fn containers(features: &mut Features, settings: &Settings, commands: &Commands) {
-    let docker = docker::register(features, settings, commands);
-    webservices::register(features, settings, docker);
-}
-
 /// The Files page, then Runtime Settings, which updates `files_root_mode`
 /// live on the Files manager when pushed by the Hub.
 #[cfg(target_os = "linux")]
@@ -121,7 +110,7 @@ fn files_and_settings(features: &mut Features, settings: &Settings, commands: &C
 /// only: the macOS edition starts no program.
 #[cfg(target_os = "linux")]
 pub const COMMAND_PAGES: &[fn(&mut Features, &Settings, &Commands)] = &[
-    containers,
+    docker::register,
     cron::register,
     files_and_settings,
     logs::register,

@@ -136,18 +136,13 @@ impl Collector {
 }
 
 /// Registers the Docker page (producers, heartbeat connector, and all 10
-/// `cap_docker=manage` handlers when Docker is available at start). Returns
-/// the active endpoint when the collector runs, for the web service page.
-pub fn register(
-    features: &mut Features,
-    settings: &Settings,
-    commands: &Commands,
-) -> Option<EngineEndpoint> {
+/// `cap_docker=manage` handlers when Docker is available at start).
+pub fn register(features: &mut Features, settings: &Settings, commands: &Commands) {
     let docker = &settings.docker;
     let name = &settings.name;
     if docker.mode == DockerMode::Off {
         log::info!("{name}: Docker collector disabled by configuration");
-        return None;
+        return;
     }
 
     let outbound = Outbound::new(&settings.web_services.proxy.outbound);
@@ -190,14 +185,14 @@ pub fn register(
                 "{name}: Docker collector explicitly enabled but endpoint unavailable: {}",
                 docker.endpoint
             );
-            return None;
+            return;
         }
         _ => {
             log::info!(
                 "{name}: Docker endpoint not available at {}, Docker collector disabled",
                 docker.endpoint
             );
-            return None;
+            return;
         }
     };
 
@@ -210,8 +205,7 @@ pub fn register(
         "{name}: Docker collector enabled ({mode}): {}",
         docker.endpoint
     );
-    start_collector_and_handlers(features, settings, commands, outbound, endpoint.clone());
-    Some(endpoint)
+    start_collector_and_handlers(features, settings, commands, outbound, endpoint);
 }
 
 fn start_collector_and_handlers(

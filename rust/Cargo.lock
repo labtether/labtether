@@ -3770,8 +3770,6 @@ name = "labtether-agent-capabilities"
 version = "3.0.0-rc.1"
 dependencies = [
  "data-encoding",
- "flate2",
- "futures-util",
  "http",
  "http-body-util",
  "hyper",
@@ -3781,10 +3779,8 @@ dependencies = [
  "labtether-agent-platform",
  "labtether-agent-security",
  "labtether-agent-windows-sys",
- "labtether-pq-crypto",
  "labtether-protocol",
  "log",
- "rcgen",
  "rustls",
  "serde",
  "serde_json",
@@ -3834,30 +3830,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "labtether-agent-local-api"
-version = "3.0.0-rc.1"
-dependencies = [
- "aws-lc-rs",
- "data-encoding",
- "futures-util",
- "http",
- "http-body-util",
- "hyper",
- "hyper-util",
- "labtether-agent-config",
- "labtether-agent-core",
- "labtether-pq-crypto",
- "log",
- "rcgen",
- "rustls",
- "serde_json",
- "sha2",
- "tokio",
- "tokio-rustls",
- "tokio-tungstenite 0.30.0",
-]
-
-[[package]]
 name = "labtether-agent-macos-sys"
 version = "3.0.0-rc.1"
 dependencies = [
@@ -3894,7 +3866,6 @@ dependencies = [
  "labtether-agent-capabilities",
  "labtether-agent-config",
  "labtether-agent-core",
- "labtether-agent-local-api",
  "labtether-agent-platform",
  "labtether-agent-screen",
  "labtether-agent-security",

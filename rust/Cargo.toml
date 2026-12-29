@@ -8,7 +8,6 @@ members = [
   "crates/agent/capabilities",
   "crates/agent/config",
   "crates/agent/core",
-  "crates/agent/local-api",
   "crates/agent/macos-sys",
   "crates/agent/windows-sys",
   "crates/agent/platform",
@@ -47,7 +46,6 @@ default-members = [
   "crates/agent/capabilities",
   "crates/agent/config",
   "crates/agent/core",
-  "crates/agent/local-api",
   "crates/agent/macos-sys",
   "crates/agent/windows-sys",
   "crates/agent/platform",
@@ -90,7 +88,6 @@ labtether-rfb = { path = "crates/rfb" }
 labtether-agent-capabilities = { path = "crates/agent/capabilities" }
 labtether-agent-config = { path = "crates/agent/config" }
 labtether-agent-core = { path = "crates/agent/core" }
-labtether-agent-local-api = { path = "crates/agent/local-api" }
 labtether-agent-macos-sys = { path = "crates/agent/macos-sys" }
 labtether-agent-windows-sys = { path = "crates/agent/windows-sys" }
 labtether-agent-platform = { path = "crates/agent/platform" }

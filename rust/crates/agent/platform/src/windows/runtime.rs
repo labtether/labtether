@@ -9,10 +9,12 @@
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use std::{error::Error, fmt};
 
 use super::{WindowsDiskMetric, WindowsMemoryMetric, strip_bom};
+
+const DISK_EVERY: Duration = Duration::from_secs(60);
 
 /// Where the sampler reads: the drive whose usage is reported.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,6 +109,7 @@ fn disk_for_root<'a>(disks: &'a [WindowsDiskMetric], root: &Path) -> Option<&'a 
 pub struct Sampler {
     paths: SysPaths,
     prev_net: Option<(f64, f64, Instant)>,
+    disk: Option<(f64, Instant)>,
     #[cfg(target_os = "windows")]
     prev_cpu: Option<labtether_agent_windows_sys::CpuTimes>,
 }
@@ -116,16 +119,28 @@ impl Sampler {
         Self {
             paths,
             prev_net: None,
+            disk: None,
             #[cfg(target_os = "windows")]
             prev_cpu: None,
         }
     }
 
-    fn apply(
+    fn cached_disk_percent(&mut self, now: Instant, read: impl FnOnce() -> f64) -> f64 {
+        match self.disk {
+            Some((percent, at)) if now.duration_since(at) < DISK_EVERY => percent,
+            _ => {
+                let percent = clamp_percent(read());
+                self.disk = Some((percent, now));
+                percent
+            }
+        }
+    }
+
+    fn apply_with_disk(
         &mut self,
         cpu: Option<f64>,
         mem: Option<&WindowsMemoryMetric>,
-        disks: Option<&[WindowsDiskMetric]>,
+        disk_percent: f64,
         net: Option<(u64, u64)>,
         now: Instant,
     ) -> Sample {
@@ -140,17 +155,31 @@ impl Sampler {
         if net.is_some() {
             self.prev_net = Some((rx, tx, now));
         }
-        let disk = disks.and_then(|d| disk_for_root(d, &self.paths.root));
         Sample {
             cpu_percent: clamp_percent(cpu.unwrap_or(0.0)),
             memory_percent: clamp_percent(mem.map_or(0.0, |m| m.used_percent)),
-            disk_percent: clamp_percent(disk.map_or(0.0, |d| d.used_percent)),
+            disk_percent: clamp_percent(disk_percent),
             net_rx_bytes: rx,
             net_tx_bytes: tx,
             net_rx_bytes_per_sec: rx_r,
             net_tx_bytes_per_sec: tx_r,
             temp_celsius: None,
         }
+    }
+
+    #[cfg(test)]
+    fn apply(
+        &mut self,
+        cpu: Option<f64>,
+        mem: Option<&WindowsMemoryMetric>,
+        disks: Option<&[WindowsDiskMetric]>,
+        net: Option<(u64, u64)>,
+        now: Instant,
+    ) -> Sample {
+        let disk_pct = disks
+            .and_then(|d| disk_for_root(d, &self.paths.root))
+            .map_or(0.0, |d| d.used_percent);
+        self.apply_with_disk(cpu, mem, disk_pct, net, now)
     }
 
     /// Takes one sample at `now`. Windows returns no temperature warning.
@@ -163,10 +192,17 @@ impl Sampler {
                 curr.busy_percent_since(prev)
             });
             let net = interfaces::interface_rows().ok().map(|r| net_totals(&r));
-            let s = self.apply(
+            let root = self.paths.root.clone();
+            let disk_pct = self.cached_disk_percent(now, || {
+                live::read_windows_disk_metrics()
+                    .ok()
+                    .and_then(|d| disk_for_root(&d, &root).map(|m| m.used_percent))
+                    .unwrap_or(0.0)
+            });
+            let s = self.apply_with_disk(
                 cpu,
                 live::read_windows_memory_metric().ok().as_ref(),
-                live::read_windows_disk_metrics().ok().as_deref(),
+                disk_pct,
                 net,
                 now,
             );
@@ -174,7 +210,7 @@ impl Sampler {
         }
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = (&self.paths, &self.prev_net, now);
+            let _ = (&self.paths, &self.prev_net, &self.disk, now);
             (Sample::default(), None)
         }
     }
