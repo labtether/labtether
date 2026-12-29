@@ -467,7 +467,7 @@ jobs:
             export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="${rust_lld}"
           fi
           cargo check --locked --keep-going -p labtether-agent-platform -p labtether-agent-rs -p labtether-cli-platform -p labtether-cli-rs -p labtether-desktop
-          cargo test --locked -p labtether-cli-rs -p labtether-agent-update --lib
+          cargo test --locked -p labtether-cli-rs -p labtether-agent-update -p labtether-agent-windows-sys --lib
 
   # Pull requests check gpui only when they touch the desktop app. This finds a new release on
   # the day it is out. It is not needed by the result, so the caches are filled either way.

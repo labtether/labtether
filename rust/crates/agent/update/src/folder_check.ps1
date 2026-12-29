@@ -3,8 +3,20 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 $sidType = [Security.Principal.SecurityIdentifier]
-$trusted = @("S-1-5-18", "S-1-5-32-544", "S-1-3-0",
-    "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464")
+$trustedSet = New-Object "System.Collections.Generic.HashSet[string]" ([System.StringComparer]::OrdinalIgnoreCase)
+foreach ($sid in @("S-1-5-18", "S-1-5-32-544", "S-1-3-0",
+    "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464")) { [void]$trustedSet.Add($sid) }
+try {
+    $groupName = (New-Object $sidType("S-1-5-32-544")).Translate([Security.Principal.NTAccount]).Value.Split("\")[-1]
+    $group = [ADSI]"WinNT://./$groupName,group"
+    foreach ($member in @($group.Invoke("Members"))) {
+        try {
+            $raw = $member.GetType().InvokeMember("objectSid", "GetProperty", $null, $member, $null)
+            if ($raw) { [void]$trustedSet.Add((New-Object $sidType($raw, 0)).Value) }
+        } catch {}
+    }
+} catch {}
+$trusted = [string[]]@($trustedSet)
 
 function Test-Open([string]$Path, [int]$Rights, [bool]$OnlyHere) {
     if ((Get-Item -LiteralPath $Path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { return $true }
