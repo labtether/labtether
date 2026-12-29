@@ -9,6 +9,9 @@ on:
       mac_agent_sha256:
         required: true
         type: string
+      mac_screen_helper_sha256:
+        required: true
+        type: string
       mac_cli_sha256:
         required: true
         type: string
@@ -19,6 +22,9 @@ on:
         required: true
         type: string
       win_agent_sha256:
+        required: true
+        type: string
+      win_screen_helper_sha256:
         required: true
         type: string
       win_cli_sha256:
@@ -60,6 +66,7 @@ jobs:
         with:
           version: ${{ inputs.version }}
           agent_sha256: ${{ inputs.mac_agent_sha256 }}
+          screen_helper_sha256: ${{ inputs.mac_screen_helper_sha256 }}
           cli_sha256: ${{ inputs.mac_cli_sha256 }}
           desktop_sha256: ${{ inputs.mac_desktop_sha256 }}
           apple_certificate: ${{ secrets.APPLE_CERTIFICATE }}
@@ -129,6 +136,7 @@ jobs:
           version: ${{ inputs.version }}
           desktop_sha256: ${{ inputs.win_desktop_sha256 }}
           agent_sha256: ${{ inputs.win_agent_sha256 }}
+          screen_helper_sha256: ${{ inputs.win_screen_helper_sha256 }}
           cli_sha256: ${{ inputs.win_cli_sha256 }}
           ssign_sha256: ${{ needs.build-ssign.outputs.ssign_sha256 }}
           certum_email: ${{ secrets.CERTUM_EMAIL }}

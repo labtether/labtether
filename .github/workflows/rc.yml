@@ -303,10 +303,12 @@ jobs:
     with:
       version: ${{ needs.preflight.outputs.version }}
       mac_agent_sha256: ${{ needs.build-macos.outputs.agent_sha256 }}
+      mac_screen_helper_sha256: ${{ needs.build-macos.outputs.screen_helper_sha256 }}
       mac_cli_sha256: ${{ needs.build-macos.outputs.cli_sha256 }}
       mac_desktop_sha256: ${{ needs.build-macos.outputs.desktop_sha256 }}
       win_desktop_sha256: ${{ needs.build-windows-desktop.outputs.desktop_sha256 }}
       win_agent_sha256: ${{ needs.build-windows-xwin.outputs.agent_sha256 }}
+      win_screen_helper_sha256: ${{ needs.build-windows-xwin.outputs.screen_helper_sha256 }}
       win_cli_sha256: ${{ needs.build-windows-xwin.outputs.cli_sha256 }}
     secrets: inherit
 

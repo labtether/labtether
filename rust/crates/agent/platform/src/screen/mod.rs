@@ -9,7 +9,67 @@
 
 mod place;
 
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
 use serde::{Deserialize, Serialize};
+
+/// Standalone Remote View helper binary installed beside `labtether-agent-rs`.
+#[cfg(windows)]
+pub const HELPER_BINARY_NAME: &str = "labtether-screen-helper.exe";
+#[cfg(not(windows))]
+pub const HELPER_BINARY_NAME: &str = "labtether-screen-helper";
+
+/// Resolves the sibling `labtether-screen-helper` binary next to `agent_exe`.
+pub fn sibling_screen_helper(agent_exe: &Path) -> PathBuf {
+    agent_exe.with_file_name(HELPER_BINARY_NAME)
+}
+
+/// Delegates `labtether-agent-rs screen` to a sibling `labtether-screen-helper` binary when the
+/// agent itself was built headless without the `screen` feature.
+pub fn run_sibling_screen_helper() -> ExitCode {
+    let Ok(current) = std::env::current_exe() else {
+        eprintln!("labtether-agent-rs: cannot locate the current executable path");
+        return ExitCode::FAILURE;
+    };
+    let helper = sibling_screen_helper(&current);
+    if !helper.is_file() {
+        eprintln!(
+            "labtether-agent-rs: Remote View requires {HELPER_BINARY_NAME} installed beside \
+             labtether-agent-rs (or a build with --features screen)"
+        );
+        return ExitCode::FAILURE;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+
+        // Fixed sibling helper binary beside `current_exe()`, matching `screen_stream::become_helper`.
+        #[allow(clippy::disallowed_methods)]
+        let err = Command::new(&helper).exec();
+        eprintln!(
+            "labtether-agent-rs: failed to exec {}: {err}",
+            helper.display()
+        );
+        ExitCode::FAILURE
+    }
+    #[cfg(not(unix))]
+    {
+        // Fixed sibling helper binary beside `current_exe()`, matching `screen_stream::become_helper`.
+        #[allow(clippy::disallowed_methods)]
+        match Command::new(&helper).status() {
+            Ok(status) if status.success() => ExitCode::SUCCESS,
+            Ok(status) => ExitCode::from(status.code().unwrap_or(1) as u8),
+            Err(err) => {
+                eprintln!(
+                    "labtether-agent-rs: failed to start {}: {err}",
+                    helper.display()
+                );
+                ExitCode::FAILURE
+            }
+        }
+    }
+}
 
 #[cfg(unix)]
 pub use place::own_socket;
@@ -110,5 +170,20 @@ impl Obstacle {
             Self::NoLibrary => "This device needs the library libxkbcommon-x11 to show its screen.",
             Self::Locked => "The screen of this device is locked.",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Risk: headless `labtether-agent-rs screen` fails to find the sibling helper binary.
+    #[test]
+    fn sibling_screen_helper_replaces_only_the_executable_name() {
+        let helper = sibling_screen_helper(Path::new("/usr/local/bin/labtether-agent-rs"));
+        assert_eq!(
+            helper,
+            PathBuf::from("/usr/local/bin").join(HELPER_BINARY_NAME)
+        );
     }
 }

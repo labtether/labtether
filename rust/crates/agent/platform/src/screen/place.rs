@@ -194,7 +194,13 @@ mod tests {
     #[test]
     fn only_the_person_at_the_device_shows_their_screen() {
         let own = rustix::process::getuid().as_raw();
-        let run = std::env::temp_dir().join(format!("labtether-seat-{}", std::process::id()));
+        let base = std::env::temp_dir();
+        let base = if base.as_os_str().len() > 48 {
+            PathBuf::from("/tmp")
+        } else {
+            base
+        };
+        let run = base.join(format!("lt-seat-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&run);
         std::fs::create_dir_all(linux::folder(&run, own)).expect("folder");
         assert_eq!(linux::helper(&run), Err(Obstacle::Nobody), "no helper runs");

@@ -5,6 +5,8 @@ inputs:
     required: true
   agent_sha256:
     required: true
+  screen_helper_sha256:
+    required: true
   cli_sha256:
     required: true
   desktop_sha256:
@@ -38,6 +40,7 @@ runs:
       shell: /bin/bash --noprofile --norc -euo pipefail {0}
       env:
         AGENT_SHA256: ${{ inputs.agent_sha256 }}
+        SCREEN_HELPER_SHA256: ${{ inputs.screen_helper_sha256 }}
         CLI_SHA256: ${{ inputs.cli_sha256 }}
         DESKTOP_SHA256: ${{ inputs.desktop_sha256 }}
       run: |
@@ -52,6 +55,7 @@ runs:
           }
         }
         check_sha "${src}/labtether-agent-rs" "${AGENT_SHA256}"
+        check_sha "${src}/labtether-screen-helper" "${SCREEN_HELPER_SHA256}"
         check_sha "${src}/labtether-cli-rs" "${CLI_SHA256}"
         check_sha "${src}/labtether-desktop" "${DESKTOP_SHA256}"
     - name: Load Apple Developer ID certificate and notary key
@@ -111,13 +115,14 @@ runs:
         rm -rf "${out}" "${stage}"
         mkdir -p "${out}" "${stage}"
         command -v zstd >/dev/null 2>&1 || brew install zstd
-        cp "${src}/labtether-agent-rs" "${src}/labtether-cli-rs" "${src}/labtether-desktop" "${out}/"
+        cp "${src}/labtether-agent-rs" "${src}/labtether-screen-helper" "${src}/labtether-cli-rs" "${src}/labtether-desktop" "${out}/"
         cp "${src}/entitlements.plist" "${stage}/entitlements.plist"
         hdiutil attach -readonly -nobrowse -noverify -noautoopen -mountpoint "${stage}/mnt" "${src}/LabTether-${clean_ver}-darwin-universal.dmg" >/dev/null
         ditto "${stage}/mnt/LabTether.app" "${stage}/LabTether.app"
         hdiutil detach "${stage}/mnt" -force >/dev/null
         for target in \
           "${out}/labtether-agent-rs" \
+          "${out}/labtether-screen-helper" \
           "${out}/labtether-cli-rs" \
           "${out}/labtether-desktop" \
           "${stage}/LabTether.app/Contents/MacOS/labtether-desktop" \

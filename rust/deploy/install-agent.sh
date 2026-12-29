@@ -28,7 +28,7 @@ CREDENTIAL="${STATE_DIR}/device-credential.json"
 OLD_ACCESS="${STATE_DIR}/previous-access"
 WAIT_SECONDS=30
 VERSION="${DEFAULT_VERSION}" HUB_URL="" TOKEN="${LABTETHER_AGENT_TOKEN:-}" TOKEN_FILE=""
-CA_CERT="" CA_FINGERPRINT="" DOWNLOAD_URL="" DRY_RUN=0 UNINSTALL=0 TMP_DIR=""
+CA_CERT="" CA_FINGERPRINT="" DOWNLOAD_URL="" DRY_RUN=0 UNINSTALL=0 REMOTE_VIEW="auto" TMP_DIR=""
 INSTALL_DIR="" OLD_BIN="" SERVICE_FILE="" LOG_COMMAND="" STOPPED=0 SWITCHING=0
 
 usage() {
@@ -46,6 +46,8 @@ Usage: install-agent.sh --hub-url <url> [options]
   --download-url <url>     Folder with the release files (default: GitHub)
   --install-dir <dir>      Where the program goes (default: /usr/local/bin).
                            Only root may be able to change it
+  --with-remote-view       Install labtether-screen-helper for Remote View (default on macOS)
+  --no-remote-view         Install only the headless agent without labtether-screen-helper
   --dry-run                Show what would be done, change nothing
   --uninstall              Remove the program and its service, keep the settings
   -h, --help               Show this help
@@ -218,7 +220,7 @@ write_screen_autostart() {
 Type=Application
 Name=LabTether Remote View
 Comment=Shows the screen of this device when its settings allow it
-Exec=${BIN_DEST} screen
+Exec=${HELPER_DEST}
 Terminal=false
 NoDisplay=true
 EOF
@@ -231,7 +233,7 @@ write_screen_plist() {
 <plist version="1.0">
 <dict>
   <key>Label</key><string>${SCREEN_LABEL}</string>
-  <key>ProgramArguments</key><array><string>${BIN_DEST}</string><string>screen</string></array>
+  <key>ProgramArguments</key><array><string>${HELPER_DEST}</string></array>
   <key>LimitLoadToSessionType</key><string>Aqua</string>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
@@ -317,6 +319,8 @@ while [ $# -gt 0 ]; do
     --version) require_val "$@"; VERSION="v${2#v}"; shift 2 ;;
     --download-url) require_val "$@"; DOWNLOAD_URL="${2%/}"; shift 2 ;;
     --install-dir) require_val "$@"; INSTALL_DIR="$2"; shift 2 ;;
+    --with-remote-view) REMOTE_VIEW=1; shift ;;
+    --no-remote-view) REMOTE_VIEW=0; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -343,6 +347,10 @@ else
   fi
 fi
 BIN_DEST="${INSTALL_DIR%/}/labtether-agent-rs"
+HELPER_DEST="${INSTALL_DIR%/}/labtether-screen-helper"
+if [ "${REMOTE_VIEW}" = "auto" ]; then
+  if [ "${OS}" = "darwin" ] || [ -f "${HELPER_DEST}" ] || [ -f "${SCREEN_AUTOSTART}" ]; then REMOTE_VIEW=1; else REMOTE_VIEW=0; fi
+fi
 # The files of an update that the agent did itself.
 UPDATE_DIR="${INSTALL_DIR%/}/.labtether-update"
 
@@ -354,9 +362,9 @@ if [ "${UNINSTALL}" -eq 1 ]; then
   [ "$(id -u)" -eq 0 ] || die "Run this script with sudo."
   stop_service
   stop_screen_helper
-  rm -f "${SYSTEMD_UNIT}" "${LAUNCHD_PLIST}" "${SCREEN_AUTOSTART}" "${SCREEN_PLIST}" "${BIN_DEST}" "${STATUS_FILE}"
+  rm -f "${SYSTEMD_UNIT}" "${LAUNCHD_PLIST}" "${SCREEN_AUTOSTART}" "${SCREEN_PLIST}" "${BIN_DEST}" "${HELPER_DEST}" "${STATUS_FILE}"
   rm -rf "${UPDATE_DIR}"
-  if [ -n "${OLD_BIN}" ]; then rm -rf "${OLD_BIN}" "${OLD_BIN%/*}/.labtether-update"; fi
+  if [ -n "${OLD_BIN}" ]; then rm -rf "${OLD_BIN}" "${OLD_BIN%/*}/labtether-screen-helper" "${OLD_BIN%/*}/.labtether-update"; fi
   if [ "${OS}" = "linux" ] && command -v systemctl >/dev/null 2>&1; then systemctl daemon-reload || true; fi
   printf 'The agent is removed. Its settings are still in %s and %s.\n' "${CONFIG_DIR}" "${STATE_DIR}"
   exit 0
@@ -369,11 +377,15 @@ DOWNLOAD_URL="${DOWNLOAD_URL:-${RELEASE_BASE}/${VERSION}}"
 check_url "--download-url" "${DOWNLOAD_URL}"
 # The same file that an agent downloads when it updates itself.
 PROGRAM="labtether-agent-rs-${VERSION#v}-${OS/darwin/macos}-${ARCH}"
+HELPER_PROGRAM="labtether-screen-helper-${VERSION#v}-${OS/darwin/macos}-${ARCH}"
 if [ -n "${CA_CERT}" ] && [ -n "${CA_FINGERPRINT}" ]; then die "Use --ca-cert or --ca-fingerprint, not both."; fi
 if [ -n "${CA_CERT}" ]; then grep -q -- '-----BEGIN CERTIFICATE-----' "${CA_CERT}" || die "${CA_CERT} is not a PEM certificate."; fi
 
 if [ "${DRY_RUN}" -eq 1 ]; then
   printf 'Would download %s/%s, install it as %s and connect it to %s.\n' "${DOWNLOAD_URL}" "${PROGRAM}" "${BIN_DEST}" "${HUB_URL}"
+  if [ "${REMOTE_VIEW}" -eq 1 ]; then
+    printf 'Would also download %s/%s and install it as %s.\n' "${DOWNLOAD_URL}" "${HELPER_PROGRAM}" "${HELPER_DEST}"
+  fi
   exit 0
 fi
 
@@ -406,9 +418,14 @@ CA_NEW="${TMP_DIR}/ca.crt"
 download "${DOWNLOAD_URL}/SHA256SUMS" "${TMP_DIR}/SHA256SUMS"
 download "${DOWNLOAD_URL}/${PROGRAM}" "${TMP_DIR}/${PROGRAM}"
 verify_checksum "${TMP_DIR}/SHA256SUMS" "${TMP_DIR}/${PROGRAM}" "${PROGRAM}"
+if [ "${REMOTE_VIEW}" -eq 1 ]; then
+  download "${DOWNLOAD_URL}/${HELPER_PROGRAM}" "${TMP_DIR}/${HELPER_PROGRAM}"
+  verify_checksum "${TMP_DIR}/SHA256SUMS" "${TMP_DIR}/${HELPER_PROGRAM}" "${HELPER_PROGRAM}"
+fi
 # Install first: /tmp may not allow programs to run.
 install -d -m 0755 "${INSTALL_DIR}"
 install -m 0755 "${TMP_DIR}/${PROGRAM}" "${BIN_DEST}.new"
+if [ "${REMOTE_VIEW}" -eq 1 ]; then install -m 0755 "${TMP_DIR}/${HELPER_PROGRAM}" "${HELPER_DEST}.new"; fi
 if ! "${BIN_DEST}.new" help status >/dev/null 2>&1; then
   rm -f "${BIN_DEST}.new"
   die "Agent ${VERSION} is too old for this script. Give a newer --version."
@@ -455,9 +472,12 @@ else
   write_launchd_plist "${TMP_DIR}/agent.plist"
   install -m 0644 "${TMP_DIR}/agent.plist" "${LAUNCHD_PLIST}"
 fi
-if [ -n "${OLD_BIN}" ]; then rm -rf "${OLD_BIN}" "${OLD_BIN%/*}/.labtether-update"; fi
+if [ -n "${OLD_BIN}" ]; then rm -rf "${OLD_BIN}" "${OLD_BIN%/*}/labtether-screen-helper" "${OLD_BIN%/*}/.labtether-update"; fi
 stop_screen_helper
-install_screen_helper
+if [ "${REMOTE_VIEW}" -eq 1 ]; then
+  mv -f "${HELPER_DEST}.new" "${HELPER_DEST}"
+  install_screen_helper
+fi
 STOPPED=0
 start_service || die "The agent is installed but its service did not start. Log: ${LOG_COMMAND}"
 

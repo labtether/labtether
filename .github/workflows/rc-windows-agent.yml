@@ -12,6 +12,8 @@ on:
     outputs:
       agent_sha256:
         value: ${{ jobs.build.outputs.agent_sha256 }}
+      screen_helper_sha256:
+        value: ${{ jobs.build.outputs.screen_helper_sha256 }}
       cli_sha256:
         value: ${{ jobs.build.outputs.cli_sha256 }}
 
@@ -33,6 +35,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       agent_sha256: ${{ steps.xwin_build.outputs.agent_sha256 }}
+      screen_helper_sha256: ${{ steps.xwin_build.outputs.screen_helper_sha256 }}
       cli_sha256: ${{ steps.xwin_build.outputs.cli_sha256 }}
     defaults:
       run:

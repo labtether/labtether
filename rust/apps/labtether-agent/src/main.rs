@@ -142,11 +142,7 @@ fn main() -> ExitCode {
         }
         #[cfg(not(feature = "screen"))]
         {
-            eprintln!(
-                "labtether-agent-rs: this headless build does not include the screen helper; \
-                 install labtether-screen-helper or a build with the 'screen' feature"
-            );
-            return ExitCode::FAILURE;
+            return labtether_agent_platform::screen::run_sibling_screen_helper();
         }
     }
     let hub_env = v3_setup::load_environment(!cli_args.is_empty());
