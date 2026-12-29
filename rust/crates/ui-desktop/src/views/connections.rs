@@ -1,5 +1,5 @@
-//! Connections to Proxmox VE, Portainer, TrueNAS and Proxmox Backup Server: their list in
-//! Settings, and the part of the form that only they have.
+//! Connections to Proxmox VE, Portainer, TrueNAS, Unraid and Proxmox Backup Server: their list
+//! in Settings, and the part of the form that only they have.
 
 use gpui::{
     Context, Div, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
@@ -38,7 +38,7 @@ pub(super) fn list(ui: &Ui, cx: &Context<DesktopShell>) -> Option<Div> {
     } else if state.has_loaded(Page::Settings) {
         sheet().child(empty_state(
             "No connections yet",
-            "Proxmox VE, Portainer, TrueNAS and Proxmox Backup Server",
+            "Proxmox VE, Portainer, TrueNAS, Unraid and Proxmox Backup Server",
         ))
     } else {
         sheet().child(note("Loading"))
@@ -90,7 +90,7 @@ impl View<'_, '_> {
                 form.kind,
                 |it| match it {
                     // The full name has no room beside the others.
-                    ConnectionKind::Pbs => "Backup Server".to_owned(),
+                    ConnectionKind::Pbs => "PBS".to_owned(),
                     it => it.label().to_owned(),
                 },
                 |kind, it| on_connection(kind, |form| form.kind = it),

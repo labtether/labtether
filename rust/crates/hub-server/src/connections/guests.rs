@@ -1,16 +1,17 @@
-//! Starts, stops and restarts the guests of Proxmox VE, and says what came of it.
+//! Starts, stops and restarts the guests of Proxmox VE and Unraid, and says what came of it.
 
 use std::sync::PoisonError;
 use std::time::Duration;
 
 use labtether_client_core::connections::GuestAction;
 use labtether_connector_proxmox::{PowerAction, ProxmoxClient, ProxmoxError};
+use labtether_connector_storage::UnraidVmAction;
 use labtether_hub_db::unix_now;
 use tokio::time::{Instant, sleep};
 
 use super::Connections;
 use super::access::{Access, Failure};
-use super::inventory::GuestPlace;
+use super::inventory::{GuestBackend, GuestPlace};
 use crate::http_util::{ApiError, finish_or_continue};
 
 /// Proxmox VE itself waits three minutes for a system to shut down.
@@ -23,6 +24,15 @@ const fn power(action: GuestAction) -> PowerAction {
         GuestAction::Restart => PowerAction::Reboot,
         GuestAction::ShutDown => PowerAction::Shutdown,
         GuestAction::Stop => PowerAction::Stop,
+    }
+}
+
+const fn unraid_power(action: GuestAction) -> UnraidVmAction {
+    match action {
+        GuestAction::Start => UnraidVmAction::Start,
+        GuestAction::Restart => UnraidVmAction::Reboot,
+        GuestAction::ShutDown => UnraidVmAction::Stop,
+        GuestAction::Stop => UnraidVmAction::ForceStop,
     }
 }
 
@@ -54,9 +64,7 @@ impl Connections {
     ) -> Result<(), ApiError> {
         let inventory = self.collector().inventory();
         let Some((connection_id, guest)) = inventory.guest(&asset_id) else {
-            return Err(ApiError::not_found(
-                "No connected Proxmox VE has this guest.",
-            ));
+            return Err(ApiError::not_found("No connected server has this guest."));
         };
         let blocked = {
             let groups = self.groups().read().unwrap_or_else(PoisonError::into_inner);
@@ -72,7 +80,7 @@ impl Connections {
         }
         let (_, access) = self.access(&connection_id)?;
         let name = guest.name.clone();
-        let (this, node) = (self.clone(), guest.node.clone());
+        let (this, host) = (self.clone(), guest.host_name.clone());
         let work = finish_or_continue(async move {
             let result = carry_out(&access, &guest, action).await;
             let (outcome, detail) = match &result {
@@ -89,7 +97,7 @@ impl Connections {
         });
         work.await?.unwrap_or_else(|| {
             let why = format!(
-                "{node} is not done yet. It is still trying to {} {name}.",
+                "{host} is not done yet. It is still trying to {} {name}.",
                 verb(action)
             );
             Err(ApiError::gateway_timeout(why))
@@ -102,33 +110,44 @@ async fn carry_out(
     guest: &GuestPlace,
     action: GuestAction,
 ) -> Result<(), ApiError> {
-    let refused = |err: ProxmoxError| {
-        let problem = match &err {
-            ProxmoxError::Unauthorized { status: 403, .. } => format!(
-                "This needs the privilege VM.PowerMgmt for {}. The token does not have it.",
-                guest.name
-            ),
-            _ => access.refused(&Failure::from(err)).why,
-        };
-        ApiError::bad_gateway(problem)
-    };
     let check = access.check_target().await;
     check.map_err(|problem| ApiError::bad_gateway(problem.why))?;
-    let client = access.proxmox();
-    let client = client.map_err(|problem| ApiError::bad_gateway(problem.why))?;
-    let (node, vmid) = (guest.node.as_str(), guest.vmid.to_string());
-    let task = client
-        .vm_power(node, guest.kind, &vmid, power(action))
-        .await;
-    let task = task.map_err(refused)?;
-    let result = wait_for(&client, node, &task).await.map_err(refused)?;
-    match result {
-        Some(Ok(())) => Ok(()),
-        Some(Err(why)) => Err(ApiError::bad_gateway(format!("{node}: {why}"))),
-        None => {
-            let minutes = LONGEST_TASK.as_secs() / 60;
-            let why = format!("{node} did not finish within {minutes} minutes.");
-            Err(ApiError::gateway_timeout(why))
+    match &guest.backend {
+        GuestBackend::Proxmox { node, kind, vmid } => {
+            let refused = |err: ProxmoxError| {
+                let problem = match &err {
+                    ProxmoxError::Unauthorized { status: 403, .. } => format!(
+                        "This needs the privilege VM.PowerMgmt for {}. The token does not have it.",
+                        guest.name
+                    ),
+                    _ => access.refused(&Failure::from(err)).why,
+                };
+                ApiError::bad_gateway(problem)
+            };
+            let client = access.proxmox();
+            let client = client.map_err(|problem| ApiError::bad_gateway(problem.why))?;
+            let vmid = vmid.to_string();
+            let task = client.vm_power(node, *kind, &vmid, power(action)).await;
+            let task = task.map_err(refused)?;
+            let result = wait_for(&client, node, &task).await.map_err(refused)?;
+            match result {
+                Some(Ok(())) => Ok(()),
+                Some(Err(why)) => Err(ApiError::bad_gateway(format!("{node}: {why}"))),
+                None => {
+                    let minutes = LONGEST_TASK.as_secs() / 60;
+                    let why = format!("{node} did not finish within {minutes} minutes.");
+                    Err(ApiError::gateway_timeout(why))
+                }
+            }
+        }
+        GuestBackend::Unraid { vm_id } => {
+            let client = access
+                .unraid()
+                .map_err(|problem| ApiError::bad_gateway(problem.why))?;
+            client
+                .vm_action(vm_id, unraid_power(action))
+                .await
+                .map_err(|err| ApiError::bad_gateway(access.refused(&Failure::from(err)).why))
         }
     }
 }

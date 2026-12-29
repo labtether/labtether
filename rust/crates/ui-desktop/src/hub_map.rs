@@ -123,7 +123,7 @@ pub(crate) fn topology(edges: Vec<EdgeRecord>) -> Topology {
                 source_id: dto.source_asset_id,
                 target_id: dto.target_asset_id,
                 relation: Relation::parse(&dto.relationship_type),
-                is_read_only: dto.origin == ConnectionKind::Proxmox.slug(),
+                is_read_only: ConnectionKind::parse(&dto.origin).is_some(),
             })
             .collect(),
     )

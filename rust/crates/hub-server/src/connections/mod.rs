@@ -1,5 +1,5 @@
-//! Connections to Proxmox VE, Portainer, TrueNAS and Proxmox Backup Server that an admin adds:
-//! check, save, ask every minute, change and remove, and start and stop their guests.
+//! Connections to Proxmox VE, Portainer, TrueNAS, Unraid and Proxmox Backup Server that an
+//! admin adds: check, save, ask every minute, change and remove, and start and stop their guests.
 
 mod access;
 mod containers;
@@ -10,6 +10,7 @@ mod moved;
 mod routes;
 mod store;
 mod trust;
+mod unraid;
 
 pub(crate) use access::Access;
 pub(crate) use discover::{Discovery, asset_prefix, discover, is_asked_itself};

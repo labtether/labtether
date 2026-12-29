@@ -77,14 +77,15 @@ fn buttons(
     let target = || Target::new(&*container.id, &*container.name);
     let place = || Target::new(&*key.host, &*container.host_name);
     let (log_key, host_name) = (key.clone(), container.host_name.clone());
-    let logs = ui.state.can_look_inside("docker:read").then(|| {
-        small(secondary_button("container-logs", "Logs")).on_click(on_click(
-            cx,
-            move |shell, _, cx| {
-                shell.open_container_log(log_key.clone(), host_name.clone(), cx);
-            },
-        ))
-    });
+    let logs =
+        (!key.host.starts_with("unraid:") && ui.state.can_look_inside("docker:read")).then(|| {
+            small(secondary_button("container-logs", "Logs")).on_click(on_click(
+                cx,
+                move |shell, _, cx| {
+                    shell.open_container_log(log_key.clone(), host_name.clone(), cx);
+                },
+            ))
+        });
     let actions: &[(&str, ContainerAction)] = if container.status == ContainerStatus::Running {
         &[
             ("container-restart", ContainerAction::Restart),

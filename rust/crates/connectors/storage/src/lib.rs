@@ -1,15 +1,17 @@
 //! Post-quantum HTTPS/WSS connectors for TrueNAS (JSON-RPC 2.0 WebSocket and
-//! REST API v2.0) and Proxmox Backup Server.
+//! REST API v2.0), Proxmox Backup Server, and Unraid (GraphQL).
 
 pub mod models;
 pub mod pbs;
 pub mod truenas;
 mod truenas_ws;
+pub mod unraid;
+pub mod unraid_models;
 
 use std::fmt;
 use std::time::Duration;
 
-use http::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue};
+use http::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderName, HeaderValue};
 use http::{Method, Request, StatusCode};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
@@ -31,6 +33,11 @@ pub use models::{
 };
 pub use pbs::{PbsClient, validate_datastore_name};
 pub use truenas::TrueNasClient;
+pub use unraid::{UnraidClient, validate_unraid_id};
+pub use unraid_models::{
+    UnraidArrayCapacity, UnraidArrayDisk, UnraidContainer, UnraidContainerAction,
+    UnraidContainerPort, UnraidPhysicalDisk, UnraidSnapshot, UnraidVm, UnraidVmAction,
+};
 
 /// Default per-request timeout for storage connector HTTP calls.
 pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -130,15 +137,28 @@ impl HttpTransport {
         auth_header: &str,
         body: Option<&Req>,
     ) -> Result<Resp, StorageError> {
+        self.send_json_with_header(method, path, AUTHORIZATION, auth_header, body)
+            .await
+    }
+
+    pub(crate) async fn send_json_with_header<Req: Serialize, Resp: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        header_name: HeaderName,
+        header_value: &str,
+        body: Option<&Req>,
+    ) -> Result<Resp, StorageError> {
         let target = self
             .base_url
             .join(path)
             .map_err(|err| StorageError::InvalidUrl(err.to_string()))?;
-        let auth_value = HeaderValue::from_str(auth_header).map_err(|_| {
+        let mut auth_value = HeaderValue::from_str(header_value).map_err(|_| {
             StorageError::InvalidInput(
                 "authorization credential contains invalid header characters".to_owned(),
             )
         })?;
+        auth_value.set_sensitive(true);
         let payload = match body {
             Some(value) => Bytes::from(serde_json::to_vec(value)?),
             None => Bytes::new(),
@@ -148,7 +168,7 @@ impl HttpTransport {
             .method(method)
             .uri(target.as_str())
             .header(ACCEPT, "application/json")
-            .header(AUTHORIZATION, auth_value);
+            .header(header_name, auth_value);
         if !payload.is_empty() {
             builder = builder.header(CONTENT_TYPE, "application/json");
         }

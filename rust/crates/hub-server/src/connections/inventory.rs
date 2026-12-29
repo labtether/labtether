@@ -4,16 +4,30 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, PoisonError, RwLock};
 
-use labtether_client_core::connections::{ConnectionRecord, StorageVolume};
+use labtether_client_core::connections::{ConnectionKind, ConnectionRecord, StorageVolume};
 use labtether_connector_proxmox::GuestKind;
+use labtether_connector_storage::UnraidContainer;
 
-/// Where a guest is, as Proxmox VE wants to hear it.
+/// Which product owns a guest, and the identifiers that product expects.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum GuestBackend {
+    Proxmox {
+        node: String,
+        kind: GuestKind,
+        vmid: u64,
+    },
+    Unraid {
+        vm_id: String,
+    },
+}
+
+/// Where a guest is, as its hypervisor wants to hear it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GuestPlace {
-    pub node: String,
+    pub host_name: String,
     pub node_asset_id: String,
-    pub kind: GuestKind,
-    pub vmid: u64,
+    pub origin: ConnectionKind,
+    pub backend: GuestBackend,
     pub name: String,
 }
 
@@ -25,6 +39,14 @@ pub(crate) struct Environment {
     pub endpoint_id: i64,
 }
 
+/// Docker containers reported by one Unraid connection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnraidContainerHost {
+    pub host_asset_id: String,
+    pub name: String,
+    pub containers: Vec<UnraidContainer>,
+}
+
 /// The last complete answer of one connection.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Found {
@@ -34,6 +56,7 @@ pub(crate) struct Found {
     /// By asset ID.
     pub guests: BTreeMap<String, GuestPlace>,
     pub environments: Vec<Environment>,
+    pub unraid_containers: Option<UnraidContainerHost>,
 }
 
 /// Shared handle on the last answer of every connection, by connection ID.
@@ -108,12 +131,21 @@ impl Inventory {
         })
     }
 
-    /// Asset IDs of every guest and of the node it runs on.
-    pub fn hosted_on(&self) -> Vec<(String, String)> {
+    /// Every Unraid server with discovered Docker containers, plus its connection ID.
+    pub fn unraid_container_hosts(&self) -> Vec<(String, UnraidContainerHost)> {
+        self.read(|all| {
+            all.iter()
+                .filter_map(|(id, found)| Some((id.clone(), found.unraid_containers.clone()?)))
+                .collect()
+        })
+    }
+
+    /// Asset IDs of every guest, the host it runs on, and the source slug.
+    pub fn hosted_on(&self) -> Vec<(String, String, &'static str)> {
         self.read(|all| {
             let guests = all.values().flat_map(|found| found.guests.iter());
             guests
-                .map(|(id, place)| (id.clone(), place.node_asset_id.clone()))
+                .map(|(id, place)| (id.clone(), place.node_asset_id.clone(), place.origin.slug()))
                 .collect()
         })
     }

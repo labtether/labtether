@@ -9,7 +9,9 @@ use axum::http::{HeaderMap, Uri};
 use labtether_connector_docker::{ContainerAction, DockerContainer, validate_container_id};
 use labtether_connector_integrations::{HaEntityState, ProbeResult};
 use labtether_connector_proxmox::{GuestKind, ProxmoxNode};
-use labtether_connector_storage::{PbsDatastore, TrueNasPool};
+use labtether_connector_storage::{PbsDatastore, TrueNasPool, validate_unraid_id};
+
+use super::containers::is_unraid_host;
 
 use super::errors::{
     ApiError, map_docker_error, map_ha_error, map_probe_error, map_proxmox_error, map_storage_error,
@@ -129,7 +131,11 @@ pub(super) async fn docker_container_action(
     headers: HeaderMap,
 ) -> Result<Json<DockerActionResponse>, ApiError> {
     require_bearer(&state, &headers)?;
-    validate_container_id(&container_id).map_err(map_docker_error)?;
+    if is_unraid_host(&id) {
+        validate_unraid_id(&container_id).map_err(|err| ApiError::bad_request(err.to_string()))?;
+    } else {
+        validate_container_id(&container_id).map_err(map_docker_error)?;
+    }
     let parsed_action = if action.trim() != action {
         return Err(ApiError::bad_request("expected start, stop, or restart"));
     } else {

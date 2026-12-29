@@ -11,7 +11,7 @@ use labtether_connector_docker::{ContainerPort, DockerContainer};
 use labtether_connector_proxmox::{GuestKind, ProxmoxGuest, ProxmoxNode};
 use labtether_connector_storage::{PbsDatastore, TrueNasPool};
 
-use crate::connections::inventory::{Found, GuestPlace};
+use crate::connections::inventory::{Found, GuestBackend, GuestPlace};
 use crate::routes_connectors::{
     ConnectorKind, ConnectorSummary, LiveContainer, LiveContainers, ProxmoxGuestSummary,
 };
@@ -372,38 +372,34 @@ pub(crate) fn demo_connections(now: i64) -> Vec<ConnectionRecord> {
     ]
 }
 
+fn demo_proxmox_guest(kind: GuestKind, vmid: u64, name: &str) -> GuestPlace {
+    GuestPlace {
+        host_name: "pve01".to_owned(),
+        node_asset_id: "pve01".to_owned(),
+        origin: ConnectionKind::Proxmox,
+        backend: GuestBackend::Proxmox {
+            node: "pve01".to_owned(),
+            kind,
+            vmid,
+        },
+        name: name.to_owned(),
+    }
+}
+
 /// Sample Proxmox guests and storage volumes loaded into `CollectorSupervisor::inventory()`.
 pub(crate) fn demo_inventory(now: i64) -> Vec<(&'static str, Found)> {
     let mut guests = BTreeMap::new();
     guests.insert(
         "pve01-vm-101".to_owned(),
-        GuestPlace {
-            node: "pve01".to_owned(),
-            node_asset_id: "pve01".to_owned(),
-            kind: GuestKind::Qemu,
-            vmid: 101,
-            name: "app-vm01".to_owned(),
-        },
+        demo_proxmox_guest(GuestKind::Qemu, 101, "app-vm01"),
     );
     guests.insert(
         "pve01-lxc-201".to_owned(),
-        GuestPlace {
-            node: "pve01".to_owned(),
-            node_asset_id: "pve01".to_owned(),
-            kind: GuestKind::Lxc,
-            vmid: 201,
-            name: "dns-lxc01".to_owned(),
-        },
+        demo_proxmox_guest(GuestKind::Lxc, 201, "dns-lxc01"),
     );
     guests.insert(
         "pve01-vm-102".to_owned(),
-        GuestPlace {
-            node: "pve01".to_owned(),
-            node_asset_id: "pve01".to_owned(),
-            kind: GuestKind::Qemu,
-            vmid: 102,
-            name: "backup-vm01".to_owned(),
-        },
+        demo_proxmox_guest(GuestKind::Qemu, 102, "backup-vm01"),
     );
     vec![
         (
@@ -420,7 +416,7 @@ pub(crate) fn demo_inventory(now: i64) -> Vec<(&'static str, Found)> {
                     checked_unix: now - 30,
                 }],
                 guests,
-                environments: Vec::new(),
+                ..Found::default()
             },
         ),
         (
@@ -447,8 +443,7 @@ pub(crate) fn demo_inventory(now: i64) -> Vec<(&'static str, Found)> {
                         checked_unix: now - 30,
                     },
                 ],
-                guests: BTreeMap::new(),
-                environments: Vec::new(),
+                ..Found::default()
             },
         ),
     ]

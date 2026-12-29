@@ -248,6 +248,7 @@ fn row(ui: &Ui, container: &ContainerItem, cx: &Context<DesktopShell>) -> impl I
     let menu = container.controlled_by.as_ref().and_then(|connector_id| {
         let mut menu = ActionMenu::new(ui, format!("container-menu-{id}"), &container.name, cx);
         if let Some(key) = key.clone()
+            && !connector_id.starts_with("unraid:")
             && ui.state.can_look_inside("docker:read")
         {
             let host = container.host_name.clone();

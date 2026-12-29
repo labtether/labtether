@@ -96,3 +96,47 @@ fn a_stopped_guest_is_started_after_a_question(cx: &mut TestAppContext) {
     let action = hub.sent.lock().unwrap()[0].clone();
     assert!(matches!(action, HubAction::Guest(_, GuestAction::Start)));
 }
+
+/// Risk: Unraid cannot be picked in the connection form or asks for a token ID it does not use.
+#[gpui::test]
+fn unraid_connection_form_omits_token_id_and_submits_api_key(cx: &mut TestAppContext) {
+    let (_, hub, _, cx) = mount(admin_state(), cx);
+    click(cx, "nav-settings");
+    click(cx, "new-connection");
+    click(cx, "server-unraid");
+    assert!(cx.debug_bounds("form-token-id").is_none());
+    click(cx, "form-name");
+    cx.simulate_input("Unraid");
+    click(cx, "form-address");
+    cx.simulate_input("unraid01.example.test");
+    click(cx, "form-secret");
+    cx.simulate_input("unraid-api-key");
+    click(cx, "form-submit");
+    let (_, draft) = sent(&hub, 0);
+    assert_eq!(draft.kind, Some(labtether_ui_state::ConnectionKind::Unraid));
+    assert_eq!(draft.token_id, None);
+    assert_eq!(draft.secret.as_deref(), Some("unraid-api-key"));
+}
+
+/// Risk: an Unraid VM does not offer guest start controls or starts without confirmation.
+#[gpui::test]
+fn a_stopped_unraid_vm_is_started_after_a_question(cx: &mut TestAppContext) {
+    let mut state = admin_state();
+    let mut vm = NodeRecord::from(NodeSummary {
+        platform: "unraid".to_owned(),
+        last_seen_unix: 0,
+        ..node("unraid-vm", "haos", "stopped")
+    });
+    vm.source = Some("unraid".to_owned());
+    vm.device_type = Some("vm".to_owned());
+    state.set_nodes(vec![vm]);
+
+    let (_, hub, _, cx) = mount(state, cx);
+    click(cx, "nav-devices");
+    click(cx, "device-row-unraid-vm");
+    click(cx, "guest-power");
+    assert!(hub.sent.lock().unwrap().is_empty());
+    click(cx, "dialog-confirm");
+    let action = hub.sent.lock().unwrap()[0].clone();
+    assert!(matches!(action, HubAction::Guest(_, GuestAction::Start)));
+}
