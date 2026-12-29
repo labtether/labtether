@@ -10,7 +10,7 @@ Active repositories (4 total):
 
 - `labtether/labtether`: Unified v3 Rust + GPUI monorepo (`rust/` workspace plus `services/push-relay/`)
 - `labtether/labtether-ios`: Swift iOS app consuming `LabTetherCore.xcframework`
-- `labtether/labtether-homeassistant`: Home Assistant integration and add-on
+- `labtether/labtether-homeassistant`: Home Assistant HACS integration
 - `labtether/labtether-website`: Marketing site and docs
 
 Former standalone repos (`protocol`, `labtether-agent`, `labtether-cli`, `mac-agent`, `win-agent`, `labtether-linux`) are archived and replaced by `rust/` crates.
@@ -56,9 +56,10 @@ cargo xtask cutover-audit
 
 ## Database Migrations, Backup, and Restore
 
-`labtether-hub-rs` reads `DATABASE_URL` and applies every SQLx migration in `crates/hub-db/migrations` before running `migrate`, `backup`, or `restore`:
+When `DATABASE_URL` is unset, `labtether-hub-rs` uses a built-in SQLite (WAL mode) database at `$LABTETHER_DATA_DIR/hub.db`. Set `DATABASE_URL` to a `postgres://` URL to use PostgreSQL 19 instead. In either mode, `labtether-hub-rs` applies every SQLx migration before running `migrate`, `backup`, or `restore`:
 
 ```bash
+# Optional: omit DATABASE_URL to use default SQLite at $LABTETHER_DATA_DIR/hub.db
 export DATABASE_URL="postgres://labtether:replace-with-password@192.0.2.10:5432/labtether"
 
 # Apply migrations
@@ -71,7 +72,7 @@ cargo run --release -p labtether-hub-rs -- backup --output /var/lib/labtether/ba
 cargo run --release -p labtether-hub-rs -- restore --input /var/lib/labtether/backups/hub-snapshot.json
 ```
 
-Run one Hub for each database. Device connections, terminals and screens live in its memory, and a second Hub on the same PostgreSQL database stops at startup.
+Run one Hub for each database. Device connections, terminals and screens live in its memory, and a second Hub on the same SQLite or PostgreSQL database stops at startup.
 
 In containers, call `/usr/local/bin/labtether-hub-rs` with the same flags (`-o` and `-i` are aliases for `--output` and `--input`).
 
@@ -110,7 +111,7 @@ No command encrypts the saved secrets again with another key. If somebody else g
 | --- | --- |
 | `LABTETHER_API_TOKEN` | Change it in `.env`, then `docker compose up -d`. Programs that use it need the new one. |
 | `LABTETHER_AGENT_TOKEN` | Change it in `.env`, then `docker compose up -d`. Devices that joined with it need the new one in their token file. Devices with their own credential go on. |
-| `POSTGRES_PASSWORD` | Change it in the database first: `docker compose exec postgres psql -U labtether -c '\password'`. Then change it in `.env` and run `docker compose up -d`. A change in `.env` alone locks the Hub out, because PostgreSQL reads it only when it makes the database. |
+| `POSTGRES_PASSWORD` (PostgreSQL only) | Change it in the database first: `docker compose -f compose.yml -f docker-compose.postgres.yml exec postgres psql -U labtether -c '\password'`. Then change it in `.env` and run `docker compose -f compose.yml -f docker-compose.postgres.yml up -d`. A change in `.env` alone locks the Hub out, because PostgreSQL reads it only when it makes the database. |
 | Password of a user | In the app. `LABTETHER_ADMIN_PASSWORD` never changes an existing one. |
 
 ### Upgrading from PostgreSQL 18 to PostgreSQL 19
@@ -173,7 +174,8 @@ export LABTETHER_LISTEN_ADDR="0.0.0.0:8443"
 export LABTETHER_EXTERNAL_URL="https://192.0.2.10:8443"
 export LABTETHER_TLS_MODE="auto"
 export LABTETHER_DATA_DIR="/var/lib/labtether"
-export DATABASE_URL="postgres://labtether:replace-with-password@192.0.2.10:5432/labtether"
+# Optional: omit DATABASE_URL for built-in SQLite at $LABTETHER_DATA_DIR/hub.db
+# export DATABASE_URL="postgres://labtether:replace-with-password@192.0.2.10:5432/labtether"
 export LABTETHER_API_TOKEN="replace-with-api-token"
 export LABTETHER_AGENT_TOKEN="replace-with-agent-token"
 
@@ -184,7 +186,7 @@ export LABTETHER_AGENT_TOKEN="replace-with-agent-token"
 
 ### Demo mode
 
-Set `LABTETHER_DEMO_MODE=true` to run a read-only demo Hub with sample devices, charts, containers, alerts, and incidents in memory. It does not connect to PostgreSQL or run external collectors.
+Set `LABTETHER_DEMO_MODE=true` to run a read-only demo Hub with sample devices, charts, containers, alerts, and incidents in memory. It does not write to a database or run external collectors.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -215,7 +217,7 @@ Mail needs STARTTLS or TLS when the server asks for a password. For a server wit
 
 ## Agent
 
-`install-agent.sh` and `install-agent.ps1` download a release, check it against `SHA256SUMS`, trust the Hub's CA by its fingerprint and start the agent. Run them with `--help` (`Get-Help` on Windows) for all options.
+`install-agent.sh` and `install-agent.ps1` download a release, check it against `SHA256SUMS`, trust the Hub's CA by its fingerprint and start the agent. On Linux, pass `--with-remote-view` to also install `labtether-screen-helper` for Remote View; on macOS and Windows it is installed by default (`--no-remote-view` or `-NoRemoteView` skips it). Run the installer with `--help` (`Get-Help` on Windows) for all options.
 
 The agent reads `/etc/labtether/agent.env` (`C:\ProgramData\LabTether\agent.env` on Windows). The process environment wins over the file.
 

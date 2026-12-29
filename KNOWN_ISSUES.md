@@ -13,8 +13,8 @@ are in the tag `v2.0.0` and in the [docs](https://labtether.com/docs).
   `X25519MLKEM768`: Chrome and Edge from version 131, Firefox from 132, Safari
   on macOS 26 and iOS 26.
 - **Run one Hub for each database.** Device connections and open sessions live
-  in the memory of the Hub. A second Hub on the same PostgreSQL database stops
-  at startup.
+  in the memory of the Hub. A second Hub on the same SQLite or PostgreSQL
+  database stops at startup.
 - **No metrics endpoint.** The Hub has no Prometheus `/metrics` and does not
   send `remote_write`. `/healthz` says whether it runs.
 - **The encryption key cannot be replaced.** No command encrypts the saved
@@ -26,10 +26,10 @@ are in the tag `v2.0.0` and in the [docs](https://labtether.com/docs).
 
 - **Connections:** Proxmox VE, Proxmox Backup Server, TrueNAS, Portainer and
   Docker. There is none for Unraid, UniFi or TP-Link.
-- **The agent on Windows and macOS does less than on Linux.** Terminal, files,
-  package updates, restart and shut down, and stacks need Linux. Windows has
-  readings, disks, network, the process list, services and Remote View. macOS
-  has readings, disks, network and Remote View.
+- **Some agent pages need Linux.** System logs (`journalctl`), cron jobs, and
+  local users are Linux-only. Readings, disks, network, processes, services,
+  terminal, files, package updates, restart and shut down, Docker Compose
+  stacks, and Remote View work on Linux, macOS, and Windows.
 - **TrueNAS:** the Hub uses the REST API v2.0 only.
 - **Stacks:** no sign-in to a private registry, and no `.env` file.
 - **Remote View:** the login screen and a locked screen are not shown, unless
@@ -46,8 +46,8 @@ are in the tag `v2.0.0` and in the [docs](https://labtether.com/docs).
 - **iPhone:** Terminal, Remote View, charts, package updates, single sign-on,
   two-factor setup, downtime of groups, stack actions and container logs still
   use the calls of a 2.x Hub and do not work with v3.
-- **Home Assistant add-on:** experimental. It lives in
-  [labtether-homeassistant](https://github.com/labtether/labtether-homeassistant).
-  Use Docker Compose for a Hub you depend on.
+- **Home Assistant add-on:** retired.
+  [labtether-homeassistant](https://github.com/labtether/labtether-homeassistant)
+  ships the HACS integration only. Run the Hub with Docker Compose instead.
 
 Report anything else as described in [SUPPORT.md](SUPPORT.md).
