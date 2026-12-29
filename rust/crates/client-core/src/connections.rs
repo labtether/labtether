@@ -20,10 +20,17 @@ pub enum ConnectionKind {
     Portainer,
     Truenas,
     Pbs,
+    Unraid,
 }
 
 impl ConnectionKind {
-    pub const ALL: [Self; 4] = [Self::Proxmox, Self::Portainer, Self::Truenas, Self::Pbs];
+    pub const ALL: [Self; 5] = [
+        Self::Proxmox,
+        Self::Portainer,
+        Self::Truenas,
+        Self::Pbs,
+        Self::Unraid,
+    ];
 
     /// The word in the API, in the database and at the start of device IDs.
     pub const fn slug(self) -> &'static str {
@@ -32,6 +39,7 @@ impl ConnectionKind {
             Self::Portainer => "portainer",
             Self::Truenas => "truenas",
             Self::Pbs => "pbs",
+            Self::Unraid => "unraid",
         }
     }
 
@@ -45,6 +53,7 @@ impl ConnectionKind {
             Self::Portainer => "Portainer",
             Self::Truenas => "TrueNAS",
             Self::Pbs => "Proxmox Backup Server",
+            Self::Unraid => "Unraid",
         }
     }
 
@@ -53,7 +62,7 @@ impl ConnectionKind {
         match self {
             Self::Proxmox => 8006,
             Self::Portainer => 9443,
-            Self::Truenas => 443,
+            Self::Truenas | Self::Unraid => 443,
             Self::Pbs => 8007,
         }
     }

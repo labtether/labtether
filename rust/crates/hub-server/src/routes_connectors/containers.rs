@@ -3,11 +3,13 @@
 
 use std::time::Duration;
 
+use labtether_client_core::connections::ConnectionKind;
 use labtether_client_core::endpoints::ContainerSummary;
 use labtether_client_core::hub_records::{ContainerHostRecord, ContainerRecord};
 use labtether_connector_docker::{
     ConnectorError, ContainerAction, ContainerPort, DockerClient, DockerContainer, plain_reason,
 };
+use labtether_connector_storage::{UnraidContainer, UnraidContainerPort};
 use tokio::task::JoinSet;
 
 use super::ConnectorsApiState;
@@ -112,6 +114,24 @@ impl ConnectorsApiState {
                 error,
             });
         }
+        if let Some(connections) = &self.connections {
+            for host in connections.unraid_container_hosts() {
+                let count = host.containers.len();
+                let connector_id = host.host_asset_id;
+                let records = host
+                    .containers
+                    .into_iter()
+                    .map(|item| live_unraid(&connector_id, item));
+                found.containers.extend(records);
+                found.hosts.push(ContainerHostRecord {
+                    connector_id,
+                    name: host.name,
+                    reachable: true,
+                    container_count: count,
+                    error: None,
+                });
+            }
+        }
         for (connector_id, name, problem) in self.unusable_docker_hosts() {
             found.hosts.push(ContainerHostRecord {
                 connector_id,
@@ -168,6 +188,26 @@ impl ConnectorsApiState {
         label: &str,
         action: ContainerAction,
     ) -> Result<(), ApiError> {
+        if is_unraid_host(connector_id) {
+            let Some(connections) = &self.connections else {
+                return Err(ApiError::not_found("This Unraid host does not exist."));
+            };
+            let fallback_host = connections
+                .unraid_container(connector_id, container_id)
+                .map(|(host, _)| host)
+                .unwrap_or_else(|| connector_id.to_owned());
+            let result = connections
+                .control_unraid_container(connector_id, container_id, action)
+                .await;
+            let (host, outcome, detail) = match &result {
+                Ok(host) => (host.as_str(), "applied", ""),
+                Err(err) => (fallback_host.as_str(), "failed", err.message()),
+            };
+            let target = format!("{label} on {host}");
+            let kind = format!("container.{}", action.as_str());
+            self.audit.record(&kind, &target, outcome, detail).await;
+            return result.map(|_| ());
+        }
         let (host, client) = self.docker_host(connector_id)?;
         let result = client
             .with_timeout(ACTION_TIMEOUT)
@@ -180,6 +220,63 @@ impl ConnectorsApiState {
         let kind = format!("container.{}", action.as_str());
         self.audit.record(&kind, &target, outcome, detail).await;
         result
+    }
+}
+
+pub(super) fn is_unraid_host(connector_id: &str) -> bool {
+    connector_id
+        .strip_prefix(ConnectionKind::Unraid.slug())
+        .is_some_and(|rest| rest.starts_with(':'))
+}
+
+pub(super) fn unraid_container_name(item: &UnraidContainer) -> String {
+    item.names
+        .first()
+        .map(|name| name.trim_start_matches('/').to_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| item.id.chars().take(12).collect())
+}
+
+pub(super) fn unraid_ports(ports: &[UnraidContainerPort]) -> Vec<String> {
+    let mut formatted: Vec<String> = ports
+        .iter()
+        .filter(|port| port.private_port > 0 || port.public_port > 0)
+        .map(|port| {
+            let kind = if port.port_type.trim().is_empty() {
+                "tcp".to_owned()
+            } else {
+                port.port_type.trim().to_ascii_lowercase()
+            };
+            if port.public_port == 0 {
+                format!("{}/{kind}", port.private_port)
+            } else {
+                format!("{}:{}/{kind}", port.public_port, port.private_port)
+            }
+        })
+        .collect();
+    formatted.sort();
+    formatted.dedup();
+    formatted
+}
+
+fn live_unraid(connector_id: &str, item: UnraidContainer) -> LiveContainer {
+    let name = unraid_container_name(&item);
+    let ports = unraid_ports(&item.ports);
+    LiveContainer {
+        stack: None,
+        record: ContainerRecord {
+            summary: ContainerSummary {
+                id: item.id,
+                host_asset_id: connector_id.to_owned(),
+                name,
+                image: item.image,
+                state: item.state.trim().to_ascii_lowercase(),
+                status: item.status,
+                ports,
+            },
+            connector_id: Some(connector_id.to_owned()),
+            can_control: true,
+        },
     }
 }
 

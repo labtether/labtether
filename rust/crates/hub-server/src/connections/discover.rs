@@ -10,18 +10,18 @@ use labtether_hub_db::{NEVER_SEEN, StoredAsset};
 use tokio::time::timeout;
 
 use super::access::{Access, Failure};
-use super::inventory::{Environment, Found, GuestPlace};
+use super::inventory::{Environment, Found, GuestBackend, GuestPlace};
 use super::{Problem, trust};
 
 /// Longest time for all questions together.
 const ASK_TIMEOUT: Duration = Duration::from_secs(12);
 /// More than the largest Proxmox VE clusters have. The rest is left out.
-const MAX_ASSETS: usize = 5_000;
-const MAX_VOLUMES: usize = 1_000;
+pub(super) const MAX_ASSETS: usize = 5_000;
+pub(super) const MAX_VOLUMES: usize = 1_000;
 
 /// Status of a guest that is turned off, which is no problem.
-const STOPPED: &str = "stopped";
-const UNKNOWN: &str = "unknown";
+pub(super) const STOPPED: &str = "stopped";
+pub(super) const UNKNOWN: &str = "unknown";
 
 /// Everything that one connection has, from one round of questions.
 #[derive(Debug, Clone, Default)]
@@ -36,7 +36,7 @@ pub(crate) struct Discovery {
 /// cluster about the others.
 pub(crate) const fn is_asked_itself(kind: ConnectionKind, servers: usize) -> bool {
     match kind {
-        ConnectionKind::Truenas | ConnectionKind::Pbs => true,
+        ConnectionKind::Truenas | ConnectionKind::Pbs | ConnectionKind::Unraid => true,
         ConnectionKind::Proxmox => servers == 1,
         ConnectionKind::Portainer => false,
     }
@@ -65,6 +65,7 @@ pub(crate) async fn discover(
             ConnectionKind::Portainer => ask_portainer(access, &place).await,
             ConnectionKind::Truenas => ask_truenas(access, &place).await,
             ConnectionKind::Pbs => ask_pbs(access, &place).await,
+            ConnectionKind::Unraid => super::unraid::ask_unraid(access, &place).await,
         }
     });
     match answer.await.unwrap_or(Err(Wrong::Failed(Failure::Timeout))) {
@@ -75,7 +76,7 @@ pub(crate) async fn discover(
     }
 }
 
-enum Wrong {
+pub(super) enum Wrong {
     Failed(Failure),
     Known(Problem),
 }
@@ -86,19 +87,19 @@ impl From<Problem> for Wrong {
     }
 }
 
-fn failed(err: impl Into<Failure>) -> Wrong {
+pub(super) fn failed(err: impl Into<Failure>) -> Wrong {
     Wrong::Failed(err.into())
 }
 
-struct Place<'a> {
-    prefix: String,
+pub(super) struct Place<'a> {
+    pub prefix: String,
     /// The name that the admin gave the connection.
-    name: &'a str,
-    now_unix: i64,
+    pub name: &'a str,
+    pub now_unix: i64,
 }
 
 impl Place<'_> {
-    fn asset(&self, id: String, name: &str, status: &str, what: What) -> StoredAsset {
+    pub(super) fn asset(&self, id: String, name: &str, status: &str, what: What) -> StoredAsset {
         let platform = self.prefix.split(':').next().unwrap_or_default();
         StoredAsset {
             asset_id: id,
@@ -119,12 +120,12 @@ impl Place<'_> {
 }
 
 #[derive(Clone, Copy)]
-struct What {
+pub(super) struct What {
     device_type: &'static str,
     capability: &'static str,
 }
 
-const fn what(device_type: &'static str, capability: &'static str) -> What {
+pub(super) const fn what(device_type: &'static str, capability: &'static str) -> What {
     What {
         device_type,
         capability,
@@ -132,7 +133,7 @@ const fn what(device_type: &'static str, capability: &'static str) -> What {
 }
 
 /// "2 nodes", "1 guest".
-fn count(number: usize, one: &str) -> String {
+pub(super) fn count(number: usize, one: &str) -> String {
     let plural = if number == 1 { "" } else { "s" };
     format!("{number} {one}{plural}")
 }
@@ -227,10 +228,14 @@ fn read_cluster(resources: Vec<ClusterResource>, place: &Place) -> Discovery {
             .assets
             .push(place.asset(id.clone(), &name, status, what));
         let guest = GuestPlace {
-            node: node.to_owned(),
+            host_name: node.to_owned(),
             node_asset_id: node_id(node),
-            kind: guest_kind,
-            vmid,
+            origin: ConnectionKind::Proxmox,
+            backend: GuestBackend::Proxmox {
+                node: node.to_owned(),
+                kind: guest_kind,
+                vmid,
+            },
             name,
         };
         guests.insert(id, guest);
@@ -340,7 +345,7 @@ async fn ask_truenas(access: &Access, place: &Place<'_>) -> Result<Discovery, Wr
 }
 
 /// "DEGRADED" becomes "Degraded". A pool can be online and still have errors.
-fn in_words(status: &str) -> String {
+pub(super) fn in_words(status: &str) -> String {
     let status = status.trim().to_ascii_lowercase();
     let mut letters = status.chars();
     match (status.as_str(), letters.next()) {

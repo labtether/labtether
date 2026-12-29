@@ -63,6 +63,8 @@ mod fake_servers;
 mod connections;
 #[path = "suite/fake_engine.rs"]
 mod fake_engine;
+#[path = "suite/unraid_connection.rs"]
+mod unraid_connection;
 
 #[path = "suite/docker_containers.rs"]
 mod docker_containers;

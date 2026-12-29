@@ -25,8 +25,8 @@ are in the tag `v2.0.0` and in the [docs](https://labtether.com/docs).
 
 ## Devices and connections
 
-- **Connections:** Proxmox VE, Proxmox Backup Server, TrueNAS, Portainer and
-  Docker. There is none for Unraid, UniFi or TP-Link.
+- **Connections:** Proxmox VE, Proxmox Backup Server, TrueNAS, Unraid, Portainer
+  and Docker. There is none for UniFi or TP-Link.
 - **Some agent pages need Linux.** System logs (`journalctl`), cron jobs, and
   local users are Linux-only. Readings, disks, network, processes, services,
   terminal, files, package updates, restart and shut down, Docker Compose

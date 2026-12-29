@@ -17,15 +17,18 @@ pub(super) fn is_connected(node: &NodeSummary) -> bool {
 }
 
 fn is_guest(node: &NodeRecord) -> bool {
-    node.source.as_deref() == Some(ConnectionKind::Proxmox.slug())
-        && matches!(node.device_type.as_deref(), Some("vm" | "container"))
+    let source = node.source.as_deref().and_then(ConnectionKind::parse);
+    matches!(
+        source,
+        Some(ConnectionKind::Proxmox | ConnectionKind::Unraid)
+    ) && matches!(node.device_type.as_deref(), Some("vm" | "container"))
 }
 
 /// What the device is, in the words of its product.
 pub(super) fn type_words(node: &NodeRecord) -> Option<&'static str> {
     let of = ConnectionKind::parse(node.source.as_deref()?)?;
     Some(match (of, node.device_type.as_deref()?) {
-        (ConnectionKind::Proxmox, "vm") => "VM",
+        (ConnectionKind::Proxmox | ConnectionKind::Unraid, "vm") => "VM",
         (ConnectionKind::Proxmox, "container") => "LXC container",
         (ConnectionKind::Proxmox, "hypervisor-node") => "Node",
         (ConnectionKind::Portainer, _) => "Environment",

@@ -8,7 +8,7 @@ use labtether_client_core::connections::ConnectionKind;
 use labtether_connector_docker::{ConnectorError, PortainerClient};
 use labtether_connector_integrations::validate_probe_target;
 use labtether_connector_proxmox::{ProxmoxClient, ProxmoxError};
-use labtether_connector_storage::{PbsClient, StorageError, TrueNasClient};
+use labtether_connector_storage::{PbsClient, StorageError, TrueNasClient, UnraidClient};
 use labtether_hub_core::automation::validate_resolved_ip;
 use labtether_pq_crypto::{
     CertFingerprint, native_root_cert_store, pq_client_config, pq_client_config_with_cert_pin,
@@ -173,10 +173,16 @@ impl Access {
             .map_err(|err| self.refused(&err.into()))
     }
 
+    pub(super) fn unraid(&self) -> Result<UnraidClient, Problem> {
+        UnraidClient::with_tls_config(self.address.as_str(), &self.secret, self.tls()?)
+            .map(|client| client.with_timeout(ANSWER_TIMEOUT))
+            .map_err(|err| self.refused(&err.into()))
+    }
+
     /// The word for the credential of this kind of server.
     pub(super) const fn credential(&self) -> &'static str {
         match self.kind {
-            ConnectionKind::Truenas => "API key",
+            ConnectionKind::Truenas | ConnectionKind::Unraid => "API key",
             ConnectionKind::Portainer => "access token",
             _ => "token",
         }
@@ -200,6 +206,12 @@ impl Access {
             Failure::NoSuchApi if self.kind == ConnectionKind::Truenas => Problem::at(
                 "address",
                 format!("{host} has no TrueNAS REST API 2.0, which LabTether needs."),
+            ),
+            Failure::NoSuchApi if self.kind == ConnectionKind::Unraid => Problem::at(
+                "address",
+                format!(
+                    "{host} has no Unraid GraphQL API (/graphql). Check Unraid OS or Unraid Connect."
+                ),
             ),
             Failure::NoSuchApi | Failure::OtherAnswer => Problem::at(
                 "address",

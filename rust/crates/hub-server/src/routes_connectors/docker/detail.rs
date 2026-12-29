@@ -8,7 +8,9 @@ use labtether_client_core::containers::{
 };
 use labtether_connector_docker::{ConnectorError, ContainerDetails, DockerClient, ImageReference};
 
-use super::super::containers::{ACTION_TIMEOUT, COMPOSE_PROJECT_LABEL};
+use super::super::containers::{
+    ACTION_TIMEOUT, COMPOSE_PROJECT_LABEL, is_unraid_host, unraid_container_name, unraid_ports,
+};
 use super::super::{ConnectorsApiState, require_bearer};
 use super::{ApiError, refusal, runs_the_hub};
 use crate::access;
@@ -23,6 +25,16 @@ impl ConnectorsApiState {
         host_id: &str,
         container_id: &str,
     ) -> Result<String, ApiError> {
+        if is_unraid_host(host_id) {
+            let found = self
+                .connections
+                .as_ref()
+                .and_then(|conns| conns.unraid_container(host_id, container_id));
+            let Some((_, container)) = found else {
+                return Err(missing(host_id));
+            };
+            return Ok(unraid_container_name(&container));
+        }
         let (host, client) = self.docker_host(host_id)?;
         let all = client.list_containers(true).await;
         let all = all.map_err(|err| refusal(&host, "list its containers", &err))?;
@@ -123,6 +135,23 @@ pub(super) async fn read(
     headers: HeaderMap,
 ) -> Result<Json<ContainerDetailRecord>, ApiError> {
     require_bearer(&state, &headers)?;
+    if is_unraid_host(&id) {
+        let found = state
+            .connections
+            .as_ref()
+            .and_then(|conns| conns.unraid_container(&id, &container_id));
+        let Some((_, item)) = found else {
+            return Err(missing(&id));
+        };
+        return Ok(Json(ContainerDetailRecord {
+            name: unraid_container_name(&item),
+            ports: unraid_ports(&item.ports),
+            id: item.id,
+            image: item.image,
+            state: item.state.trim().to_ascii_lowercase(),
+            ..ContainerDetailRecord::default()
+        }));
+    }
     let (host, client) = state.docker_host(&id)?;
     let details = inspect(&client, &host, &container_id).await?;
     Ok(Json(record(details)))
@@ -134,6 +163,9 @@ pub(super) async fn environment(
     headers: HeaderMap,
 ) -> Result<Json<Vec<VariableRecord>>, ApiError> {
     require_bearer(&state, &headers)?;
+    if is_unraid_host(&id) {
+        return Ok(Json(Vec::new()));
+    }
     let (host, client) = state.docker_host(&id)?;
     let details = inspect(&client, &host, &container_id).await?;
     let target = format!("{} on {host}", details.name);
@@ -154,6 +186,17 @@ pub(super) async fn usage(
     headers: HeaderMap,
 ) -> Result<Json<UsageRecord>, ApiError> {
     require_bearer(&state, &headers)?;
+    if is_unraid_host(&id) {
+        let exists = state
+            .connections
+            .as_ref()
+            .and_then(|conns| conns.unraid_container(&id, &container_id))
+            .is_some();
+        if !exists {
+            return Err(missing(&id));
+        }
+        return Ok(Json(UsageRecord::default()));
+    }
     let (host, client) = state.docker_host(&id)?;
     let used = client.container_usage(&container_id).await;
     let used = used.map_err(|err| match err {
@@ -192,6 +235,9 @@ pub(super) async fn remove(
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
     require_bearer(&state, &headers)?;
+    if is_unraid_host(&id) {
+        return Err(ApiError::conflict("Remove Unraid containers in Unraid."));
+    }
     let (host, client) = state.docker_host(&id)?;
     let details = inspect(&client, &host, &container_id).await?;
     let name = &details.name;

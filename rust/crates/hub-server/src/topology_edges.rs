@@ -106,9 +106,9 @@ impl TopologyEdges {
     pub fn list(&self) -> Vec<Edge> {
         let mut edges = self.saved();
         let known: HashSet<String> = edges.iter().map(|edge| edge.id.clone()).collect();
-        for (guest, node) in self.inventory.hosted_on() {
+        for (guest, node, origin) in self.inventory.hosted_on() {
             let reported = Edge {
-                origin: "proxmox".to_owned(),
+                origin: origin.to_owned(),
                 created_unix: 0,
                 ..Edge::new(guest, node, "hosted_on")
             };

@@ -1,4 +1,4 @@
-//! A connection to Proxmox VE, Portainer, TrueNAS or Proxmox Backup Server.
+//! A connection to Proxmox VE, Portainer, TrueNAS, Unraid or Proxmox Backup Server.
 
 use labtether_client_core::connections::{
     ConnectionDraft, ConnectionKind, ConnectionRecord, ConnectionTest,
@@ -83,6 +83,9 @@ impl ConnectionForm {
                 "An API key of a user who may read the system and the pools."
             }
             ConnectionKind::Pbs => "The token needs the role Audit on the path /.",
+            ConnectionKind::Unraid => {
+                "An API key from Unraid Settings -> Management Access -> API Keys."
+            }
         }
     }
 
@@ -106,6 +109,7 @@ impl ConnectionForm {
             ConnectionKind::Portainer => ("Portainer", "https://portainer.example.test:9443"),
             ConnectionKind::Truenas => ("nas01", "https://nas01.example.test"),
             ConnectionKind::Pbs => ("pbs01", "https://pbs01.example.test:8007"),
+            ConnectionKind::Unraid => ("unraid01", "https://unraid01.example.test"),
         }
     }
 }
@@ -139,7 +143,9 @@ impl Editor for ConnectionForm {
             ConnectionKind::Portainer => {
                 fields.push(spec(Field::Secret, "Access token", kept("")));
             }
-            ConnectionKind::Truenas => fields.push(spec(Field::Secret, "API key", kept(""))),
+            ConnectionKind::Truenas | ConnectionKind::Unraid => {
+                fields.push(spec(Field::Secret, "API key", kept("")));
+            }
         }
         match self.check {
             CertificateCheck::Known => {}
