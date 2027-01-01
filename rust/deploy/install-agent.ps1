@@ -206,6 +206,14 @@ function Assert-Administrator {
     }
 }
 
+# Stopping the task ends only its first program. The loop below it stays, and would start
+# the helper again every 10 seconds, also while its file is replaced or after an uninstall.
+function Stop-ScreenHelperLoops {
+    Get-CimInstance -ClassName Win32_Process -Filter "Name='conhost.exe' OR Name='cmd.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -and $_.CommandLine.Contains("\$HelperName") } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+}
+
 function Remove-AgentService {
     # Remove any legacy LabTetherAgent scheduled task and the screen helper logon task.
     foreach ($name in @($ServiceName, $ScreenTaskName)) {
@@ -214,6 +222,7 @@ function Remove-AgentService {
             Unregister-ScheduledTask -TaskName $name -Confirm:$false
         }
     }
+    Stop-ScreenHelperLoops
     $hadService = $false
     if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
         $hadService = $true
@@ -355,6 +364,9 @@ if ($Uninstall) {
     foreach ($path in @($DestBinary, $DestHelper, $StatusFile, $UpdateDir)) {
         if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
     }
+    if ((Test-Path -LiteralPath $InstallDir) -and -not (Get-ChildItem -LiteralPath $InstallDir -Force)) {
+        Remove-Item -LiteralPath $InstallDir -Force
+    }
     Write-Output "The agent is removed. Its settings are still in $ConfigDir."
     return
 }
@@ -460,7 +472,11 @@ try {
     # An update that was still open is over: its earlier program must not come back.
     if (Test-Path -LiteralPath $UpdateDir) { Remove-Item -LiteralPath $UpdateDir -Recurse -Force }
     Copy-Item -LiteralPath $newBinary -Destination $DestBinary -Force
-    if (-not $NoRemoteView) { Copy-Item -LiteralPath $newHelper -Destination $DestHelper -Force }
+    if (-not $NoRemoteView) {
+        Copy-Item -LiteralPath $newHelper -Destination $DestHelper -Force
+    } elseif (Test-Path -LiteralPath $DestHelper) {
+        Remove-Item -LiteralPath $DestHelper -Force
+    }
     Register-AgentService
 
     Write-Output "Installed agent $Version. Connecting to $HubUrl"
