@@ -1,7 +1,7 @@
 //! The menu bar of macOS. macOS gives an app no Cmd+Q, Cmd+W, Cmd+H or Cmd+M of its own: they
 //! come with the entries of these menus.
 //!
-//! The window gets each key first, so Remote View still sends Cmd+Q and Cmd+W to the device.
+//! They work in Remote View too: there Cmd belongs to the Mac in front of the person.
 
 use gpui::{App, KeyBinding, Menu, MenuItem, Window, actions};
 use labtether_ui_desktop::keybindings::{
