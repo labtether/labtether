@@ -30,6 +30,8 @@ use crate::Commands;
 /// Go's `powerExecutionTimeout`: 8 seconds.
 pub(crate) const EXECUTION_TIMEOUT: Duration = Duration::from_secs(8);
 
+const SIGTERM: i32 = 15;
+
 /// The fixed Linux power executable path (Go's `powerCommandForPlatform`).
 pub(crate) const LINUX_SYSTEMCTL_PATH: &str = "/usr/bin/systemctl";
 /// The fixed macOS power executable path.
@@ -178,6 +180,9 @@ fn run_power(
     match policy.run_fixed_power_command(executable, args, timeout) {
         Ok(finished) if finished.timed_out => Err(PowerError::Timeout),
         Ok(finished) if finished.status.success() => Ok(()),
+        // The system stops this service with SIGTERM once it goes down, and
+        // the command with it, often before the command has returned.
+        Ok(finished) if finished.signal() == Some(SIGTERM) => Ok(()),
         Ok(_) | Err(_) => Err(PowerError::Failed),
     }
 }
