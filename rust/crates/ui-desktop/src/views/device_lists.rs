@@ -13,6 +13,7 @@ use labtether_ui_state::{
     title_case,
 };
 
+use super::device_rows::Columns;
 use super::long_list::{Row, equal_rows};
 use super::parts::{ActionMenu, DOT, one_line, row_end};
 use super::{PageView, Ui};
@@ -27,6 +28,8 @@ const STATE_WIDTH: f32 = 72.0;
 const MAC_WIDTH: f32 = 136.0;
 const SCHEDULE_WIDTH: f32 = 168.0;
 const TIME_WIDTH: f32 = 96.0;
+/// Numbers end where the next column starts. Text and bars there need more room before them.
+const AFTER_NUMBER: f32 = 12.0;
 
 /// A column of a table. The first one takes the width that is left.
 pub(super) enum Column {
@@ -37,6 +40,7 @@ pub(super) enum Column {
 /// The line above a table, with room at the end for the buttons of a row.
 pub(super) fn headings(first: &'static str, columns: &[Column], end: f32) -> Div {
     let heading = |label: &'static str| div().flex_none().text_micro().child(label);
+    let mut after_number = false;
     div()
         .flex()
         .flex_none()
@@ -49,8 +53,15 @@ pub(super) fn headings(first: &'static str, columns: &[Column], end: f32) -> Div
         .border_color(solid(theme().divider))
         .child(heading(first).flex_1())
         .children(columns.iter().map(|column| match *column {
-            Column::Text(label, width) => heading(label).w(px(width)),
-            Column::Number(label, width) => heading(label).w(px(width)).text_right(),
+            Column::Text(label, width) => {
+                let space = if after_number { AFTER_NUMBER } else { 0.0 };
+                after_number = false;
+                heading(label).w(px(space + width)).pl(px(space))
+            }
+            Column::Number(label, width) => {
+                after_number = true;
+                heading(label).w(px(width)).text_right()
+            }
         }))
         .when(end > 0.0, |line| line.child(div().flex_none().w(px(end))))
 }
@@ -132,21 +143,27 @@ fn process_row(
         .child(one_line(process.name.clone(), process.command.clone()))
         .children(is_stopping.then(|| row_end("Stopping")))
         .child(number_cell(PID_WIDTH, pid.to_string()))
-        .child(text_cell(USER_WIDTH, process.user.clone()))
+        .child(text_cell(AFTER_NUMBER + USER_WIDTH, process.user.clone()).pl(px(AFTER_NUMBER)))
         .child(number_cell(SHARE_WIDTH, share(process.cpu_pct)))
         .child(number_cell(SIZE_WIDTH, format_byte_size(memory)))
         .child(end_cell(MENU_WIDTH).children(menu.filter(|_| !is_stopping)))
 }
 
-pub(super) fn disks(mounts: &[MountRecord]) -> PageView {
+pub(super) fn disks(ui: &Ui, mounts: &[MountRecord]) -> PageView {
     if mounts.is_empty() {
         return nothing("No disks");
     }
+    let bars = Columns::for_width(ui.page_width);
+    let space = if bars == Columns::Meters {
+        AFTER_NUMBER
+    } else {
+        0.0
+    };
     let columns = [
         Column::Number("Size", SIZE_WIDTH),
         Column::Number("Used", SIZE_WIDTH),
         Column::Number("Free", SIZE_WIDTH),
-        Column::Number("Use", SHARE_WIDTH),
+        bars.column("Full"),
     ];
     let rows = mounts.iter().map(|mount| {
         let detail = joined([&mount.device, &mount.fs_type]);
@@ -155,7 +172,12 @@ pub(super) fn disks(mounts: &[MountRecord]) -> PageView {
             .child(number_cell(SIZE_WIDTH, format_byte_size(mount.total)))
             .child(number_cell(SIZE_WIDTH, format_byte_size(mount.used)))
             .child(number_cell(SIZE_WIDTH, format_byte_size(mount.available)))
-            .child(number_cell(SHARE_WIDTH, format!("{:.0}%", mount.use_pct)))
+            .child(
+                div()
+                    .flex_none()
+                    .pl(px(space))
+                    .child(bars.share(mount.use_pct)),
+            )
     });
     PageView::new(
         sheet()

@@ -6,8 +6,7 @@ use gpui::{
     prelude::FluentBuilder, px,
 };
 use labtether_ui_kit::{
-    Icon, Rgb, TextStyles, Tint, Tone, clickable, icon_tile, meter, solid, tall_row, theme,
-    two_lines,
+    Icon, Rgb, Tint, Tone, clickable, icon_tile, meter, solid, tall_row, theme, two_lines,
 };
 use labtether_ui_state::{DeviceKind, DeviceStatus, NodeRecord, TreeRow, platform_label};
 
@@ -55,16 +54,49 @@ impl Columns {
         }
     }
 
+    /// The heading of one of them.
+    pub const fn column(self, label: &'static str) -> Column {
+        match self {
+            Self::Meters => Column::Text(label, self.width()),
+            _ => Column::Number(label, self.width()),
+        }
+    }
+
     /// The line above the rows.
     pub fn headings(self) -> Option<Div> {
-        let column = |measure: Measure| match self {
-            Self::Meters => Column::Text(measure.label(), self.width()),
-            _ => Column::Number(measure.label(), self.width()),
-        };
+        let column = |measure: Measure| self.column(measure.label());
         (self != Self::None).then(|| {
             device_lists::headings("Name", &Measure::MAIN.map(column), 0.0)
                 .pl(px(EDGE + 1.0 + TILE + 12.0))
         })
+    }
+
+    /// How full something is.
+    pub fn share(self, percent: f64) -> Div {
+        self.cell(Some(percent), format!("{percent:.0}%"), Tone::Neutral)
+    }
+
+    fn cell(self, percent: Option<f64>, words: String, tone: Tone) -> Div {
+        let cell = div()
+            .flex()
+            .flex_none()
+            .flex_row()
+            .items_center()
+            .gap(px(10.0))
+            .w(px(self.width()));
+        let has_words = !words.is_empty();
+        let number = row_end(words).text_color(solid(match tone {
+            Tone::Warn | Tone::Bad => tone.word(),
+            _ if percent.is_some() => theme().text2,
+            _ => theme().text3,
+        }));
+        match percent.filter(|_| self == Self::Meters && has_words) {
+            Some(percent) => cell
+                .child(meter(percent, tone).flex_1())
+                .child(number.w(px(40.0)).text_left()),
+            None if self == Self::Meters => cell.child(number),
+            None => cell.justify_end().child(number),
+        }
     }
 }
 
@@ -147,7 +179,7 @@ pub(super) fn problem_words(tone: Tone) -> Div {
 }
 
 /// "Linux · VM", "Proxmox · 3 guests", with a state that is neither good nor bad.
-fn what_it_is(node: &NodeRecord, place: Option<&TreeRow>) -> String {
+pub(super) fn what_it_is(node: &NodeRecord, place: Option<&TreeRow>) -> String {
     let status = DeviceStatus::parse(&node.status);
     let kind = type_words(node).or_else(|| DeviceKind::of(node).guest_word());
     let guests = match place.map_or(0, |place| place.guests) {
@@ -256,23 +288,5 @@ fn value_cell(node: &NodeRecord, measure: Measure, columns: Columns) -> Div {
         words => words.unwrap_or_default(),
     };
     let tone = measure.breach(node).map_or(Tone::Neutral, breach_tone);
-    let cell = div()
-        .flex()
-        .flex_none()
-        .flex_row()
-        .items_center()
-        .gap(px(10.0))
-        .w(px(columns.width()));
-    let number = row_end(words.clone()).text_color(solid(match tone {
-        Tone::Warn | Tone::Bad => tone.word(),
-        _ if value.is_some() => theme().text2,
-        _ => theme().text3,
-    }));
-    match value.filter(|_| columns == Columns::Meters && !words.is_empty()) {
-        Some(percent) => cell
-            .child(meter(percent, tone).flex_1())
-            .child(number.w(px(40.0)).text_left()),
-        None if columns == Columns::Numbers => cell.justify_end().child(number),
-        None => cell.child(number.text_meta().text_color(solid(theme().text3))),
-    }
+    columns.cell(value, words, tone)
 }

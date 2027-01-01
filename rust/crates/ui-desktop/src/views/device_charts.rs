@@ -1,7 +1,7 @@
 //! The overview of a device: one chart for each measurement.
 
 use gpui::{Div, ParentElement, Styled, div, px};
-use labtether_ui_kit::{LineChart, chart_card};
+use labtether_ui_kit::{LineChart, chart_card, empty_state, sheet};
 use labtether_ui_state::NodeRecord;
 use labtether_ui_state::device_details::MetricHistoryRecord;
 
@@ -11,24 +11,44 @@ use super::measured::{Measure, breach_tone, latest};
 /// A chart keeps a line together over this many missing steps.
 const JOINED_STEPS: i64 = 3;
 
-pub(super) fn render(ui: &Ui, node: &NodeRecord, history: &MetricHistoryRecord) -> Div {
-    let cards = Measure::ALL.into_iter().map(|measure| {
-        let points = history.series.get(measure.name());
-        let points = points.filter(|points| !points.is_empty());
-        let (value, color) = readout(ui, node, measure, points.and_then(|points| points.last()));
-        let chart = points.map(|points| chart(ui, measure, points.clone(), history));
-        chart_card(measure.label(), value, color, chart)
-            .flex_1()
-            .flex_basis(px(300.0))
-            .min_w(px(280.0))
-    });
+/// Between two charts.
+const GAP: f32 = 16.0;
+/// Below this the labels of a chart take too much of it.
+const MIN_WIDTH: f32 = 280.0;
+
+/// The charts on a place that is `width` wide. What the device cannot measure has none.
+pub(super) fn render(ui: &Ui, node: &NodeRecord, history: &MetricHistoryRecord, width: f32) -> Div {
+    let cards: Vec<Div> = Measure::ALL
+        .into_iter()
+        .filter_map(|measure| card(ui, node, history, measure))
+        .collect();
+    if cards.is_empty() {
+        return sheet().child(empty_state("No measurements yet", ""));
+    }
+    let columns = ((width + GAP) / (MIN_WIDTH + GAP)).floor().clamp(1.0, 3.0);
     div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
+        .grid()
+        .grid_cols(columns as u16)
         .flex_none()
-        .gap(px(16.0))
+        .gap(px(GAP))
         .children(cards)
+}
+
+fn card(
+    ui: &Ui,
+    node: &NodeRecord,
+    history: &MetricHistoryRecord,
+    measure: Measure,
+) -> Option<Div> {
+    let points = history.series.get(measure.name());
+    let points = points.filter(|points| !points.is_empty());
+    let now = node.metrics.as_ref().and_then(|now| measure.value(now));
+    if points.is_none() && now.is_none() {
+        return None;
+    }
+    let (value, color) = readout(ui, node, measure, points.and_then(|points| points.last()));
+    let chart = points.map(|points| chart(ui, measure, points.clone(), history));
+    Some(chart_card(measure.label(), value, color, chart).min_w(px(0.0)))
 }
 
 /// The value now, in the colour of the alert rule it breaks. A device that is away has only

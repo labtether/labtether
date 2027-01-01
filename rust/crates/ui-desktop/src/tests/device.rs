@@ -1,8 +1,10 @@
 //! The view of one device: what it shows, what it asks for and what it changes.
 
 use labtether_ui_state::device_details::{DeviceList, ProcessRecord};
+use labtether_ui_state::forms::{AddDevice, Form, IssuedToken};
 use labtether_ui_state::{
-    DeviceAction, DevicePart, NodeMetrics, NodeRecord, PartData, PartQuery, RuleBreach,
+    DeviceAction, DevicePart, EnrollmentTokenItem, NodeMetrics, NodeRecord, PartData, PartQuery,
+    RuleBreach,
 };
 
 use super::*;
@@ -168,4 +170,41 @@ fn a_device_that_breaks_an_alert_rule_needs_attention(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("attention-row-node-pve01").is_none());
     click(cx, "attention-row-node-nas01");
     assert!(cx.debug_bounds("device-open").is_some());
+}
+
+/// Risk: a person copies a command that no longer works, or its token stays on the screen after
+/// a device has used it.
+#[gpui::test]
+fn a_command_that_is_used_or_too_old_is_not_shown(cx: &mut TestAppContext) {
+    let (view, _hub, _answers, cx) = mount(connected_state(), cx);
+    let mut show = |expires_unix, used_by: Option<&str>| {
+        let form = AddDevice {
+            hub_url: "https://192.0.2.10:8443".to_owned(),
+            token: Some(IssuedToken {
+                id: "t1".to_owned(),
+                secret: "a-token".to_owned(),
+                expires_unix,
+            }),
+            ..AddDevice::default()
+        };
+        let token = EnrollmentTokenItem {
+            id: "t1".to_owned(),
+            label: String::new(),
+            expires_unix,
+            used_unix: used_by.map(|_| 1),
+            used_by: used_by.map(str::to_owned),
+            revoked: false,
+        };
+        view.update_in(cx, |shell, window, cx| {
+            shell.state.admin.set_enrollment_tokens(vec![token]);
+            shell.open_form(Form::AddDevice(form), window, cx);
+        });
+        cx.run_until_parked();
+        ["copy-command", "new-command", "add-device-progress"]
+            .map(|part| cx.debug_bounds(part).is_some())
+    };
+    let later = i64::from(u32::MAX);
+    assert_eq!(show(later, None), [true, false, true]);
+    assert_eq!(show(1, None), [false, true, true]);
+    assert_eq!(show(later, Some("nas01")), [false, false, true]);
 }

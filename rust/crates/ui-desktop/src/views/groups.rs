@@ -7,16 +7,15 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, uniform_list,
 };
 use labtether_ui_kit::{
-    ButtonKind, Icon, TextStyles, Tone, clickable, detail_panel, empty_state, icon_tile, list_row,
-    note, primary_button, secondary_button, small, solid, tall_row, theme, two_lines,
+    ButtonKind, Icon, TextStyles, Tone, clickable, detail_panel, empty_state, icon_tile, note,
+    primary_button, secondary_button, small, solid, tall_row, theme, two_lines,
 };
 use labtether_ui_state::forms::{Form, GroupForm, SILENCE_HOURS, SilenceSubject};
-use labtether_ui_state::{DeviceStatus, GroupItem, GroupWindowKind, HubAction, Target};
+use labtether_ui_state::{GroupItem, GroupWindowKind, HubAction, Target};
 
-use super::device_rows::device_icon;
+use super::device_rows::{Columns, device_row};
 use super::parts::{
-    ActionMenu, DOT, close_panel, device_state, device_tone, form_button, hub_button, list_sheet,
-    on_click, row_end, state_word,
+    ActionMenu, DOT, close_panel, form_button, hub_button, list_sheet, on_click, row_end,
 };
 use super::{PageView, Ui};
 use crate::DesktopShell;
@@ -116,7 +115,6 @@ fn details(ui: &Ui, group: &GroupItem, cx: &Context<DesktopShell>) -> Div {
         div()
             .flex()
             .flex_col()
-            .gap(px(2.0))
             .children(group.member_ids.iter().map(|id| member(ui, id, cx)))
             .into_any_element()
     } else {
@@ -205,37 +203,20 @@ fn controls(ui: &Ui, group: &GroupItem, cx: &Context<DesktopShell>) -> Div {
         .children(menu.build())
 }
 
+/// A device looks here as it does on the Devices page.
 fn member(ui: &Ui, id: &str, cx: &Context<DesktopShell>) -> AnyElement {
-    let name = SharedString::from(ui.state.device_name(id).to_owned());
-    let label = div()
-        .flex_1()
-        .min_w(px(0.0))
-        .text_name()
-        .truncate()
-        .child(name);
-    let Some(node) = ui.state.node(id) else {
-        return div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(12.0))
-            .h(px(36.0))
-            .child(icon_tile(Icon::Devices, 28.0, Tone::Neutral))
-            .child(label)
+    if let Some(node) = ui.state.node(id) {
+        return device_row(ui, "group-member", node, None, Columns::None, false, cx)
+            .mx(px(-12.0))
             .into_any_element();
-    };
-    let status = DeviceStatus::parse(&node.status);
-    let tone = device_tone(status);
-    let opened = id.to_owned();
-    clickable(list_row(format!("group-member-{id}")), false)
-        .mx(px(-12.0))
-        .child(icon_tile(device_icon(node), 28.0, tone))
-        .child(label)
-        .when(status.is_problem(), |row| {
-            row.child(state_word(tone, device_state(ui.clock, node)))
-        })
-        .on_click(on_click(cx, move |shell, _, cx| {
-            shell.open_device(&opened, cx)
-        }))
+    }
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(12.0))
+        .h(px(48.0))
+        .child(icon_tile(Icon::Devices, 32.0, Tone::Neutral))
+        .child(two_lines(id.to_owned(), "Not on the Hub"))
         .into_any_element()
 }
