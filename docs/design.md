@@ -64,6 +64,10 @@ hex colour.
   stand in two columns.
 - **New or Add:** "New" for what LabTether makes (group, user, action, API key), "Add"
   for what exists already (device, connection, console, channel).
+- **Main button of a form:** "Create" below a title with New, "Add" below a title with
+  Add, "Save" for a change.
+- **Page of a device:** its tile, name and state with the buttons beside them, then tabs.
+  Charts stand in a grid, with the facts beside them or below in a narrow window.
 - **Links:** in the rows of a list and beside a heading they are underlined only
   under the pointer. In the details of one thing they always are.
 - **Navigation:** one entry for each place. Pages that belong together are tabs

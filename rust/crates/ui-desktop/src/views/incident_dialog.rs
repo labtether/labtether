@@ -14,10 +14,10 @@ use labtether_ui_state::Dialog;
 use labtether_ui_state::incidents::{IncidentDialog, IncidentForm, SEVERITIES, severity_label};
 
 use super::Ui;
-use super::channel_form::scrolling;
 use super::forms::{column, problem, tick_row};
 use super::incident_words::device_names;
 use super::parts::on_click;
+use super::record_forms::scrolling;
 use crate::DesktopShell;
 use crate::incidents::IncidentInputs;
 use crate::keybindings::FORM_CONTEXT;

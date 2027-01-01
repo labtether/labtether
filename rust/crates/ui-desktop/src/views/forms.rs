@@ -90,11 +90,11 @@ pub(super) fn render(ui: &Ui, open: &OpenForm, cx: &Context<DesktopShell>) -> Di
             .children(record_forms::problem_out_of_sight(form, open).map(problem)),
         Form::SignIn(form) => panel
             .min_h(px(0.0))
-            .child(sign_in_forms::scrolling(content))
+            .child(record_forms::scrolling(content))
             .children(sign_in_forms::test_result(form)),
         Form::Channel(form) => panel
             .min_h(px(0.0))
-            .child(channel_form::scrolling(content))
+            .child(record_forms::scrolling(content))
             .children(channel_form::test_result(form)),
         _ => panel.child(content),
     };

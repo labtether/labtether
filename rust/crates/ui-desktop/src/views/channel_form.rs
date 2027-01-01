@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Stateful,
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, uniform_list,
 };
 use labtether_ui_kit::{field_label, solid, theme};
@@ -16,8 +16,6 @@ use super::forms::{choices, column, field, meaning, problem, tick_row};
 use super::parts::{on_click, row_end};
 use crate::DesktopShell;
 
-/// Room for the focus ring, which the scrolling block would cut off.
-const RING: f32 = 3.0;
 const ROW: f32 = 36.0;
 const LIST_HEIGHT: f32 = 180.0;
 
@@ -50,17 +48,6 @@ pub(super) const fn kind_name(kind: ChannelKind) -> &'static str {
         ChannelKind::Slack => KINDS[3].1,
         ChannelKind::Phone => KINDS[4].1,
     }
-}
-
-/// A form that is higher than the window scrolls between its title and its buttons.
-pub(super) fn scrolling(content: Div) -> Stateful<Div> {
-    div()
-        .id("form-scroll")
-        .min_h(px(0.0))
-        .mx(px(-RING))
-        .p(px(RING))
-        .overflow_y_scroll()
-        .child(content)
 }
 
 /// What became of the test message.
@@ -200,17 +187,15 @@ fn targets(ui: &Ui, form: &ChannelForm, cx: &Context<DesktopShell>) -> Div {
             choose,
         ),
     ];
-    choices("Devices", options, cx)
-        .gap(px(8.0))
-        .when(form.narrowed, |block| {
-            // The list is longer than its window, so the label says what is ticked.
-            let names = target_names(ui.state, &form.group_ids, &form.device_ids);
-            let chosen = names.unwrap_or_else(|| "none yet".to_owned());
-            block.child(field_label(
-                format!("Chosen: {chosen}"),
-                target_list(ui, cx),
-            ))
-        })
+    choices("Devices", options, cx).when(form.narrowed, |block| {
+        // The list is longer than its window, so the label says what is ticked.
+        let names = target_names(ui.state, &form.group_ids, &form.device_ids);
+        let chosen = names.unwrap_or_else(|| "none yet".to_owned());
+        block.child(field_label(
+            format!("Chosen: {chosen}"),
+            target_list(ui, cx),
+        ))
+    })
 }
 
 /// Groups first, then devices. Only the rows in view are built.
