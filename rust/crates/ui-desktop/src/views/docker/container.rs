@@ -6,18 +6,18 @@ use gpui::{
 };
 use labtether_client_core::containers::{ContainerDetailRecord, MountRecord, UsageRecord};
 use labtether_ui_kit::{
-    ButtonKind, TextStyles, Tone, detail_panel, key_value, link, quiet_button, secondary_button,
-    section_title, small, solid, theme,
+    ButtonKind, TextStyles, Tone, detail_panel, key_value, link, meter, quiet_button,
+    secondary_button, section_title, small, solid, theme,
 };
 use labtether_ui_state::docker::{ContainerKey, DockerAction, DockerVerb, DockerView, StackKey};
-use labtether_ui_state::{ContainerAction, ContainerItem, ContainerStatus, HubAction, Target};
+use labtether_ui_state::{
+    ContainerAction, ContainerItem, ContainerStatus, HubAction, Target, format_byte_size,
+};
 
-use super::{image_name, size_words};
+use super::{image_name, state_of};
 use crate::DesktopShell;
 use crate::views::Ui;
-use crate::views::parts::{
-    close_panel, container_tone, device_link, hub_button, on_click, state_word,
-};
+use crate::views::parts::{ActionMenu, close_panel, device_link, hub_button, on_click, state_word};
 
 /// The chosen container of the list, if it is still there.
 pub(in crate::views) fn details(ui: &Ui, cx: &Context<DesktopShell>) -> Option<Div> {
@@ -27,14 +27,10 @@ pub(in crate::views) fn details(ui: &Ui, cx: &Context<DesktopShell>) -> Option<D
     let detail = infra.docker.detail.as_ref();
     let known = detail.and_then(|detail| detail.as_ref().ok());
     let known = known.filter(|_| ui.state.can_look_inside("docker:read"));
-    let tone = container_tone(container.status);
-    let state = match container.detail.as_str() {
-        "" => container.status.label(),
-        detail => detail,
-    };
+    let (tone, state) = state_of(container);
     let panel = detail_panel(container.name.clone(), close_panel(cx))
         .debug_selector(|| "container-detail".to_owned())
-        .child(state_word(tone, state.to_owned()).whitespace_normal())
+        .child(state_word(tone, state).whitespace_normal())
         .child(buttons(ui, container, key, known, cx));
     let host = device_link(
         ui,
@@ -94,38 +90,55 @@ fn buttons(
     } else {
         &[("container-start", ContainerAction::Start)]
     };
-    let simple = actions.iter().map(|&(id, action)| {
+    let actions = actions.iter().filter_map(|&(id, action)| {
         let action = HubAction::Container {
             target: target(),
             connector_id: key.host.clone(),
             action,
         };
-        (id, action)
+        hub_button(ui, id, action, ButtonKind::Secondary, cx)
     });
-    let docker = |id, verb| {
-        let action = DockerAction {
+    let docker = |verb| {
+        HubAction::Docker(DockerAction {
             verb,
             target: target(),
             place: place(),
-        };
-        (id, HubAction::Docker(action))
+        })
     };
-    let more = [
-        detail
-            .is_some_and(|it| it.can_update)
-            .then(|| docker("container-update", DockerVerb::UpdateContainer)),
-        detail
-            .is_some_and(|it| it.can_remove)
-            .then(|| docker("container-remove", DockerVerb::RemoveContainer)),
-    ];
-    let actions = simple.chain(more.into_iter().flatten());
-    row_of_buttons().children(logs).children(
-        actions.filter_map(|(id, action)| hub_button(ui, id, action, ButtonKind::Secondary, cx)),
-    )
+    let (update, remove) = (
+        docker(DockerVerb::UpdateContainer),
+        docker(DockerVerb::RemoveContainer),
+    );
+    // The menu has no room to say that something goes on.
+    let busy = [&update, &remove]
+        .into_iter()
+        .find(|action| ui.state.is_pending(action))
+        .and_then(|action| {
+            let id = "container-busy";
+            hub_button(ui, id, action.clone(), ButtonKind::Secondary, cx)
+        });
+    let menu = ActionMenu::new(ui, "container-more", &container.name, cx)
+        .when(detail.is_some_and(|it| it.can_update), |menu| {
+            menu.hub(update)
+        })
+        .when(detail.is_some_and(|it| it.can_remove), |menu| {
+            menu.hub(remove)
+        })
+        .build();
+    row_of_buttons()
+        .children(logs)
+        .children(actions)
+        .children(busy.is_none().then_some(menu).flatten())
+        .children(busy)
 }
 
 pub(super) fn row_of_buttons() -> Div {
-    div().flex().flex_row().flex_wrap().gap(px(8.0))
+    div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(px(8.0))
 }
 
 fn usage(ui: &Ui, container: &ContainerItem) -> Vec<Div> {
@@ -135,9 +148,25 @@ fn usage(ui: &Ui, container: &ContainerItem) -> Vec<Div> {
         return Vec::new();
     };
     vec![
-        key_value("CPU", cpu_words(usage)),
-        key_value("Memory", memory_words(usage)),
+        key_value("CPU", bar(usage.cpu_percent)),
+        key_value("Memory", memory(usage)),
     ]
+}
+
+/// A bar with the number after it. Docker counts a whole core as 100%, so there can be more.
+fn bar(percent: f64) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(10.0))
+        .child(meter(percent, Tone::Neutral).flex_1())
+        .child(
+            div()
+                .min_w(px(34.0))
+                .text_right()
+                .child(format!("{percent:.0}%")),
+        )
 }
 
 fn facts(
@@ -201,15 +230,17 @@ fn lines(label: &'static str, lines: Vec<String>) -> Option<Div> {
     (!lines.is_empty()).then(|| key_value(label, shown))
 }
 
-fn cpu_words(usage: UsageRecord) -> String {
-    format!("{:.1}%", usage.cpu_percent)
-}
-
-fn memory_words(usage: UsageRecord) -> String {
-    let used = size_words(usage.memory_bytes, 1024.0);
+fn memory(usage: UsageRecord) -> Div {
+    let used = format_byte_size(usage.memory_bytes);
     match usage.memory_limit_bytes {
-        0 => used,
-        limit => format!("{used} of {}", size_words(limit, 1024.0)),
+        0 => div().child(used),
+        limit => div()
+            .child(bar(usage.memory_bytes as f64 / limit as f64 * 100.0))
+            .child(
+                div()
+                    .text_meta()
+                    .child(format!("{used} of {}", format_byte_size(limit))),
+            ),
     }
 }
 

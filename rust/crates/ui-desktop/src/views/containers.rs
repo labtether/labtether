@@ -5,9 +5,8 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, px,
 };
 use labtether_ui_kit::{
-    Icon, TextStyles, Tone, clickable, detail_panel, empty_state, icon_tile, primary_button,
-    secondary_button, segment, segments, service_logo, small, solid, tall_row, theme, tile,
-    two_lines,
+    Icon, TextStyles, Tone, clickable, detail_panel, empty_state, primary_button, secondary_button,
+    segment, segments, small, solid, tall_row, theme, two_lines,
 };
 use labtether_ui_state::docker::ContainerKey;
 use labtether_ui_state::forms::{DockerHostForm, Form};
@@ -18,9 +17,9 @@ use labtether_ui_state::{
 
 use super::long_list::{Row, equal_rows};
 use super::parts::{
-    ActionMenu, DOT, close_panel, container_tone, device_link_in_row, form_button, no_rows,
-    on_click, state_word,
+    ActionMenu, close_panel, device_link_in_row, form_button, no_rows, on_click, state_word,
 };
+use super::services::{logo_tile, place_and_state};
 use super::{PageView, Ui, docker};
 use crate::DesktopShell;
 
@@ -218,12 +217,8 @@ fn headings(ui: &Ui) -> Div {
 fn row(ui: &Ui, container: &ContainerItem, cx: &Context<DesktopShell>) -> impl IntoElement {
     let infra = &ui.state.infra;
     let id = &container.id;
-    let tone = container_tone(container.status);
-    // Docker's own words also say since when: "Up 10 days", "Exited (0) 2 hours ago".
-    let state = match container.detail.as_str() {
-        "" => container.status.label().to_owned(),
-        detail => detail.to_owned(),
-    };
+    let (tone, state) = docker::state_of(container);
+    let needs_person = matches!(tone, Tone::Warn | Tone::Bad);
     let host = device_link_in_row(
         ui,
         format!("container-host-{id}"),
@@ -231,18 +226,14 @@ fn row(ui: &Ui, container: &ContainerItem, cx: &Context<DesktopShell>) -> impl I
         &container.host_name,
         cx,
     );
-    let place = div()
-        .flex()
-        .flex_row()
-        .min_w(px(0.0))
-        .child(div().flex_none().child(host))
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .truncate()
-                .child(format!("{DOT}{}", docker::image_name(&container.image))),
-        );
+    // What is wrong takes the place of the image.
+    let place = if needs_person {
+        place_and_state(host, tone, Some(state.clone()))
+    } else {
+        let image = docker::image_name(&container.image).to_owned();
+        place_and_state(host, Tone::Neutral, Some(image))
+    };
+    let label = format!("{}, {state}", container.name);
     let actions = if container.status == ContainerStatus::Running {
         vec![ContainerAction::Restart, ContainerAction::Stop]
     } else {
@@ -272,9 +263,11 @@ fn row(ui: &Ui, container: &ContainerItem, cx: &Context<DesktopShell>) -> impl I
     });
     let row = tall_row(format!("container-row-{id}"));
     let row = match key {
-        Some(key) => clickable(row, selected).on_click(on_click(cx, move |shell, _, cx| {
-            shell.select_container(key.clone(), cx);
-        })),
+        Some(key) => clickable(row, selected)
+            .aria_label(label)
+            .on_click(on_click(cx, move |shell, _, cx| {
+                shell.select_container(key.clone(), cx);
+            })),
         None => row,
     };
     let selector = format!("container-name-{id}");
@@ -288,16 +281,12 @@ fn row(ui: &Ui, container: &ContainerItem, cx: &Context<DesktopShell>) -> impl I
             .truncate()
             .child(container.ports.join(", "))
     });
-    let logo = service_logo(&container.image, 18.0).or_else(|| service_logo(&container.name, 18.0));
-    let picture = match logo {
-        Some(logo) => tile(TILE, tone, logo),
-        None => icon_tile(Icon::Containers, TILE, tone),
-    };
-    row.child(picture)
+    let names = [&*container.image, &*container.name];
+    row.child(logo_tile(names, Icon::Containers, TILE, tone))
         .child(name.min_w(px(NAME_MIN_WIDTH)))
         .children(ports)
         .child(
-            state_word(tone, state)
+            state_word(tone, if needs_person { String::new() } else { state })
                 .w(px(STATE_WIDTH))
                 .flex_shrink_1()
                 .truncate(),

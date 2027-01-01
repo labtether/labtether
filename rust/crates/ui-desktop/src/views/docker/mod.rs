@@ -12,8 +12,9 @@ use labtether_ui_kit::{
     TextStyles, Tone, note, primary_button, segment, segments, sheet, status_dot,
 };
 use labtether_ui_state::docker::{DockerView, Told};
+use labtether_ui_state::{ContainerItem, ContainerStatus};
 
-use super::parts::{no_rows, on_click};
+use super::parts::{container_tone, no_rows, on_click};
 use super::{PageView, Ui};
 use crate::DesktopShell;
 
@@ -115,6 +116,23 @@ fn not_there<T>(
     })
 }
 
+/// How a container does, in Docker's own words, which also say since when: "Up 10 days",
+/// "Exited (0) 2 hours ago". Only a health check that fails is worth a word.
+pub(super) fn state_of(container: &ContainerItem) -> (Tone, String) {
+    let words = match container.detail.trim() {
+        "" => container.status.label(),
+        words => words.trim_end_matches("(healthy)").trim_end(),
+    };
+    let fails_its_check =
+        container.status == ContainerStatus::Running && words.contains("(unhealthy)");
+    let tone = if fails_its_check {
+        Tone::Bad
+    } else {
+        container_tone(container.status)
+    };
+    (tone, words.to_owned())
+}
+
 /// Docker names only the ID of an image whose name went to a newer one.
 pub(super) fn image_name(image: &str) -> &str {
     if image.starts_with("sha256:") {
@@ -124,13 +142,13 @@ pub(super) fn image_name(image: &str) -> &str {
     }
 }
 
-/// "187 MB". Docker counts images in steps of 1000 and memory in steps of 1024.
-fn size_words(bytes: u64, step: f64) -> String {
+/// "187 MB". Docker counts images in steps of 1000.
+fn image_size(bytes: u64) -> String {
     let mut size = bytes as f64;
     let units = ["B", "KB", "MB", "GB", "TB"];
     let mut unit = 0;
-    while size >= step && unit < units.len() - 1 {
-        size /= step;
+    while size >= 1000.0 && unit < units.len() - 1 {
+        size /= 1000.0;
         unit += 1;
     }
     if size < 10.0 && unit > 0 {
