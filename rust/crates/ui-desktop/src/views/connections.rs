@@ -7,8 +7,8 @@ use gpui::{
 };
 use labtether_client_core::record_edits::RecordKind as Kind;
 use labtether_ui_kit::{
-    TextStyles, Tone, empty_state, field_label, note, secondary_button, section, section_title,
-    sheet, small, tall_row, two_lines,
+    Icon, TextStyles, Tone, empty_state, field_label, note, secondary_button, section,
+    section_title, sheet, small, tall_row,
 };
 use labtether_ui_state::forms::records::{CertificateCheck, ConnectionForm, RecordKind};
 use labtether_ui_state::forms::{Field, Form};
@@ -16,9 +16,10 @@ use labtether_ui_state::{ConnectionKind, ConnectionRecord, HubAction, Page, Targ
 
 use super::Ui;
 use super::forms::{column, meaning};
-use super::parts::{ActionMenu, DOT, on_click, row_dot, state_word};
+use super::parts::{ActionMenu, DOT, on_click, row_end, state_word};
 use super::record_buttons::{edit_item, opens_new};
 use super::record_forms::View;
+use super::services::logo_tile;
 use crate::DesktopShell;
 use crate::connection_form::test_words;
 
@@ -38,7 +39,7 @@ pub(super) fn list(ui: &Ui, cx: &Context<DesktopShell>) -> Option<Div> {
     } else if state.has_loaded(Page::Settings) {
         sheet().child(empty_state(
             "No connections yet",
-            "Proxmox VE, Portainer, TrueNAS, Unraid and Proxmox Backup Server",
+            "Proxmox, Portainer, TrueNAS or Unraid",
         ))
     } else {
         sheet().child(note("Loading"))
@@ -48,18 +49,21 @@ pub(super) fn list(ui: &Ui, cx: &Context<DesktopShell>) -> Option<Div> {
 
 fn row(ui: &Ui, connection: &ConnectionRecord, cx: &Context<DesktopShell>) -> impl IntoElement {
     let id = &connection.id;
-    let tone = match connection.reachable {
-        Some(true) => Tone::Ok,
-        Some(false) => Tone::Bad,
-        None => Tone::Neutral,
+    let problem = (connection.reachable == Some(false)).then(|| {
+        let error = connection.error.clone();
+        error.unwrap_or_else(|| "No answer".to_owned())
+    });
+    let (tone, detail) = match problem {
+        Some(problem) => (Tone::Bad, problem),
+        None => {
+            let kind = connection.kind.label();
+            (Tone::Neutral, format!("{kind}{DOT}{}", connection.address))
+        }
     };
-    let what = format!("{}{DOT}{}", connection.kind.label(), connection.address);
-    let state = match (connection.reachable, &connection.error, &connection.found) {
-        (Some(false), Some(error), _) => error.clone(),
-        (Some(false), None, _) => "No answer".to_owned(),
-        (Some(true), _, Some(found)) => found.clone(),
-        (Some(true), _, None) => "Connected".to_owned(),
-        (None, ..) => "Not checked yet".to_owned(),
+    let found = match connection.reachable {
+        Some(true) => connection.found.clone(),
+        Some(false) => None,
+        None => Some("Not checked yet".to_owned()),
     };
     let target = Target::new(&**id, &*connection.name);
     let menu = ActionMenu::new(ui, format!("connection-menu-{id}"), &connection.name, cx);
@@ -67,16 +71,27 @@ fn row(ui: &Ui, connection: &ConnectionRecord, cx: &Context<DesktopShell>) -> im
         .hub(HubAction::TestConnection(target.clone()))
         .hub(HubAction::RemoveConnection(target))
         .build();
+    let other = match connection.kind {
+        ConnectionKind::Unraid => Icon::Storage,
+        _ => Icon::Devices,
+    };
     tall_row(format!("connection-row-{id}"))
-        .py(px(6.0))
-        .child(row_dot(tone))
-        .child(two_lines(connection.name.clone(), what))
+        .py(px(4.0))
+        .child(logo_tile([connection.kind.label()], other, 32.0, tone))
         .child(
-            state_word(tone, state)
+            div()
+                .flex()
+                .flex_col()
                 .flex_1()
                 .min_w(px(0.0))
-                .whitespace_normal(),
+                .child(div().text_name().truncate().child(connection.name.clone()))
+                // All of a problem can be read, so its line wraps.
+                .child(state_word(tone, detail).map(|words| match tone {
+                    Tone::Bad => words.whitespace_normal(),
+                    _ => words.text_meta().truncate(),
+                })),
         )
+        .children(found.map(row_end))
         .children(menu)
 }
 

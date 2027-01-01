@@ -8,20 +8,24 @@ use gpui::{
 };
 use labtether_client_core::stacks::{StackContainer, StackList, StackRecord, StackRun};
 use labtether_ui_kit::{
-    ButtonKind, TextStyles, Tone, clickable, detail_panel, empty_state, key_value, link,
-    primary_button, secondary_button, section_title, small, solid, tall_row, theme, two_lines,
+    ButtonKind, Icon, RowMenu, TextStyles, Tone, clickable, detail_panel, empty_state, key_value,
+    link, primary_button, secondary_button, section_title, small, solid, tall_row, theme,
+    two_lines,
 };
 use labtether_ui_state::docker::{ContainerKey, DockerAction, DockerVerb, StackKey};
 use labtether_ui_state::{ContainerItem, HubAction, Target};
 
 use super::container::row_of_buttons;
-use super::{line, not_there, registries, toolbar};
+use super::{line, not_there, registries, toolbar, without_healthy};
 use crate::DesktopShell;
 use crate::views::long_list::{Row, equal_rows};
 use crate::views::parts::{
-    DOT, close_panel, device_link, hub_button, on_click, row_dot, state_word,
+    ActionMenu, DOT, close_panel, device_link, hub_button, on_click, state_word,
 };
+use crate::views::services::{logo_tile, place_and_state};
 use crate::views::{PageView, Ui};
+
+const NO_CONTAINERS: &str = "No containers";
 
 fn list<'a>(ui: &Ui<'a>) -> Option<&'a StackList> {
     ui.state.infra.docker.stacks.as_ref()?.as_ref().ok()
@@ -35,7 +39,7 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
         let why = if can_run {
             ""
         } else {
-            "Docker Compose does not run on a connected device."
+            "No connected device has Docker Compose."
         };
         empty_state("No stacks", why)
     };
@@ -93,7 +97,7 @@ fn state_of(stack: &StackRecord) -> (Tone, String) {
         .filter(|it| !is_finished(it))
         .count();
     match (running, expected) {
-        _ if stack.containers.is_empty() => (Tone::Neutral, "No containers".to_owned()),
+        _ if stack.containers.is_empty() => (Tone::Neutral, NO_CONTAINERS.to_owned()),
         (0, _) => (Tone::Neutral, "Stopped".to_owned()),
         (running, expected) if running == expected => (Tone::Ok, "Running".to_owned()),
         _ => (Tone::Warn, format!("{running} of {expected} running")),
@@ -119,23 +123,36 @@ fn row(ui: &Ui, stack: &StackRecord, cx: &Context<DesktopShell>) -> impl IntoEle
     let key = StackKey::of(stack);
     let selected = ui.state.infra.docker.selected_stack.as_ref() == Some(&key);
     let (tone, state) = state_of(stack);
-    let mut place = match stack.containers.len() {
-        1 => format!("{}{DOT}1 container", stack.host_name),
-        count => format!("{}{DOT}{count} containers", stack.host_name),
+    let count = match stack.containers.len() {
+        0 => NO_CONTAINERS.to_owned(),
+        1 => "1 container".to_owned(),
+        count => format!("{count} containers"),
     };
-    if stack.has_env {
-        place.push_str(DOT);
-        place.push_str(".env");
-    }
-    if !stack.managed {
-        place.push_str(DOT);
-        place.push_str("Made elsewhere");
-    }
+    let about = if stack.managed {
+        count
+    } else {
+        format!("{count}{DOT}Made elsewhere")
+    };
+    let label = format!("{}, {state}", stack.name);
+    // A stack that runs needs no word. Any other state takes the place of the rest.
+    let detail = match tone {
+        Tone::Ok => about,
+        _ if stack.containers.is_empty() && state == NO_CONTAINERS => about,
+        _ => state,
+    };
+    let place = place_and_state(stack.host_name.clone(), tone, Some(detail));
     let id = format!("stack-row-{}-{}", key.place, key.name);
+    let menu = menu(
+        ui,
+        format!("stack-menu-{}-{}", key.place, key.name),
+        stack,
+        cx,
+    );
     clickable(tall_row(id), selected)
-        .child(row_dot(tone))
+        .aria_label(label)
+        .child(logo_tile([&*stack.name], Icon::Containers, 32.0, tone))
         .child(two_lines(stack.name.clone(), place))
-        .child(state_word(tone, state))
+        .child(div().flex_none().w(px(28.0)).children(menu))
         .on_click(on_click(cx, move |shell, _, cx| {
             let docker = &mut shell.state.infra.docker;
             docker.show_registries = false;
@@ -152,10 +169,10 @@ fn details(ui: &Ui, stack: &StackRecord, cx: &Context<DesktopShell>) -> Div {
     };
     let mut facts = vec![key_value("Host", host)];
     if stack.has_env {
-        facts.push(key_value("Environment", ".env file saved"));
+        facts.push(key_value(".env file", "Saved"));
     }
     if !stack.managed {
-        facts.push(key_value("Made", "Not with LabTether"));
+        facts.push(key_value("Made", "Elsewhere"));
     }
     if let Some(file) = &stack.file {
         facts.push(key_value("Compose file", file.clone()));
@@ -174,12 +191,13 @@ fn details(ui: &Ui, stack: &StackRecord, cx: &Context<DesktopShell>) -> Div {
         .containers
         .iter()
         .map(|item| container(listed_by_id.get(item.id.as_str()).copied(), item, cx));
+    let has_containers = !stack.containers.is_empty();
     let panel = detail_panel(stack.name.clone(), close_panel(cx))
         .debug_selector(|| "stack-detail".to_owned())
         .child(state_word(tone, state))
-        .child(buttons(ui, stack, cx))
+        .children(buttons(ui, stack, cx))
         .child(div().flex().flex_col().children(facts))
-        .child(section_title("Containers"))
+        .children(has_containers.then(|| section_title("Containers")))
         .children(containers);
     match &stack.last_run {
         Some(run) => panel.children(last_run(ui, run)),
@@ -187,14 +205,21 @@ fn details(ui: &Ui, stack: &StackRecord, cx: &Context<DesktopShell>) -> Div {
     }
 }
 
-fn buttons(ui: &Ui, stack: &StackRecord, cx: &Context<DesktopShell>) -> Div {
-    let Some(device) = &stack.device_id else {
-        // Without Compose on the host, only its containers can be started and stopped.
-        return div();
-    };
-    let is_busy = stack.last_run.as_ref().is_some_and(|run| run.ok.is_none());
-    if is_busy {
-        return div();
+/// What a person can do with a stack now.
+struct Choices {
+    edit: bool,
+    start: Option<HubAction>,
+    stop: Option<HubAction>,
+    update: Option<HubAction>,
+    remove: bool,
+}
+
+/// Nothing while a change goes on. Without Compose on the host, only its containers can be
+/// started and stopped.
+fn choices(ui: &Ui, stack: &StackRecord) -> Option<Choices> {
+    let device = stack.device_id.as_ref()?;
+    if stack.last_run.as_ref().is_some_and(|run| run.ok.is_none()) {
+        return None;
     }
     let running = stack.containers.iter().any(is_running);
     let all_running = running
@@ -202,44 +227,74 @@ fn buttons(ui: &Ui, stack: &StackRecord, cx: &Context<DesktopShell>) -> Div {
             .containers
             .iter()
             .all(|it| is_running(it) || is_finished(it));
-    let action = |id, verb| {
-        let action = HubAction::Docker(DockerAction {
+    let action = |verb| {
+        HubAction::Docker(DockerAction {
             verb,
             target: Target::new(&*stack.name, &*stack.name),
             place: Target::new(&**device, &*stack.host_name),
-        });
-        hub_button(ui, id, action, ButtonKind::Secondary, cx)
+        })
     };
-    let is_admin = ui.state.can("docker-admin:write");
-    let mut row = row_of_buttons();
-    if stack.managed && is_admin && ui.state.can("docker-admin:read") {
-        let stack = stack.clone();
-        row = row.child(
-            small(secondary_button("stack-edit", "Edit"))
-                .on_click(on_click(cx, move |shell, window, cx| {
-                    shell.edit_stack(&stack, window, cx)
-                })),
-        );
-    }
-    if !all_running {
-        row = row.children(action("stack-start", DockerVerb::StartStack));
-    }
-    if running {
-        row = row.children(action("stack-stop", DockerVerb::StopStack));
-    }
-    if stack.managed {
-        row = row.children(action("stack-update", DockerVerb::UpdateStack));
-    }
-    if ui.state.can("docker:write") {
-        let stack = stack.clone();
-        row = row.child(
-            small(secondary_button("stack-remove", "Remove"))
-                .on_click(on_click(cx, move |shell, window, cx| {
-                    shell.ask_to_remove_stack(&stack, window, cx)
-                })),
-        );
-    }
-    row
+    Some(Choices {
+        edit: stack.managed
+            && ui.state.can("docker-admin:write")
+            && ui.state.can("docker-admin:read"),
+        start: (!all_running).then(|| action(DockerVerb::StartStack)),
+        stop: running.then(|| action(DockerVerb::StopStack)),
+        update: stack.managed.then(|| action(DockerVerb::UpdateStack)),
+        remove: ui.state.can("docker:write"),
+    })
+}
+
+fn remove_item<'a>(menu: ActionMenu<'a>, stack: &StackRecord) -> ActionMenu<'a> {
+    let stack = stack.clone();
+    menu.danger_item("Remove", move |shell, window, cx| {
+        shell.ask_to_remove_stack(&stack, window, cx)
+    })
+}
+
+/// The menu at the end of a row.
+fn menu(ui: &Ui, id: String, stack: &StackRecord, cx: &Context<DesktopShell>) -> Option<RowMenu> {
+    let choices = choices(ui, stack)?;
+    let edited = stack.clone();
+    let menu = ActionMenu::new(ui, id, &stack.name, cx).when(choices.edit, |menu| {
+        menu.item("Edit", move |shell, window, cx| {
+            shell.edit_stack(&edited, window, cx)
+        })
+    });
+    [choices.start, choices.stop, choices.update]
+        .into_iter()
+        .flatten()
+        .fold(menu, ActionMenu::hub)
+        .when(choices.remove, |menu| remove_item(menu, stack))
+        .build()
+}
+
+/// The same in the details of the stack, with the usual ones as buttons.
+fn buttons(ui: &Ui, stack: &StackRecord, cx: &Context<DesktopShell>) -> Option<Div> {
+    let choices = choices(ui, stack)?;
+    let button =
+        |id, action: Option<HubAction>| hub_button(ui, id, action?, ButtonKind::Secondary, cx);
+    let edited = stack.clone();
+    let edit = choices.edit.then(|| {
+        small(secondary_button("stack-edit", "Edit"))
+            .on_click(on_click(cx, move |shell, window, cx| {
+                shell.edit_stack(&edited, window, cx)
+            }))
+    });
+    let menu = ActionMenu::new(ui, "stack-more", &stack.name, cx)
+        .when(choices.remove, |menu| remove_item(menu, stack))
+        .build();
+    let buttons = [
+        edit,
+        button("stack-start", choices.start),
+        button("stack-stop", choices.stop),
+        button("stack-update", choices.update),
+    ];
+    Some(
+        row_of_buttons()
+            .children(buttons.into_iter().flatten())
+            .children(menu),
+    )
 }
 
 /// A container of the stack. Its name opens it when a Docker host lists it, too.
@@ -268,7 +323,7 @@ fn container(
         .flex_col()
         .text_body()
         .child(name)
-        .child(state_word(tone, item.status.clone()).truncate())
+        .child(state_word(tone, without_healthy(&item.status).to_owned()).truncate())
 }
 
 fn last_run(ui: &Ui, run: &StackRun) -> Vec<gpui::AnyElement> {

@@ -2,14 +2,15 @@
 
 use gpui::{Context, Div, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px};
 use labtether_client_core::containers::ImageRecord;
-use labtether_ui_kit::{Tone, empty_state, segment, segments, tall_row, two_lines};
+use labtether_ui_kit::{Icon, Tone, empty_state, segment, segments, tall_row, two_lines};
 use labtether_ui_state::docker::{DockerAction, DockerVerb};
 use labtether_ui_state::{HubAction, Target};
 
-use super::{line, not_there, size_words, toolbar};
+use super::{image_size, line, not_there, toolbar};
 use crate::DesktopShell;
 use crate::views::long_list::equal_rows;
 use crate::views::parts::{ActionMenu, DOT, on_click, row_end};
+use crate::views::services::logo_tile;
 use crate::views::{PageView, Ui};
 
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
@@ -87,9 +88,11 @@ fn row(ui: &Ui, image: &ImageRecord, index: usize, cx: &Context<DesktopShell>) -
         }))
     });
     let size = u64::try_from(image.size_bytes).unwrap_or_default();
+    let logo_of = image.names.iter().map(String::as_str);
     let row = tall_row(format!("image-row-{index}"))
+        .child(logo_tile(logo_of, Icon::Containers, 32.0, Tone::Neutral))
         .child(two_lines(name, format!("{}{DOT}{usage}", image.host_name)))
-        .child(row_end(size_words(size, 1000.0)))
+        .child(row_end(image_size(size)))
         .child(div().flex_none().w(px(28.0)).children(menu.build()));
     div().child(row)
 }
