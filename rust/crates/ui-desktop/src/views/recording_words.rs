@@ -7,6 +7,7 @@ use labtether_ui_state::forms::size_label;
 use labtether_ui_state::{AuditLogItem, AuditOutcome, DesktopState};
 
 use super::audit_words::{Words, actor, say};
+use super::parts::DOT;
 
 const MB: f64 = 1024.0 * 1024.0;
 
@@ -20,21 +21,21 @@ pub(crate) fn title(recording: &RecordingRecord) -> String {
     }
 }
 
-/// "alice, 12:40, 3.2 MB, stopped at the size limit".
+/// "alice · 12:40 · 3.2 MB · Stopped at the size limit".
 pub(super) fn detail(state: &DesktopState, recording: &RecordingRecord) -> String {
     let who = actor(state, &recording.actor);
     let length = clock_time(Duration::from_millis(recording.duration_ms));
     let size = size(recording.bytes);
     let stopped = match recording.end.as_str() {
-        "size_limit" => ", stopped at the size limit",
-        "space_limit" => ", stopped because the room for recordings was full",
-        "too_fast" => ", stopped because the Hub could not keep up",
-        "unknown_picture" => ", stopped at a picture that cannot be recorded",
-        "failed" => ", stopped because the Hub could not save it",
-        "hub_stopped" => ", stopped with the Hub",
-        _ => "",
+        "size_limit" => "Stopped at the size limit",
+        "space_limit" => "Stopped because the room for recordings was full",
+        "too_fast" => "Stopped because the Hub could not keep up",
+        "unknown_picture" => "Stopped at a picture that cannot be recorded",
+        "failed" => "Stopped because the Hub could not save it",
+        "hub_stopped" => "Stopped with the Hub",
+        _ => return [who, length, size].join(DOT),
     };
-    format!("{who}, {length}, {size}{stopped}")
+    [who, length, size, stopped.to_owned()].join(DOT)
 }
 
 /// "Recording is on. Kept for 30 days. 1.2 MB of 5 GB used."
