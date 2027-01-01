@@ -39,12 +39,25 @@ pub(super) fn sentence(state: &DesktopState, entry: &AuditLogItem) -> String {
         };
     };
     let target = if target.is_empty() { thing } else { &target };
-    match entry.outcome {
+    let line = match entry.outcome {
         Some(AuditOutcome::Denied | AuditOutcome::Failed) => {
             format!("{who} could not {}", tried.replace("{}", target))
         }
         Some(AuditOutcome::Allowed) | None => format!("{who} {}", did.replace("{}", target)),
-    }
+    };
+    // Without a name, such as "alice created the API key".
+    line.trim_end().to_owned()
+}
+
+/// Why something was refused or did not work, without what its sentence says already. Not every
+/// entry has a reason: some keep the name of their target there.
+pub(super) fn reason(entry: &AuditLogItem) -> Option<&str> {
+    let summary = entry.summary.trim();
+    let asked = summary.split_once(" could not ");
+    let reason = asked.and_then(|(_, rest)| Some(rest.split_once(": ")?.1));
+    let reason = reason.unwrap_or(summary);
+    // These are the Hub's own codes for what the agent does.
+    (!reason.is_empty() && !reason.starts_with("sysop.")).then_some(reason)
 }
 
 fn whole_sentence(entry: &AuditLogItem, who: &str, target: &str) -> Option<String> {
@@ -379,6 +392,23 @@ mod tests {
         ] {
             let entry = entry(event, target, outcome, summary);
             assert_eq!(sentence(&state, &entry), line);
+        }
+    }
+
+    /// Risk: the log says that something failed and not why, or writes the same words twice.
+    #[test]
+    fn a_reason_is_what_the_sentence_does_not_say() {
+        for (summary, expected) in [
+            (
+                "nas01 could not stop nginx: Unit nginx.service not found.",
+                Some("Unit nginx.service not found."),
+            ),
+            ("From 192.0.2.77.", Some("From 192.0.2.77.")),
+            ("sysop.reboot", None),
+            ("", None),
+        ] {
+            let entry = entry("service.stop", "node-7f", AuditOutcome::Failed, summary);
+            assert_eq!(reason(&entry), expected);
         }
     }
 }
