@@ -22,6 +22,7 @@ use crate::keybindings::FORM_CONTEXT;
 use crate::views::form_lists::tick_row;
 use crate::views::forms::{meaning, problem};
 use crate::views::parts::on_click;
+use crate::views::record_forms::scrolling;
 use crate::views::{Ui, dialogs};
 
 const WIDE: f32 = 680.0;
@@ -48,11 +49,18 @@ pub(in crate::views) fn render(ui: &Ui, open: &OpenDockerForm, cx: &Context<Desk
     };
     let whole_form = open.error.as_ref().filter(|error| error.field.is_none());
     let output = open.output.as_ref();
-    dialog(open.form.title())
+    let panel = dialog(open.form.title())
         .debug_selector(|| "docker-dialog".to_owned())
         .key_context(FORM_CONTEXT)
-        .w(px(width(&open.form)))
-        .child(content)
+        .w(px(width(&open.form)));
+    let panel = match &open.form {
+        // These are higher than a small window.
+        DockerForm::Container(_) | DockerForm::Stack(_) => {
+            panel.min_h(px(0.0)).child(scrolling(content))
+        }
+        _ => panel.child(content),
+    };
+    panel
         .children(whole_form.map(|error| problem(error.message.clone())))
         .children(open.news.map(meaning))
         .children(output.map(|output| output_block("form-output", output, 110.0)))
@@ -254,6 +262,8 @@ fn stack(ui: &Ui, open: &OpenDockerForm, form: &StackForm, cx: &Context<DesktopS
         .when(has_first_row, |column| {
             column.child(row().children(name).children(devices))
         })
+        // The button beside the label would be cut off at the top.
+        .when(!has_first_row, |column| column.pt(px(8.0)))
         .child(
             div()
                 .relative()
