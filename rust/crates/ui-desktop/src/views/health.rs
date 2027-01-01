@@ -6,9 +6,9 @@ use labtether_ui_kit::{Icon, Tone, empty_state, tall_row, two_lines};
 use labtether_ui_state::forms::records::{HealthCheckForm, RecordKind};
 use labtether_ui_state::{HealthCheckItem, HealthStatus, HubAction, Target};
 
+use super::logo_row::{logo_tile, place_and_state};
 use super::parts::{ActionMenu, health_tone, list_sheet, moment, row_end};
 use super::record_buttons::{edit_item, with_new_button};
-use super::services::{logo_tile, place_and_state};
 use super::{PageView, Ui};
 use crate::DesktopShell;
 

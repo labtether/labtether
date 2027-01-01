@@ -260,7 +260,7 @@ impl Form {
                 }
             },
             Self::Recording(_) => "Recording settings".to_owned(),
-            Self::Tailscale(_) => "Tailscale Serve & Funnel".to_owned(),
+            Self::Tailscale(_) => "Tailscale".to_owned(),
         }
     }
 

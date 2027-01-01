@@ -6,16 +6,16 @@ use gpui::{
 };
 use labtether_client_core::record_edits::RecordKind as Kind;
 use labtether_ui_kit::{
-    Icon, TextStyles, Tone, clickable, detail_panel, empty_state, icon_tile, key_value, list_row,
-    quiet_button, secondary_button, segment, segments, service_logo, small, solid, tile,
+    Icon, Tone, clickable, detail_panel, empty_state, key_value, list_row, quiet_button,
+    secondary_button, segment, segments, small, solid,
 };
 use labtether_ui_state::forms::records::{RecordKind, ServiceForm};
 use labtether_ui_state::{HubAction, ListFilter, Page, ServiceItem, Target, title_case};
 
-use super::device_rows::problem_words;
+use super::logo_row::{is_narrow, logo_tile, place_and_state};
 use super::long_list::{Row, equal_rows};
 use super::parts::{
-    ActionMenu, DOT, close_panel, device_link, health_tone, moment, no_rows, on_click, state_word,
+    ActionMenu, close_panel, device_link, health_tone, moment, no_rows, on_click, state_word,
 };
 use super::record_buttons::{edit_item, with_new_button};
 use super::{PageView, Ui};
@@ -23,13 +23,6 @@ use crate::DesktopShell;
 
 const TILE: f32 = 28.0;
 const ADDRESS_WIDTH: f32 = 220.0;
-/// Below this a page has no room for every column.
-const NARROW: f32 = 760.0;
-
-pub(super) fn is_narrow(ui: &Ui) -> bool {
-    ui.page_width < NARROW
-}
-
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     let infra = &ui.state.infra;
     let empty = || {
@@ -143,42 +136,6 @@ fn row(ui: &Ui, service: &ServiceItem, cx: &Context<DesktopShell>) -> impl IntoE
 fn picture(service: &ServiceItem) -> Div {
     let tone = health_tone(service.status);
     logo_tile([&*service.name], Icon::Services, TILE, tone)
-}
-
-/// A tile with the logo that the first of `names` leads to, or with a line icon.
-pub(super) fn logo_tile<'a>(
-    names: impl IntoIterator<Item = &'a str>,
-    other: Icon,
-    size: f32,
-    tone: Tone,
-) -> Div {
-    let logo_size = (size * 0.58).round();
-    let mut names = names.into_iter();
-    match names.find_map(|name| service_logo(name, logo_size)) {
-        Some(logo) => tile(size, tone, logo),
-        None => icon_tile(other, size, tone),
-    }
-}
-
-/// The quiet line of a row: where something is, and behind it its state, which has a colour only
-/// when it needs a person.
-pub(super) fn place_and_state(
-    place: impl IntoElement,
-    tone: Tone,
-    state: Option<impl Into<SharedString>>,
-) -> Div {
-    let line = div().flex().flex_row().min_w(px(0.0));
-    let line = line.child(div().min_w(px(0.0)).truncate().child(place));
-    match state {
-        Some(state) => line.child(div().flex_none().child(DOT)).child(
-            problem_words(tone)
-                .flex_1()
-                .min_w(px(0.0))
-                .truncate()
-                .child(state.into()),
-        ),
-        None => line,
-    }
 }
 
 /// A service that is up needs no word.

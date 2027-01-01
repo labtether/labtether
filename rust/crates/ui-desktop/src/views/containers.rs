@@ -15,11 +15,11 @@ use labtether_ui_state::{
     Target,
 };
 
+use super::logo_row::{is_narrow, logo_tile, place_and_state};
 use super::long_list::{Row, equal_rows};
 use super::parts::{
     ActionMenu, close_panel, device_link_in_row, form_button, no_rows, on_click, state_word,
 };
-use super::services::{is_narrow, logo_tile, place_and_state};
 use super::{PageView, Ui, docker};
 use crate::DesktopShell;
 

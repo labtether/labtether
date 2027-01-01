@@ -57,7 +57,8 @@ hex colour.
   narrow page shows only the numbers, and then only the names.
 - **Guests:** a VM or a container hangs on a line below its host. A list that
   is filtered has no lines.
-- **Services:** the service's own logo, or a globe. No word while it is up.
+- **Services and containers:** the logo in a tile, or a line icon. A problem puts a
+  dot on its corner and a word behind the host. No word while it is up.
 - **Topology:** hosts stand in rows with their guests below them. Links run
   between the rows, never through a device, and side by side where they meet.
 - **Sections:** the buttons of a section stand beside its title. Short sections may

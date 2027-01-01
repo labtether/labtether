@@ -8,9 +8,9 @@ use labtether_ui_state::{HubAction, Target};
 
 use super::{image_size, line, not_there, toolbar};
 use crate::DesktopShell;
+use crate::views::logo_row::logo_tile;
 use crate::views::long_list::equal_rows;
 use crate::views::parts::{ActionMenu, DOT, on_click, row_end};
-use crate::views::services::logo_tile;
 use crate::views::{PageView, Ui};
 
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {

@@ -16,10 +16,10 @@ use labtether_ui_state::{ConnectionKind, ConnectionRecord, HubAction, Page, Targ
 
 use super::Ui;
 use super::forms::{column, meaning};
+use super::logo_row::logo_tile;
 use super::parts::{ActionMenu, DOT, on_click, row_end, state_word};
 use super::record_buttons::{edit_item, opens_new};
 use super::record_forms::View;
-use super::services::logo_tile;
 use crate::DesktopShell;
 use crate::connection_form::test_words;
 

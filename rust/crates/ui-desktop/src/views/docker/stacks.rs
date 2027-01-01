@@ -18,11 +18,11 @@ use labtether_ui_state::{ContainerItem, HubAction, Target};
 use super::container::row_of_buttons;
 use super::{line, not_there, registries, toolbar, without_healthy};
 use crate::DesktopShell;
+use crate::views::logo_row::{logo_tile, place_and_state};
 use crate::views::long_list::{Row, equal_rows};
 use crate::views::parts::{
     ActionMenu, DOT, close_panel, device_link, hub_button, on_click, state_word,
 };
-use crate::views::services::{logo_tile, place_and_state};
 use crate::views::{PageView, Ui};
 
 const NO_CONTAINERS: &str = "No containers";

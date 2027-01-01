@@ -64,11 +64,7 @@ impl DesktopShell {
         }
         if let Some(input) = self.docker.field(DockerField::RegistryPassword) {
             input.update(cx, |input, cx| {
-                input.rename(
-                    "Password or token",
-                    "Leave blank to keep saved password",
-                    cx,
-                );
+                input.rename("Password or token", "Leave empty to keep the saved one", cx);
             });
         }
     }

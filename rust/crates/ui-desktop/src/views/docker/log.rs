@@ -12,8 +12,8 @@ use labtether_ui_state::docker::{LOG_TAILS, LogLine, LogState, LogView};
 
 use crate::DesktopShell;
 use crate::clock::Clock;
+use crate::views::logo_row::logo_tile;
 use crate::views::parts::{DOT, on_click, state_word};
-use crate::views::services::logo_tile;
 use crate::views::{PageView, Ui};
 
 pub(super) fn render(ui: &Ui, log: &LogView, cx: &Context<DesktopShell>) -> PageView {

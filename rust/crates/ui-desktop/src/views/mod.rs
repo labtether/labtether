@@ -43,6 +43,7 @@ mod health;
 mod incident_dialog;
 mod incident_words;
 mod incidents;
+mod logo_row;
 mod logs;
 pub(crate) mod long_list;
 mod map_layout;
