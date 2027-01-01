@@ -3,7 +3,8 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::{Layout, Outcome, Record, disk, guard, record};
+use crate::swap::{Installed, Swap};
+use crate::{Layout, Outcome, Record, disk, guard, record, start};
 
 /// Where this program stands when it starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,8 +49,28 @@ pub fn look(layout: &Layout) -> Start {
             log::warn!("{}", disk::explain(&err, &layout.record()));
         }
     }
-    record::clean(layout);
+    match match_helper(layout, &record) {
+        Ok(()) => record::clean(layout),
+        // Its files stay, so that the next start can try again.
+        Err(err) => log::error!("the screen helper has another version than the agent: {err}"),
+    }
     Start::Settled(record.ended)
+}
+
+/// The guard leaves both programs with the same version. This is for a disk that failed then.
+fn match_helper(layout: &Layout, record: &Record) -> Result<(), String> {
+    let kept = [layout.previous_helper(), layout.new_helper()];
+    let Some(helper) = Swap::helper(layout, record) else {
+        return Ok(());
+    };
+    if !kept.iter().any(|path| path.exists()) {
+        return Ok(());
+    }
+    match Swap::agent(layout, record).installed() {
+        Installed::New => helper.bring_in(),
+        Installed::Old => helper.prepare_back().and_then(|()| helper.put_back()),
+        Installed::Other | Installed::Missing => Ok(()),
+    }
 }
 
 /// The new program works: it is connected to the Hub. The earlier one is removed.
@@ -59,9 +80,25 @@ pub fn confirm(layout: &Layout, record: &Record) -> Outcome {
     if let Err(err) = record.write(layout) {
         // Without `previous` the guard no longer runs, and `look` reads this as confirmed.
         log::warn!("{}", disk::explain(&err, &layout.record()));
+        if start::is_from(&layout.previous()) {
+            // There it still runs, and needs the files to go back.
+            return outcome;
+        }
     }
     record::clean(layout);
     outcome
+}
+
+/// Ends an update before anything was replaced.
+pub fn cancel(layout: &Layout, problem: &str) {
+    if let Some(mut record) = Record::read(layout) {
+        record.end(Some(problem.to_owned()));
+        if let Err(err) = record.write(layout) {
+            log::warn!("{}", disk::explain(&err, &layout.record()));
+            let _ = disk::remove(&layout.record());
+        }
+        record::clean(layout);
+    }
 }
 
 /// The new program did not get through. The guard goes back at the next start.

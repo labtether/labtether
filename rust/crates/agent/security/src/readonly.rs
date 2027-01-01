@@ -13,6 +13,9 @@ use crate::lists::{
 };
 use crate::parse::normalize_executable_name;
 
+/// The programs that may print a file, but not a protected one.
+const READERS: [&str; 4] = ["cat", "head", "tail", "grep"];
+
 /// Go's `SetProtectedReadPaths` cleaning: trimmed, absolute, cleaned.
 pub fn clean_protected_paths(paths: &[String]) -> Vec<String> {
     paths
@@ -35,12 +38,67 @@ fn comparable(path: &str) -> String {
 /// Windows takes either slash, ignores case, and writes a real path as `\\?\C:\...`.
 fn windows_comparable(path: &str) -> String {
     let slashed = lower(&path.replace('\\', "/"));
-    let plain = slashed.strip_prefix("//?/").map(str::to_owned);
-    plain.unwrap_or(slashed)
+    let plain = slashed.strip_prefix("//?/").filter(|rest| {
+        // Not `UNC/server/...`, which would then look like a name in this folder.
+        rest.get(1..3) == Some(":/")
+    });
+    plain.map(str::to_owned).unwrap_or(slashed)
 }
 
 fn is_abs(path: &str) -> bool {
     gopath::is_abs(path) || (cfg!(windows) && path.get(1..3) == Some(":/"))
+}
+
+/// Git's `cat` also takes `/c/...`, `/proc/...` and `..` above a drive, and Windows
+/// `\\localhost\C$\...`, `\\.\C:\...`, `C:name` and `name::$DATA`. Nothing here can tell which
+/// file such a path, as [`windows_comparable`] gives it, means. Other words stay allowed, because
+/// `grep` looks for them.
+fn is_unclear_on_windows(path: &str) -> bool {
+    let clean = gopath::clean(path);
+    let first = clean
+        .strip_prefix('/')
+        .and_then(|rest| rest.split('/').next());
+    let is_on_drive = |path: &str| path.get(1..3) == Some(":/");
+    path.starts_with("//")
+        || first.is_some_and(|name| name.len() == 1 || name == "proc")
+        || (path.get(1..2) == Some(":") && !is_on_drive(path))
+        || (path.split('/').any(|part| part == "..") && !is_on_drive(&clean))
+        || path.contains("::$")
+}
+
+/// Gives `command`, which runs `program`, its arguments. Git's `cat` opens `*`, `{a,b}`, `'` and
+/// `@file` by itself on Windows, but not between double quotes. So a reader gets every argument
+/// in quotes, and opens only the path that [`validate_read_only_command`] saw.
+pub(crate) fn add_args(command: &mut std::process::Command, program: &str, args: &[String]) {
+    #[cfg(windows)]
+    if READERS.contains(&normalize_executable_name(program).as_str()) {
+        use std::os::windows::process::CommandExt;
+        for arg in args {
+            command.raw_arg(in_double_quotes(arg));
+        }
+        return;
+    }
+    #[cfg(not(windows))]
+    let _ = program;
+    command.args(args);
+}
+
+/// `arg` between double quotes, as Windows programs read it back: a `\` counts as itself unless
+/// a `"` follows.
+#[cfg(any(windows, test))]
+fn in_double_quotes(arg: &str) -> String {
+    let mut quoted = String::from("\"");
+    let mut backslashes = 0;
+    for letter in arg.chars() {
+        if letter == '"' {
+            quoted.push_str(&"\\".repeat(backslashes + 1));
+        }
+        backslashes = if letter == '\\' { backslashes + 1 } else { 0 };
+        quoted.push(letter);
+    }
+    quoted.push_str(&"\\".repeat(backslashes));
+    quoted.push('"');
+    quoted
 }
 
 /// Go's `validateReadOnlyCommand`, for a command an allowlist rule matched.
@@ -53,7 +111,7 @@ pub fn validate_read_only_command(args: &[String], protected: &[String]) -> Resu
                 journalctl_changing_option(arg)?;
             }
         }
-        "cat" | "head" | "tail" | "grep" => {
+        reader if READERS.contains(&reader) => {
             for (index, arg) in rest.iter().enumerate() {
                 if name == "grep" && grep_arg_recurses(arg, rest, index) {
                     return Err(Refusal::RecursiveGrep);
@@ -164,6 +222,9 @@ fn read_path_protected(candidate: &str, protected: &[String]) -> bool {
         return false;
     }
     let mut path = comparable(candidate);
+    if cfg!(windows) && is_unclear_on_windows(&path) {
+        return true;
+    }
     if !is_abs(&path)
         && let Some(cwd) = std::env::current_dir()
             .ok()
@@ -230,5 +291,48 @@ mod tests {
         }
         let other = windows_comparable(r"C:\ProgramData\LabTether-notes\a.txt");
         assert!(!path_within(&other, &folder));
+    }
+
+    /// Risk: one of the other names that Git's `cat` or Windows has for the same file gets past
+    /// the comparison, and whoever may run actions reads the agent's credential.
+    #[test]
+    fn windows_paths_that_cannot_be_compared_are_refused() {
+        for path in [
+            "/c/ProgramData/LabTether/agent.env",
+            "/usr/../c/ProgramData/LabTether/agent.env",
+            "C:/../c/ProgramData/LabTether/agent.env",
+            "../../../c/ProgramData/LabTether/agent.env",
+            "/proc/cygdrive/c/ProgramData/LabTether/agent.env",
+            r"\\localhost\C$\ProgramData\LabTether\agent.env",
+            r"\\.\C:\ProgramData\LabTether\agent.env",
+            r"\\?\UNC\localhost\C$\ProgramData\LabTether\agent.env",
+            "C:../../ProgramData/LabTether/agent.env",
+            "agent.env::$DATA",
+        ] {
+            assert!(is_unclear_on_windows(&windows_comparable(path)), "{path}");
+        }
+        for path in [
+            r"C:\logs\old\..\app.txt",
+            r"\\?\C:\logs\app.txt",
+            "logs/app.txt",
+            "error: /api/v2",
+            "/api/v2",
+        ] {
+            assert!(!is_unclear_on_windows(&windows_comparable(path)), "{path}");
+        }
+    }
+
+    /// Risk: a letter in an argument ends the quotes, and Git's `cat` then opens the agent's
+    /// credential for `C:/ProgramData/LabT*/device-credential.json`.
+    #[test]
+    fn nothing_in_an_argument_ends_its_quotes() {
+        for (arg, quoted) in [
+            (r"C:/LabT*/a", r#""C:/LabT*/a""#),
+            (r"C:\logs\", r#""C:\logs\\""#),
+            (r#"a"b"#, r#""a\"b""#),
+            (r#"a\""#, r#""a\\\"""#),
+        ] {
+            assert_eq!(in_double_quotes(arg), quoted);
+        }
     }
 }

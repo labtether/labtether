@@ -47,7 +47,9 @@ mod system {
 
     pub fn check(layout: &Layout) -> Result<(), String> {
         let account = rustix::process::geteuid().as_raw();
-        for path in layout.program().ancestors() {
+        let helper = layout.has_helper().then(|| layout.helper());
+        let helper = helper.iter().map(std::path::PathBuf::as_path);
+        for path in layout.program().ancestors().chain(helper) {
             let meta = fs::metadata(path)
                 .map_err(|_| format!("The agent cannot read {}.", path.display()))?;
             if !is_closed(&meta, account) {
@@ -89,6 +91,7 @@ mod system {
     use data_encoding::BASE64;
 
     use super::{Layout, others_can_change};
+    use crate::start::plain;
 
     /// The checks of `install-agent.ps1`. It prints the first folder that is open to others.
     const SCRIPT: &str = include_str!("folder_check.ps1");
@@ -102,7 +105,7 @@ mod system {
         let output = Command::new(shell)
             .args(["-NoProfile", "-NonInteractive", "-EncodedCommand"])
             .arg(BASE64.encode(&script))
-            .env("LABTETHER_CHECK_PROGRAM", plain(layout.program()))
+            .env("LABTETHER_CHECK_PROGRAM", plain(layout.program()).as_ref())
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .output()
@@ -115,12 +118,6 @@ mod system {
             }
             _ => Err("The rights of the program's folder could not be read.".to_owned()),
         }
-    }
-
-    /// `\\?\C:\...` as people and PowerShell write it.
-    fn plain(path: &Path) -> String {
-        let text = path.to_string_lossy();
-        text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned()
     }
 
     /// It is inside the program's folder, passes on that folder's rights and was checked there.

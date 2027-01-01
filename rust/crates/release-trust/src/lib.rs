@@ -1,7 +1,7 @@
 //! Which agent programs LabTether released, proven with a signature.
 //!
-//! A release has a file `agent-manifest.json` that lists each agent program with its system,
-//! processor, size and SHA-256, and a file `agent-manifest.json.sig` with one signature per key.
+//! A release has a file `agent-manifest.json` that lists each agent and each helper for Remote
+//! View with its system, processor, size and SHA-256, and a file `agent-manifest.json.sig` with one signature per key.
 //! Agents have the public keys built in ([`TrustedKeys::built_in`]) and accept nothing that is
 //! not listed in a signed manifest. The Hub only passes the files on, so whoever takes over a
 //! Hub or a proxy still cannot make a device run another program.
@@ -21,7 +21,7 @@ mod version;
 
 pub use keys::{KEY_PREFIX, TrustedKey, TrustedKeys};
 pub use manifest::{
-    AgentFile, AgentManifest, MAX_MANIFEST_BYTES, MAX_PROGRAM_BYTES, SHA256_HEX_LEN, System,
+    AgentFile, AgentManifest, Kind, MAX_MANIFEST_BYTES, MAX_PROGRAM_BYTES, SHA256_HEX_LEN, System,
     this_arch,
 };
 pub use verify::{KeySignature, MAX_SIGNATURE_BYTES, SignatureFile, SignedRelease, verify};

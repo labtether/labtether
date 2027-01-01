@@ -22,7 +22,7 @@ For every command, also one that you allow yourself:
 - When the agent stops or loses the Hub, the command stops too.
 - `shutdown`, `reboot`, `halt`, `poweroff` and `init` are refused as words in a command. To restart a device, use the button on its page.
 
-`cat`, `head`, `tail` and `grep` do not open password files, SSH keys, or the files with the access of the agent. `journalctl` cannot delete logs.
+`cat`, `head`, `tail` and `grep` do not open password files, SSH keys, or the files with the access of the agent. On Windows, start the path with its drive, for example `C:/logs/app.txt`. They refuse `/c/logs/app.txt` and network folders. `journalctl` cannot delete logs.
 
 A refused command says in the result of its run which setting is missing.
 

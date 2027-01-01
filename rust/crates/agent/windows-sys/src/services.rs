@@ -6,13 +6,17 @@ use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
     ERROR_INSUFFICIENT_BUFFER, ERROR_MORE_DATA, ERROR_SERVICE_CANNOT_ACCEPT_CTRL,
-    ERROR_SERVICE_NOT_ACTIVE, ERROR_SERVICE_SPECIFIC_ERROR, GetLastError,
+    ERROR_SERVICE_NOT_ACTIVE, ERROR_SERVICE_SPECIFIC_ERROR, ERROR_SUCCESS, GetLastError,
+};
+use windows_sys::Win32::System::Registry::{
+    HKEY, HKEY_LOCAL_MACHINE, KEY_READ, RegCloseKey, RegFlushKey, RegOpenKeyExW,
 };
 use windows_sys::Win32::System::Services::{
-    CloseServiceHandle, ControlService, ENUM_SERVICE_STATUS_PROCESSW, EnumServicesStatusExW,
-    OpenSCManagerW, OpenServiceW, QUERY_SERVICE_CONFIGW, QueryServiceConfigW, QueryServiceStatusEx,
-    SC_ENUM_PROCESS_INFO, SC_HANDLE, SC_MANAGER_CONNECT, SC_MANAGER_ENUMERATE_SERVICE,
-    SC_STATUS_PROCESS_INFO, SERVICE_CONTROL_STOP, SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS,
+    ChangeServiceConfigW, CloseServiceHandle, ControlService, ENUM_SERVICE_STATUS_PROCESSW,
+    EnumServicesStatusExW, OpenSCManagerW, OpenServiceW, QUERY_SERVICE_CONFIGW,
+    QueryServiceConfigW, QueryServiceStatusEx, SC_ENUM_PROCESS_INFO, SC_HANDLE, SC_MANAGER_CONNECT,
+    SC_MANAGER_ENUMERATE_SERVICE, SC_STATUS_PROCESS_INFO, SERVICE_CHANGE_CONFIG,
+    SERVICE_CONTROL_STOP, SERVICE_NO_CHANGE, SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS,
     SERVICE_RUNNING, SERVICE_START, SERVICE_START_PENDING, SERVICE_STATE_ALL, SERVICE_STATUS,
     SERVICE_STATUS_PROCESS, SERVICE_STOP, SERVICE_STOP_PENDING, SERVICE_STOPPED, SERVICE_WIN32,
     StartServiceW,
@@ -218,6 +222,54 @@ pub fn query_service_bin_path(name: &str) -> io::Result<String> {
     // SAFETY: `QueryServiceConfigW` initialized a `QUERY_SERVICE_CONFIGW` at the start of `buf`.
     let cfg = unsafe { &*buf.as_ptr().cast::<QUERY_SERVICE_CONFIGW>() };
     Ok(wide_ptr_to_string(cfg.lpBinaryPathName.cast_const()))
+}
+
+/// Changes the command that starts a Windows service, and returns when the change is on the disk.
+/// A service that runs now is not touched.
+pub fn set_service_bin_path(name: &str, command: &str) -> io::Result<()> {
+    let scm = open_scm(SC_MANAGER_CONNECT)?;
+    let svc = open_service(&scm, name, SERVICE_CHANGE_CONFIG)?;
+    let command = to_wide(command);
+    // SAFETY: `svc.0` is open for `SERVICE_CHANGE_CONFIG`, `command` is NUL-terminated, and null
+    // and `SERVICE_NO_CHANGE` leave every other setting as it is.
+    let ok = unsafe {
+        ChangeServiceConfigW(
+            svc.0,
+            SERVICE_NO_CHANGE,
+            SERVICE_NO_CHANGE,
+            SERVICE_NO_CHANGE,
+            command.as_ptr(),
+            null(),
+            null_mut(),
+            null(),
+            null(),
+            null(),
+            null(),
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    flush_service_settings(name)
+}
+
+/// Windows keeps changed settings in memory for some seconds. A power loss would undo them.
+fn flush_service_settings(name: &str) -> io::Result<()> {
+    let path = to_wide(&format!(r"SYSTEM\CurrentControlSet\Services\{name}"));
+    let mut key: HKEY = null_mut();
+    // SAFETY: `path` is NUL-terminated and `key` is a valid out pointer.
+    let opened = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, path.as_ptr(), 0, KEY_READ, &mut key) };
+    if opened != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(opened as i32));
+    }
+    // SAFETY: `key` was opened above and is closed only below.
+    let flushed = unsafe { RegFlushKey(key) };
+    // SAFETY: `key` is open and not used after this.
+    unsafe { RegCloseKey(key) };
+    if flushed != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(flushed as i32));
+    }
+    Ok(())
 }
 
 /// Lists all Win32 services from the local SCM, sorted by `(name, display_name)`.
