@@ -153,6 +153,17 @@ mod tests {
         }
     }
 
+    /// Risk: Compose refuses a service with the host's network and networks or
+    /// ports of its own, so the Hub does not start with this file.
+    #[test]
+    fn the_tailscale_file_drops_the_networks_and_ports_of_the_main_one() {
+        let overlay = include_str!("../../../deploy/docker-compose.tailscale.yml");
+        assert!(overlay.contains("    network_mode: host\n"));
+        for key in ["networks", "ports"] {
+            assert!(overlay.contains(&format!("    {key}: !reset null\n")));
+        }
+    }
+
     /// Risk: a version bump that forgets one of these leaves new people with
     /// an old Hub image, or an agent that does not match it.
     #[test]
