@@ -61,14 +61,15 @@ pub enum StackRequest {
     Check {
         name: String,
         text: ComposeText,
-        /// Optional `.env` text checked alongside the Compose file.
+        /// `.env` text checked alongside the Compose file. Without it, the saved one counts.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         env: Option<ComposeText>,
     },
     Deploy {
         name: String,
         text: ComposeText,
-        /// Optional `.env` text stored beside the Compose file (`0600`). Empty removes `.env`.
+        /// `.env` text stored beside the Compose file (`0600`). Without it, the saved one stays;
+        /// empty removes it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         env: Option<ComposeText>,
         /// Change a stack that this agent made. Without it, a known name is refused.

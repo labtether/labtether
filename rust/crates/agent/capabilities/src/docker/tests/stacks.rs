@@ -301,8 +301,8 @@ fn a_stack_made_elsewhere_keeps_its_file() {
     }
 }
 
-// Fault: a stack `.env` file is saved world-readable, lost on rollback, or left behind after
-// clearing or removing the stack.
+// Fault: a stack `.env` file is saved world-readable, lost on rollback or when a change does not
+// name it, or left behind after clearing or removing the stack.
 #[test]
 fn stack_env_file_is_saved_checked_rolled_back_and_removed() {
     let device = Device::new();
@@ -356,9 +356,23 @@ fn stack_env_file_is_saved_checked_rolled_back_and_removed() {
         "DB_PASS=alpha\n"
     );
 
+    // A change that does not name `.env` is checked with the saved one and keeps it.
+    let (_, _, version) = device.read("web");
+    let count = || {
+        let checks = std::fs::read_to_string(device.folder.path().join("env-checks")).unwrap();
+        checks.matches("ENV_PRESENT:config").count()
+    };
+    let before = count();
+    assert!(ran(device.deploy_with("web", GOOD, None, Vec::new(), true, Some(version))).0);
+    assert_eq!(count(), before + 1);
+    assert_eq!(
+        std::fs::read_to_string(&env_path).unwrap(),
+        "DB_PASS=alpha\n"
+    );
+
     // Clearing `.env` on redeploy deletes the file on disk and clears `has_env`.
     let (_, _, version) = device.read("web");
-    assert!(ran(device.deploy_with("web", GOOD, None, Vec::new(), true, Some(version))).0);
+    assert!(ran(device.deploy_with("web", GOOD, Some(""), Vec::new(), true, Some(version))).0);
     assert!(!env_path.exists());
     let stacks = device.list();
     let web = stacks.iter().find(|stack| stack.name == "web").unwrap();

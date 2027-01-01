@@ -192,10 +192,6 @@ async fn posted_text(body: Body) -> Result<StackText, ApiError> {
     Ok(text)
 }
 
-fn non_empty_env(env: Option<String>) -> Option<ComposeText> {
-    env.filter(|raw| !raw.trim().is_empty()).map(ComposeText)
-}
-
 async fn text(
     State(state): State<StacksApiState>,
     named: Named,
@@ -237,7 +233,7 @@ async fn check(
     let request = StackRequest::Check {
         name: target.name.clone(),
         text: ComposeText(posted.text),
-        env: non_empty_env(posted.env),
+        env: posted.env.map(ComposeText),
     };
     Ok(Json(ran(state.read(&target, request).await?)?))
 }
@@ -259,7 +255,7 @@ async fn deploy(
     let request = StackRequest::Deploy {
         name: target.name.clone(),
         text: ComposeText(text),
-        env: non_empty_env(env),
+        env: env.map(ComposeText),
         registries,
         replace,
         version,
