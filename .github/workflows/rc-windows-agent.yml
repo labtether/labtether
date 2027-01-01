@@ -75,6 +75,7 @@ jobs:
         id: xwin_build
         env:
           LABTETHER_AGENT_VERSION: ${{ inputs.version }}
+          LABTETHER_CLI_VERSION: ${{ inputs.version }}
         run: ../scripts/ci/build-windows-xwin.sh build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
