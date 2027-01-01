@@ -32,6 +32,7 @@ use crate::error::Refusal;
 use crate::gotext::quote;
 use crate::lists::{COMMAND_STDERR_CAPTURE_LIMIT, DEFAULT_COMMAND_OUTPUT_LIMIT};
 use crate::policy::CommandPolicy;
+use crate::readonly::add_args;
 use crate::stop::CommandStop;
 
 /// Which output is kept.
@@ -254,8 +255,8 @@ impl CommandPolicy {
         let mut command = Command::new(path);
         #[cfg(unix)]
         command.arg0(&request.program);
+        add_args(&mut command, &request.program, &request.args);
         command
-            .args(&request.args)
             .env_clear()
             .envs(self.child_env.iter().map(|(key, value)| (key, value)))
             .envs(
