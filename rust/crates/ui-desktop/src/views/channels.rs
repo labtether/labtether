@@ -3,8 +3,8 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, Context, Div, IntoElement, ParentElement, SharedString, Styled, Window, div, px,
-    uniform_list,
+    AnyElement, Context, Div, IntoElement, ParentElement, SharedString, Stateful, Styled, Window,
+    div, px, uniform_list,
 };
 use labtether_ui_kit::{
     TextStyles, Tone, empty_state, secondary_button, section, section_title, sheet, small, solid,
@@ -23,8 +23,9 @@ use crate::DesktopShell;
 use crate::clock::Clock;
 
 const ROW: f32 = 48.0;
-/// The history scrolls by itself, so that it does not push the rest of the page away.
-const ROWS_IN_SIGHT: usize = 6;
+/// The history scrolls by itself, so that it does not push the rest of the page away. Half a row
+/// shows that it goes on.
+const ROWS_IN_SIGHT: f32 = 6.5;
 /// With more names than this, a row says how many there are.
 const MOST_NAMES: usize = 3;
 
@@ -56,7 +57,12 @@ pub(super) fn sections(ui: &Ui, cx: &Context<DesktopShell>) -> Vec<Div> {
     sections
 }
 
-fn row(ui: &Ui, hub: &Notifications, channel: &ChannelRecord, cx: &Context<DesktopShell>) -> Div {
+fn row(
+    ui: &Ui,
+    hub: &Notifications,
+    channel: &ChannelRecord,
+    cx: &Context<DesktopShell>,
+) -> Stateful<Div> {
     let id = &channel.id;
     let target = Target::new(&**id, &*channel.name);
     let problem = channel.problem.as_ref().filter(|_| channel.enabled);
@@ -88,26 +94,28 @@ fn row(ui: &Ui, hub: &Notifications, channel: &ChannelRecord, cx: &Context<Deskt
             !channel.enabled,
         ))
         .hub(HubAction::DeleteChannel(target));
-    div()
-        .flex()
-        .flex_col()
-        .child(
-            tall_row(format!("channel-row-{id}"))
-                .child(two_lines(
-                    SharedString::from(channel.name.clone()),
-                    detail(ui.state, hub, channel),
-                ))
-                .children(state)
-                .children(menu.build()),
-        )
-        .children(why.map(|why| {
-            div()
-                .px(px(12.0))
-                .pb(px(8.0))
-                .text_meta()
-                .text_color(solid(theme().bad_text))
-                .child(why)
-        }))
+    let name = SharedString::from(channel.name.clone());
+    let words = match why {
+        // All of it, because this is the only place that says why.
+        Some(why) => div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.0))
+            .py(px(4.0))
+            .child(div().text_name().truncate().child(name))
+            .child(
+                div()
+                    .text_meta()
+                    .text_color(solid(theme().bad_text))
+                    .child(why),
+            ),
+        None => two_lines(name, detail(ui.state, hub, channel)),
+    };
+    tall_row(format!("channel-row-{id}"))
+        .child(words)
+        .children(state)
+        .children(menu.build())
 }
 
 /// "Email, alice@example.com · Critical alerts · nas01, Storage".
@@ -133,22 +141,31 @@ fn detail(state: &DesktopState, hub: &Notifications, channel: &ChannelRecord) ->
         format!("{}, {to}", kind_name(channel.kind)),
         level.to_owned(),
     ];
-    let groups = channel.group_ids.iter().map(|id| {
+    parts.extend(target_names(state, &channel.group_ids, &channel.device_ids));
+    parts.join(DOT)
+}
+
+/// "Storage, nas01", or how many there are. `None` for every device.
+pub(super) fn target_names(
+    state: &DesktopState,
+    group_ids: &[String],
+    device_ids: &[String],
+) -> Option<String> {
+    let groups = group_ids.iter().map(|id| {
         let mut groups = state.infra.groups.iter();
         let group = groups.find(|group| group.id == *id);
         group.map_or("a deleted group", |group| &*group.name)
     });
-    let devices = channel.device_ids.iter().map(|id| {
+    let devices = device_ids.iter().map(|id| {
         let node = state.node(id);
         node.map_or("a removed device", |_| state.device_name(id))
     });
     let names: Vec<&str> = groups.chain(devices).collect();
     match names.len() {
-        0 => {}
-        1..=MOST_NAMES => parts.push(names.join(", ")),
-        count => parts.push(format!("{count} devices and groups")),
+        0 => None,
+        1..=MOST_NAMES => Some(names.join(", ")),
+        count => Some(format!("{count} devices and groups")),
     }
-    parts.join(DOT)
 }
 
 fn history(hub: &Notifications, cx: &Context<DesktopShell>) -> Div {
@@ -168,7 +185,7 @@ fn history(hub: &Notifications, cx: &Context<DesktopShell>) -> Div {
     };
     sheet().child(
         uniform_list("sent-messages", count, cx.processor(build))
-            .h(px(ROW * count.min(ROWS_IN_SIGHT) as f32))
+            .h(px(ROW * ROWS_IN_SIGHT.min(count as f32)))
             .w_full(),
     )
 }

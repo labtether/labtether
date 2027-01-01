@@ -6,11 +6,12 @@ use gpui::{
     AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Stateful,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, uniform_list,
 };
-use labtether_ui_kit::{solid, theme};
+use labtether_ui_kit::{field_label, solid, theme};
 use labtether_ui_state::forms::{ChannelForm, Field, Form, OpenForm, SignInWith};
 use labtether_ui_state::{AlertLevel, ChannelKind, Dialog, MailSecurity};
 
 use super::Ui;
+use super::channels::target_names;
 use super::forms::{choices, column, field, meaning, problem, tick_row};
 use super::parts::{on_click, row_end};
 use crate::DesktopShell;
@@ -201,7 +202,15 @@ fn targets(ui: &Ui, form: &ChannelForm, cx: &Context<DesktopShell>) -> Div {
     ];
     choices("Devices", options, cx)
         .gap(px(8.0))
-        .when(form.narrowed, |block| block.child(target_list(ui, cx)))
+        .when(form.narrowed, |block| {
+            // The list is longer than its window, so the label says what is ticked.
+            let names = target_names(ui.state, &form.group_ids, &form.device_ids);
+            let chosen = names.unwrap_or_else(|| "none yet".to_owned());
+            block.child(field_label(
+                format!("Chosen: {chosen}"),
+                target_list(ui, cx),
+            ))
+        })
 }
 
 /// Groups first, then devices. Only the rows in view are built.
