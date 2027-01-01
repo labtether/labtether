@@ -31,7 +31,7 @@ pub(in crate::views) fn details(ui: &Ui, cx: &Context<DesktopShell>) -> Option<D
     let panel = detail_panel(container.name.clone(), close_panel(cx))
         .debug_selector(|| "container-detail".to_owned())
         .child(state_word(tone, state).whitespace_normal())
-        .child(buttons(ui, container, key, known, cx));
+        .children(buttons(ui, container, key, known, cx));
     let host = device_link(
         ui,
         "container-detail-host",
@@ -69,7 +69,7 @@ fn buttons(
     key: &ContainerKey,
     detail: Option<&ContainerDetailRecord>,
     cx: &Context<DesktopShell>,
-) -> Div {
+) -> Option<Div> {
     let target = || Target::new(&*container.id, &*container.name);
     let place = || Target::new(&*key.host, &*container.host_name);
     let (log_key, host_name) = (key.clone(), container.host_name.clone());
@@ -117,6 +117,7 @@ fn buttons(
             let id = "container-busy";
             hub_button(ui, id, action.clone(), ButtonKind::Secondary, cx)
         });
+    let is_busy = busy.is_some();
     let menu = ActionMenu::new(ui, "container-more", &container.name, cx)
         .when(detail.is_some_and(|it| it.can_update), |menu| {
             menu.hub(update)
@@ -125,11 +126,11 @@ fn buttons(
             menu.hub(remove)
         })
         .build();
-    row_of_buttons()
-        .children(logs)
-        .children(actions)
-        .children(busy.is_none().then_some(menu).flatten())
-        .children(busy)
+    let buttons: Vec<_> = logs.into_iter().chain(actions).chain(busy).collect();
+    let menu = menu.filter(|_| !is_busy);
+    // Somebody who may only look has no row of buttons.
+    (!buttons.is_empty() || menu.is_some())
+        .then(|| row_of_buttons().children(buttons).children(menu))
 }
 
 pub(super) fn row_of_buttons() -> Div {
@@ -184,7 +185,10 @@ fn facts(
         _ => None,
     };
     if let Some((tone, word)) = health.filter(|_| is_running) {
-        let word = div().text_color(solid(tone.word())).child(word);
+        let word = match tone {
+            Tone::Bad => div().text_color(solid(tone.word())).child(word),
+            _ => div().child(word),
+        };
         rows.push(key_value("Health", word));
     }
     if !detail.error.is_empty() {

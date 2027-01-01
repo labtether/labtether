@@ -16,7 +16,7 @@ use labtether_ui_state::docker::{ContainerKey, DockerAction, DockerVerb, StackKe
 use labtether_ui_state::{ContainerItem, HubAction, Target};
 
 use super::container::row_of_buttons;
-use super::{line, not_there, registries, toolbar};
+use super::{line, not_there, registries, toolbar, without_healthy};
 use crate::DesktopShell;
 use crate::views::long_list::{Row, equal_rows};
 use crate::views::parts::{
@@ -326,7 +326,7 @@ fn container(
         .flex_col()
         .text_body()
         .child(name)
-        .child(state_word(tone, item.status.clone()).truncate())
+        .child(state_word(tone, without_healthy(&item.status).to_owned()).truncate())
 }
 
 fn last_run(ui: &Ui, run: &StackRun) -> Vec<gpui::AnyElement> {

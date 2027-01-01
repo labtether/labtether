@@ -19,7 +19,7 @@ use super::long_list::{Row, equal_rows};
 use super::parts::{
     ActionMenu, close_panel, device_link_in_row, form_button, no_rows, on_click, state_word,
 };
-use super::services::{logo_tile, place_and_state};
+use super::services::{is_narrow, logo_tile, place_and_state};
 use super::{PageView, Ui, docker};
 use crate::DesktopShell;
 
@@ -58,7 +58,10 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     };
     let page = match infra.containers.shown_count() {
         0 => PageView::new(no_rows(ui, empty, cx)),
-        count => equal_rows("containers", count, Some(headings(ui)), container_row, cx),
+        count => {
+            let headings = has_state_column(ui).then(|| headings(ui));
+            equal_rows("containers", count, headings, container_row, cx)
+        }
     };
     let filters = div().flex().child(
         segments()
@@ -135,20 +138,25 @@ fn host_problem(host: &ContainerHostItem) -> String {
 fn hosts(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
     let infra = &ui.state.infra;
     let rows = infra.container_hosts.iter().map(|host| {
-        let address = infra.docker_addresses.get(&host.id);
+        let known = infra.docker_addresses.get(&host.id);
+        // "No answer from nas01 at 192.0.2.20:2376." has it already.
+        let problem = (!host.reachable).then(|| host_problem(host));
+        let address = known.filter(|address| {
+            let bare = address.rsplit('/').next().unwrap_or(address);
+            !problem.as_ref().is_some_and(|it| it.contains(bare))
+        });
         let count = match host.container_count {
             Some(1) => "1 container".to_owned(),
             Some(count) => format!("{count} containers"),
             None => String::new(),
         };
-        let state = if host.reachable {
-            div().text_meta().child(count)
-        } else {
-            state_word(Tone::Bad, host_problem(host)).whitespace_normal()
+        let state = match problem {
+            None => div().text_meta().child(count),
+            Some(problem) => state_word(Tone::Bad, problem).whitespace_normal(),
         };
         let target = Target::new(&*host.id, &*host.name);
         let menu = ActionMenu::new(ui, format!("host-menu-{}", host.id), &host.name, cx).when(
-            address.is_some(),
+            known.is_some(),
             |menu| {
                 menu.hub(HubAction::TestDockerHost(target.clone()))
                     .hub(HubAction::RemoveDockerHost(target))
@@ -166,9 +174,7 @@ fn hosts(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
                     .flex_1()
                     .min_w(px(0.0))
                     .child(div().text_name().truncate().child(host.name.clone()))
-                    .children(
-                        address.map(|address| div().text_meta().truncate().child(address.clone())),
-                    )
+                    .children(address.map(|it| div().text_meta().truncate().child(it.clone())))
                     .child(state),
             )
             .children(menu.build())
@@ -189,10 +195,20 @@ fn add_host(
     form_button(button("add-docker-host", "Add Docker host"), form, cx)
 }
 
-/// The panel needs a third of a small window. The ports are in it too, so their column goes.
+/// The panel needs a third of a small window.
 fn has_panel(ui: &Ui) -> bool {
     let infra = &ui.state.infra;
     infra.show_container_hosts || infra.docker.show_registries || infra.docker.selected.is_some()
+}
+
+/// The ports are in the panel too, so their column is the first to go.
+fn has_ports_column(ui: &Ui) -> bool {
+    !has_panel(ui) && !is_narrow(ui)
+}
+
+/// Without this column the state stands behind the host.
+fn has_state_column(ui: &Ui) -> bool {
+    !has_panel(ui) || !is_narrow(ui)
 }
 
 fn headings(ui: &Ui) -> Div {
@@ -209,7 +225,7 @@ fn headings(ui: &Ui) -> Div {
         .border_color(solid(theme().divider))
         .child(div().flex_none().w(px(TILE)))
         .child(heading("Name").flex_1().min_w(px(NAME_MIN_WIDTH)))
-        .children((!has_panel(ui)).then(|| heading("Ports").w(px(PORTS_WIDTH))))
+        .children(has_ports_column(ui).then(|| heading("Ports").w(px(PORTS_WIDTH))))
         .child(heading("State").w(px(STATE_WIDTH)).flex_shrink_1())
         .child(div().flex_none().w(px(MENU_WIDTH)))
 }
@@ -227,7 +243,7 @@ fn row(ui: &Ui, container: &ContainerItem, cx: &Context<DesktopShell>) -> impl I
         cx,
     );
     // What is wrong takes the place of the image.
-    let place = if needs_person {
+    let place = if needs_person || !has_state_column(ui) {
         place_and_state(host, tone, Some(state.clone()))
     } else {
         let image = docker::image_name(&container.image).to_owned();
@@ -273,7 +289,7 @@ fn row(ui: &Ui, container: &ContainerItem, cx: &Context<DesktopShell>) -> impl I
     let selector = format!("container-name-{id}");
     let name = two_lines(SharedString::from(container.name.clone()), place)
         .debug_selector(move || selector);
-    let ports = (!has_panel(ui)).then(|| {
+    let ports = has_ports_column(ui).then(|| {
         div()
             .flex_none()
             .w(px(PORTS_WIDTH))
@@ -285,12 +301,12 @@ fn row(ui: &Ui, container: &ContainerItem, cx: &Context<DesktopShell>) -> impl I
     row.child(logo_tile(names, Icon::Containers, TILE, tone))
         .child(name.min_w(px(NAME_MIN_WIDTH)))
         .children(ports)
-        .child(
+        .children(has_state_column(ui).then(|| {
             state_word(tone, if needs_person { String::new() } else { state })
                 .w(px(STATE_WIDTH))
                 .flex_shrink_1()
-                .truncate(),
-        )
+                .truncate()
+        }))
         // The same place in every row, so that the columns line up.
         .child(div().flex_none().w(px(MENU_WIDTH)).children(menu))
 }

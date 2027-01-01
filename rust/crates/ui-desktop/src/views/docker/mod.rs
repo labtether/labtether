@@ -121,7 +121,7 @@ fn not_there<T>(
 pub(super) fn state_of(container: &ContainerItem) -> (Tone, String) {
     let words = match container.detail.trim() {
         "" => container.status.label(),
-        words => words.trim_end_matches("(healthy)").trim_end(),
+        words => without_healthy(words),
     };
     let fails_its_check =
         container.status == ContainerStatus::Running && words.contains("(unhealthy)");
@@ -131,6 +131,11 @@ pub(super) fn state_of(container: &ContainerItem) -> (Tone, String) {
         container_tone(container.status)
     };
     (tone, words.to_owned())
+}
+
+/// A health check that passes needs no word.
+fn without_healthy(words: &str) -> &str {
+    words.trim_end_matches("(healthy)").trim_end()
 }
 
 /// Docker names only the ID of an image whose name went to a newer one.

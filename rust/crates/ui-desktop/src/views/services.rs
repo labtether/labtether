@@ -1,8 +1,8 @@
 //! Services: what runs where, and a button that opens it.
 
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use labtether_client_core::record_edits::RecordKind as Kind;
 use labtether_ui_kit::{
@@ -23,6 +23,12 @@ use crate::DesktopShell;
 
 const TILE: f32 = 28.0;
 const ADDRESS_WIDTH: f32 = 220.0;
+/// Below this a page has no room for every column.
+const NARROW: f32 = 760.0;
+
+pub(super) fn is_narrow(ui: &Ui) -> bool {
+    ui.page_width < NARROW
+}
 
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     let infra = &ui.state.infra;
@@ -85,7 +91,14 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
 fn row(ui: &Ui, service: &ServiceItem, cx: &Context<DesktopShell>) -> impl IntoElement {
     let id = service.id.clone();
     let selected = ui.state.infra.selected_service_id.as_deref() == Some(id.as_str());
-    let has_room = ui.page_width >= 760.0 && ui.state.infra.selected_service_id.is_none();
+    let has_panel = ui.state.infra.selected_service_id.is_some();
+    let has_room = !is_narrow(ui) && !has_panel;
+    let tone = health_tone(service.status);
+    let detail = match state(service) {
+        // Beside the details there is room for one of the two, and the host is in the details.
+        Some(state) if is_narrow(ui) && has_panel => problem_words(tone).truncate().child(state),
+        state => place_and_state(service.host_name.clone(), tone, state),
+    };
     clickable(list_row(format!("service-row-{id}")), selected)
         .aria_label(format!("{}, {}", service.name, service.status.label()))
         .child(picture(service))
@@ -98,15 +111,7 @@ fn row(ui: &Ui, service: &ServiceItem, cx: &Context<DesktopShell>) -> impl IntoE
                 .min_w(px(0.0))
                 .gap(px(10.0))
                 .child(div().text_name().truncate().child(service.name.clone()))
-                .child(
-                    place_and_state(
-                        service.host_name.clone(),
-                        health_tone(service.status),
-                        state(service),
-                    )
-                    .flex_1()
-                    .text_meta(),
-                ),
+                .child(detail.flex_1().min_w(px(0.0)).text_meta()),
         )
         .when(has_room, |row| {
             row.child(

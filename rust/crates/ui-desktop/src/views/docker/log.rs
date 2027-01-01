@@ -168,11 +168,25 @@ fn toolbar(ui: &Ui, log: &LogView, cx: &Context<DesktopShell>) -> Div {
         .flex_wrap()
         .items_center()
         .gap(px(12.0))
-        .child(div().w(px(300.0)).child(ui.docker.search.clone()))
-        .child(div().flex_1())
-        .children(follow)
-        .child(div().text_meta().child("Last lines"))
-        .child(segments().children(tail))
-        .child(times)
-        .child(pause)
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(150.0))
+                .max_w(px(300.0))
+                .child(ui.docker.search.clone()),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .flex_row()
+                .items_center()
+                .gap(px(12.0))
+                .ml_auto()
+                .children(follow)
+                .child(div().text_meta().child("Last lines"))
+                .child(segments().children(tail))
+                .child(times)
+                .child(pause),
+        )
 }

@@ -39,7 +39,7 @@ pub(super) fn list(ui: &Ui, cx: &Context<DesktopShell>) -> Option<Div> {
     } else if state.has_loaded(Page::Settings) {
         sheet().child(empty_state(
             "No connections yet",
-            "Proxmox VE, Portainer, TrueNAS, Unraid and Proxmox Backup Server",
+            "Proxmox, Portainer, TrueNAS or Unraid",
         ))
     } else {
         sheet().child(note("Loading"))
