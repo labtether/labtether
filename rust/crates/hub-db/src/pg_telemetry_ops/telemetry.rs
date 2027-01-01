@@ -2,6 +2,7 @@
 //! `synthetic_results`, and `audit_chain` (migration 0007).
 
 use serde::{Deserialize, Serialize};
+use sqlx::QueryBuilder;
 
 use super::{
     PgTelemetryOpsError, PgTelemetryOpsRepo, validate_finite, validate_limit, validate_one_of,
@@ -129,31 +130,31 @@ impl PgTelemetryOpsRepo {
         Ok(affected)
     }
 
-    /// Inserts one log entry and returns the persisted row with its assigned `id`.
-    pub async fn insert_log_entry(
+    /// Inserts log entries with one statement: all of them or none. Each gets an `id` of its own.
+    pub async fn insert_log_entries(
         &self,
-        asset_id: &str,
-        source: &str,
-        level: &str,
-        message: &str,
-        recorded_unix: i64,
-    ) -> Result<PgLogEntryRow, PgTelemetryOpsError> {
-        validate_one_of("level", level, LOG_LEVELS)?;
-        let row = crate::dispatch_pool!(&self.pool, |pool| {
-            sqlx::query_as::<_, PgLogEntryRow>(
-                "INSERT INTO log_entries (asset_id, source, level, message, recorded_unix) \
-                 VALUES ($1, $2, $3, $4, $5) \
-                 RETURNING id, asset_id, source, level, message, recorded_unix",
-            )
-            .bind(asset_id)
-            .bind(source)
-            .bind(level)
-            .bind(message)
-            .bind(recorded_unix)
-            .fetch_one(pool)
-            .await
+        entries: &[PgLogEntryRow],
+    ) -> Result<(), PgTelemetryOpsError> {
+        for entry in entries {
+            validate_one_of("level", &entry.level, LOG_LEVELS)?;
+        }
+        if entries.is_empty() {
+            return Ok(());
+        }
+        crate::dispatch_pool!(&self.pool, |pool| {
+            let mut insert = QueryBuilder::new(
+                "INSERT INTO log_entries (asset_id, source, level, message, recorded_unix) ",
+            );
+            insert.push_values(entries, |mut row, entry| {
+                row.push_bind(&entry.asset_id)
+                    .push_bind(&entry.source)
+                    .push_bind(&entry.level)
+                    .push_bind(&entry.message)
+                    .push_bind(entry.recorded_unix);
+            });
+            insert.build().execute(pool).await.map(|_| ())
         })?;
-        Ok(row)
+        Ok(())
     }
 
     /// Queries log entries with optional exact `asset_id` and `level` filters, newest first.

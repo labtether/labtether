@@ -191,6 +191,7 @@ async fn agent_ws_register_events_heartbeat_command_and_disconnect() {
         BrokerFrame::Registered {
             asset_id,
             session_id,
+            ..
         } => {
             assert_eq!(asset_id, "lab-node-01");
             assert!(session_id > 0);

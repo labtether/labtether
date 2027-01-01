@@ -1,4 +1,4 @@
-//! HTTP route handlers for `/api/v2` alert rule, log, audit, and health routes.
+//! HTTP route handlers for `/api/v2` alert rule, audit, and health routes.
 
 use std::collections::BTreeMap;
 
@@ -11,8 +11,8 @@ use labtether_hub_db::unix_now;
 use crate::access;
 use crate::http_util::listed;
 
-use super::models::{AuditEvent, HealthCheck, LogEntry};
-use super::{AdminApiState, MAX_LOG_BYTES, bad, err, lock_err, pg_sync, push_cap};
+use super::models::{AuditEvent, HealthCheck};
+use super::{AdminApiState, bad, err, lock_err};
 
 const DEFAULT_LIMIT: usize = 200;
 const MAX_LIMIT: usize = 1_000;
@@ -95,66 +95,6 @@ impl AdminApiState {
     }
 }
 
-pub(super) async fn list_logs(State(s): State<AdminApiState>, h: HeaderMap, uri: Uri) -> Response {
-    let q = uri.query().unwrap_or_default();
-    let Some(limit) = parse_limit(q) else {
-        return bad("invalid limit");
-    };
-    let (asset, level) = (
-        qparam(q, "asset_id"),
-        qparam(q, "level").map(|l| norm_level(&l)),
-    );
-    s.rd(&h, |g| {
-        let items: Vec<_> = g
-            .logs
-            .iter()
-            .rev()
-            .filter(|e| {
-                asset.as_deref().is_none_or(|id| e.asset_id == id)
-                    && level.as_deref().is_none_or(|l| e.level == l)
-            })
-            .take(limit)
-            .cloned()
-            .collect();
-        Json(items).into_response()
-    })
-}
-
-pub(super) async fn ingest_log(
-    State(s): State<AdminApiState>,
-    h: HeaderMap,
-    Json(mut e): Json<LogEntry>,
-) -> Response {
-    if !s.auth(&h) {
-        return err(StatusCode::UNAUTHORIZED, "unauthorized", "bad token");
-    }
-    e.asset_id = e.asset_id.trim().into();
-    e.message = e.message.trim().into();
-    e.level = norm_level(&fallback(&e.level, "info"));
-    let lvl_ok = matches!(e.level.as_str(), "debug" | "info" | "warn" | "error");
-    if e.asset_id.is_empty() || e.message.is_empty() || e.message.len() > MAX_LOG_BYTES || !lvl_ok {
-        return bad("invalid log entry");
-    }
-    e.source = fallback(&e.source, "agent");
-    if e.timestamp_unix == 0 {
-        e.timestamp_unix = unix_now();
-    }
-    let created = {
-        let Ok(mut g) = s.inner.write() else {
-            return lock_err();
-        };
-        e.id = g.id("log");
-        push_cap(&mut g.logs, e.clone());
-        e
-    };
-    if let Some(pg) = &s.pg
-        && let Err(msg) = pg_sync::persist_log(pg, &created).await
-    {
-        return err(StatusCode::INTERNAL_SERVER_ERROR, "storage_error", &msg);
-    }
-    (StatusCode::CREATED, Json(created)).into_response()
-}
-
 pub(super) async fn list_audit(State(s): State<AdminApiState>, h: HeaderMap, uri: Uri) -> Response {
     let Some(limit) = parse_limit(uri.query().unwrap_or_default()) else {
         return bad("invalid limit");
@@ -210,17 +150,7 @@ pub(super) async fn health_checks(State(s): State<AdminApiState>, h: HeaderMap) 
     .into_response()
 }
 
-fn fallback(raw: &str, dflt: &str) -> String {
-    let t = raw.trim();
-    if t.is_empty() { dflt } else { t }.into()
-}
-
-fn norm_level(raw: &str) -> String {
-    let l = raw.trim().to_ascii_lowercase();
-    if l == "warning" { "warn".into() } else { l }
-}
-
-fn qparam(q: &str, key: &str) -> Option<String> {
+pub(super) fn qparam(q: &str, key: &str) -> Option<String> {
     q.split('&').find_map(|p| {
         let (k, v) = p.split_once('=').unwrap_or((p, ""));
         (pct(k)? == key)
@@ -231,7 +161,7 @@ fn qparam(q: &str, key: &str) -> Option<String> {
     })
 }
 
-fn parse_limit(q: &str) -> Option<usize> {
+pub(super) fn parse_limit(q: &str) -> Option<usize> {
     match qparam(q, "limit") {
         None => Some(DEFAULT_LIMIT),
         Some(raw) => raw

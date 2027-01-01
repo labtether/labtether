@@ -334,7 +334,8 @@ async fn main() {
         Arc::clone(state.synthetics()),
         Arc::clone(state.ops_control().settings()),
         state.pg_repos().cloned(),
-    );
+    )
+    .with_logs(state.admin().clone());
     daemon_handles.push(maintenance.spawn(daemon_shutdown_rx.clone()));
 
     // After a restored backup nothing may save what the Hub still has in memory.

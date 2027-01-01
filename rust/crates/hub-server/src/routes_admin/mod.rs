@@ -2,6 +2,7 @@
 
 mod accounts;
 mod handlers;
+mod logs;
 mod models;
 mod pg_sync;
 mod rules;
@@ -26,6 +27,7 @@ use crate::http_util::{ct_eq, extract_bearer};
 use crate::pg_backing::PgHubRepos;
 use crate::routes_fleet::FleetApiState;
 
+pub(crate) use logs::{is_level, norm_level};
 pub use models::{
     AlertRule, AlertSilence, ApiKeyRecord, AuditEvent, CreateApiKeyRequest, CreateSilenceRequest,
     CreateUserRequest, CreatedApiKey, ErrorResponse, HealthCheck, LogEntry, UserRecord,
@@ -159,6 +161,10 @@ impl AdminApiState {
         };
         let mut loaded = AdminRecords::default();
         pg_sync::hydrate_admin_records(pg, &mut loaded, self.alerting.as_deref()).await?;
+        let devices = self.store.list_assets().await;
+        let devices = devices.map_err(|err| format!("hydrate logs: {err}"))?;
+        loaded.logs = pg_sync::newest_logs(pg, &devices).await?;
+        loaded.advance_id_past_existing();
         self.resume_alerts().await?;
         let mut guard = self
             .inner
@@ -238,10 +244,7 @@ pub fn admin_router(state: AdminApiState) -> Router {
             "/api/v2/alerts/silences/{id}",
             delete(silences::delete_silence),
         )
-        .route(
-            "/api/v2/logs",
-            get(handlers::list_logs).post(handlers::ingest_log),
-        )
+        .route("/api/v2/logs", get(logs::list_logs).post(logs::ingest_log))
         .route("/api/v2/audit", get(handlers::list_audit))
         .route("/api/v2/health/checks", get(handlers::health_checks))
         .with_state(state)
@@ -253,13 +256,6 @@ pub(crate) fn highest_suffix<T: AsRef<str>>(ids: impl IntoIterator<Item = T>) ->
         .filter_map(|id| id.as_ref().rsplit_once('-')?.1.parse().ok())
         .max()
         .unwrap_or(0)
-}
-
-pub(super) fn push_cap<T>(buf: &mut VecDeque<T>, item: T) {
-    if buf.len() >= MAX_RECORDS {
-        buf.pop_front();
-    }
-    buf.push_back(item);
 }
 
 pub(super) fn err(st: StatusCode, code: &str, msg: &str) -> Response {

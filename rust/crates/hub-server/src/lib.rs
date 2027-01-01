@@ -13,6 +13,7 @@ pub mod consoles;
 pub mod daemons;
 pub mod data_key;
 pub mod demo;
+mod device_logs;
 pub mod device_token;
 pub mod devices;
 mod edits;
