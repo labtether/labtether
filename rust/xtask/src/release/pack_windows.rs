@@ -114,6 +114,7 @@ pub fn generate_nsis_script(spec: &NsisManifestSpec) -> String {
          !define APP_VERSION \"{}\"\n\
          !define APP_PUBLISHER \"{}\"\n\
          !define APP_EXE \"{}\"\n\
+         !define APP_KEY \"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${{APP_NAME}}\"\n\
          Name \"${{APP_NAME}} ${{APP_VERSION}}\"\n\
          OutFile \"{}\"\n\
          InstallDir \"$LOCALAPPDATA\\Programs\\LabTether\"\n\
@@ -125,12 +126,22 @@ pub fn generate_nsis_script(spec: &NsisManifestSpec) -> String {
            File \"${{APP_EXE}}\"\n\
            WriteUninstaller \"$INSTDIR\\Uninstall.exe\"\n\
            CreateShortcut \"$SMPROGRAMS\\LabTether.lnk\" \"$INSTDIR\\${{APP_EXE}}\"\n\
+           WriteRegStr HKCU \"${{APP_KEY}}\" \"DisplayName\" \"${{APP_NAME}}\"\n\
+           WriteRegStr HKCU \"${{APP_KEY}}\" \"DisplayVersion\" \"${{APP_VERSION}}\"\n\
+           WriteRegStr HKCU \"${{APP_KEY}}\" \"Publisher\" \"${{APP_PUBLISHER}}\"\n\
+           WriteRegStr HKCU \"${{APP_KEY}}\" \"DisplayIcon\" \"$INSTDIR\\${{APP_EXE}}\"\n\
+           WriteRegStr HKCU \"${{APP_KEY}}\" \"InstallLocation\" \"$INSTDIR\"\n\
+           WriteRegStr HKCU \"${{APP_KEY}}\" \"UninstallString\" '\"$INSTDIR\\Uninstall.exe\"'\n\
+           WriteRegStr HKCU \"${{APP_KEY}}\" \"QuietUninstallString\" '\"$INSTDIR\\Uninstall.exe\" /S'\n\
+           WriteRegDWORD HKCU \"${{APP_KEY}}\" \"NoModify\" 1\n\
+           WriteRegDWORD HKCU \"${{APP_KEY}}\" \"NoRepair\" 1\n\
          SectionEnd\n\n\
          Section \"Uninstall\"\n\
            Delete \"$SMPROGRAMS\\LabTether.lnk\"\n\
            Delete \"$INSTDIR\\${{APP_EXE}}\"\n\
            Delete \"$INSTDIR\\Uninstall.exe\"\n\
            RMDir \"$INSTDIR\"\n\
+           DeleteRegKey HKCU \"${{APP_KEY}}\"\n\
          SectionEnd\n",
         spec.app_name, spec.version, spec.publisher, spec.executable, spec.out_installer
     )
@@ -340,6 +351,15 @@ mod tests {
             nsis.contains("labtether-desktop.exe")
                 && !nsis.to_ascii_lowercase().contains("webview2")
         );
+
+        // Risk: the app is missing under "Installed apps", so nobody can remove it there.
+        for entry in [
+            "\"DisplayName\"",
+            "\"UninstallString\"",
+            "DeleteRegKey HKCU",
+        ] {
+            assert!(nsis.contains(entry), "{entry}");
+        }
 
         let (sha1, _) = sha256_file(&exe1).unwrap();
         let mut entries = BTreeMap::new();
