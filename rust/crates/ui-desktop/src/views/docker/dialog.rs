@@ -1,17 +1,17 @@
 //! The forms of the Containers page.
 
 use gpui::{
-    Context, Div, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div,
-    prelude::FluentBuilder, px,
+    Context, Div, InteractiveElement, ParentElement, SharedString, StatefulInteractiveElement,
+    Styled, div, prelude::FluentBuilder, px,
 };
 use labtether_ui_kit::{
-    ButtonKind, Icon, TextStyles, button, clickable, dialog, dialog_footer, field_label, icon,
-    list_row, quiet_button, secondary_button, segment, segments, small, solid, theme,
+    ButtonKind, TextStyles, button, dialog, dialog_footer, field_label, quiet_button,
+    secondary_button, segment, segments, small, solid, theme,
 };
 use labtether_ui_state::Target;
 use labtether_ui_state::docker::{
-    ContainerForm, DockerField, DockerForm, OpenDockerForm, RegistryForm, RemoveRegistryForm,
-    RemoveStackForm, StackForm,
+    ContainerForm, DockerField, DockerForm, OpenDockerForm, RemoveRegistryForm, RemoveStackForm,
+    StackForm,
 };
 
 use super::container::policy_words;
@@ -19,11 +19,14 @@ use super::stacks::output_block;
 use crate::DesktopShell;
 use crate::docker_form::field_name;
 use crate::keybindings::FORM_CONTEXT;
+use crate::views::form_lists::tick_row;
 use crate::views::forms::{meaning, problem};
 use crate::views::parts::on_click;
+use crate::views::record_forms::scrolling;
 use crate::views::{Ui, dialogs};
 
 const WIDE: f32 = 680.0;
+const WITH_VOLUMES: &str = "Delete its volumes and the data in them";
 /// Most names of networks to choose from. Any other can be typed.
 const MAX_NETWORKS: usize = 8;
 
@@ -41,16 +44,23 @@ pub(in crate::views) fn render(ui: &Ui, open: &OpenDockerForm, cx: &Context<Desk
         DockerForm::Container(form) => container(ui, open, form, cx),
         DockerForm::Stack(form) => stack(ui, open, form, cx),
         DockerForm::RemoveStack(form) => remove_stack(ui, form, cx),
-        DockerForm::Registry(form) => registry(ui, open, form),
+        DockerForm::Registry(_) => registry(ui, open),
         DockerForm::RemoveRegistry(form) => remove_registry(form),
     };
     let whole_form = open.error.as_ref().filter(|error| error.field.is_none());
     let output = open.output.as_ref();
-    dialog(open.form.title())
+    let panel = dialog(open.form.title())
         .debug_selector(|| "docker-dialog".to_owned())
         .key_context(FORM_CONTEXT)
-        .w(px(width(&open.form)))
-        .child(content)
+        .w(px(width(&open.form)));
+    let panel = match &open.form {
+        // These are higher than a small window.
+        DockerForm::Container(_) | DockerForm::Stack(_) => {
+            panel.min_h(px(0.0)).child(scrolling(content))
+        }
+        _ => panel.child(content),
+    };
+    panel
         .children(whole_form.map(|error| problem(error.message.clone())))
         .children(open.news.map(meaning))
         .children(output.map(|output| output_block("form-output", output, 110.0)))
@@ -252,6 +262,8 @@ fn stack(ui: &Ui, open: &OpenDockerForm, form: &StackForm, cx: &Context<DesktopS
         .when(has_first_row, |column| {
             column.child(row().children(name).children(devices))
         })
+        // The button beside the label would be cut off at the top.
+        .when(!has_first_row, |column| column.pt(px(8.0)))
         .child(
             div()
                 .relative()
@@ -274,63 +286,40 @@ fn stack(ui: &Ui, open: &OpenDockerForm, form: &StackForm, cx: &Context<DesktopS
         )
 }
 
-fn registry(ui: &Ui, open: &OpenDockerForm, form: &RegistryForm) -> Div {
-    let hint = form
-        .editing
-        .is_some()
-        .then(|| meaning("Leave the password blank to keep the saved secret."));
+fn registry(ui: &Ui, open: &OpenDockerForm) -> Div {
     column()
         .child(field(ui, open, DockerField::RegistryName))
         .child(field(ui, open, DockerField::RegistryServer))
         .child(field(ui, open, DockerField::RegistryUsername))
         .child(field(ui, open, DockerField::RegistryPassword))
-        .children(hint)
 }
 
 fn remove_registry(form: &RemoveRegistryForm) -> Div {
-    column().child(
-        div()
-            .text_body()
-            .text_color(solid(theme().text2))
-            .child(format!(
-                "Pulls and Compose stacks will no longer sign in to {} with {}.",
-                form.server, form.name
-            )),
-    )
+    column().child(words(format!(
+        "Pulls and stacks can no longer sign in to {}.",
+        form.server
+    )))
+}
+
+/// What happens when somebody says yes.
+fn words(text: impl Into<SharedString>) -> Div {
+    div()
+        .text_body()
+        .text_color(solid(theme().text2))
+        .child(text.into())
 }
 
 fn remove_stack(ui: &Ui, form: &RemoveStackForm, cx: &Context<DesktopShell>) -> Div {
-    let words = if form.managed {
-        "Its containers and networks go, and its Compose file."
+    let what = if form.managed {
+        "Its containers, networks and Compose file are deleted."
     } else {
-        "Its containers and networks go. Its Compose file stays where it is."
+        "Its containers and networks are deleted. Its Compose file stays where it is."
     };
-    let volumes = form.volumes;
     // The data in them does not come back, so not everybody may do it.
     let choice = ui.state.can("docker-admin:write").then(|| {
-        let mark = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(16.0))
-            .rounded(px(4.0))
-            .border_1()
-            .border_color(solid(theme().field_line))
-            .when(volumes, |mark| {
-                mark.border_color(solid(theme().accent))
-                    .bg(solid(theme().accent))
-                    .child(icon(Icon::Check, 12.0, solid(theme().on_accent)))
-            });
-        clickable(list_row("remove-volumes"), false)
-            .role(gpui::Role::CheckBox)
-            .aria_selected(volumes)
-            .child(mark)
-            .child(
-                div()
-                    .text_body()
-                    .child("Delete its volumes and the data in them"),
-            )
+        tick_row("remove-volumes".to_owned(), form.volumes)
+            .aria_label(WITH_VOLUMES)
+            .child(div().text_body().child(WITH_VOLUMES))
             .on_click(on_click(cx, |shell, _, cx| {
                 let toggle = |form: &mut DockerForm| {
                     if let DockerForm::RemoveStack(form) = form {
@@ -339,13 +328,8 @@ fn remove_stack(ui: &Ui, form: &RemoveStackForm, cx: &Context<DesktopShell>) -> 
                 };
                 shell.change_docker_form(toggle, cx);
             }))
+            // The box stands below the first letter of the sentence.
+            .mx(px(-12.0))
     });
-    column()
-        .child(
-            div()
-                .text_body()
-                .text_color(solid(theme().text2))
-                .child(words),
-        )
-        .children(choice)
+    column().child(words(what)).children(choice)
 }

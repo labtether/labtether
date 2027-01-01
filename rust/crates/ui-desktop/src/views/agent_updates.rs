@@ -37,24 +37,18 @@ pub(super) fn settings_section(ui: &Ui, cx: &Context<DesktopShell>) -> Option<Di
                 hub_button(ui, "stop-agent-update", action, ButtonKind::Secondary, cx)
             });
             key_value(label, with_button(words, stop))
-        }))
-        .children(
-            by_version(updates)
-                .into_iter()
-                .map(|group| key_value(group.label, group.devices)),
-        );
-    let elsewhere = updated_elsewhere(updates);
-    let facts = facts.children((!elsewhere.is_empty()).then(|| {
-        let groups = elsewhere.into_iter();
-        key_value(
-            "Not from here",
-            lines().children(groups.map(|group| {
-                lines()
-                    .child(group.devices)
-                    .child(div().text_meta().child(group.label))
-            })),
-        )
-    }));
+        }));
+    let versions = by_version(updates).into_iter();
+    let versions: Vec<Div> = versions
+        .map(|group| group_lines(group.label, group.devices))
+        .collect();
+    let elsewhere = updated_elsewhere(updates).into_iter();
+    let elsewhere: Vec<Div> = elsewhere
+        .map(|group| group_lines(group.devices, group.label))
+        .collect();
+    let facts = facts
+        .children(groups("Versions", versions))
+        .children(groups("By hand", elsewhere));
     let facts = if updates.devices.is_empty() {
         facts.child(note("No agent has checked in since the Hub started.").px(px(0.0)))
     } else {
@@ -64,6 +58,19 @@ pub(super) fn settings_section(ui: &Ui, cx: &Context<DesktopShell>) -> Option<Di
         section_title("Agent updates").children(update),
         facts,
     ))
+}
+
+fn groups(label: &'static str, groups: Vec<Div>) -> Option<Div> {
+    (!groups.is_empty()).then(|| key_value(label, lines().gap(px(8.0)).children(groups)))
+}
+
+fn group_lines(name: String, detail: String) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .whitespace_normal()
+        .child(name)
+        .child(div().text_meta().child(detail))
 }
 
 fn lines() -> Div {
@@ -100,7 +107,7 @@ fn release(ui: &Ui, updates: &AgentUpdates, cx: &Context<DesktopShell>) -> Div {
             let checked = release.checked_unix.map(|unix| moment(ui, unix));
             let checked = checked.map(|when| div().text_meta().child(format!("Checked {when}")));
             lines()
-                .child(format!("{} is not here", release.version))
+                .child(format!("{}, not downloaded yet", release.version))
                 .child(div().text_meta().child(text.clone()))
                 .children(checked)
         }
@@ -145,21 +152,22 @@ pub(super) fn device_rows(ui: &Ui, asset_id: &str, cx: &Context<DesktopShell>) -
         }
         AgentState::Blocked(why) => Some(format!("{newer}. {why}")),
     };
-    let words = lines()
-        .child(device.version.clone())
-        .children(detail.map(|text| div().text_meta().child(text)));
     let button = update_one(updates, device).and_then(|action| {
         hub_button(ui, "device-update-agent", action, ButtonKind::Secondary, cx)
     });
-    let mut rows = vec![key_value("Agent", with_button(words, button))];
+    let words = lines()
+        .child(with_button(div().child(device.version.clone()), button))
+        .children(detail.map(note_line));
+    let mut rows = vec![key_value("Agent", words)];
     rows.extend(device.last.as_ref().map(|last| {
-        let text = format!("{}{DOT}{}", last.message, moment(ui, last.at_unix));
+        let text = last.message.clone();
         let text = if last.ok {
             div().child(text)
         } else {
             problem(text)
         };
-        key_value("Last update", text.whitespace_normal())
+        let when = note_line(moment(ui, last.at_unix));
+        key_value("Last update", lines().child(text).child(when))
     }));
     rows
 }

@@ -1,40 +1,45 @@
 //! Services: what runs where, and a button that opens it.
 
 use gpui::{
-    Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
+    Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString, Stateful,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use labtether_client_core::record_edits::RecordKind as Kind;
 use labtether_ui_kit::{
-    clickable, detail_panel, empty_state, key_value, list_row, primary_button, quiet_button,
-    segment, segments, small,
+    Icon, TextStyles, Tone, clickable, detail_panel, empty_state, key_value, list_row,
+    quiet_button, secondary_button, segment, segments, small, solid,
 };
 use labtether_ui_state::forms::records::{RecordKind, ServiceForm};
-use labtether_ui_state::{HubAction, ListFilter, ServiceItem, Target, title_case};
+use labtether_ui_state::{HubAction, ListFilter, Page, ServiceItem, Target, title_case};
 
+use super::logo_row::{is_narrow, logo_tile, place_and_state};
 use super::long_list::{Row, equal_rows};
 use super::parts::{
-    ActionMenu, close_panel, device_link, health_tone, moment, no_rows, on_click, one_line,
-    row_dot, state_word,
+    ActionMenu, close_panel, device_link, health_tone, moment, no_rows, on_click, state_word,
 };
 use super::record_buttons::{edit_item, with_new_button};
 use super::{PageView, Ui};
 use crate::DesktopShell;
+
+const TILE: f32 = 28.0;
+const ADDRESS_WIDTH: f32 = 220.0;
 
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     let infra = &ui.state.infra;
     let empty = || {
         if infra.services.is_empty() {
             empty_state("No services yet", "")
+        } else if !infra.services.filter().query.trim().is_empty() {
+            empty_state("No matches", "")
         } else {
             empty_state("No service has a problem", "")
         }
     };
     let choice = |id: &'static str, label: &'static str, filter: ListFilter| {
-        segment(id, label, *infra.services.filter() == filter).on_click(on_click(
+        segment(id, label, infra.services.filter().list == filter).on_click(on_click(
             cx,
             move |shell, _, cx| {
-                shell.state.infra.services.set_filter(filter);
+                shell.state.infra.filter_services(filter);
                 cx.notify();
             },
         ))
@@ -49,15 +54,23 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     };
     let page = page
         .toolbar(
-            div().flex().child(
-                segments()
-                    .child(choice("services-filter-all", "All", ListFilter::All))
-                    .child(choice(
-                        "services-filter-problems",
-                        "Problems",
-                        ListFilter::Narrow,
-                    )),
-            ),
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap(px(12.0))
+                .child(div().w(px(360.0)).child(ui.inputs.services_filter.clone()))
+                .child(
+                    segments()
+                        .child(choice("services-filter-all", "All", ListFilter::All))
+                        .child(choice(
+                            "services-filter-problems",
+                            "Problems",
+                            ListFilter::Narrow,
+                        )),
+                ),
         )
         .panel(
             infra.selected_service_id.clone().unwrap_or_default(),
@@ -72,14 +85,38 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
 fn row(ui: &Ui, service: &ServiceItem, cx: &Context<DesktopShell>) -> impl IntoElement {
     let id = service.id.clone();
     let selected = ui.state.infra.selected_service_id.as_deref() == Some(id.as_str());
+    let has_panel = ui.state.infra.selected_service_id.is_some();
+    let has_room = !is_narrow(ui) && !has_panel;
     let tone = health_tone(service.status);
+    let detail = match state(service) {
+        // Beside the details there is room for one of the two, and the host is in the details.
+        Some(state) if is_narrow(ui) && has_panel => state_word(tone, state).truncate(),
+        state => place_and_state(service.host_name.clone(), tone, state).text_meta(),
+    };
     clickable(list_row(format!("service-row-{id}")), selected)
-        .child(row_dot(tone))
-        .child(one_line(
-            SharedString::from(service.name.clone()),
-            service.host_name.clone(),
-        ))
-        .child(state_word(tone, service.status.label()))
+        .aria_label(format!("{}, {}", service.name, service.status.label()))
+        .child(picture(service))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_baseline()
+                .flex_1()
+                .min_w(px(0.0))
+                .gap(px(10.0))
+                .child(div().text_name().truncate().child(service.name.clone()))
+                .child(detail.flex_1().min_w(px(0.0))),
+        )
+        .when(has_room, |row| {
+            row.child(
+                div()
+                    .flex_none()
+                    .w(px(ADDRESS_WIDTH))
+                    .text_meta()
+                    .truncate()
+                    .child(short_address(service)),
+            )
+        })
         .child(div().flex().flex_none().justify_end().w(px(56.0)).children(
             web_address(service).map(|url| {
                 small(quiet_button(format!("service-open-{id}"), "Open")).on_click(cx.listener(
@@ -93,6 +130,50 @@ fn row(ui: &Ui, service: &ServiceItem, cx: &Context<DesktopShell>) -> impl IntoE
         .on_click(on_click(cx, move |shell, _, cx| {
             shell.state.infra.selected_service_id = Some(id.clone());
             cx.notify();
+        }))
+}
+
+/// The logo of the service, or a globe for one that the app does not know.
+fn picture(service: &ServiceItem) -> Div {
+    let tone = health_tone(service.status);
+    logo_tile([&*service.name], Icon::Services, TILE, tone)
+}
+
+/// A service that is up needs no word.
+fn state(service: &ServiceItem) -> Option<&'static str> {
+    (health_tone(service.status) != Tone::Ok).then(|| service.status.label())
+}
+
+/// "192.0.2.30:3000" for "http://192.0.2.30:3000/".
+fn short_address(service: &ServiceItem) -> SharedString {
+    let url = service.url.as_deref().unwrap_or_default();
+    let address = url.split_once("://").map_or(url, |(_, address)| address);
+    SharedString::from(address.trim_end_matches('/').to_owned())
+}
+
+/// Logo and name. It opens the service in a browser, or its details when that is not possible.
+pub(super) fn launcher(service: &ServiceItem, cx: &Context<DesktopShell>) -> Stateful<Div> {
+    let (id, url) = (service.id.clone(), web_address(service));
+    let tone = health_tone(service.status);
+    let is_problem = service.status.is_problem();
+    clickable(list_row(format!("launch-{id}")), false)
+        .gap(px(10.0))
+        .child(picture(service))
+        .child(
+            div()
+                .min_w(px(0.0))
+                .text_body()
+                .truncate()
+                .when(is_problem, |name| name.text_color(solid(tone.word())))
+                .child(service.name.clone()),
+        )
+        .aria_label(format!("{}, {}", service.name, service.status.label()))
+        .on_click(on_click(cx, move |shell, _, cx| match &url {
+            Some(url) => cx.open_url(url),
+            None => {
+                shell.state.infra.selected_service_id = Some(id.clone());
+                shell.select_page(Page::Services, cx);
+            }
         }))
 }
 
@@ -113,7 +194,7 @@ fn details(ui: &Ui, service: &ServiceItem, cx: &Context<DesktopShell>) -> Div {
         )))
         .build();
     let open = web_address(service).map(|url| {
-        small(primary_button("service-open", "Open"))
+        small(secondary_button("service-open", "Open"))
             .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
     });
     detail_panel(service.name.clone(), close_panel(cx))

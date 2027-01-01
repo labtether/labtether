@@ -1,11 +1,13 @@
 //! People who can sign in to the Hub.
 
-use gpui::{Context, IntoElement, ParentElement, SharedString};
-use labtether_ui_kit::{empty_state, list_row, primary_button};
+use gpui::{
+    Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::FluentBuilder, px,
+};
+use labtether_ui_kit::{empty_state, primary_button, tall_row, two_lines};
 use labtether_ui_state::forms::{Form, Role};
 use labtether_ui_state::{HubAction, SignInAction, Target, UserItem, title_case};
 
-use super::parts::{ActionMenu, DOT, form_button, list_sheet, one_line, row_end};
+use super::parts::{ActionMenu, DOT, form_button, list_sheet, row_end};
 use super::{PageView, Ui};
 use crate::DesktopShell;
 
@@ -25,7 +27,7 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     let (label, form) = if ui.state.admin.account_exists == Some(false) {
         ("Create owner", Form::Owner)
     } else {
-        ("Add user", Form::User(Role::default()))
+        ("New user", Form::User(Role::default()))
     };
     page.action(form_button(
         primary_button("add-user", label),
@@ -42,8 +44,11 @@ fn row(ui: &Ui, user: &UserItem, cx: &Context<DesktopShell>) -> impl IntoElement
         other => other.to_uppercase(),
     };
     let two_factor = user.two_factor.then(|| "Two-factor".to_owned());
-    let detail: Vec<String> = [title_case(&user.role), sign_in]
+    let me = ui.state.rights.as_ref().map(|rights| &rights.user_id);
+    let you = (me == Some(&user.id)).then(|| "You".to_owned());
+    let detail: Vec<String> = you
         .into_iter()
+        .chain([title_case(&user.role), sign_in])
         .chain(two_factor)
         .filter(|word| !word.is_empty())
         .collect();
@@ -57,15 +62,20 @@ fn row(ui: &Ui, user: &UserItem, cx: &Context<DesktopShell>) -> impl IntoElement
             menu.hub(HubAction::SignIn(SignInAction::ResetTwoFactor(target())))
         })
         .hub(HubAction::SetUserEnabled(target(), user.disabled));
-    list_row(format!("user-row-{id}"))
-        .child(one_line(
+    let added = user.created_unix;
+    let state = match added.filter(|_| !user.disabled) {
+        Some(unix) => Some(format!("Added {}", ui.clock.short(unix))),
+        None => user.disabled.then(|| "Disabled".to_owned()),
+    };
+    tall_row(format!("user-row-{id}"))
+        .child(two_lines(
             SharedString::from(user.username.clone()),
             detail.join(DOT),
         ))
-        .children(
-            user.created_unix
-                .map(|unix| row_end(format!("Added {}", ui.clock.short(unix)))),
-        )
-        .children(user.disabled.then(|| row_end("Disabled")))
-        .children(menu.build())
+        .children(state.map(row_end))
+        .map(|row| match menu.build() {
+            Some(menu) => row.child(menu),
+            // Nobody can change their own row. The words still end where they do in the others.
+            None => row.child(div().flex_none().w(px(28.0))),
+        })
 }

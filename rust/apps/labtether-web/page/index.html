@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a0a0c">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f6f7">
 <title>LabTether</title>
 <link rel="icon" href="{{icon.svg}}" type="image/svg+xml">
 <link rel="stylesheet" href="{{page.css}}">
@@ -17,7 +19,11 @@
 <script type="module" src="{{start.js}}"></script>
 </head>
 <body>
-<p id="start" role="status">Loading LabTether</p>
+<main>
+<h1><img src="{{icon.svg}}" width="28" height="28" alt="">LabTether</h1>
+<p id="start" role="status">Loading</p>
+<button id="reload" type="button" hidden>Reload</button>
 <noscript><p>LabTether needs JavaScript. Turn it on for this address.</p></noscript>
+</main>
 </body>
 </html>

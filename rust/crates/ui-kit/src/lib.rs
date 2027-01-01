@@ -16,7 +16,11 @@ mod icons;
 #[cfg(feature = "gpui")]
 mod layout;
 #[cfg(feature = "gpui")]
+mod logos;
+#[cfg(feature = "gpui")]
 mod overlay;
+#[cfg(feature = "gpui")]
+mod picture;
 #[cfg(feature = "gpui")]
 mod qr;
 #[cfg(feature = "gpui")]
@@ -38,7 +42,7 @@ pub use tokens::{DARK, LIGHT, Palette, Rgb, Tint, theme, use_light_theme};
 #[cfg(feature = "gpui")]
 pub use buttons::{
     ButtonKind, button, danger_button, focus_ring, icon_button, link, primary_button, quiet_button,
-    secondary_button, small,
+    quiet_link, secondary_button, small,
 };
 #[cfg(feature = "gpui")]
 pub use chart::{LineChart, chart_card, line_chart};
@@ -52,7 +56,11 @@ pub use layout::{
     section_title, sheet, tall_row, two_lines,
 };
 #[cfg(feature = "gpui")]
+pub use logos::service_logo;
+#[cfg(feature = "gpui")]
 pub use overlay::{dialog, dialog_footer, field_label, scrim, toast};
+#[cfg(feature = "gpui")]
+pub use picture::{icon_tile, meter, open_tile, tile};
 #[cfg(feature = "gpui")]
 pub use qr::qr_code;
 #[cfg(feature = "gpui")]
@@ -60,9 +68,9 @@ pub use ready::ready;
 #[cfg(feature = "gpui")]
 pub use row_menu::{RowMenu, bind_menu_keys};
 #[cfg(feature = "gpui")]
-pub use segmented::{segment, segments};
+pub use segmented::{segment, segments, tab, tabs};
 #[cfg(feature = "gpui")]
-pub use status::{Tone, stat_cell, stat_row, status, status_dot};
+pub use status::{Tone, status, status_dot};
 #[cfg(feature = "gpui")]
 pub use text::{MONO_FONT, TextStyles, resolve_ui_font, ui_font};
 #[cfg(feature = "gpui")]

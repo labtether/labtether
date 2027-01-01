@@ -5,8 +5,8 @@ use gpui::{
     div, prelude::FluentBuilder, px,
 };
 use labtether_ui_kit::{
-    TextStyles, dialog_footer, field_label, primary_button, quiet_button, secondary_button,
-    segment, segments, small, solid, theme,
+    Icon, TextStyles, dialog_footer, field_label, icon, primary_button, quiet_button,
+    secondary_button, segment, segments, small, solid, theme,
 };
 use labtether_ui_state::{ConnectField, ConnectStep, SignInWay};
 
@@ -47,19 +47,22 @@ pub(super) fn render(ui: &Ui, in_dialog: bool, cx: &Context<DesktopShell>) -> Di
         .child(field(
             ui,
             ConnectField::Way,
-            div().flex().child(
-                segments()
-                    .child(choice(
-                        "sign-in-password",
-                        "Name and password",
-                        SignInWay::Password,
-                    ))
-                    .child(choice(
-                        "sign-in-sso",
-                        "Single sign-on",
-                        SignInWay::SingleSignOn,
-                    ))
-                    .child(choice("sign-in-token", "API token", SignInWay::ApiToken)),
+            field_label(
+                "Sign in with",
+                div().flex().child(
+                    segments()
+                        .child(choice(
+                            "sign-in-password",
+                            "Name and password",
+                            SignInWay::Password,
+                        ))
+                        .child(choice(
+                            "sign-in-sso",
+                            "Single sign-on",
+                            SignInWay::SingleSignOn,
+                        ))
+                        .child(choice("sign-in-token", "API token", SignInWay::ApiToken)),
+                ),
             ),
         ))
         .map(|fields| match form.way {
@@ -86,29 +89,15 @@ pub(super) fn render(ui: &Ui, in_dialog: bool, cx: &Context<DesktopShell>) -> Di
                     ConnectField::Token,
                     field_label("API token", ui.inputs.api_token.clone()),
                 )
-                .when(keeps, |field| {
-                    field.child(hint("Leave empty to keep the saved token."))
-                }),
+                .child(hint(if keeps {
+                    "Leave empty to keep the saved token."
+                } else {
+                    "An API key, or LABTETHER_API_TOKEN from the .env file of the Hub."
+                })),
             ),
         })
-        .map(|fields| {
-            if form.show_certificate {
-                fields.child(certificate_step(ui, cx))
-            } else {
-                fields.child(
-                    div().flex().child(
-                        small(quiet_button(
-                            "show-certificate",
-                            "Certificate and encryption",
-                        ))
-                        .ml(px(-10.0))
-                        .on_click(on_click(cx, |shell, _, cx| {
-                            shell.toggle_certificate_step(cx);
-                        })),
-                    ),
-                )
-            }
-        })
+        .child(certificate_toggle(form.show_certificate, cx))
+        .children(form.show_certificate.then(|| certificate_step(ui, cx)))
         .child(
             dialog_footer()
                 .when(in_dialog, |footer| {
@@ -135,7 +124,7 @@ pub(super) fn render(ui: &Ui, in_dialog: bool, cx: &Context<DesktopShell>) -> Di
 /// The password was right. The account wants a code, too.
 fn code_step(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
     let form = &ui.state.connect_form;
-    let label = "Code from your authenticator app, or a recovery code";
+    let label = AUTH_CODE;
     div()
         .key_context(CONNECT_CONTEXT)
         .flex()
@@ -173,6 +162,23 @@ fn browser_step(page: &str, cx: &Context<DesktopShell>) -> Div {
 fn back(cx: &Context<DesktopShell>) -> Stateful<Div> {
     quiet_button("connect-back", "Back")
         .on_click(on_click(cx, |shell, _, cx| shell.back_to_details(cx)))
+}
+
+pub(super) const AUTH_CODE: &str = "Authenticator code or recovery code";
+
+/// Few people need this part, so it is closed until somebody asks for it or it has a problem.
+fn certificate_toggle(is_open: bool, cx: &Context<DesktopShell>) -> Div {
+    let arrow = if is_open { Icon::Down } else { Icon::Right };
+    let label = "Certificate and encryption";
+    let toggle = small(quiet_button("show-certificate", label))
+        .aria_expanded(is_open)
+        .ml(px(-11.0))
+        .gap(px(4.0))
+        .child(icon(arrow, 14.0, solid(theme().text3)))
+        .on_click(on_click(cx, |shell, _, cx| {
+            shell.toggle_certificate_step(cx);
+        }));
+    div().flex().child(toggle)
 }
 
 fn certificate_step(ui: &Ui, cx: &Context<DesktopShell>) -> Div {

@@ -1,6 +1,7 @@
 //! What a person changes about sign-ins with a click, with the words that go with it.
 
-use crate::hub_action::{Confirmation, Target};
+use crate::confirmation::Confirmation;
+use crate::hub_action::Target;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SignInAction {

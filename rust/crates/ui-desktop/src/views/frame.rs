@@ -5,17 +5,22 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use labtether_ui_kit::{
-    Icon, TextStyles, Tone, icon_button, page_title, sheet, solid, status_dot, theme, toast,
+    Icon, TextStyles, Tone, icon_button, page_title, sheet, solid, status_dot, tab, tabs, theme,
+    toast,
 };
 use labtether_ui_state::{Page, ToastLevel};
 
-use super::parts::{problem, problem_button};
+use super::parts::{on_click, problem, problem_button};
 use super::{PageView, Ui, dialogs, palette, render_page, sidebar};
 use crate::DesktopShell;
+use crate::appearance::Appearance;
 use crate::clock::Clock;
 use crate::keybindings::{self as keys, KEY_CONTEXT};
 
 const CONTENT_MAX_WIDTH: f32 = 1200.0;
+
+/// The details beside a list, and the space between them.
+pub(super) const PANEL_WIDTH: f32 = 320.0 + 24.0;
 
 /// Below this the sidebar and a page do not fit next to each other. The desktop window stops here.
 /// A browser window or a phone can be narrower, and then the whole view moves sideways.
@@ -45,6 +50,9 @@ impl DesktopShell {
             docker: &self.docker,
             clock,
             version: &self.version,
+            appearance: self.appearance,
+            page_width: self.page_width,
+            map_scroll: &self.map_scroll,
         }
     }
 }
@@ -62,16 +70,22 @@ impl Render for DesktopShell {
         self.close_unseen_player(window, cx);
         self.open_next_dialog(window, cx);
         self.focus_new_terminal(window, cx);
+        let gutter = gutter(window);
+        let width = f32::from(window.viewport_size().width).max(MIN_WIDTH) - sidebar::WIDTH;
+        self.page_width = width.min(CONTENT_MAX_WIDTH + 2.0 * gutter) - 2.0 * gutter;
+        let is_light = self.is_light(window);
         let clock = Clock::system();
         let ui = self.ui(&clock);
-        let gutter = gutter(window);
         let content = div().flex().flex_col().flex_1().min_w(px(0.0)).h_full();
         let full_screen = self.has_full_screen(cx);
         let content = if full_screen {
             content.child(self.remote.clone())
         } else {
             content
-                .child(column(gutter).child(palette::search_field(cx)))
+                .child(
+                    column(gutter)
+                        .child(palette::search_field(cx).child(appearance_button(is_light, cx))),
+                )
                 .child(page(&ui, gutter, cx))
         };
 
@@ -135,6 +149,8 @@ fn page(ui: &Ui, gutter: f32, cx: &Context<DesktopShell>) -> Div {
         panel,
         heading,
     } = render_page(ui, cx);
+    let section = page.section();
+    let tabs = heading.is_none().then(|| page_tabs(ui, cx)).flatten();
     let banner = problem(ui.state, ui.clock).map(|message| banner(message, ui, cx));
     // The id is per page, so a page does not open at the scroll position of another one.
     let body = if fills {
@@ -162,11 +178,12 @@ fn page(ui: &Ui, gutter: f32, cx: &Context<DesktopShell>) -> Div {
         .min_h(px(0.0))
         .child(
             heading
-                .unwrap_or_else(|| page_title(page.title()))
+                .unwrap_or_else(|| page_title(section.title))
                 .pt(px(24.0))
                 .pb(px(20.0))
                 .children(actions),
         )
+        .children(tabs)
         .children(banner)
         .children(toolbar.map(|toolbar| div().flex_none().pb(px(16.0)).child(toolbar)))
         .child(
@@ -181,7 +198,41 @@ fn page(ui: &Ui, gutter: f32, cx: &Context<DesktopShell>) -> Div {
         )
 }
 
-fn scroll_area(id: String) -> Stateful<Div> {
+/// The pages that share an entry of the sidebar. Nothing when only one of them opens.
+fn page_tabs(ui: &Ui, cx: &Context<DesktopShell>) -> Option<Div> {
+    let open = ui.state.active_page;
+    let pages = ui.state.open_pages_of(open.section());
+    (pages.len() > 1).then(|| {
+        tabs().mb(px(20.0)).children(pages.into_iter().map(|page| {
+            let label = match page {
+                Page::Settings => "General",
+                page => page.title(),
+            };
+            tab(format!("page-tab-{}", page.slug()), label, page == open)
+                .on_click(on_click(cx, move |shell, _, cx| {
+                    shell.select_page(page, cx)
+                }))
+        }))
+    })
+}
+
+/// Changes to the other theme. Settings has all choices.
+fn appearance_button(is_light: bool, cx: &Context<DesktopShell>) -> Stateful<Div> {
+    let (shape, label, other) = if is_light {
+        (Icon::Moon, "Dark theme", Appearance::Dark)
+    } else {
+        (Icon::Sun, "Light theme", Appearance::Light)
+    };
+    icon_button("toggle-appearance", shape, label)
+        .size(px(32.0))
+        .rounded(px(8.0))
+        .border_color(solid(theme().field_line))
+        .on_click(on_click(cx, move |shell, window, cx| {
+            shell.choose_appearance(other, window, cx)
+        }))
+}
+
+pub(super) fn scroll_area(id: String) -> Stateful<Div> {
     div()
         .id(gpui::SharedString::from(id))
         .flex()
@@ -209,19 +260,20 @@ fn banner(message: String, ui: &Ui, cx: &Context<DesktopShell>) -> Div {
 }
 
 fn toasts(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
-    let items = ui.state.notifications.visible().iter().map(|item| {
-        let id = item.id;
-        let tone = match item.level {
-            ToastLevel::Success => Tone::Ok,
-            ToastLevel::Info => Tone::Neutral,
-            ToastLevel::Warning => Tone::Warn,
-            ToastLevel::Error => Tone::Bad,
-        };
-        let close = icon_button(format!("toast-dismiss-{id}"), Icon::Close, "Close").on_click(
-            super::parts::on_click(cx, move |shell, _, cx| shell.dismiss_toast(id, cx)),
-        );
-        toast(tone, item.message.clone(), close)
-    });
+    let items =
+        ui.state.notifications.visible().iter().map(|item| {
+            let id = item.id;
+            let tone = match item.level {
+                ToastLevel::Success => Tone::Ok,
+                ToastLevel::Info => Tone::Neutral,
+                ToastLevel::Warning => Tone::Warn,
+                ToastLevel::Error => Tone::Bad,
+            };
+            let close = icon_button(format!("toast-dismiss-{id}"), Icon::Close, "Close").on_click(
+                on_click(cx, move |shell, _, cx| shell.dismiss_toast(id, cx)),
+            );
+            toast(tone, item.message.clone(), close)
+        });
     div()
         .debug_selector(|| "toast-stack".to_owned())
         .absolute()

@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use labtether_client_core::connections::StorageVolume;
 
 use crate::docker::DockerState;
+use crate::fleet_map::FleetMap;
 use crate::hub_action::GroupWindowKind;
+use crate::logs::contains_ignoring_case;
 use crate::rows::{RowFilter, Rows};
 use crate::status::{ContainerStatus, HealthStatus};
 use crate::topology::{Topology, TreeRow};
@@ -99,9 +101,23 @@ pub enum ListFilter {
     Narrow,
 }
 
-impl RowFilter<ServiceItem> for ListFilter {
+/// Which services the Services page shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServiceFilter {
+    pub list: ListFilter,
+    /// Text that the name, device or address must hold.
+    pub query: String,
+}
+
+impl RowFilter<ServiceItem> for ServiceFilter {
     fn shows(&self, service: &ServiceItem) -> bool {
-        *self == Self::All || service.status.is_problem()
+        let query = self.query.trim();
+        let url = service.url.as_deref().unwrap_or_default();
+        (self.list == ListFilter::All || service.status.is_problem())
+            && (query.is_empty()
+                || [&service.name, &service.host_name, url]
+                    .into_iter()
+                    .any(|text| contains_ignoring_case(text, query)))
     }
 }
 
@@ -114,10 +130,11 @@ impl RowFilter<ContainerItem> for ListFilter {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct InfraState {
     pub topology: Topology,
-    /// The rows of the Topology page. `DesktopState` keeps them in step.
+    /// Every device below its host. `DesktopState` keeps it in step, and the map with it.
     pub(crate) tree: Vec<TreeRow>,
+    pub(crate) map: FleetMap,
     pub selected_topology_node_id: Option<String>,
-    pub services: Rows<ServiceItem, ListFilter>,
+    pub services: Rows<ServiceItem, ServiceFilter>,
     pub selected_service_id: Option<String>,
     pub containers: Rows<ContainerItem, ListFilter>,
     pub container_hosts: Vec<ContainerHostItem>,
@@ -152,6 +169,16 @@ impl InfraState {
         self.services.set_items(services);
     }
 
+    pub fn filter_services(&mut self, list: ListFilter) {
+        let query = self.services.filter().query.clone();
+        self.services.set_filter(ServiceFilter { list, query });
+    }
+
+    pub fn search_services(&mut self, query: impl Into<String>) {
+        let (list, query) = (self.services.filter().list, query.into());
+        self.services.set_filter(ServiceFilter { list, query });
+    }
+
     pub fn selected_service(&self) -> Option<&ServiceItem> {
         let id = self.selected_service_id.as_deref()?;
         self.services.iter().find(|service| service.id == id)
@@ -177,9 +204,13 @@ impl InfraState {
             .max_by_key(|silence| silence.ends_unix)
     }
 
-    /// The devices of the Topology page, each one below the device it runs on.
-    pub fn topology_rows(&self) -> &[TreeRow] {
+    /// Every device once, each one below the device it runs on.
+    pub fn tree(&self) -> &[TreeRow] {
         &self.tree
+    }
+
+    pub fn map(&self) -> &FleetMap {
+        &self.map
     }
 
     pub fn set_groups(&mut self, mut groups: Vec<GroupItem>) {
@@ -259,8 +290,10 @@ mod tests {
         let names: Vec<_> = state.services.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, ["Grafana", "Adguard", "Bitwarden"]);
 
-        state.services.set_filter(ListFilter::Narrow);
+        state.filter_services(ListFilter::Narrow);
         assert_eq!(state.services.shown_count(), 1);
+        state.search_services("bit");
+        assert_eq!(state.services.shown_count(), 0);
 
         state.selected_service_id = Some("g".to_owned());
         state.set_services(vec![service("a", "Adguard", HealthStatus::Up)]);

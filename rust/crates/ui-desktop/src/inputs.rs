@@ -12,6 +12,7 @@ pub(crate) struct Inputs {
     pub palette: Entity<TextInput>,
     pub devices_filter: Entity<TextInput>,
     pub device_part_filter: Entity<TextInput>,
+    pub services_filter: Entity<TextInput>,
     pub logs_filter: Entity<TextInput>,
     pub files_filter: Entity<TextInput>,
     /// While a dialog asks for the name of a file.
@@ -51,9 +52,14 @@ impl Inputs {
                     .placeholder("Filter by name")
                     .leading(Icon::Search)
             }),
+            services_filter: cx.new(|cx| {
+                TextInput::new("services-filter", "Filter services", cx)
+                    .placeholder("Filter by name, device or address")
+                    .leading(Icon::Search)
+            }),
             logs_filter: cx.new(|cx| {
                 let mut input = TextInput::new("logs-filter", "Filter logs", cx)
-                    .placeholder("Search messages")
+                    .placeholder("Search logs")
                     .leading(Icon::Search);
                 input.set_text(state.access.logs.rows().filter().query.clone(), cx);
                 input
@@ -102,6 +108,9 @@ impl Inputs {
             if let Some(view) = &mut shell.state.device_view {
                 view.search(text);
             }
+        });
+        on_change(&inputs.services_filter, |shell, text, _| {
+            shell.state.infra.search_services(text);
         });
         on_change(&inputs.logs_filter, |shell, text, _| {
             shell.state.access.logs.set_query(text);

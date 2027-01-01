@@ -1,9 +1,6 @@
 //! The forms for two-factor sign-in and for single sign-on.
 
-use gpui::{
-    Context, Div, InteractiveElement, ParentElement, Stateful, StatefulInteractiveElement, Styled,
-    div, px,
-};
+use gpui::{Context, Div, InteractiveElement, ParentElement, Styled, div, px};
 use labtether_client_core::sso::WEB_REDIRECT_PATH;
 use labtether_client_core::two_factor::TwoFactorSetup;
 use labtether_ui_kit::{field_label, qr_code};
@@ -16,8 +13,6 @@ use super::dialogs;
 use super::forms::{WIDE, choices, column, copy_block, field, fields, meaning, problem};
 use crate::DesktopShell;
 
-/// Room for the ring around a field that has the keyboard, which scrolling would cut off.
-const RING: f32 = 4.0;
 const QR_SCALE: f32 = 4.0;
 
 pub(super) const fn width(form: &SignInForm) -> f32 {
@@ -52,17 +47,6 @@ pub(super) fn render(
         }
         SignInForm::SingleSignOn(form) => single_sign_on(ui, open, form, cx),
     }
-}
-
-/// A form that is higher than the window scrolls between its title and its buttons.
-pub(super) fn scrolling(content: Div) -> Stateful<Div> {
-    div()
-        .id("sign-in-form-scroll")
-        .min_h(px(0.0))
-        .mx(px(-RING))
-        .p(px(RING))
-        .overflow_y_scroll()
-        .child(content)
 }
 
 fn scan(ui: &Ui, open: &OpenForm, setup: &TwoFactorSetup, cx: &Context<DesktopShell>) -> Div {

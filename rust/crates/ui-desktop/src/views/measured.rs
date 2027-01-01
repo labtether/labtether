@@ -22,9 +22,9 @@ impl Measure {
         Self::Cpu,
         Self::Memory,
         Self::Disk,
+        Self::Temperature,
         Self::Received,
         Self::Sent,
-        Self::Temperature,
     ];
     /// The ones that say whether a device has room left.
     pub const MAIN: [Self; 3] = [Self::Cpu, Self::Memory, Self::Disk];
@@ -105,18 +105,20 @@ fn rate(bytes: f64) -> String {
     format!("{value:.digits$} {}", units[unit])
 }
 
-/// The latest value, or why there is none. Nothing for a device that is offline or that no
-/// agent measures.
+/// The latest value, or why there is none. Nothing for a device that is offline, that has not
+/// checked in yet or that no agent measures: its state says so already.
 pub(super) fn latest(node: &NodeRecord, measure: Measure) -> Option<String> {
-    let is_offline = DeviceStatus::parse(&node.status) == DeviceStatus::Offline;
-    let words = match &node.metrics {
-        Some(metrics) => measure
-            .value(metrics)
-            .map_or_else(|| "Not measured".to_owned(), |value| measure.write(value)),
-        None => "No data".to_owned(),
-    };
-    let has_no_agent = node.metrics.is_none() && is_connected(node);
-    (!is_offline && !has_no_agent).then_some(words)
+    let status = DeviceStatus::parse(&node.status);
+    match &node.metrics {
+        _ if status == DeviceStatus::Offline => None,
+        Some(metrics) => Some(
+            measure
+                .value(metrics)
+                .map_or_else(|| "Not measured".to_owned(), |value| measure.write(value)),
+        ),
+        None if status == DeviceStatus::Unknown || is_connected(node) => None,
+        None => Some("No data".to_owned()),
+    }
 }
 
 pub(super) fn breach_tone(breach: &RuleBreach) -> Tone {

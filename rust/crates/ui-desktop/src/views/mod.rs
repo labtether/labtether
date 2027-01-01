@@ -26,6 +26,7 @@ mod dashboard;
 mod device_charts;
 mod device_lists;
 mod device_packages;
+mod device_rows;
 mod device_services;
 mod device_view;
 mod devices;
@@ -33,16 +34,20 @@ mod dialogs;
 mod docker;
 mod file_words;
 mod files;
+mod fleet_map;
 mod form_lists;
 mod forms;
 mod frame;
 mod groups;
+mod heading;
 mod health;
 mod incident_dialog;
 mod incident_words;
 mod incidents;
+mod logo_row;
 mod logs;
 pub(crate) mod long_list;
+mod map_layout;
 mod measured;
 pub(crate) mod palette;
 mod parts;
@@ -68,13 +73,14 @@ mod web_sign_in;
 mod webhooks;
 mod words;
 
-use gpui::{AnyElement, Context, Div, Entity, IntoElement, SharedString};
+use gpui::{AnyElement, Context, Div, Entity, IntoElement, ScrollHandle, SharedString};
 use labtether_ui_state::{DesktopState, Page};
 use long_list::LongList;
 
 pub use frame::MIN_WIDTH;
 
 use crate::DesktopShell;
+use crate::appearance::Appearance;
 use crate::clock::Clock;
 use crate::docker::DockerUi;
 use crate::form_dialog::FormInputs;
@@ -97,6 +103,10 @@ pub(crate) struct Ui<'a> {
     pub docker: &'a DockerUi,
     pub clock: &'a Clock,
     pub version: &'a str,
+    pub appearance: Appearance,
+    /// How wide the page is, with its panel.
+    pub page_width: f32,
+    pub map_scroll: &'a ScrollHandle,
 }
 
 /// The parts of a page.

@@ -20,6 +20,16 @@ matching service and does not claim any endorsement.
   License 2.0. The source is in `rust/crates/vendor/alacritty_terminal/` with
   the change that builds it for browsers. License text:
   [`LICENSE-APACHE`](rust/crates/vendor/alacritty_terminal/LICENSE-APACHE).
+- **dashboard-icons**
+  ([homarr-labs/dashboard-icons](https://github.com/homarr-labs/dashboard-icons)),
+  Apache License 2.0. The service logos in `rust/crates/ui-kit/src/logos/`,
+  except `homepage.svg` and `labtether.svg`. LabTether changed the size in each
+  file, removed comments, and draws black parts light on a dark background.
+  License text:
+  [`LICENSE-dashboard-icons.txt`](rust/crates/ui-kit/src/logos/LICENSE-dashboard-icons.txt).
+- **selfh.st icons** ([selfhst/icons](https://github.com/selfhst/icons)) by
+  selfh.st, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The logo
+  `rust/crates/ui-kit/src/logos/homepage.svg`. LabTether changed its size.
 
 `rust/Cargo.lock` lists the other Rust crates. `rust/deny.toml` names the
 licenses they may have.

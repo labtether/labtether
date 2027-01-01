@@ -131,6 +131,7 @@ impl RecordForm {
         }
         each!(&self.kind, form => match form.saved() {
             Some((_, name)) => format!("Edit {name}"),
+            None if adds(&self.kind) => format!("Add {}", form.noun()),
             None => format!("New {}", form.noun()),
         })
     }
@@ -138,6 +139,7 @@ impl RecordForm {
     pub(super) const fn submit_label(&self) -> Option<&'static str> {
         match &self.kind {
             RecordKind::Webhook(form) if form.created.is_some() => None,
+            kind if is_new(kind) && adds(kind) => Some("Add"),
             kind if is_new(kind) => Some("Create"),
             _ => Some("Save"),
         }
@@ -196,7 +198,11 @@ impl RecordForm {
     pub fn choices(&self, state: &DesktopState, query: &str) -> Vec<Choice> {
         let every = matches!(self.kind, RecordKind::AlertRule(_));
         let slot = self.picking;
-        slot.map_or_else(Vec::new, |slot| pick::choices(state, slot, every, query))
+        let mut rows = slot.map_or_else(Vec::new, |slot| pick::choices(state, slot, every, query));
+        if let (RecordKind::Link(link), Some(Slot::OtherDevice)) = (&self.kind, slot) {
+            rows.retain(|row| link.source.as_ref() != Some(&row.id));
+        }
+        rows
     }
 
     /// Whether the form shows a problem at `field` itself.
@@ -298,6 +304,11 @@ impl RecordForm {
             _ => {}
         }
     }
+}
+
+/// Whether the thing exists already, and LabTether only gets to know it.
+const fn adds(kind: &RecordKind) -> bool {
+    matches!(kind, RecordKind::Connection(_) | RecordKind::Console(_))
 }
 
 const fn is_new(kind: &RecordKind) -> bool {

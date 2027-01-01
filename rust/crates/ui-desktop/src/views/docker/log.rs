@@ -1,28 +1,29 @@
 //! The output of one container.
 
 use gpui::{
-    AnyElement, Context, Div, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    Window, div, list, px,
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Window, div, list, px,
 };
 use labtether_ui_kit::{
-    TextStyles, Tone, note, quiet_button, secondary_button, segment, segments, sheet, solid,
-    status_dot, theme,
+    Icon, TextStyles, Tone, empty_state, note, quiet_link, secondary_button, segment, segments,
+    sheet, solid, theme,
 };
 use labtether_ui_state::docker::{LOG_TAILS, LogLine, LogState, LogView};
 
 use crate::DesktopShell;
 use crate::clock::Clock;
-use crate::views::parts::on_click;
+use crate::views::heading::heading;
+use crate::views::logo_row::logo_tile;
+use crate::views::parts::{DOT, on_click};
 use crate::views::{PageView, Ui};
 
 pub(super) fn render(ui: &Ui, log: &LogView, cx: &Context<DesktopShell>) -> PageView {
-    let body = if log.shown_count() == 0 {
-        let words = match (&log.state, log.is_searching()) {
-            (LogState::Connecting, _) => "Loading",
-            (_, true) => "No matches",
-            (_, false) => "No lines yet",
-        };
-        PageView::new(sheet().child(note(words)))
+    let mut page = if log.shown_count() == 0 {
+        PageView::new(sheet().child(match (&log.state, log.is_searching()) {
+            (LogState::Connecting, _) => note("Loading"),
+            (_, true) => empty_state("No matches", ""),
+            (_, false) => empty_state("No log lines", ""),
+        }))
     } else {
         let clock = ui.clock.clone();
         let row = move |shell: &mut DesktopShell,
@@ -44,7 +45,8 @@ pub(super) fn render(ui: &Ui, log: &LogView, cx: &Context<DesktopShell>) -> Page
                 .child(rows.w_full().flex_1()),
         )
     };
-    body.toolbar(toolbar(ui, log, cx))
+    page.heading = Some(title(ui, log, cx));
+    page.toolbar(toolbar(ui, log, cx))
 }
 
 fn row(line: &LogLine, times: bool, clock: &Clock) -> AnyElement {
@@ -83,10 +85,11 @@ fn row(line: &LogLine, times: bool, clock: &Clock) -> AnyElement {
         .into_any_element()
 }
 
-fn toolbar(ui: &Ui, log: &LogView, cx: &Context<DesktopShell>) -> Div {
-    let back = quiet_button("log-close", "Back")
+/// "Containers > grafana", with its host and how the log does after it.
+fn title(ui: &Ui, log: &LogView, cx: &Context<DesktopShell>) -> Div {
+    let back = quiet_link("log-close", "Containers")
         .on_click(on_click(cx, |shell, _, cx| shell.close_container_log(cx)));
-    let (tone, words) = match &log.state {
+    let (tone, state) = match &log.state {
         LogState::Connecting => (Tone::Neutral, "Connecting".to_owned()),
         LogState::Live => (Tone::Ok, "Live".to_owned()),
         LogState::Paused(since) => {
@@ -98,20 +101,21 @@ fn toolbar(ui: &Ui, log: &LogView, cx: &Context<DesktopShell>) -> Div {
             (Tone::Bad, format!("{reason}, {}", ui.clock.short(*unix)))
         }
     };
-    let name = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(12.0))
-        .child(back)
-        .child(
-            div()
-                .text_head()
-                .child(format!("{} on {}", log.key.name, log.host_name)),
-        )
-        .child(status_dot(tone))
-        .child(div().flex_1().min_w(px(0.0)).text_meta().child(words));
+    let mut containers = ui.state.infra.containers.iter();
+    let image = containers.find(|container| log.key.names(container));
+    let image = image.map_or("", |container| &*container.image);
+    let picture = logo_tile([image, &*log.key.name], Icon::Containers, 32.0, tone);
+    let words = format!("{}{DOT}{state}", log.host_name);
+    heading(
+        back,
+        Some(picture),
+        log.key.name.clone(),
+        Some((tone, words)),
+    )
+    .debug_selector(|| "container-log".to_owned())
+}
 
+fn toolbar(ui: &Ui, log: &LogView, cx: &Context<DesktopShell>) -> Div {
     let tail = LOG_TAILS.map(|tail| {
         let label = match tail {
             2_000 => "2,000".to_owned(),
@@ -137,23 +141,31 @@ fn toolbar(ui: &Ui, log: &LogView, cx: &Context<DesktopShell>) -> Div {
         secondary_button("log-follow", "Follow")
             .on_click(on_click(cx, |shell, _, cx| shell.follow_log(cx)))
     });
-    let tools = div()
+    div()
         .flex()
         .flex_row()
         .flex_wrap()
         .items_center()
         .gap(px(12.0))
-        .child(div().w(px(240.0)).child(ui.docker.search.clone()))
-        .child(div().flex_1())
-        .children(follow)
-        .child(div().text_meta().child("Last lines"))
-        .child(segments().children(tail))
-        .child(times)
-        .child(pause);
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(12.0))
-        .child(name)
-        .child(tools)
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(150.0))
+                .max_w(px(300.0))
+                .child(ui.docker.search.clone()),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .flex_row()
+                .items_center()
+                .gap(px(12.0))
+                .ml_auto()
+                .children(follow)
+                .child(div().text_meta().child("Last lines"))
+                .child(segments().children(tail))
+                .child(times)
+                .child(pause),
+        )
 }

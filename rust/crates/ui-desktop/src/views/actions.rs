@@ -1,19 +1,21 @@
 //! Saved actions, and how the last run went.
 
 use gpui::{
-    Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder,
+    Context, Div, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
+    Styled, div, prelude::FluentBuilder,
 };
 use labtether_client_core::record_edits::RecordKind as Kind;
 use labtether_ui_kit::{
-    ButtonKind, clickable, detail_panel, empty_state, key_value, tall_row, two_lines,
+    ButtonKind, TextStyles, clickable, detail_panel, empty_state, key_value, solid, tall_row, theme,
 };
 use labtether_ui_state::forms::records::{ActionForm, RecordKind};
-use labtether_ui_state::{ActionItem, HubAction, Target};
+use labtether_ui_state::{ActionItem, HubAction, RunStatus, Target};
 
 use super::parts::{ActionMenu, DOT, close_panel, hub_button, list_sheet, on_click};
 use super::record_buttons::{edit_item, with_new_button};
-use super::runs::{last_run, last_run_time, report};
+use super::runs::{
+    WITH_TIMES, failure, last_run, last_run_line, list_width, named, report, status_now, steps,
+};
 use super::{PageView, Ui};
 use crate::DesktopShell;
 
@@ -32,7 +34,7 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     let page = PageView::new(list_sheet(
         ui,
         rows,
-        || empty_state("No saved actions yet", ""),
+        || empty_state("No actions yet", ""),
         cx,
     ))
     .panel(
@@ -56,21 +58,23 @@ fn row(ui: &Ui, action: &ActionItem, cx: &Context<DesktopShell>) -> impl IntoEle
     let target = Target::new(&*id, &*action.name);
     let menu = ActionMenu::new(ui, format!("action-menu-{id}"), &action.name, cx);
     let menu = edit_item(menu, ui, Kind::Action, &id).hub(HubAction::DeleteAction(target.clone()));
+    let run = HubAction::RunAction(target);
+    // The button says that it runs.
+    let is_running = ui.state.is_pending(&run);
+    let failed = !is_running && action.last_run_status == Some(RunStatus::Failed);
+    let has_panel = ui.state.automation.selected_action_id.is_some();
+    let has_room = list_width(ui, has_panel) >= WITH_TIMES;
+    let why = || failure(ui, action.last_run_unix, &[action.last_error.as_deref()]);
     clickable(tall_row(format!("action-row-{id}")), selected)
-        .child(two_lines(
-            SharedString::from(action.name.clone()),
-            detail.join(DOT),
-        ))
-        .child(last_run(
-            ui,
-            action.last_run_status,
-            action.last_run_unix,
-            Some("Not run yet"),
-        ))
+        .child(named(&action.name, detail.join(DOT), failed.then(why)))
+        .children((!is_running && has_room).then(|| {
+            let (status, time) = (action.last_run_status, action.last_run_unix);
+            last_run(ui, status, time, "Not run yet")
+        }))
         .children(hub_button(
             ui,
             format!("run-action-{id}"),
-            HubAction::RunAction(target),
+            run,
             ButtonKind::Secondary,
             cx,
         ))
@@ -83,9 +87,19 @@ fn row(ui: &Ui, action: &ActionItem, cx: &Context<DesktopShell>) -> impl IntoEle
 
 fn details(ui: &Ui, action: &ActionItem, cx: &Context<DesktopShell>) -> Div {
     let run = HubAction::RunAction(Target::new(&*action.id, &*action.name));
-    let running = ui.state.is_pending(&run);
+    let status = status_now(ui, &run, action.last_run_status);
+    let is_running = status == Some(RunStatus::Running);
+    let has_report = !is_running && ui.state.automation.reports.contains_key(&action.id);
     detail_panel(action.name.clone(), close_panel(cx))
         .debug_selector(|| "action-detail".to_owned())
+        .when(!action.description.is_empty(), |panel| {
+            panel.child(
+                div()
+                    .text_body()
+                    .text_color(solid(theme().text2))
+                    .child(action.description.clone()),
+            )
+        })
         .child(
             div()
                 .flex()
@@ -93,15 +107,12 @@ fn details(ui: &Ui, action: &ActionItem, cx: &Context<DesktopShell>) -> Div {
                 .when(!action.targets.is_empty(), |rows| {
                     rows.child(key_value("Runs on", action.targets.join(", ")))
                 })
-                .children(
-                    last_run_time(ui, &action.id, action.last_run_unix)
-                        .map(|time| key_value("Last run", time)),
-                ),
+                .children(last_run_line(ui, &action.id, status, action.last_run_unix)),
         )
-        .child(report(
-            ui,
-            &action.id,
-            running,
-            action.last_error.as_deref(),
-        ))
+        .when(!is_running, |panel| {
+            panel.children(report(ui, &action.id, action.last_error.as_deref()))
+        })
+        .when(!action.steps.is_empty() && !has_report, |panel| {
+            panel.child(steps(ui, action))
+        })
 }

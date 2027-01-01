@@ -39,7 +39,8 @@ fn two_factor_is_set_up_in_three_steps(cx: &mut TestAppContext) {
         assert!(answers.send(HubUpdate::FormDone { id, result }).is_ok());
     };
     // A viewer has no other part of this page.
-    click(cx, "nav-security");
+    click(cx, "nav-settings");
+    click(cx, "page-tab-security");
     assert!(cx.debug_bounds("new-api-key").is_none());
     click(cx, "set-up-two-factor");
     cx.simulate_input("correct horse 42");

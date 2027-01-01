@@ -6,17 +6,22 @@ use gpui::{
     SharedString, Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use labtether_ui_kit::{
-    TextStyles, clickable, detail_panel, empty_state, field_label, primary_button, quiet_button,
-    secondary_button, segment, segments, sheet, small, solid, tall_row, theme, two_lines,
+    TextStyles, Tone, clickable, detail_panel, empty_state, field_label, icon_tile, primary_button,
+    quiet_button, secondary_button, segment, segments, sheet, small, solid, tall_row, theme,
+    two_lines,
 };
 use labtether_ui_state::{NodeRecord, Target, platform_label};
 
+use super::device_rows::{device_icon, problem_words};
+use super::heading::heading;
 use super::long_list::equal_rows;
 use super::parts::{close_panel, no_rows, on_click};
 use super::{PageView, Ui};
 use crate::DesktopShell;
 use crate::remote_view::RemoteScreen;
-use crate::remote_view::offer::{asks_somebody, may_have_password, obstacle, offers_screen};
+use crate::remote_view::offer::{
+    Obstacle, asks_somebody, may_have_password, obstacle, offers_screen,
+};
 
 const READ: &str = "remote-view:read";
 const WRITE: &str = "remote-view:write";
@@ -28,6 +33,12 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     let screen = ui.remote.read(app);
     if screen.is_open() {
         let mut page = PageView::filling(ui.remote.clone());
+        page.heading = screen.device().map(|device| {
+            let node = ui.state.node(&device.id);
+            let picture = node.map(|node| icon_tile(device_icon(node), 32.0, Tone::Neutral));
+            // Not a link: it would end the connection by a slip.
+            heading("Remote View", picture, device.name.clone(), None)
+        });
         page.is_wide = true;
         return page;
     }
@@ -68,7 +79,7 @@ pub(super) fn button(
     cx: &Context<DesktopShell>,
 ) -> Option<Stateful<Div>> {
     (offers_screen(node) && ui.state.can(READ)).then(|| {
-        small(secondary_button("device-remote-view", "Remote View"))
+        secondary_button("device-remote-view", "Remote View")
             .on_click(on_click(cx, move |shell, window, cx| {
                 shell.choose_screen(device.clone(), window, cx)
             }))
@@ -96,16 +107,29 @@ fn screen_row(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Statefu
     let app: &App = cx;
     let chosen = ui.remote.read(app).device();
     let is_chosen = chosen.is_some_and(|device| device.id == id);
+    let (tone, detail) = match obstacle(node) {
+        Some(obstacle) => (obstacle_tone(&obstacle), obstacle.reason.to_owned()),
+        None => (Tone::Neutral, platform_label(&node.platform)),
+    };
     clickable(tall_row(format!("screen-row-{id}")), is_chosen)
+        .child(icon_tile(device_icon(node), 32.0, tone))
         .child(two_lines(
             SharedString::from(name.clone()),
-            obstacle(node)
-                .map_or_else(|| platform_label(&node.platform), |(why, _)| why.to_owned()),
+            problem_words(tone).truncate().child(detail),
         ))
         .on_click(on_click(cx, move |shell, window, cx| {
             let device = Target::new(id.as_str(), name.clone());
             shell.choose_screen(device, window, cx);
         }))
+}
+
+/// Nobody has to repair a device that waits for a person to sign in.
+const fn obstacle_tone(obstacle: &Obstacle) -> Tone {
+    if obstacle.needs_repair {
+        Tone::Warn
+    } else {
+        Tone::Neutral
+    }
 }
 
 fn connect_panel(
@@ -170,11 +194,23 @@ fn connect_panel(
             }
         }))
         .when(!is_offered, |panel| {
-            let (why, help) = obstacle.unwrap_or(("This device does not offer its screen now", ""));
+            let (tone, why, help) = match &obstacle {
+                Some(it) => (obstacle_tone(it), it.reason, it.help),
+                None => (
+                    Tone::Neutral,
+                    "This device does not offer its screen now",
+                    "",
+                ),
+            };
             panel
-                .child(div().text_body().child(format!("{why}.")))
+                .child(div().text_body().child(problem_words(tone).child(why)))
                 .when(!help.is_empty(), |panel| {
-                    panel.child(div().text_meta().child(help))
+                    panel.child(
+                        div()
+                            .text_body()
+                            .text_color(solid(theme().text2))
+                            .child(help),
+                    )
                 })
         })
         .when(is_offered, |panel| {

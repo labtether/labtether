@@ -19,7 +19,8 @@ use super::parts::on_click;
 use super::record_forms::View;
 use crate::DesktopShell;
 
-const LIST_HEIGHT: f32 = 180.0;
+/// Half a row shows that there are more.
+const LIST_HEIGHT: f32 = 198.0;
 const ROW_HEIGHT: f32 = 36.0;
 
 impl View<'_, '_> {
@@ -45,13 +46,14 @@ impl View<'_, '_> {
             .debug_selector(move || id)
             .role(gpui::Role::Button)
             .aria_label(format!("{label}: {names}"))
+            .aria_expanded(is_open)
             .tab_index(0)
             .flex()
             .flex_row()
             .items_center()
             .gap(px(8.0))
             .h(px(32.0))
-            .px(px(10.0))
+            .px(px(11.0))
             .rounded(px(8.0))
             .border_1()
             .border_color(solid(theme().field_line))
@@ -135,7 +137,7 @@ impl View<'_, '_> {
 pub(super) fn tick_row(id: String, chosen: bool) -> Stateful<Div> {
     clickable(list_row(id), false)
         .role(gpui::Role::CheckBox)
-        .aria_selected(chosen)
+        .aria_toggled(chosen.into())
         .child(tick(chosen))
 }
 
@@ -148,11 +150,11 @@ fn tick(chosen: bool) -> Div {
         .size(px(16.0))
         .rounded(px(4.0))
         .border_1()
-        .border_color(solid(theme().field_line))
+        .border_color(solid(theme().text3))
         .when(chosen, |mark| {
-            mark.border_color(solid(theme().accent))
-                .bg(solid(theme().accent))
-                .child(icon(Icon::Check, 12.0, solid(theme().on_accent)))
+            mark.border_color(solid(theme().text))
+                .bg(solid(theme().text))
+                .child(icon(Icon::Check, 12.0, solid(theme().popover)))
         })
 }
 
@@ -191,6 +193,9 @@ fn choice_row(
         .children(
             (!choice.detail.is_empty()).then(|| div().flex_none().text_meta().child(choice.detail)),
         )
+        .when(chosen && !slot.takes_many(), |row| {
+            row.child(icon(Icon::Check, 16.0, solid(theme().text2)))
+        })
         .on_click(on_click(cx, move |shell, window, cx| {
             shell.pick_in_form(&id, window, cx);
         }))

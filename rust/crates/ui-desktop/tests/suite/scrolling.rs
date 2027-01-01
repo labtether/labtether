@@ -98,7 +98,8 @@ fn long_pages_scroll_to_their_last_row(cx: &mut TestAppContext) {
     assert_eq!(bottom_of(cx, "header-bar"), header);
 }
 
-/// Risk: in a short window the last pages in the sidebar are cut off, or the search field is.
+/// Risk: in a short window the last pages in the sidebar are cut off, or Settings or the
+/// search field is.
 #[gpui::test]
 fn sidebar_scrolls_and_search_stays_in_view(cx: &mut TestAppContext) {
     let (view, cx) =
@@ -107,11 +108,12 @@ fn sidebar_scrolls_and_search_stays_in_view(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     assert!(bottom_of(cx, "open-command-palette") <= 400.0);
-    assert!(bottom_of(cx, "nav-settings") > 400.0);
+    assert!(bottom_of(cx, "nav-settings") <= 400.0);
+    assert!(bottom_of(cx, "nav-remote-view") > 400.0);
     scroll_down(cx, 100.0, 200.0);
-    click(cx, "nav-settings");
+    click(cx, "nav-remote-view");
     view.read_with(cx, |shell, _| {
-        assert_eq!(shell.state().active_page, Page::Settings);
+        assert_eq!(shell.state().active_page, Page::RemoteView);
     });
 }
 
@@ -135,4 +137,19 @@ fn a_list_of_5000_devices_builds_only_the_rows_in_view(cx: &mut TestAppContext) 
     // Names sort as text, so this is the last row.
     assert!(cx.debug_bounds("device-row-node-999").is_some());
     assert!((5..=17).contains(&built(cx)), "{} rows built", built(cx));
+}
+
+/// Risk: the map builds every device on every frame, or those further down never appear.
+#[gpui::test]
+fn the_map_builds_only_the_devices_in_view(cx: &mut TestAppContext) {
+    let (_, cx) = cx.add_window_view(|window, cx| DesktopShell::new(state_with(2_000), window, cx));
+    cx.simulate_resize(size(px(1_000.0), px(WINDOW_HEIGHT)));
+    click(cx, "nav-topology");
+    // The size of the page is known after the first frame.
+    scroll_down(cx, 600.0, 10.0);
+    assert!(cx.debug_bounds("topology-node-node-00").is_some());
+    assert!(cx.debug_bounds("topology-node-node-999").is_none());
+    scroll_down(cx, 600.0, 400.0);
+    assert!(bottom_of(cx, "topology-node-node-999") <= WINDOW_HEIGHT);
+    assert!(cx.debug_bounds("topology-node-node-00").is_none());
 }

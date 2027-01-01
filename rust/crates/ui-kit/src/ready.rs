@@ -83,7 +83,7 @@ const INKS: [Ink; 9] = [
 ];
 
 /// Icon sizes actually drawn across the shell (16px nav/row/button icons + 12px sort arrows).
-const SMALL_ICONS: [(Icon, f32); 2] = [(Icon::Up, 12.0), (Icon::Down, 12.0)];
+const SMALL_ICONS: [(Icon, f32); 2] = [(Icon::Up, 12.0), (Icon::ArrowDown, 12.0)];
 
 #[derive(Default)]
 struct Ready {

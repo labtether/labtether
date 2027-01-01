@@ -19,11 +19,13 @@ impl Clock {
         self.now.timestamp().as_second()
     }
 
-    /// "21:12" today, "Mon 21:12" within a week, "3 Nov" in this year, else "3 Nov 2025".
+    /// "21:12" today, "Mon 21:12" in the week before and tomorrow, "3 Nov" in this year, else
+    /// "3 Nov 2025". In the week ahead it is "3 Nov 21:12", because "Mon" could be the last one.
     pub fn short(&self, unix: i64) -> String {
         self.write(unix, |days, same_year| match (days, same_year) {
             (0, _) => "%H:%M",
-            (1..=6, _) => "%a %H:%M",
+            (-1 | 1..=6, _) => "%a %H:%M",
+            (-6..=-2, _) => "%-d %b %H:%M",
             (_, true) => "%-d %b",
             (_, false) => "%-d %b %Y",
         })
@@ -83,7 +85,7 @@ impl Clock {
         let Some(time) = self.local(unix) else {
             return String::new();
         };
-        let days = days_between(time.date(), self.now.date()).abs();
+        let days = days_between(time.date(), self.now.date());
         let same_year = time.year() == self.now.year();
         time.strftime(format(days, same_year)).to_string()
     }
@@ -128,6 +130,7 @@ mod tests {
             ("2026-12-22T00:12:00Z", "11:12"),
             ("2026-12-21T10:12:00Z", "Mon 21:12"),
             ("2026-12-22T16:00:00Z", "Wed 03:00"),
+            ("2026-12-26T16:00:00Z", "27 Dec 03:00"),
             ("2026-11-03T02:00:00Z", "3 Nov"),
             ("2025-11-03T02:00:00Z", "3 Nov 2025"),
         ] {

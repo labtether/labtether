@@ -3,21 +3,30 @@
 
 use gpui::{
     AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    StatefulInteractiveElement, Styled, div, px,
 };
 use labtether_ui_kit::{
-    Icon, TextStyles, Tone, empty_state, icon, link, note, quiet_button, secondary_button, segment,
-    segments, sheet, small, solid, status_dot, theme,
+    TextStyles, Tone, empty_state, icon_tile, note, quiet_button, quiet_link, secondary_button,
+    section, section_title, segment, segments, sheet, small, status_dot, tab, tabs,
 };
 use labtether_ui_state::{
     DevicePart, DeviceView, HistoryWindow, NodeRecord, PartContent, ProcessSort,
 };
 
+use super::device_rows::{device_icon, what_it_is};
+use super::devices::details::{page_buttons, section_beside_charts};
 use super::devices::{device_words, node_tone};
+use super::frame::PANEL_WIDTH;
+use super::heading::heading;
 use super::long_list::different_rows;
-use super::parts::{on_click, row_end, state_word};
+use super::parts::{on_click, row_end};
 use super::{PageView, Ui, device_charts, device_lists, device_packages, device_services};
 use crate::DesktopShell;
+
+/// The facts stand beside the charts from here on, and below them on a narrow page.
+const WIDE: f32 = 1000.0;
+/// As wide as the panel beside a list.
+const PANEL: f32 = 320.0;
 
 pub(super) fn render(
     ui: &Ui,
@@ -25,13 +34,35 @@ pub(super) fn render(
     node: &NodeRecord,
     cx: &Context<DesktopShell>,
 ) -> PageView {
-    let mut page = if node.connected || view.part == DevicePart::Overview {
+    let mut page = if view.part == DevicePart::Overview {
+        overview(ui, view, node, cx)
+    } else if node.connected {
         content(ui, view, node, cx)
     } else {
         device_lists::nothing("Not connected")
     };
-    page.heading = Some(heading(ui, node, cx));
-    page.toolbar(toolbar(ui, view, node, cx))
+    page.heading = Some(title(ui, node, cx));
+    page.toolbar_if(toolbar(ui, view, node, cx))
+}
+
+fn overview(ui: &Ui, view: &DeviceView, node: &NodeRecord, cx: &Context<DesktopShell>) -> PageView {
+    let usage = section(
+        section_title("Usage")
+            .min_h(px(32.0))
+            .child(windows(view, cx)),
+        content(ui, view, node, cx).body,
+    );
+    let facts = section_beside_charts(ui, node, cx);
+    if is_wide(ui) {
+        let key = format!("facts-{}", node.asset_id);
+        return PageView::new(usage).panel(key, Some(facts.w(px(PANEL))));
+    }
+    let blocks = div().flex().flex_col().flex_none().gap(px(28.0));
+    PageView::new(blocks.child(usage).child(facts))
+}
+
+fn is_wide(ui: &Ui) -> bool {
+    ui.page_width >= WIDE
 }
 
 fn content(ui: &Ui, view: &DeviceView, node: &NodeRecord, cx: &Context<DesktopShell>) -> PageView {
@@ -49,7 +80,11 @@ fn content(ui: &Ui, view: &DeviceView, node: &NodeRecord, cx: &Context<DesktopSh
                 }));
             PageView::new(sheet().child(empty_state(reason, "").child(retry)))
         }
-        PartContent::History(history) => PageView::new(device_charts::render(ui, node, history)),
+        PartContent::History(history) => {
+            let beside = if is_wide(ui) { PANEL_WIDTH } else { 0.0 };
+            let width = ui.page_width - beside;
+            PageView::new(device_charts::render(ui, node, history, width))
+        }
         PartContent::Processes(rows) => match rows.shown_count() {
             0 => empty("No processes"),
             count => device_lists::processes(count, cx),
@@ -63,7 +98,7 @@ fn content(ui: &Ui, view: &DeviceView, node: &NodeRecord, cx: &Context<DesktopSh
             _ => different_rows(ui, ui.service_log_list, rows, device_services::LOG_ROW, cx),
         },
         PartContent::Packages(rows) => device_packages::list(view, rows.shown_count(), cx),
-        PartContent::Disks(mounts) => device_lists::disks(mounts),
+        PartContent::Disks(mounts) => device_lists::disks(ui, mounts),
         PartContent::Network(interfaces) => device_lists::network(interfaces),
         PartContent::Cron(rows) => match rows.shown_count() {
             0 => empty("No cron jobs"),
@@ -72,45 +107,32 @@ fn content(ui: &Ui, view: &DeviceView, node: &NodeRecord, cx: &Context<DesktopSh
     }
 }
 
-/// "Devices > nas01", with the state of the device after it.
-fn heading(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Div {
-    let back = link("device-view-back", "Devices")
+/// "Devices > pve01" with what it is, or what is wrong with it, and the buttons at the end.
+fn title(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Div {
+    let back = quiet_link("device-view-back", "Devices")
         .on_click(on_click(cx, |shell, _, cx| shell.close_device_view(cx)));
-    div()
+    let (tone, words) = match node_tone(node) {
+        tone @ (Tone::Warn | Tone::Bad) => (tone, device_words(ui, node)),
+        _ => (Tone::Neutral, what_it_is(node, None)),
+    };
+    let picture = icon_tile(device_icon(node), 32.0, tone);
+    let name = ui.state.device_name(&node.asset_id).to_owned();
+    heading(back, Some(picture), name, Some((tone, words)))
         .debug_selector(|| "device-view".to_owned())
-        .flex()
-        .flex_none()
-        .flex_row()
-        .items_center()
-        .gap(px(8.0))
-        .min_h(px(32.0))
-        .child(
-            div()
-                .flex_none()
-                .text_title()
-                .text_color(solid(theme().text2))
-                .child(back),
-        )
-        .child(icon(Icon::Right, 16.0, solid(theme().text3)))
-        .child(
-            div()
-                .min_w(px(0.0))
-                .text_title()
-                .truncate()
-                .child(ui.state.device_name(&node.asset_id).to_owned()),
-        )
-        .child(
-            state_word(node_tone(node), device_words(ui, node))
-                .pl(px(4.0))
-                .flex_1()
-                .min_w(px(0.0))
-                .truncate(),
-        )
+        .children(page_buttons(ui, node, cx))
 }
 
-fn toolbar(ui: &Ui, view: &DeviceView, node: &NodeRecord, cx: &Context<DesktopShell>) -> Div {
-    let parts = ui.state.device_parts(node).into_iter().map(|part| {
-        segment(
+/// The parts of the device, and below them what belongs to the open one.
+fn toolbar(
+    ui: &Ui,
+    view: &DeviceView,
+    node: &NodeRecord,
+    cx: &Context<DesktopShell>,
+) -> Option<Div> {
+    let parts = ui.state.device_parts(node);
+    let has_choice = parts.len() > 1;
+    let parts = parts.into_iter().map(|part| {
+        tab(
             format!("device-part-{}", part.area()),
             part.label(),
             view.part == part,
@@ -135,25 +157,18 @@ fn toolbar(ui: &Ui, view: &DeviceView, node: &NodeRecord, cx: &Context<DesktopSh
     });
     // The result of an older change says nothing about the one that was asked for now.
     let change = view.package_change.as_ref();
-    let change =
-        change.filter(|change| change.is_running() || !device_packages::was_asked(ui, node));
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(12.0))
-        .child(
-            bar()
-                .justify_between()
-                .child(segments().children(parts))
-                .when(view.part == DevicePart::Overview, |bar| {
-                    bar.child(windows(view, cx))
-                }),
-        )
-        .children(options)
-        .when(view.part == DevicePart::Packages, |lines| {
-            lines.children(change.map(|change| device_packages::last_change(ui, change)))
-        })
-        .children(stale)
+    let change = change
+        .filter(|_| view.part == DevicePart::Packages)
+        .filter(|change| change.is_running() || !device_packages::was_asked(ui, node))
+        .map(|change| device_packages::last_change(ui, change));
+    let lines: Vec<Div> = has_choice
+        .then(|| tabs().children(parts))
+        .into_iter()
+        .chain(options)
+        .chain(change)
+        .chain(stale)
+        .collect();
+    (!lines.is_empty()).then(|| div().flex().flex_col().gap(px(16.0)).children(lines))
 }
 
 fn bar() -> Div {
@@ -180,7 +195,8 @@ fn options(
             },
         ));
         let name = div().text_name().truncate().child(service.clone());
-        return Some(bar().child(back).child(name));
+        // Its words start where the lines below start.
+        return Some(bar().child(back.ml(px(-10.0))).child(name));
     }
     if !view.part.has_filter() {
         return None;

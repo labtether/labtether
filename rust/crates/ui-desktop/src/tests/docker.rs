@@ -299,15 +299,23 @@ fn buttons_follow_the_rights_of_the_person(cx: &mut TestAppContext) {
             cx.notify();
         });
         cx.run_until_parked();
-        [
+        let has_menu = cx.debug_bounds("container-more").is_some();
+        if has_menu {
+            click(cx, "container-more");
+        }
+        let shown = [
             "container-logs",
             "container-stop",
-            "container-remove",
-            "container-update",
+            "container-more-remove",
+            "container-more-update",
             "container-values",
             "run-container",
         ]
-        .map(|button| cx.debug_bounds(button).is_some())
+        .map(|button| cx.debug_bounds(button).is_some());
+        if has_menu {
+            cx.simulate_keystrokes("escape");
+        }
+        shown
     };
     assert_eq!(shown_for("admin"), [true; 6]);
     let operator = [true, true, true, false, false, false];

@@ -16,10 +16,11 @@ pub(in crate::views) fn button(cx: &Context<DesktopShell>) -> impl IntoElement {
 
 pub(in crate::views) fn panel(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
     let body = match &ui.state.infra.docker.registries {
-        None => vec![note("Loading").into_any_element()],
-        Some(Err(reason)) => vec![note(reason.clone()).into_any_element()],
+        None => vec![note("Loading").px(px(0.0)).into_any_element()],
+        Some(Err(reason)) => vec![note(reason.clone()).px(px(0.0)).into_any_element()],
         Some(Ok(items)) if items.is_empty() => vec![
-            note("No private registries saved yet. Add one so pulls and stacks can sign in.")
+            note("No private registries yet")
+                .px(px(0.0))
                 .into_any_element(),
         ],
         Some(Ok(items)) => items
@@ -35,7 +36,7 @@ pub(in crate::views) fn panel(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
                 })),
         )
     });
-    detail_panel("Docker registries", close_panel(cx))
+    detail_panel("Registries", close_panel(cx))
         .children(body)
         .children(add)
 }
@@ -53,7 +54,7 @@ fn row(ui: &Ui, registry: &DockerRegistryRecord, cx: &Context<DesktopShell>) -> 
         .item("Edit", move |shell, window, cx| {
             shell.edit_docker_registry(&edit, window, cx);
         })
-        .item("Remove", move |shell, window, cx| {
+        .danger_item("Remove", move |shell, window, cx| {
             shell.ask_to_remove_registry(&remove, window, cx);
         })
         .build()
@@ -73,13 +74,10 @@ fn row(ui: &Ui, registry: &DockerRegistryRecord, cx: &Context<DesktopShell>) -> 
                 .flex_1()
                 .min_w(px(0.0))
                 .child(div().text_name().truncate().child(registry.name.clone()))
-                .child(div().text_meta().truncate().child(summary))
-                .children(
-                    registry
-                        .problem
-                        .as_ref()
-                        .map(|problem| state_word(Tone::Bad, problem.clone()).whitespace_normal()),
-                ),
+                .child(match &registry.problem {
+                    Some(problem) => state_word(Tone::Bad, problem.clone()).whitespace_normal(),
+                    None => div().text_meta().truncate().child(summary),
+                }),
         )
         .children(menu)
 }

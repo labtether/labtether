@@ -2,15 +2,17 @@
 
 use gpui::{
     Context, Div, InteractiveElement, ParentElement, Stateful, StatefulInteractiveElement, Styled,
-    div, prelude::FluentBuilder, px, relative,
+    div, prelude::FluentBuilder, px,
 };
 use labtether_ui_kit::{
-    Icon, Tone, icon_button, list_row, secondary_button, sheet, small, solid, theme,
+    Icon, TextStyles, Tone, icon_button, icon_tile, meter, secondary_button, sheet, small, solid,
+    tall_row, theme,
 };
-use labtether_ui_state::files::{FileTransfer, TransferState, TransferWay};
+use labtether_ui_state::files::{FileTransfer, TransferState, TransferWay, parent};
 
 use super::super::Ui;
-use super::super::parts::{on_click, one_line, row_end, state_word};
+use super::super::device_rows::problem_words;
+use super::super::parts::{DOT, on_click, row_end};
 use crate::DesktopShell;
 
 /// The list of files needs the room.
@@ -69,12 +71,6 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> Option<Div> {
 
 fn row(ui: &Ui, transfer: &FileTransfer, cx: &Context<DesktopShell>) -> Stateful<Div> {
     let id = transfer.id;
-    let device = &transfer.device;
-    let place = match transfer.way {
-        TransferWay::Upload => format!("to {device}"),
-        TransferWay::Download => format!("from {device}"),
-    };
-    let row = list_row(format!("transfer-{id}"));
     let repeat = |name: &'static str, label: &'static str, overwrite: bool| {
         small(secondary_button(format!("transfer-{name}-{id}"), label))
             .on_click(on_click(cx, move |shell, _, cx| {
@@ -87,69 +83,84 @@ fn row(ui: &Ui, transfer: &FileTransfer, cx: &Context<DesktopShell>) -> Stateful
                 shell.dismiss_transfer(id, cx)
             }))
     };
-    let name = || one_line(transfer.name.clone(), place.clone());
-    match &transfer.state {
-        TransferState::Waiting | TransferState::Running => row
-            .child(name())
-            .when(transfer.state == TransferState::Running, |row| {
-                row.child(bar(transfer.share()))
-                    .child(row_end(transfer.progress_words()))
-            })
-            .when(transfer.state == TransferState::Waiting, |row| {
-                row.child(row_end("Waiting"))
-            })
-            .child(
-                small(secondary_button(format!("transfer-stop-{id}"), "Cancel")).on_click(
-                    on_click(cx, move |shell, _, cx| shell.stop_transfer(id, cx)),
-                ),
-            ),
-        TransferState::Stopping => row.child(name()).child(row_end("Stopping")),
-        TransferState::Done(unix) => {
-            let word = match transfer.way {
-                TransferWay::Upload => "Uploaded",
-                TransferWay::Download => "Downloaded",
-            };
-            let words = format!("{word} at {}", ui.clock.short(*unix));
-            row.child(name()).child(row_end(words)).child(dismiss())
-        }
-        TransferState::Exists => {
-            let words = format!("{} is on {device} already.", transfer.path);
-            let words = state_word(Tone::Warn, words).flex_1().min_w(px(0.0));
-            row.child(words.truncate())
-                .child(repeat("replace", "Replace", true))
-                .child(dismiss())
-        }
-        TransferState::Failed(reason) => {
-            let words = format!("{} did not arrive. {reason}", transfer.name);
-            let words = state_word(Tone::Bad, words)
+    let stop = || {
+        small(secondary_button(format!("transfer-stop-{id}"), "Cancel"))
+            .on_click(on_click(cx, move |shell, _, cx| {
+                shell.stop_transfer(id, cx)
+            }))
+    };
+    let (tone, words) = words(ui, transfer);
+    let row = tall_row(format!("transfer-{id}"))
+        .child(icon_tile(Icon::File, 32.0, tone))
+        .child(
+            div()
+                .flex()
+                .flex_col()
                 .flex_1()
                 .min_w(px(0.0))
-                .whitespace_normal();
-            row.child(words)
-                .child(repeat(
-                    "retry",
-                    "Retry",
-                    transfer.way == TransferWay::Download,
-                ))
+                .py(px(4.0))
+                .child(div().text_name().truncate().child(transfer.name.clone()))
+                // A reason is there to be read, so it may take a second line.
+                .child(div().text_meta().child(problem_words(tone).child(words))),
+        );
+    match transfer.state {
+        TransferState::Waiting => row.child(stop()),
+        TransferState::Running => row.child(progress(transfer)).child(stop()),
+        TransferState::Stopping => row,
+        TransferState::Done(_) => row.child(dismiss()),
+        TransferState::Exists => row
+            .child(repeat("replace", "Replace", true))
+            .child(dismiss()),
+        TransferState::Failed(_) => {
+            let overwrite = transfer.way == TransferWay::Download;
+            row.child(repeat("retry", "Retry", overwrite))
                 .child(dismiss())
         }
     }
 }
 
-fn bar(share: f32) -> Div {
-    let theme = theme();
+/// "To nas01, 1.2 GB of 4.7 GB", or what went wrong.
+fn words(ui: &Ui, transfer: &FileTransfer) -> (Tone, String) {
+    let device = &transfer.device;
+    let (place, done) = match transfer.way {
+        TransferWay::Upload => (format!("To {device}"), format!("Uploaded to {device}")),
+        TransferWay::Download => (
+            format!("From {device}"),
+            format!("Downloaded from {device}"),
+        ),
+    };
+    match &transfer.state {
+        TransferState::Waiting => (Tone::Neutral, format!("{place}{DOT}Waiting")),
+        TransferState::Running => {
+            let progress = transfer.progress_words();
+            (Tone::Neutral, format!("{place}{DOT}{progress}"))
+        }
+        TransferState::Stopping => (Tone::Neutral, format!("{place}{DOT}Stopping")),
+        TransferState::Done(unix) => {
+            let time = ui.clock.short(*unix);
+            (Tone::Neutral, format!("{done} at {time}"))
+        }
+        TransferState::Exists => {
+            let folder = parent(&transfer.path);
+            let words = format!("{folder} on {device} has a file with this name");
+            (Tone::Warn, words)
+        }
+        TransferState::Failed(reason) => (Tone::Bad, format!("Did not arrive. {reason}")),
+    }
+}
+
+fn progress(transfer: &FileTransfer) -> Div {
+    let percent = f64::from(transfer.share()) * 100.0;
     div()
+        .flex()
         .flex_none()
-        .w(px(140.0))
-        .h(px(4.0))
-        .rounded(px(2.0))
-        .bg(solid(theme.track))
-        .overflow_hidden()
+        .flex_row()
+        .items_center()
+        .gap(px(10.0))
+        .child(meter(percent, Tone::Neutral).w(px(120.0)))
         .child(
-            div()
-                .h_full()
-                .w(relative(share.clamp(0.0, 1.0)))
-                .rounded(px(2.0))
-                .bg(solid(theme.accent)),
+            row_end(format!("{percent:.0}%"))
+                .w(px(40.0))
+                .text_color(solid(theme().text2)),
         )
 }

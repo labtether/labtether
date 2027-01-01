@@ -85,10 +85,9 @@ impl AuditOutcome {
             "allowed" | "allow" | "approved" | "applied" | "success" | "succeeded" | "ok" => {
                 Some(Self::Allowed)
             }
-            "denied" | "deny" | "rejected" | "blocked" | "forbidden" | "unauthorized" => {
-                Some(Self::Denied)
-            }
-            "failed" | "failure" | "error" => Some(Self::Failed),
+            "denied" | "deny" | "rejected" | "blocked" | "forbidden" | "unauthorized"
+            | "refused" => Some(Self::Denied),
+            "failed" | "failure" | "error" | "no answer" | "not sent" => Some(Self::Failed),
             _ => None,
         }
     }
@@ -231,7 +230,9 @@ mod tests {
         assert_eq!(AuditOutcome::parse(""), None);
         assert_eq!(AuditOutcome::parse("recorded"), None);
         assert_eq!(AuditOutcome::parse("denied"), Some(AuditOutcome::Denied));
+        assert_eq!(AuditOutcome::parse("refused"), Some(AuditOutcome::Denied));
         assert_eq!(AuditOutcome::parse("error"), Some(AuditOutcome::Failed));
+        assert_eq!(AuditOutcome::parse("no answer"), Some(AuditOutcome::Failed));
     }
 
     /// Risk: an expired or used token looks as if a new device could still join with it.

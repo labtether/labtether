@@ -4,23 +4,27 @@ use std::ops::Range;
 
 use gpui::{
     AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ListSizingBehavior,
-    ParentElement, Role, SharedString, Stateful, StatefulInteractiveElement, Styled, div, px,
-    uniform_list,
+    ParentElement, Role, SharedString, Stateful, StatefulInteractiveElement, Styled, div,
+    prelude::FluentBuilder, px, uniform_list,
 };
 use labtether_ui_kit::{
-    Icon, TextStyles, Tone, clickable, empty_state, icon_button, primary_button, secondary_button,
-    section, section_title, sheet, small, solid, status_dot, tall_row, theme, two_lines,
+    Icon, TextStyles, Tone, clickable, empty_state, icon_button, icon_tile, primary_button,
+    secondary_button, section, section_title, sheet, small, solid, status_dot, tall_row, theme,
+    two_lines,
 };
 use labtether_ui_state::{Target, platform_label};
 
 use super::consoles::console_summary;
+use super::device_rows::device_choice;
 use super::long_list::equal_rows;
 use super::parts::{no_rows, on_click};
 use super::{PageView, Ui};
 use crate::DesktopShell;
 use crate::terminal::{Phase, TerminalTab, offers_terminal};
 
-const CONSOLES_VIRTUALIZE_AT: usize = 10;
+/// More consoles than this scroll by themselves, so that the devices above keep their room.
+const CONSOLES_VIRTUALIZE_AT: usize = 4;
+const CONSOLES_HEIGHT: f32 = 4.5 * 48.0;
 
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     if !ui.state.can("terminal:write") {
@@ -98,15 +102,11 @@ fn devices(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
             }),
         )
         .w_full()
-        .h(px(280.0));
+        .h(px(CONSOLES_HEIGHT));
         list.style().restrict_scroll_to_axis = Some(true);
         sheet().child(list)
     };
-    let consoles_section = section(
-        section_title("Consoles (IPMI SOL & Serial)"),
-        consoles_sheet,
-    )
-    .flex_none();
+    let consoles_section = section(section_title("Consoles"), consoles_sheet);
     if places.is_empty() {
         return PageView::new(consoles_section);
     }
@@ -128,15 +128,14 @@ fn devices(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     )
     .with_sizing_behavior(ListSizingBehavior::Infer)
     .w_full()
-    .flex_1()
-    .min_h(px(0.0));
+    .min_h(px(0.0))
+    .flex_shrink_1();
     device_list.style().restrict_scroll_to_axis = Some(true);
-    let devices_section = section(
-        section_title("Devices"),
-        sheet().flex_1().min_h(px(0.0)).child(device_list),
-    )
-    .flex_1()
-    .min_h(px(0.0));
+    let devices_sheet = sheet().flex_shrink_1().min_h(px(0.0)).child(device_list);
+    let devices_section = section(section_title("Devices"), devices_sheet)
+        .flex_shrink_1()
+        .min_h(px(0.0));
+    // The consoles stay in view below a long list of devices.
     PageView::filling(
         div()
             .flex()
@@ -144,8 +143,8 @@ fn devices(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
             .flex_1()
             .min_h(px(0.0))
             .gap(px(24.0))
-            .child(consoles_section)
-            .child(devices_section),
+            .child(devices_section)
+            .child(consoles_section),
     )
 }
 
@@ -155,6 +154,7 @@ fn console_row(ui: &Ui, index: usize, cx: &Context<DesktopShell>) -> Option<AnyE
     let detail = console_summary(ui, console);
     Some(
         clickable(tall_row(format!("console-open-{}", console.id)), false)
+            .child(icon_tile(Icon::Terminal, 32.0, Tone::Neutral))
             .child(two_lines(console.name.clone(), detail))
             .on_click(on_click(cx, move |shell, window, cx| {
                 shell.open_console(target.clone(), window, cx)
@@ -166,17 +166,19 @@ fn console_row(ui: &Ui, index: usize, cx: &Context<DesktopShell>) -> Option<AnyE
 fn device_row(ui: &Ui, node_idx: usize, cx: &Context<DesktopShell>) -> Option<AnyElement> {
     let node = ui.state.nodes.get(node_idx)?;
     let name = ui.state.device_name(&node.asset_id).to_owned();
-    let device = Target::new(node.asset_id.as_str(), name.clone());
+    let device = Target::new(node.asset_id.as_str(), name);
     Some(
-        clickable(tall_row(format!("terminal-on-{}", device.id)), false)
-            .child(two_lines(
-                SharedString::from(name),
-                platform_label(&node.platform),
-            ))
-            .on_click(on_click(cx, move |shell, window, cx| {
-                shell.open_terminal(device.clone(), window, cx)
-            }))
-            .into_any_element(),
+        device_choice(
+            ui,
+            format!("terminal-on-{}", device.id),
+            node,
+            platform_label(&node.platform),
+            false,
+        )
+        .on_click(on_click(cx, move |shell, window, cx| {
+            shell.open_terminal(device.clone(), window, cx)
+        }))
+        .into_any_element(),
     )
 }
 
@@ -196,8 +198,8 @@ fn tab_button(tab: &TerminalTab, shown: bool, cx: &Context<DesktopShell>) -> Sta
     let (id, title) = (tab.id, SharedString::from(tab.title()));
     let ended = tab.view.read(cx).is_ended();
     let color = match (shown, ended) {
-        (_, true) => theme().text3,
-        (true, false) => theme().text,
+        (true, _) => theme().text,
+        (false, true) => theme().text3,
         (false, false) => theme().text2,
     };
     let close = icon_button(
@@ -224,7 +226,11 @@ fn tab_button(tab: &TerminalTab, shown: bool, cx: &Context<DesktopShell>) -> Sta
         .rounded(px(8.0));
     clickable(tab, shown)
         .role(Role::Tab)
-        .aria_label(title.clone())
+        .aria_label(if ended {
+            SharedString::from(format!("{title}, ended"))
+        } else {
+            title.clone()
+        })
         .on_click(on_click(cx, move |shell, window, cx| {
             shell.show_terminal(Some(id), window, cx)
         }))
@@ -237,6 +243,10 @@ fn tab_button(tab: &TerminalTab, shown: bool, cx: &Context<DesktopShell>) -> Sta
                 .text_color(solid(color))
                 .child(title),
         )
+        .children(ended.then(|| {
+            let word = div().flex_none().text_meta().child("Ended");
+            word.when(shown, |word| word.text_color(solid(theme().text2)))
+        }))
         .child(close)
 }
 
@@ -298,6 +308,7 @@ fn state_line(ui: &Ui, tab: &TerminalTab, cx: &Context<DesktopShell>) -> Option<
             .gap(px(10.0))
             .min_h(px(44.0))
             .px(px(14.0))
+            .py(px(8.0))
             .border_t_1()
             .border_color(solid(theme().divider))
             .bg(solid(theme().surface))

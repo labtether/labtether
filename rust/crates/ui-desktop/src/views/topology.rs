@@ -1,72 +1,88 @@
 //! Topology: which device runs on which, and what stops when one goes offline.
 
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    AnyElement, Context, Div, InteractiveElement, ParentElement, StatefulInteractiveElement,
+    Styled, div, prelude::FluentBuilder, px,
 };
 use labtether_client_core::record_edits::RecordKind as Kind;
 use labtether_ui_kit::{
-    Icon, TextStyles, clickable, detail_panel, empty_state, icon, key_value, list_row,
-    secondary_button, small, solid, theme,
+    TextStyles, detail_panel, empty_state, key_value, primary_button, secondary_button, small,
 };
 use labtether_ui_state::forms::records::{LinkForm, RecordKind};
 use labtether_ui_state::{DeviceStatus, HubAction, NodeSummary, Target};
 
-use super::long_list::{Row, equal_rows};
+use super::fleet_map;
+use super::frame::PANEL_WIDTH;
 use super::parts::{
     ActionMenu, close_panel, device_link, device_state, device_tone, link_list, no_rows, on_click,
-    row_dot, state_word,
+    state_word,
 };
 use super::record_buttons::{edit_item, opens_new};
 use super::{PageView, Ui};
 use crate::DesktopShell;
 
+/// How much of the map the first frame draws.
+const FIRST_HEIGHT: f32 = 2_000.0;
+/// The order of the links in the details.
+const WORDS: [&str; 8] = [
+    "Runs on",
+    "Hosts",
+    "Depends on",
+    "Needed by",
+    "Connected to",
+    "Replicates to",
+    "Replica of",
+    "Linked to",
+];
+
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     let state = ui.state;
-    let device_row: Row = |ui, index, cx| {
-        let place = ui.state.infra.topology_rows().get(index)?;
-        let node = ui.state.nodes.get(place.node)?;
-        Some(row(ui, place.depth, node, cx).into_any_element())
-    };
-    let page = match state.infra.topology_rows().len() {
-        0 => PageView::new(no_rows(ui, || empty_state("No devices yet", ""), cx)),
-        count => equal_rows("topology", count, None, device_row, cx),
-    };
+    let map = state.infra.map();
     let chosen = state.infra.selected_topology_node_id.as_deref();
+    let chosen = chosen.and_then(|id| state.node(id));
+    if map.clusters.is_empty() {
+        return PageView::new(no_rows(ui, || empty_state("No devices yet", ""), cx));
+    }
+    let width = match chosen {
+        Some(_) => ui.page_width - PANEL_WIDTH,
+        None => ui.page_width,
+    };
+    // Scrolling draws the page again, with the devices that come into view.
+    // GPUI pulls a scroll past the end back only after this, so the end counts here already.
+    let end = f32::from(ui.map_scroll.max_offset().y);
+    let top = (-f32::from(ui.map_scroll.offset().y)).clamp(0.0, end.max(0.0));
+    let height = match f32::from(ui.map_scroll.bounds().size.height) {
+        // Nothing was drawn yet.
+        0.0 => FIRST_HEIGHT,
+        height => height,
+    };
+    let linked = chosen.map(|node| node.asset_id.clone());
+    let new_link = move || {
+        let mut link = LinkForm::of(linked.as_deref().unwrap_or_default());
+        link.source = linked.clone();
+        RecordKind::Link(link)
+    };
+    let new_link = ui.state.may_save(Kind::Link).then(|| {
+        let button = primary_button("new-link", "New link");
+        opens_new(button, new_link, cx)
+    });
+    let page = PageView::filling(
+        div()
+            .id("topology-map")
+            .size_full()
+            .overflow_y_scroll()
+            .restrict_scroll_to_axis()
+            .track_scroll(ui.map_scroll)
+            .child(fleet_map::draw(ui, map, width, Some(top..top + height), cx)),
+    );
+    let page = match new_link {
+        Some(button) => page.action(button),
+        None => page,
+    };
     page.panel(
-        chosen.unwrap_or_default().to_owned(),
-        chosen
-            .and_then(|id| state.node(id))
-            .map(|node| details(ui, node, cx)),
+        chosen.map_or_else(String::new, |node| node.asset_id.clone()),
+        chosen.map(|node| details(ui, node, cx)),
     )
-}
-
-fn row(ui: &Ui, depth: usize, node: &NodeSummary, cx: &Context<DesktopShell>) -> impl IntoElement {
-    let id = node.asset_id.clone();
-    let selected = ui.state.infra.selected_topology_node_id.as_deref() == Some(id.as_str());
-    let status = DeviceStatus::parse(&node.status);
-    let tone = device_tone(status);
-    clickable(list_row(format!("topology-node-{id}")), selected)
-        .pl(px(11.0 + 28.0 * depth as f32))
-        .child(row_dot(tone))
-        .child(icon(Icon::Devices, 16.0, solid(theme().text3)))
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .text_name()
-                .truncate()
-                .child(SharedString::from(
-                    ui.state.device_name(&node.asset_id).to_owned(),
-                )),
-        )
-        .when(status.is_problem(), |row| {
-            row.child(state_word(tone, device_state(ui.clock, node)))
-        })
-        .on_click(on_click(cx, move |shell, _, cx| {
-            shell.state.infra.selected_topology_node_id = Some(id.clone());
-            cx.notify();
-        }))
 }
 
 fn details(ui: &Ui, node: &NodeSummary, cx: &Context<DesktopShell>) -> Div {
@@ -82,24 +98,17 @@ fn details(ui: &Ui, node: &NodeSummary, cx: &Context<DesktopShell>) -> Div {
         .into_iter()
         .map(|other| device_link(ui, format!("affected-{other}"), other, "", cx))
         .collect();
-    let (opened, linked) = (node.asset_id.clone(), node.asset_id.clone());
+    let opened = node.asset_id.clone();
     detail_panel(name.clone(), close_panel(cx))
         .debug_selector(|| "topology-detail".to_owned())
         .child(state_word(tone, device_state(ui.clock, node)))
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .gap(px(8.0))
-                .child(
-                    small(secondary_button("topology-open-device", "Open device")).on_click(
-                        on_click(cx, move |shell, _, cx| shell.open_device(&opened, cx)),
-                    ),
-                )
-                .children(ui.state.may_save(Kind::Link).then(|| {
-                    let form = move || RecordKind::Link(LinkForm::of(&linked));
-                    opens_new(small(secondary_button("new-link", "New link")), form, cx)
-                })),
+            div().flex().child(
+                small(secondary_button("topology-open-device", "Open device"))
+                    .on_click(on_click(cx, move |shell, _, cx| {
+                        shell.open_device(&opened, cx)
+                    })),
+            ),
         )
         .child(if relations.is_empty() {
             div().text_meta().child("Not linked to another device")
@@ -124,8 +133,16 @@ fn details(ui: &Ui, node: &NodeSummary, cx: &Context<DesktopShell>) -> Div {
 
 /// "Runs on pve01": one line for each link, with a menu to change or delete the link.
 fn relations(ui: &Ui, id: &str, cx: &Context<DesktopShell>) -> Vec<Div> {
-    let links = ui.state.infra.topology.links_of(id);
+    let mut links = ui.state.infra.topology.links_of(id);
+    links.sort_by_cached_key(|link| {
+        let place = WORDS.iter().position(|word| *word == link.word);
+        (place, ui.state.device_name(link.other_id).to_owned())
+    });
+    let mut above = "";
     let line = |link: labtether_ui_state::Link| {
+        // Said once for the links of one kind.
+        let word = if above == link.word { "" } else { link.word };
+        above = link.word;
         let name = ui.state.device_name(link.other_id);
         let what = format!("the link to {name}");
         let menu = ActionMenu::new(ui, format!("link-menu-{}", link.edge_id), &what, cx);
@@ -144,7 +161,7 @@ fn relations(ui: &Ui, id: &str, cx: &Context<DesktopShell>) -> Vec<Div> {
             cx,
         );
         key_value(
-            link.word,
+            word,
             div()
                 .flex()
                 .flex_row()

@@ -1,10 +1,13 @@
 //! Settings -> Tailscale Serve & Funnel status section and live configuration dialog.
 
-use gpui::{Context, Div, ParentElement, StatefulInteractiveElement, Styled, div, px};
+use gpui::{
+    Context, Div, ParentElement, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder,
+    px,
+};
 use labtether_client_core::tailscale::{FUNNEL_PORTS, TailscaleServeMode, TailscaleStatus};
 use labtether_ui_kit::{
-    TextStyles, field_label, key_value, note, quiet_button, secondary_button, section,
-    section_title, segment, segments, sheet, small,
+    field_label, key_value, note, quiet_button, secondary_button, section, section_title, segment,
+    segments, sheet, small,
 };
 use labtether_ui_state::forms::{Form, TailscaleForm};
 
@@ -30,68 +33,72 @@ pub(super) fn settings_section(ui: &Ui, cx: &Context<DesktopShell>) -> Option<Di
             },
         ))
     });
-    let title = section_title("Tailscale Serve & Funnel").children(configure);
+    let title = section_title("Tailscale").children(configure);
     let body = render_facts(ui, ts, cx);
     Some(section(title, body))
 }
 
+/// What Tailscale says about itself.
+fn backend_words(state: &str) -> String {
+    match state {
+        "NeedsLogin" => "Needs sign-in",
+        "NeedsMachineAuth" => "Needs approval in the Tailscale admin console",
+        "NoState" => "Starting",
+        "Unavailable" => "Not available",
+        other => other,
+    }
+    .to_owned()
+}
+
 fn render_facts(ui: &Ui, ts: &TailscaleStatus, cx: &Context<DesktopShell>) -> Div {
-    let exposure = if ts.serve_mode == TailscaleServeMode::Off {
-        "Off".to_owned()
-    } else if ts.tls_passthrough {
-        format!(
-            "{} on port {} (end-to-end PQ TLS 1.3)",
-            ts.serve_mode.label(),
-            ts.port
-        )
-    } else {
+    let is_on = ts.serve_mode != TailscaleServeMode::Off;
+    let access = if is_on {
         format!("{} on port {}", ts.serve_mode.label(), ts.port)
+    } else {
+        ts.serve_mode.label().to_owned()
     };
-    let cert_expiry = ts.cert_expires_unix.map(|unix| {
-        format!(
-            "Renews automatically (valid until {})",
-            ui.clock.short(unix)
-        )
-    });
-    let url_row = ts.url.as_ref().map(|url| {
+    let certificate = ts
+        .cert_expires_unix
+        .map(|unix| format!("Valid until {}, renewed by the Hub", ui.clock.short(unix)));
+    let address = ts.url.as_ref().map(|url| {
         let copied = url.clone();
+        let copy = small(quiet_button("copy-tailscale-url", "Copy")).my(px(-4.0));
         key_value(
-            "Tailscale URL",
+            "Address",
             div()
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap(px(8.0))
-                .child(div().flex_1().min_w(px(0.0)).text_mono().child(url.clone()))
-                .child(
-                    small(quiet_button("copy-tailscale-url", "Copy")).on_click(on_click(
-                        cx,
-                        move |shell, _, cx| {
-                            shell.copy(copied.clone(), "the Tailscale URL", cx);
-                        },
-                    )),
-                ),
+                .child(div().min_w(px(0.0)).child(url.clone()))
+                .child(copy.on_click(on_click(cx, move |shell, _, cx| {
+                    shell.copy(copied.clone(), "the Tailscale address", cx);
+                }))),
         )
     });
+    // The address holds the name already.
+    let name = ts.dns_name.clone().filter(|_| address.is_none());
+    let funnel = if ts.funnel_available {
+        "Allowed"
+    } else {
+        "Not allowed by the tailnet policy"
+    };
     sheet()
         .px(px(16.0))
         .py(px(10.0))
-        .child(key_value("Daemon", ts.backend_state.clone()))
-        .children(ts.dns_name.clone().map(|dns| key_value("MagicDNS", dns)))
-        .child(key_value("Exposure", exposure))
-        .children(url_row)
-        .children(ts.available.then(|| {
-            key_value(
-                "Funnel ACL",
-                if ts.funnel_available {
-                    "Allowed"
-                } else {
-                    "Disabled in ACL"
-                },
-            )
-        }))
-        .children(cert_expiry.map(|exp| key_value("Certificate", exp)))
-        .children(ts.error.clone().map(|err| note(err).px(px(0.0))))
+        .child(key_value("Status", backend_words(&ts.backend_state)))
+        .when(ts.available, |rows| rows.child(key_value("Access", access)))
+        .children(address)
+        .children(name.map(|name| key_value("MagicDNS", name)))
+        .when(is_on && ts.tls_passthrough, |rows| {
+            rows.child(key_value(
+                "Encryption",
+                "Post-quantum TLS 1.3, end to end with the Hub",
+            ))
+        })
+        .children(certificate.map(|words| key_value("Certificate", words)))
+        .when(ts.available, |rows| rows.child(key_value("Funnel", funnel)))
+        .children(ts.error.clone().map(|error| note(error).px(px(0.0))))
 }
 
 /// Dialog body for choosing Off / Tailnet only (Serve) / Public HTTPS (Funnel) and port.
@@ -134,24 +141,22 @@ pub(super) fn dialog_body(form: &TailscaleForm, cx: &Context<DesktopShell>) -> D
     });
     let hint = match form.mode {
         TailscaleServeMode::Off => {
-            "Removes LabTether from Tailscale Serve and Funnel. Other Tailscale services stay untouched."
+            "Tailscale no longer leads to this Hub. Other Tailscale services stay as they are."
         }
-        TailscaleServeMode::Serve => {
-            "Publishes this Hub privately to devices on your tailnet over HTTPS with no router port forwarding."
-        }
+        TailscaleServeMode::Serve => "Devices on your tailnet can open this Hub. Nobody else can.",
         TailscaleServeMode::Funnel if !form.status.funnel_available => {
-            "Tailscale Funnel is currently blocked by your tailnet ACL policy. Enable the funnel attribute in the Tailscale admin console before saving."
+            "Your tailnet policy does not allow Funnel. Add the funnel attribute in the Tailscale admin console first."
         }
         TailscaleServeMode::Funnel => {
-            "Exposes this Hub publicly on the internet via Tailscale Funnel. Use strong passwords, 2FA, or SSO."
+            "Everybody on the internet can open the sign-in page of this Hub. Use strong passwords and two-factor sign-in."
         }
     };
     let tls_note = (form.mode != TailscaleServeMode::Off && form.status.tls_passthrough).then_some(
-        "LABTETHER_TLS_MODE=tailscale is active: Tailscale forwards raw TLS directly to the Hub so clients keep end-to-end post-quantum TLS 1.3.",
+        "Tailscale passes the connection on unopened, so it stays post-quantum TLS 1.3 up to the Hub.",
     );
     column()
         .child(field_label(
-            "Exposure",
+            "Access",
             div().flex().child(segments().children(modes)),
         ))
         .children(ports)

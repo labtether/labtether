@@ -1,7 +1,7 @@
 //! Incidents in words: how one stands, and each line of its timeline.
 
 use labtether_client_core::endpoints::AuditEventSummary;
-use labtether_ui_state::incidents::{IncidentEvent, IncidentRecord, is_resolved, severity_label};
+use labtether_ui_state::incidents::{IncidentEvent, IncidentRecord, is_resolved};
 use labtether_ui_state::{AlertSummary, DesktopState};
 
 use super::Ui;
@@ -18,23 +18,26 @@ pub(super) fn standing(ui: &Ui, incident: &IncidentRecord) -> String {
     }
 }
 
-/// "Critical · nas01, nas02 · alice".
-pub(super) fn detail(ui: &Ui, incident: &IncidentRecord) -> String {
-    const NAMED: usize = 3;
-    let ids = &incident.device_ids;
-    let devices = if ids.len() > NAMED {
-        format!("{} devices", ids.len())
-    } else {
-        let names = ids.iter().map(|id| ui.state.device_name(id));
-        names.collect::<Vec<_>>().join(", ")
+/// "nas01, nas02 · alice", for a row that already says how severe it is.
+pub(super) fn detail(ui: &Ui, incident: &IncidentRecord) -> Option<String> {
+    let devices = match device_names(ui.state, &incident.device_ids) {
+        Some(names) => names,
+        None => format!("{} devices", incident.device_ids.len()),
     };
     let owner = match incident.assignee.as_str() {
         "" => String::new(),
         name => actor(ui.state, name),
     };
-    let parts = [severity_label(&incident.severity), devices, owner];
-    let parts = parts.into_iter().filter(|part| !part.is_empty());
-    parts.collect::<Vec<_>>().join(DOT)
+    let parts = [devices, owner].into_iter().filter(|part| !part.is_empty());
+    let words = parts.collect::<Vec<_>>().join(DOT);
+    (!words.is_empty()).then_some(words)
+}
+
+/// "nas01, nas02", or `None` when they are too many to name.
+pub(super) fn device_names(state: &DesktopState, ids: &[String]) -> Option<String> {
+    const NAMED: usize = 3;
+    let names = ids.iter().map(|id| state.device_name(id));
+    (ids.len() <= NAMED).then(|| names.collect::<Vec<_>>().join(", "))
 }
 
 /// One line of the timeline, such as "nas01: No heartbeat" or "alice restarted nas01".

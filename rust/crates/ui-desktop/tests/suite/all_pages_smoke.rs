@@ -192,9 +192,10 @@ fn seed_admin(state: &mut DesktopState) {
     ]);
 }
 
-/// What only this page shows when it draws its data.
+/// The link or tab of each page, in an order in which its tab is on screen, and what only this
+/// page shows when it draws its data.
 const PAGES: [(&str, Page, &str); 19] = [
-    ("nav-dashboard", Page::Dashboard, "stat-online"),
+    ("nav-dashboard", Page::Dashboard, "all-devices"),
     ("nav-devices", Page::Devices, "device-row-node-nas01"),
     ("nav-topology", Page::Topology, "topology-node-node-pve01"),
     ("nav-services", Page::Services, "service-row-svc-dns"),
@@ -208,15 +209,15 @@ const PAGES: [(&str, Page, &str); 19] = [
     ("nav-remote-view", Page::RemoteView, "header-bar"),
     ("nav-logs", Page::Logs, "log-row-log-1"),
     ("nav-alerts", Page::Alerts, "alert-row-node-nas01"),
-    ("nav-actions", Page::Actions, "action-row-act-1"),
-    ("nav-webhooks", Page::Webhooks, "webhook-row-wh-1"),
-    ("nav-schedules", Page::Schedules, "schedule-row-sch-1"),
-    ("nav-groups", Page::Groups, "group-row-grp-core"),
-    ("nav-health", Page::Health, "health-check-row-hc-1"),
-    ("nav-users", Page::Users, "user-row-u-1"),
-    ("nav-security", Page::Security, "api-key-row-k-1"),
-    ("nav-audit-log", Page::AuditLog, "audit-row-aud-1"),
+    ("nav-automations", Page::Actions, "action-row-act-1"),
+    ("page-tab-webhooks", Page::Webhooks, "webhook-row-wh-1"),
+    ("page-tab-schedules", Page::Schedules, "schedule-row-sch-1"),
     ("nav-settings", Page::Settings, "edit-connection"),
+    ("page-tab-groups", Page::Groups, "group-row-grp-core"),
+    ("page-tab-health", Page::Health, "health-check-row-hc-1"),
+    ("page-tab-users", Page::Users, "user-row-u-1"),
+    ("page-tab-security", Page::Security, "api-key-row-k-1"),
+    ("page-tab-audit-log", Page::AuditLog, "audit-row-aud-1"),
 ];
 
 /// Risk: a page cannot be opened from the sidebar, or fails to draw what the Hub sent.
@@ -243,7 +244,8 @@ fn filters_and_device_links_work(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("log-row-log-2").is_none());
     click(cx, "logs-toggle-pause");
 
-    click(cx, "nav-audit-log");
+    click(cx, "nav-settings");
+    click(cx, "page-tab-audit-log");
     click(cx, "audit-filter-denied");
     assert!(cx.debug_bounds("audit-row-aud-2").is_none());
     view.read_with(cx, |shell, _| {

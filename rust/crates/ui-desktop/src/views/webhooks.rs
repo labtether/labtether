@@ -1,13 +1,14 @@
 //! Webhooks. A webhook address often holds a secret, so the list shows only its host.
 
-use gpui::{Context, IntoElement, ParentElement, SharedString};
+use gpui::{Context, IntoElement, ParentElement};
 use labtether_client_core::record_edits::RecordKind as Kind;
-use labtether_ui_kit::{Tone, empty_state, tall_row, two_lines};
+use labtether_ui_kit::{empty_state, tall_row};
 use labtether_ui_state::forms::records::{RecordKind, WebhookForm};
 use labtether_ui_state::{HubAction, Target, WebhookItem, hub_address};
 
-use super::parts::{ActionMenu, DOT, list_sheet, row_end, state_word};
+use super::parts::{ActionMenu, DOT, list_sheet, row_end};
 use super::record_buttons::{edit_item, with_new_button};
+use super::runs::{failure, named};
 use super::words::event_words;
 use super::{PageView, Ui};
 use crate::DesktopShell;
@@ -41,17 +42,19 @@ fn row(ui: &Ui, webhook: &WebhookItem, cx: &Context<DesktopShell>) -> impl IntoE
         detail.push(events.join(", "));
     }
     let delivery = webhook.last_delivery.as_ref();
-    if let Some(error) = delivery.and_then(|delivery| delivery.error.clone()) {
-        detail.push(error);
-    }
-    let sent = delivery.map(|delivery| {
-        let time = ui.clock.short(delivery.sent_unix);
-        if delivery.ok {
-            row_end(format!("Sent {time}"))
-        } else {
-            state_word(Tone::Bad, format!("Failed {time}"))
-        }
+    let failed = delivery.filter(|delivery| webhook.enabled && !delivery.ok);
+    let why = failed.map(|delivery| {
+        let host = hub_address(&webhook.url);
+        let reasons = [delivery.error.as_deref(), Some(host)];
+        failure(ui, Some(delivery.sent_unix), &reasons)
     });
+    let state = match delivery {
+        _ if !webhook.enabled => Some("Off".to_owned()),
+        Some(delivery) if delivery.ok => {
+            Some(format!("Sent {}", ui.clock.short(delivery.sent_unix)))
+        }
+        _ => None,
+    };
     let id = &webhook.id;
     let target = Target::new(&**id, &*webhook.name);
     let url = webhook.url.clone();
@@ -69,11 +72,7 @@ fn row(ui: &Ui, webhook: &WebhookItem, cx: &Context<DesktopShell>) -> impl IntoE
         ))
         .hub(HubAction::DeleteWebhook(target));
     tall_row(format!("webhook-row-{id}"))
-        .child(two_lines(
-            SharedString::from(webhook.name.clone()),
-            detail.join(DOT),
-        ))
-        .children(sent)
-        .children((!webhook.enabled).then(|| row_end("Off")))
+        .child(named(&webhook.name, detail.join(DOT), why))
+        .children(state.map(row_end))
         .children(menu.build())
 }

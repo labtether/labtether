@@ -21,37 +21,54 @@ pub(crate) fn asks_somebody(node: &NodeRecord) -> bool {
     says(node, ASKS)
 }
 
-/// Why a device that may show its screen cannot do it now, and what helps.
-pub(crate) fn obstacle(node: &NodeRecord) -> Option<(&'static str, &'static str)> {
+/// Why a device that may show its screen cannot do it now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Obstacle {
+    pub reason: &'static str,
+    /// What helps, when the reason does not say it.
+    pub help: &'static str,
+    /// Somebody has to change something on the device.
+    pub needs_repair: bool,
+}
+
+pub(crate) fn obstacle(node: &NodeRecord) -> Option<Obstacle> {
     if !node.connected || offers_screen(node) {
         return None;
     }
     [
-        ("nobody", "Nobody is signed in", ""),
+        ("nobody", "Nobody is signed in", "", false),
         (
             "no_helper",
             "The screen helper is not running",
             "It starts when a person signs in on the device.",
+            false,
         ),
         (
             "no_permission",
             "macOS does not let LabTether record the screen",
             "System Settings > Privacy & Security > Screen & System Audio Recording allows it.",
+            true,
         ),
         (
             "no_tools",
             "GStreamer or its PipeWire plugin is missing",
             "Wayland needs both to show the screen.",
+            true,
         ),
         (
             "no_library",
             "The library libxkbcommon-x11 is missing",
             "Install it on the device, then sign out and in there.",
+            true,
         ),
     ]
     .into_iter()
     .find(|(word, ..)| says(node, word))
-    .map(|(_, reason, help)| (reason, help))
+    .map(|(_, reason, help, needs_repair)| Obstacle {
+        reason,
+        help,
+        needs_repair,
+    })
 }
 
 fn says(node: &NodeRecord, word: &str) -> bool {
@@ -82,7 +99,8 @@ mod tests {
         assert!(offers_screen(&server) && may_have_password(&server));
         let nobody = node(&["remote_view.nobody"]);
         assert!(!offers_screen(&nobody));
-        assert_eq!(obstacle(&nobody), Some(("Nobody is signed in", "")));
+        let reason = obstacle(&nobody).map(|obstacle| obstacle.reason);
+        assert_eq!(reason, Some("Nobody is signed in"));
         assert_eq!(obstacle(&node(&["power"])), None);
     }
 }

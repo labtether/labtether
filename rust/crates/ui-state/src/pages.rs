@@ -23,47 +23,60 @@ pub enum Page {
     Settings,
 }
 
-/// A block of pages in the sidebar.
-pub struct PageGroup {
-    /// `None` for the first block, which needs no heading.
-    pub title: Option<&'static str>,
+/// One entry of the sidebar. With more than one page, the pages are tabs below its title.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Section {
+    pub title: &'static str,
     pub pages: &'static [Page],
 }
 
+const fn section(title: &'static str, pages: &'static [Page]) -> Section {
+    Section { title, pages }
+}
+
 impl Page {
-    /// The sidebar, top to bottom.
-    pub const GROUPS: [PageGroup; 6] = [
-        PageGroup {
-            title: None,
-            pages: &[Page::Dashboard, Page::Alerts],
-        },
-        PageGroup {
-            title: Some("Infrastructure"),
-            pages: &[
-                Page::Devices,
-                Page::Services,
-                Page::Containers,
-                Page::Topology,
+    /// The sidebar, top to bottom. There is a space between two blocks, and the last block stands
+    /// at the bottom.
+    pub const SIDEBAR: [&'static [Section]; 3] = [
+        &[
+            section("Dashboard", &[Page::Dashboard]),
+            section("Devices", &[Page::Devices]),
+            section("Topology", &[Page::Topology]),
+            section("Services", &[Page::Services]),
+            section("Containers", &[Page::Containers]),
+            section("Alerts", &[Page::Alerts]),
+            section(
+                "Automations",
+                &[Page::Actions, Page::Schedules, Page::Webhooks],
+            ),
+            section("Logs", &[Page::Logs]),
+        ],
+        &[
+            section("Terminal", &[Page::Terminal]),
+            section("Files", &[Page::Files]),
+            section("Remote View", &[Page::RemoteView]),
+        ],
+        &[section(
+            "Settings",
+            &[
+                Page::Settings,
+                Page::Users,
                 Page::Groups,
+                Page::Security,
+                Page::Health,
+                Page::AuditLog,
             ],
-        },
-        PageGroup {
-            title: Some("Access"),
-            pages: &[Page::Terminal, Page::Files, Page::RemoteView],
-        },
-        PageGroup {
-            title: Some("Monitoring"),
-            pages: &[Page::Logs, Page::Health],
-        },
-        PageGroup {
-            title: Some("Automation"),
-            pages: &[Page::Actions, Page::Schedules, Page::Webhooks],
-        },
-        PageGroup {
-            title: Some("Admin"),
-            pages: &[Page::Users, Page::Security, Page::AuditLog, Page::Settings],
-        },
+        )],
     ];
+
+    /// The entry of the sidebar that leads to this page.
+    pub fn section(self) -> &'static Section {
+        Self::SIDEBAR
+            .into_iter()
+            .flatten()
+            .find(|section| section.pages.contains(&self))
+            .unwrap_or(&Self::SIDEBAR[0][0])
+    }
 
     pub const ALL: [Page; 19] = [
         Page::Dashboard,
