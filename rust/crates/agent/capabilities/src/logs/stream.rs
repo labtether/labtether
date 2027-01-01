@@ -107,11 +107,20 @@ pub(crate) fn run(
     source: Source<'_>,
     now: &dyn Fn() -> Instant,
 ) {
-    let mut backoff = FIRST_BACKOFF;
-    loop {
+    restart_on_failure(stop, &mut || {
         let mut batch = Batch::new(now());
         let result = source(stop, &mut |entry| batch.offer(sender, entry, now()));
         batch.flush(sender, now());
+        result
+    });
+}
+
+/// Runs `once` again each time it fails, after a wait, until `stop`, a clean
+/// end or a source that is not there.
+pub(super) fn restart_on_failure(stop: &Stop, once: &mut dyn FnMut() -> Result<(), StreamEnd>) {
+    let mut backoff = FIRST_BACKOFF;
+    loop {
+        let result = once();
         if stop.is_stopped() {
             return;
         }
@@ -132,13 +141,14 @@ pub(crate) fn run(
 /// One run of `journalctl --follow` through the command rules.
 pub(crate) fn journal(
     policy: &CommandPolicy,
+    args: &[&str],
     stop: &Stop,
     emit: &mut dyn FnMut(JournalEntry),
 ) -> Result<(), StreamEnd> {
     if !command_exists("journalctl", policy.search_path()) {
         return Err(StreamEnd::Unsupported);
     }
-    let request = RunRequest::new("journalctl", STREAM_ARGS);
+    let request = RunRequest::new("journalctl", args.iter().copied());
     let mut started = match policy.start_streaming(&request) {
         Ok(started) => started,
         Err(RunError::Refused(refusal)) => {

@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use labtether_agent_config::Settings;
-use labtether_agent_core::v3_loop::{V3FileService, V3StackService, V3Terminals};
+use labtether_agent_core::v3_loop::{
+    LogQueue, V3FileService, V3LogReader, V3StackService, V3Terminals,
+};
 use labtether_agent_core::ws_transport::AgentCommandReply;
 use labtether_agent_core::{Features, RequestContext};
 use labtether_protocol::{
@@ -126,6 +128,7 @@ pub struct HubActions {
     terminals: Option<Arc<dyn V3Terminals>>,
     files: Option<Arc<dyn V3FileService>>,
     stacks: Option<Arc<dyn V3StackService>>,
+    logs: Option<Arc<dyn V3LogReader>>,
     asset_id: String,
     next_id: AtomicU64,
 }
@@ -141,6 +144,7 @@ impl HubActions {
             terminals: labtether_agent_capabilities::hub_terminals(commands),
             files: labtether_agent_capabilities::hub_files(settings),
             stacks: labtether_agent_capabilities::hub_stacks(settings, commands),
+            logs: labtether_agent_capabilities::hub_logs(settings, commands),
             ..Self::with_features(features, asset_id)
         }
     }
@@ -151,6 +155,7 @@ impl HubActions {
             terminals: None,
             files: None,
             stacks: None,
+            logs: None,
             asset_id,
             next_id: AtomicU64::new(1),
         }
@@ -189,6 +194,10 @@ impl HubActions {
 
     pub fn stacks(&self) -> Option<Arc<dyn V3StackService>> {
         self.stacks.clone()
+    }
+
+    pub fn logs(&self) -> Option<Arc<LogQueue>> {
+        self.logs.as_ref().map(|reader| reader.follow())
     }
 
     /// Answers a `sysop.*` command; `None` when `command` is something else.

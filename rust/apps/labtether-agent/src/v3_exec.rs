@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use labtether_agent_core::remote_view::RemoteView;
 use labtether_agent_core::v3_loop::{
-    V3CommandExecutor, V3FileService, V3StackService, V3Terminals,
+    LogQueue, V3CommandExecutor, V3FileService, V3StackService, V3Terminals,
 };
 use labtether_agent_core::ws_transport::AgentCommandReply;
 use labtether_protocol::CommandRequestData;
@@ -117,6 +117,10 @@ impl V3CommandExecutor for HostCommandExecutor {
 
     fn stacks(&self) -> Option<Arc<dyn V3StackService>> {
         self.actions.stacks()
+    }
+
+    fn logs(&self) -> Option<Arc<LogQueue>> {
+        self.actions.logs()
     }
 
     fn open_sessions(&self) -> usize {

@@ -73,6 +73,7 @@ async fn mock_hub<S: AsyncRead + AsyncWrite + Unpin>(stream: S, want_hb: bool) {
     let ok_reg = F::Registered {
         asset_id,
         session_id: 42,
+        features: Vec::new(),
     };
     send_ws(&mut ws, &ok_reg).await.unwrap();
     let cmd = F::Command {

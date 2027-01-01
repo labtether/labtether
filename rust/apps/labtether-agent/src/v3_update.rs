@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use labtether_agent_config::Environment;
 use labtether_agent_core::v3_loop::{
-    V3CommandExecutor, V3FileService, V3HeartbeatProvider, V3LinkEvent, V3StackService, V3Terminals,
+    LogQueue, V3CommandExecutor, V3FileService, V3HeartbeatProvider, V3LinkEvent, V3StackService,
+    V3Terminals,
 };
 use labtether_agent_core::ws_transport::{AgentCommandReply, WsTransportConfig};
 use labtether_agent_update::trial::{self, Start, Watch};
@@ -388,6 +389,10 @@ impl<E: V3CommandExecutor> V3CommandExecutor for Commands<E> {
         let shared = Arc::clone(&self.shared);
         let inner = self.inner.stacks()?;
         Some(Arc::new(quiet::Stacks { inner, shared }))
+    }
+
+    fn logs(&self) -> Option<Arc<LogQueue>> {
+        self.inner.logs()
     }
 
     fn open_sessions(&self) -> usize {

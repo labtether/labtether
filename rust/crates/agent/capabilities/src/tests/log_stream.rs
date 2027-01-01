@@ -12,7 +12,7 @@ use labtether_agent_platform::tool_output::journal::{JournalEntry, MAX_JOURNAL_L
 use labtether_protocol::{LogBatchData, Message};
 
 use super::fakebin::{FakeBin, serial};
-use crate::logs::stream::{StreamEnd, journal, run};
+use crate::logs::stream::{STREAM_ARGS, StreamEnd, journal, run};
 
 const FIXTURE: &[u8] = include_bytes!("../../../platform/testdata/journal-lines.jsonl");
 
@@ -55,6 +55,7 @@ impl Recorder {
 
 fn entry(n: usize) -> JournalEntry {
     JournalEntry {
+        at_unix: 1_794_798_000,
         timestamp: "2026-11-16T03:00:00Z".into(),
         level: "info",
         message: format!("m{n}"),
@@ -183,7 +184,9 @@ fn follow(
     stop: &Stop,
 ) -> (Result<(), StreamEnd>, Vec<JournalEntry>) {
     let mut got = Vec::new();
-    let result = journal(&bin.policy(blocked), stop, &mut |entry| got.push(entry));
+    let result = journal(&bin.policy(blocked), &STREAM_ARGS, stop, &mut |entry| {
+        got.push(entry)
+    });
     (result, got)
 }
 
@@ -254,7 +257,7 @@ fn stop_ends_a_following_journalctl() {
         stopper.stop();
     });
     let started = Instant::now();
-    let result = journal(&bin.policy(&[]), &stop, &mut |_| {
+    let result = journal(&bin.policy(&[]), &STREAM_ARGS, &stop, &mut |_| {
         seen.fetch_add(1, Ordering::SeqCst);
     });
     thread.join().unwrap();
@@ -305,7 +308,7 @@ fn a_line_too_long_is_skipped_and_the_stream_goes_on() {
         stopper.stop();
     });
     let mut got = Vec::new();
-    let result = journal(&bin.policy(&[]), &stop, &mut |entry| {
+    let result = journal(&bin.policy(&[]), &STREAM_ARGS, &stop, &mut |entry| {
         seen.fetch_add(1, Ordering::SeqCst);
         got.push(entry.message);
     });

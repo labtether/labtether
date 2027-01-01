@@ -16,6 +16,7 @@ use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 use super::*;
 
 mod credential;
+mod logs;
 
 const TEST_TOKEN: &str = "tok-example-v3-loop";
 
@@ -173,6 +174,7 @@ async fn register_session<S: AsyncRead + AsyncWrite + Unpin>(
     let frame = AgentWsFrame::Registered {
         asset_id,
         session_id,
+        features: Vec::new(),
     };
     send_frame(ws, &frame).await;
 }

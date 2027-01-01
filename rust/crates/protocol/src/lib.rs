@@ -18,6 +18,7 @@ pub const AGENT_STAYED_BUSY: &str = "It did not finish its work in time";
 mod agent_runtime;
 pub mod cron;
 mod device_files;
+mod device_logs;
 mod device_stacks;
 mod docker;
 mod docker_endpoint;
@@ -33,6 +34,7 @@ mod wire;
 
 pub use agent_runtime::*;
 pub use device_files::*;
+pub use device_logs::*;
 pub use device_stacks::*;
 pub use docker::*;
 pub use docker_endpoint::*;

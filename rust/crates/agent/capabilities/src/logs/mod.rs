@@ -13,7 +13,10 @@
 //! is missing; this agent still gives that answer when `journalctl` goes
 //! away after start). The stream runs unless `LABTETHER_LOG_STREAM_ENABLED`
 //! turns it off.
+//!
+//! A v3 Hub gets the lines another way: [`hub`].
 
+pub(crate) mod hub;
 mod lines;
 pub(crate) mod query;
 pub(crate) mod stream;
@@ -51,7 +54,7 @@ pub fn register(features: &mut Features, settings: &Settings, commands: &Command
             stream::run(
                 sender,
                 stop,
-                &|stop, emit| stream::journal(&policy, stop, emit),
+                &|stop, emit| stream::journal(&policy, &stream::STREAM_ARGS, stop, emit),
                 &std::time::Instant::now,
             );
         });

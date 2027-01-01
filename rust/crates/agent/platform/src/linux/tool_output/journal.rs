@@ -22,6 +22,8 @@ pub const MAX_JOURNAL_LINE: usize = 256 * 1024;
 /// agent fills (Go leaves `asset_id` empty here).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JournalEntry {
+    /// `timestamp` in seconds since the epoch.
+    pub at_unix: i64,
     pub timestamp: String,
     pub level: &'static str,
     pub message: String,
@@ -56,7 +58,7 @@ pub fn parse_line(raw: &[u8], now: impl Fn() -> i64) -> Option<JournalEntry> {
     if message.is_empty() {
         return None;
     }
-    let timestamp = timestamp(fields.realtime.as_deref().unwrap_or_default(), now);
+    let at_unix = unix_time(fields.realtime.as_deref().unwrap_or_default(), now);
     let mut source = fields.identifier.unwrap_or_default();
     if source.is_empty() {
         source = fields.unit.unwrap_or_default();
@@ -66,7 +68,8 @@ pub fn parse_line(raw: &[u8], now: impl Fn() -> i64) -> Option<JournalEntry> {
         }
     }
     Some(JournalEntry {
-        timestamp,
+        at_unix,
+        timestamp: rfc3339(at_unix, 0),
         level: level(fields.priority.as_deref().unwrap_or_default()),
         message,
         source,
@@ -84,16 +87,16 @@ pub fn level(priority: &str) -> &'static str {
     }
 }
 
-/// Go's `journalTimestampToRFC3339`: microseconds since the epoch, in
-/// decimal, as RFC 3339 in UTC to the second. Overflow wraps as Go's
-/// `int64` does.
-fn timestamp(micros: &str, now: impl Fn() -> i64) -> String {
+/// Go's `journalTimestampToRFC3339`, before it makes text of it: microseconds
+/// since the epoch, in decimal, to the second. Overflow wraps as Go's `int64`
+/// does.
+fn unix_time(micros: &str, now: impl Fn() -> i64) -> i64 {
     if micros.is_empty() || !micros.bytes().all(|b| b.is_ascii_digit()) {
-        return rfc3339(now(), 0);
+        return now();
     }
     let value = micros.bytes().fold(0i64, |acc, digit| {
         acc.wrapping_mul(10).wrapping_add(i64::from(digit - b'0'))
     });
     // time.Unix(secs, nanos) normalizes a negative remainder downwards.
-    rfc3339(value.div_euclid(1_000_000), 0)
+    value.div_euclid(1_000_000)
 }

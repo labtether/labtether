@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 
 pub mod log_sanitize;
+pub mod log_secrets;
 pub mod outbound;
 
 mod capture;
@@ -35,6 +36,7 @@ pub mod screen_stream;
 mod stream;
 
 pub use log_sanitize::sanitize_log_value;
+pub use log_secrets::hide_secrets;
 pub use outbound::Outbound;
 
 pub use capture::CappedBuffer;

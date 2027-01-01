@@ -52,7 +52,7 @@ use std::sync::Arc;
 
 use labtether_agent_config::Settings;
 use labtether_agent_core::Features;
-use labtether_agent_core::v3_loop::{V3FileService, V3StackService, V3Terminals};
+use labtether_agent_core::v3_loop::{V3FileService, V3LogReader, V3StackService, V3Terminals};
 
 pub use commands::Commands;
 pub use docker::test_endpoint as test_docker_endpoint;
@@ -155,6 +155,19 @@ pub fn hub_commands(settings: &Settings, commands: &Commands) -> Features {
 /// What reads and changes files for a v3 Hub.
 pub fn hub_files(settings: &Settings) -> Option<Arc<dyn V3FileService>> {
     Some(Arc::new(files::hub::HubFiles::new(settings)))
+}
+
+/// What reads the system log for a v3 Hub. `None` where there is no journal or
+/// `LABTETHER_LOG_STREAM_ENABLED` is `false`.
+pub fn hub_logs(settings: &Settings, commands: &Commands) -> Option<Arc<dyn V3LogReader>> {
+    #[cfg(target_os = "linux")]
+    return logs::hub::HubLogs::new(settings, commands)
+        .map(|logs| Arc::new(logs) as Arc<dyn V3LogReader>);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (settings, commands);
+        None
+    }
 }
 
 /// What runs Compose stacks for a v3 Hub. `None` where Docker is disabled or

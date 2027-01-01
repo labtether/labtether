@@ -9,7 +9,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use labtether_protocol::{CommandRequestData, HeartbeatData};
+use labtether_protocol::{CommandRequestData, HeartbeatData, LOGS_FEATURE};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, MissedTickBehavior};
@@ -20,6 +20,7 @@ use crate::ws_transport::{
 
 mod access;
 mod files;
+mod logs;
 mod stacks;
 mod terminals;
 
@@ -27,6 +28,7 @@ use access::AfterRefusal;
 pub use access::{DeviceAccess, Secret, set_aside, set_aside_path};
 use files::FileSession;
 pub use files::{FileReplies, V3FileService};
+pub use logs::{LogQueue, V3LogReader};
 use stacks::StackSession;
 pub use stacks::{V3StackService, watch_stacks};
 use terminals::Shells;
@@ -111,6 +113,12 @@ pub trait V3CommandExecutor: Send + Sync + 'static {
 
     /// What runs Compose stacks for the Hub, on a device that has Docker.
     fn stacks(&self) -> Option<Arc<dyn V3StackService>> {
+        None
+    }
+
+    /// The lines that wait for the Hub, on a device that reads its system log. The reading begins
+    /// with the first call.
+    fn logs(&self) -> Option<Arc<LogQueue>> {
         None
     }
 
@@ -255,6 +263,8 @@ async fn run_session(
     let mut shells = Shells::connect(executor);
     let (files, mut file_answers) = FileSession::new(executor.files());
     let (stacks, mut stack_answers) = StackSession::new(executor.stacks());
+    let takes_logs = session.hub_takes(LOGS_FEATURE);
+    let logs = takes_logs.then(|| executor.logs()).flatten();
 
     loop {
         tokio::select! {
@@ -322,6 +332,16 @@ async fn run_session(
             Some(answer) = stack_answers.recv() => {
                 if let Err(err) = session.send_frame(&answer).await {
                     log::warn!("v3 stack answer send failed: {err}");
+                    return SessionOutcome::Disconnected;
+                }
+            }
+            batch = logs::next_batch(logs.as_deref()) => {
+                let frame = AgentWsFrame::LogBatch { batch };
+                if let Err(err) = session.send_frame(&frame).await {
+                    log::warn!("v3 log lines send failed: {err}");
+                    if let (Some(logs), AgentWsFrame::LogBatch { batch }) = (&logs, frame) {
+                        logs.put_back(batch);
+                    }
                     return SessionOutcome::Disconnected;
                 }
             }
