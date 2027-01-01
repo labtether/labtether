@@ -133,9 +133,11 @@ impl View<'_, '_> {
     }
 }
 
-/// A row with a tick box.
+/// A row with a tick box. Its whole width can be clicked, also in a virtual list, which does not
+/// stretch its rows.
 pub(super) fn tick_row(id: String, chosen: bool) -> Stateful<Div> {
     clickable(list_row(id), false)
+        .w_full()
         .role(gpui::Role::CheckBox)
         .aria_toggled(chosen.into())
         .child(tick(chosen))
