@@ -86,12 +86,16 @@ fn nav_item(
         Page::Alerts => ui.state.fleet_counts().active_alerts,
         _ => 0,
     };
+    let spoken = match alerts {
+        0 => section.title.to_owned(),
+        count => format!("{}, {count} open", section.title),
+    };
     let id = format!("nav-{}", section.title.to_lowercase().replace(' ', "-"));
     let item = div()
         .id(gpui::SharedString::from(id.clone()))
         .debug_selector(move || id)
         .role(Role::Link)
-        .aria_label(section.title)
+        .aria_label(spoken)
         .aria_selected(active)
         .tab_index(0)
         .flex()

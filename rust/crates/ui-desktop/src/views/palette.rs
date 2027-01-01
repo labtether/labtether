@@ -8,11 +8,13 @@ use gpui::{
     div, prelude::FluentBuilder, px, transparent_black, uniform_list,
 };
 use labtether_ui_kit::{
-    Icon, TextStyles, clickable, focus_ring, icon, list_row, note, scrim, solid, theme,
+    Icon, TextStyles, Tone, clickable, focus_ring, icon, list_row, note, scrim, solid, theme,
 };
-use labtether_ui_state::{DesktopState, PaletteEntry, PaletteTarget, PaletteUiEvent};
+use labtether_ui_state::{DesktopState, DeviceStatus, PaletteEntry, PaletteTarget, PaletteUiEvent};
 
 use super::Ui;
+use super::device_rows::{device_icon, problem_words};
+use super::parts::device_tone;
 use super::sidebar::page_icon;
 use crate::DesktopShell;
 use crate::keybindings::{PALETTE_CONTEXT, search_hint};
@@ -105,7 +107,8 @@ pub(super) fn render(
                             .child(title)
                             .into_any_element(),
                         Some(PaletteRow::Entry(entry_idx, entry)) => {
-                            row(entry, entry_idx == pal.selected_index, cx).into_any_element()
+                            row(&shell.state, entry, entry_idx == pal.selected_index, cx)
+                                .into_any_element()
                         }
                         None => div().h(px(ROW_HEIGHT)).into_any_element(),
                     })
@@ -162,14 +165,29 @@ pub(super) fn render(
     )
 }
 
-fn row(entry: &PaletteEntry, chosen: bool, cx: &Context<DesktopShell>) -> Stateful<Div> {
+fn row(
+    state: &DesktopState,
+    entry: &PaletteEntry,
+    chosen: bool,
+    cx: &Context<DesktopShell>,
+) -> Stateful<Div> {
     let target = entry.target.clone();
-    let shape = match &entry.target {
-        PaletteTarget::Page(page) => page_icon(*page),
-        PaletteTarget::Device(_) => Icon::Devices,
+    let (shape, tone) = match &entry.target {
+        PaletteTarget::Page(page) => (page_icon(*page), Tone::Neutral),
+        PaletteTarget::Device(id) => {
+            state
+                .node(id)
+                .map_or((Icon::Devices, Tone::Neutral), |node| {
+                    (
+                        device_icon(node),
+                        device_tone(DeviceStatus::parse(&node.status)),
+                    )
+                })
+        }
     };
     clickable(
         list_row(format!("palette-item-{}", entry.id))
+            .w_full()
             .h(px(ROW_HEIGHT))
             .border_color(transparent_black()),
         chosen,
@@ -184,7 +202,12 @@ fn row(entry: &PaletteEntry, chosen: bool, cx: &Context<DesktopShell>) -> Statef
             .child(entry.label.clone()),
     )
     .when(!entry.detail.is_empty(), |row| {
-        row.child(div().flex_none().text_meta().child(entry.detail.clone()))
+        row.child(
+            div()
+                .flex_none()
+                .text_meta()
+                .child(problem_words(tone).child(entry.detail.clone())),
+        )
     })
     .on_click(cx.listener(move |shell, _: &ClickEvent, window, cx| {
         cx.stop_propagation();
