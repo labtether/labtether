@@ -17,6 +17,8 @@ use super::parts::{device_state, device_tone, on_click};
 use crate::DesktopShell;
 
 const CORNER: f32 = 7.0;
+/// How high the word about a problem is. Without one the lines to the guests start higher.
+const STATUS_WORD: f32 = 14.0;
 /// How much further in a guest of a guest stands.
 const STEP: f32 = 18.0;
 /// In a larger fleet only the links of the chosen device are drawn, or nobody could follow one.
@@ -53,10 +55,14 @@ pub(super) fn draw(
         let Some((host, guests)) = rows.split_first() else {
             continue;
         };
+        let mut below_host = place.top + HEAD;
         if let Some(node) = ui.state.nodes.get(host.node) {
             devices.push(host_tile(ui, node, place, chosen(node), cx));
+            if !DeviceStatus::parse(&node.status).is_problem() {
+                below_host -= STATUS_WORD;
+            }
         }
-        lines.extend(guest_lines(guests, place));
+        lines.extend(guest_lines(guests, place, below_host));
         for (index, row) in guests.iter().enumerate() {
             if let Some(node) = ui.state.nodes.get(row.node) {
                 let top = place.top + HEAD + GUEST * index as f32;
@@ -150,16 +156,16 @@ fn rounded(corners: &[Point<Pixels>], width: f32) -> PathBuilder {
     path
 }
 
-/// From below the host, or from the guest it runs on, to every guest.
-fn guest_lines(guests: &[TreeRow], place: &Place) -> Vec<Line> {
+/// From `below_host`, or from the guest it runs on, to every guest.
+fn guest_lines(guests: &[TreeRow], place: &Place, below_host: f32) -> Vec<Line> {
     let middle = |index: usize| place.top + HEAD + GUEST * (index as f32 + 0.5);
     let mut lines = Vec::with_capacity(guests.len());
-    let mut starts = vec![place.top + HEAD];
+    let mut starts = vec![below_host];
     for (index, row) in guests.iter().enumerate() {
         let depth = row.depth.saturating_sub(1);
         starts.truncate(depth + 1);
         let x = place.center() + STEP * depth as f32;
-        let from = starts.last().copied().unwrap_or(place.top + HEAD);
+        let from = starts.last().copied().unwrap_or(below_host);
         lines.push(Line {
             corners: vec![
                 (x, from),
