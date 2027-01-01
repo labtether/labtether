@@ -10,7 +10,9 @@ use labtether_agent_platform::command_exists;
 use labtether_agent_platform::tool_output::gotext::{lossy, trim_space};
 use labtether_agent_platform::tool_output::packages::{Lister, Package, validate};
 use labtether_agent_platform::tool_output::upgradable::{self, RawUpgrade, Upgrade, normalize};
-use labtether_agent_security::{CommandPolicy, GoOutcome, RunRequest, go_outcome};
+use labtether_agent_security::{Capture, CommandPolicy, GoOutcome, go_outcome};
+
+use super::{is_root, request};
 
 /// Supported package managers per OS, in detection priority order.
 #[cfg(target_os = "linux")]
@@ -87,10 +89,24 @@ pub(crate) fn installed_lister(search_path: &str) -> Option<Lister> {
 pub(crate) fn list_installed(policy: &CommandPolicy) -> Result<Vec<Package>, String> {
     let lister = installed_lister(policy.search_path())
         .ok_or_else(|| "no supported package manager".to_owned())?;
-    let request = RunRequest::new(lister.program(), lister.args().iter().copied());
-    let outcome = go_outcome(policy.run(&request), request.output_limit);
-    if let Some(error) = outcome.error {
-        return Err(error);
+    let mut request = request(lister.program(), lister.args().iter().copied(), is_root());
+    if lister == Lister::Brew {
+        request.capture = Capture::Stdout;
+    }
+    installed(
+        lister,
+        &go_outcome(policy.run(&request), request.output_limit),
+    )
+}
+
+/// Homebrew stops with an error at the first app it does not trust, after it listed all others.
+/// Those count.
+pub(crate) fn installed(lister: Lister, outcome: &GoOutcome) -> Result<Vec<Package>, String> {
+    let part = lister == Lister::Brew && outcome.exit_code == 1 && !outcome.output.is_empty();
+    match &outcome.error {
+        Some(error) if part => log::warn!("package: brew did not list everything: {error}"),
+        Some(error) => return Err(error.clone()),
+        None => {}
     }
     validate(lister.parse(&outcome.output)?)
 }
@@ -108,18 +124,18 @@ fn query(policy: &CommandPolicy, deadline: Instant, program: &str, args: &[&str]
             ..GoOutcome::default()
         };
     }
-    let mut request = RunRequest::new(program, args.iter().copied());
+    let mut request = request(program, args.iter().copied(), is_root());
     request.output_limit = UPGRADABLE_OUTPUT_LIMIT;
     request.timeout = Some(left);
     // The parsers read English output: Go sets these for this child only.
-    request.env_overrides = [
+    let english = [
         ("LC_ALL", "C"),
         ("LANG", "C"),
         ("HOMEBREW_NO_AUTO_UPDATE", "1"),
         ("HOMEBREW_NO_ANALYTICS", "1"),
     ]
-    .map(|(k, v)| (k.to_owned(), v.to_owned()))
-    .into();
+    .map(|(k, v)| (k.to_owned(), v.to_owned()));
+    request.env_overrides.extend(english);
     go_outcome(policy.run(&request), request.output_limit)
 }
 

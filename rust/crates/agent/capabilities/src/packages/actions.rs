@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use super::lists::detect_manager;
 use super::policy::normalize_and_validate;
+use super::{is_root, request};
 
 /// Go's `MaxCommandOutputBytes`: 64 KiB of combined action output retained.
 pub(crate) const MAX_COMMAND_OUTPUT_BYTES: usize = 64 * 1024;
@@ -257,7 +258,7 @@ where
             return Err((result, "package action timed out".to_owned()));
         }
 
-        let mut req = RunRequest::new(cmd.program, cmd.args);
+        let mut req = request(&cmd.program, cmd.args, is_root());
         req.timeout = Some(left);
         let outcome = go_outcome(policy.run(&req), req.output_limit);
         append_capped(&mut combined, &outcome.output, retain_limit);

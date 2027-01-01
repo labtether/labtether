@@ -5,9 +5,12 @@ use labtether_agent_platform::tool_output::packages::{Lister, validate};
 use labtether_agent_platform::tool_output::upgradable::{
     normalize, parse_brew, parse_choco, parse_winget,
 };
+use labtether_agent_security::GoOutcome;
 use labtether_protocol::PowerAction;
 
 use super::actions::build_action_commands;
+use super::lists::installed;
+use super::request;
 use crate::power::{LinuxPowerBackend, MacOsPowerBackend, WindowsPowerBackend};
 
 /// Risk: Homebrew, Chocolatey, or Winget output parsing breaks on real
@@ -99,6 +102,32 @@ fn parses_brew_choco_and_winget_inventories() {
         ),
         ("Git.Git", "2.47.1", "2.48.0")
     );
+}
+
+/// Risk: the installed agent of a Mac is root, and Homebrew refuses every list and every update.
+#[test]
+fn homebrew_does_not_run_as_root() {
+    let args = |program, as_root| request(program, ["list", "--versions"], as_root).args;
+    assert_eq!(args("brew", true), ["as-brew-user", "list", "--versions"]);
+    assert_eq!(args("brew", false), ["list", "--versions"]);
+    assert_eq!(args("apk", true), ["list", "--versions"]);
+    let home = request("brew", ["list"], true).env_overrides;
+    assert!(home.iter().any(|(name, _)| name == "HOME"), "{home:?}");
+}
+
+/// Risk: one app that Homebrew does not trust hides all packages of a Mac.
+#[test]
+fn homebrew_lists_the_rest_when_it_distrusts_one_app() {
+    let outcome = |output: &[u8]| GoOutcome {
+        output: output.to_vec(),
+        error: Some("exit status 1".to_owned()),
+        exit_code: 1,
+        ..GoOutcome::default()
+    };
+    let rows = installed(Lister::Brew, &outcome(b"git 2.47.1\nripgrep 14.1.1\n")).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(installed(Lister::Brew, &outcome(b"")).is_err());
+    assert!(installed(Lister::Apk, &outcome(b"git-2.47.1\n")).is_err());
 }
 
 /// Risk: macOS/Windows package action flags or fixed power command tables
