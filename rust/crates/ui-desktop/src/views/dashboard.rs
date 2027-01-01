@@ -5,7 +5,8 @@ use gpui::{
     div, px,
 };
 use labtether_ui_kit::{
-    TextStyles, clickable, dialog, list_row, note, quiet_link, section, section_title, sheet,
+    TextStyles, clickable, dialog, empty_state, list_row, note, primary_button, quiet_link,
+    section, section_title, sheet,
 };
 use labtether_ui_state::{DeviceStatus, Page, RunStatus};
 
@@ -32,6 +33,9 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     if !ui.state.has_synced() {
         return PageView::new(no_rows(ui, || note(""), cx));
     }
+    if ui.state.nodes.is_empty() && ui.state.open_alerts().next().is_none() {
+        return PageView::new(no_devices(ui, cx));
+    }
     PageView::new(
         div()
             .flex()
@@ -57,6 +61,16 @@ fn first_run(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
                 .shadow_none()
                 .child(connect_form::render(ui, false, cx)),
         )
+}
+
+/// A new Hub has one thing to do, so that stands here alone.
+fn no_devices(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
+    let add = ui.state.can("credentials:write").then(|| {
+        primary_button("add-device", "Add device").on_click(on_click(cx, |shell, window, cx| {
+            shell.add_device(window, cx)
+        }))
+    });
+    sheet().child(empty_state("No devices yet", "").children(add))
 }
 
 /// What needs a person, and beside it what runs, while something does.
@@ -160,18 +174,14 @@ fn needs_attention(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
         }))
         .take(MAX_PROBLEMS)
         .collect();
+    let all = all_of("alerts", state.open_alerts().count(), MAX_PROBLEMS);
     let sheet = if rows.is_empty() {
         sheet().child(note("No open alerts"))
     } else {
         sheet().children(rows)
     };
     section(
-        section_title("Needs attention").child(page_link(
-            "all-alerts",
-            "All alerts",
-            Page::Alerts,
-            cx,
-        )),
+        section_title("Needs attention").child(page_link("all-alerts", all, Page::Alerts, cx)),
         sheet,
     )
 }
@@ -187,20 +197,19 @@ fn devices(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
         .take(MAX_DEVICES)
         .map(|node| device_row(ui, "dashboard", node, None, columns, false, cx).into_any_element())
         .collect();
-    let nothing = if ui.state.nodes.is_empty() {
-        "No devices yet"
-    } else if ui.state.nodes.iter().any(|node| !node.breaches.is_empty()) {
+    let nothing = if ui.state.nodes.iter().any(|node| !node.breaches.is_empty()) {
         "No other device is online"
     } else {
         "No device is online"
     };
+    let all = all_of("devices", ui.state.nodes.len(), MAX_DEVICES);
     let sheet = if rows.is_empty() {
         sheet().child(note(nothing))
     } else {
         sheet().children(columns.headings()).children(rows)
     };
     section(
-        section_title("Devices").child(page_link("all-devices", "All devices", Page::Devices, cx)),
+        section_title("Devices").child(page_link("all-devices", all, Page::Devices, cx)),
         sheet,
     )
 }
@@ -217,7 +226,8 @@ fn services(ui: &Ui, cx: &Context<DesktopShell>) -> Option<Div> {
         .iter()
         .take(MAX_SERVICES)
         .map(|service| launcher(service, cx).w(px(width)));
-    let link = page_link("all-services", "All services", Page::Services, cx);
+    let all = all_of("services", services.len(), MAX_SERVICES);
+    let link = page_link("all-services", all, Page::Services, cx);
     Some(section(
         section_title("Services").child(link),
         sheet().flex_row().flex_wrap().children(cells),
@@ -239,9 +249,18 @@ fn topology(ui: &Ui, cx: &Context<DesktopShell>) -> Option<Div> {
     ))
 }
 
+/// The words of the link to the whole list. They say how long it is when this page cuts it short.
+fn all_of(things: &str, count: usize, shown: usize) -> String {
+    if count > shown {
+        format!("All {count} {things}")
+    } else {
+        format!("All {things}")
+    }
+}
+
 fn page_link(
     id: &'static str,
-    label: &'static str,
+    label: impl Into<SharedString>,
     page: Page,
     cx: &Context<DesktopShell>,
 ) -> impl IntoElement {
