@@ -60,6 +60,10 @@ hex colour.
 - **Services:** the service's own logo, or a globe. No word while it is up.
 - **Topology:** hosts stand in rows with their guests below them. Links run
   between the rows, never through a device, and side by side where they meet.
+- **Sections:** the buttons of a section stand beside its title. Short sections may
+  stand in two columns.
+- **New or Add:** "New" for what LabTether makes (group, user, action, API key), "Add"
+  for what exists already (device, connection, console, channel).
 - **Links:** in the rows of a list and beside a heading they are underlined only
   under the pointer. In the details of one thing they always are.
 - **Navigation:** one entry for each place. Pages that belong together are tabs

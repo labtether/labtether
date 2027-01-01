@@ -5,6 +5,7 @@ mod admin_ui;
 pub mod agent_updates;
 mod alert_rules;
 mod automation_ui;
+mod confirmation;
 mod connection;
 mod device_action;
 mod device_kind;
@@ -46,6 +47,7 @@ pub use automation_ui::{
     ActionItem, AutomationUiState, DeliveryItem, HealthCheckItem, RunReport, RunStatus, RunStep,
     ScheduleItem, WebhookItem,
 };
+pub use confirmation::Confirmation;
 pub use connection::{
     ConnectError, ConnectField, ConnectForm, ConnectStep, ConnectionState, HubFailure, SignInWay,
     complete_hub_address, hub_address, hub_name, pem_from_text,
@@ -58,9 +60,7 @@ pub use device_view::{
 };
 pub use devices::DeviceFilter;
 pub use fleet_map::{Cluster, FleetMap, MapLink};
-pub use hub_action::{
-    Confirmation, ContainerAction, GroupWindowKind, HubAction, PowerAction, Target,
-};
+pub use hub_action::{ContainerAction, GroupWindowKind, HubAction, PowerAction, Target};
 pub use infra::{
     ContainerHostItem, ContainerItem, GroupItem, GroupWindow, InfraState, ListFilter,
     ServiceFilter, ServiceItem, SilenceItem,

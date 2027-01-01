@@ -27,7 +27,7 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     let (label, form) = if ui.state.admin.account_exists == Some(false) {
         ("Create owner", Form::Owner)
     } else {
-        ("Add user", Form::User(Role::default()))
+        ("New user", Form::User(Role::default()))
     };
     page.action(form_button(
         primary_button("add-user", label),

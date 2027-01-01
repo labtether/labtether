@@ -383,6 +383,7 @@ pub(crate) fn connection_words(state: &DesktopState, clock: &Clock) -> (Tone, St
         ConnectionState::NotConnected => (Tone::Neutral, "Not connected".to_owned()),
         ConnectionState::Connecting => (Tone::Neutral, "Connecting".to_owned()),
         ConnectionState::Connected => (Tone::Ok, "Connected".to_owned()),
+        ConnectionState::Offline(HubFailure::TokenRefused) => (Tone::Bad, "Signed out".to_owned()),
         ConnectionState::Offline(_) if state.has_synced() => {
             (Tone::Bad, clock.since("Offline", state.last_sync_unix))
         }

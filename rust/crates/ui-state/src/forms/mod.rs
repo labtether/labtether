@@ -241,7 +241,7 @@ impl Form {
             Self::AddDevice(_) => "Add device".to_owned(),
             Self::ApiKey(form) if form.created.is_some() => "API key created".to_owned(),
             Self::ApiKey(_) => "New API key".to_owned(),
-            Self::User(_) => "Add user".to_owned(),
+            Self::User(_) => "New user".to_owned(),
             Self::DockerHost(_) => "Add Docker host".to_owned(),
             Self::Group(form) => match &form.saved {
                 None => "New group".to_owned(),
@@ -332,7 +332,7 @@ impl Form {
             Self::AddDevice(form) if form.token.is_none() => Some("Show command"),
             Self::ApiKey(form) if form.created.is_none() => Some("Create key"),
             Self::AddDevice(_) | Self::ApiKey(_) => None,
-            Self::User(_) => Some("Add user"),
+            Self::User(_) => Some("New user"),
             Self::DockerHost(_) => Some("Add"),
             Self::Group(form) if form.saved.is_none() => Some("Create group"),
             Self::Group(_) | Self::Recording(_) | Self::Tailscale(_) => Some("Save"),
