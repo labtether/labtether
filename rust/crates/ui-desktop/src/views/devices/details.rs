@@ -2,7 +2,7 @@
 
 use gpui::{
     AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Stateful,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    StatefulInteractiveElement, div, prelude::FluentBuilder, px,
 };
 use labtether_ui_kit::{
     ButtonKind, TextStyles, Tone, detail_panel, key_value, link, secondary_button, section,
@@ -51,7 +51,7 @@ pub(super) fn panel(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> D
                 .items_center()
                 .gap(px(8.0))
                 .children(details_button(ui, node, cx))
-                .children(open_buttons(ui, node, cx))
+                .children(open_buttons(ui, node, cx).map(small))
                 .child(
                     small(secondary_button("device-logs", "Logs"))
                         .on_click(on_click(cx, move |shell, _, cx| {
@@ -155,7 +155,7 @@ fn open_buttons(
     let terminal_on = target.clone();
     let has_terminal = offers_terminal(node) && ui.state.can("terminal:write");
     let terminal = has_terminal.then(|| {
-        small(secondary_button("device-terminal", "Terminal"))
+        secondary_button("device-terminal", "Terminal")
             .on_click(on_click(cx, move |shell, window, cx| {
                 shell.open_terminal(terminal_on.clone(), window, cx)
             }))
@@ -184,8 +184,6 @@ pub(in crate::views) fn page_buttons(
     };
     let menu = with_rare_items(ui, menu, node, &target).build();
     open_buttons(ui, node, cx)
-        // As high as the other buttons beside a title.
-        .map(|button| button.h(px(32.0)).px(px(12.0)).rounded(px(8.0)))
         .map(IntoElement::into_any_element)
         .chain(menu.map(IntoElement::into_any_element))
         .collect()

@@ -6,18 +6,18 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, px,
 };
 use labtether_ui_kit::{
-    Icon, TextStyles, Tone, empty_state, icon, icon_tile, note, quiet_button, quiet_link,
-    secondary_button, section, section_title, segment, segments, sheet, small, solid, status_dot,
-    tab, tabs, theme,
+    Tone, empty_state, icon_tile, note, quiet_button, quiet_link, secondary_button, section,
+    section_title, segment, segments, sheet, small, status_dot, tab, tabs,
 };
 use labtether_ui_state::{
     DevicePart, DeviceView, HistoryWindow, NodeRecord, PartContent, ProcessSort,
 };
 
-use super::device_rows::{device_icon, problem_words, what_it_is};
+use super::device_rows::{device_icon, what_it_is};
 use super::devices::details::{page_buttons, section_beside_charts};
 use super::devices::{device_words, node_tone};
 use super::frame::PANEL_WIDTH;
+use super::heading::heading;
 use super::long_list::different_rows;
 use super::parts::{on_click, row_end};
 use super::{PageView, Ui, device_charts, device_lists, device_packages, device_services};
@@ -41,7 +41,7 @@ pub(super) fn render(
     } else {
         device_lists::nothing("Not connected")
     };
-    page.heading = Some(heading(ui, node, cx));
+    page.heading = Some(title(ui, node, cx));
     page.toolbar_if(toolbar(ui, view, node, cx))
 }
 
@@ -107,52 +107,19 @@ fn content(ui: &Ui, view: &DeviceView, node: &NodeRecord, cx: &Context<DesktopSh
     }
 }
 
-/// The way back, and below it the device with what it is, or what is wrong with it.
-fn heading(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Div {
+/// "Devices > pve01" with what it is, or what is wrong with it, and the buttons at the end.
+fn title(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Div {
     let back = quiet_link("device-view-back", "Devices")
         .on_click(on_click(cx, |shell, _, cx| shell.close_device_view(cx)));
-    let tone = node_tone(node);
-    let words = if matches!(tone, Tone::Warn | Tone::Bad) {
-        problem_words(tone).child(device_words(ui, node))
-    } else {
-        div().child(what_it_is(node, None))
+    let (tone, words) = match node_tone(node) {
+        tone @ (Tone::Warn | Tone::Bad) => (tone, device_words(ui, node)),
+        _ => (Tone::Neutral, what_it_is(node, None)),
     };
-    let back = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(4.0))
-        .text_meta()
-        .text_color(solid(theme().text2))
-        .child(back)
-        .child(icon(Icon::Right, 14.0, solid(theme().text3)));
-    let name = div()
-        .flex_1()
-        .min_w(px(0.0))
-        .child(
-            div()
-                .text_title()
-                .truncate()
-                .child(ui.state.device_name(&node.asset_id).to_owned()),
-        )
-        .child(div().text_meta().truncate().child(words));
-    div()
+    let picture = icon_tile(device_icon(node), 32.0, tone);
+    let name = ui.state.device_name(&node.asset_id).to_owned();
+    heading(back, Some(picture), name, Some((tone, words)))
         .debug_selector(|| "device-view".to_owned())
-        .flex()
-        .flex_none()
-        .flex_col()
-        .gap(px(8.0))
-        .child(back)
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(8.0))
-                .child(icon_tile(device_icon(node), 40.0, tone).mr(px(4.0)))
-                .child(name)
-                .children(page_buttons(ui, node, cx)),
-        )
+        .children(page_buttons(ui, node, cx))
 }
 
 /// The parts of the device, and below them what belongs to the open one.

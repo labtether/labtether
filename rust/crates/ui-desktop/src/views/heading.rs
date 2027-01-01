@@ -3,7 +3,7 @@
 use gpui::{Div, IntoElement, ParentElement, SharedString, Styled, div, px};
 use labtether_ui_kit::{Icon, TextStyles, Tone, icon, solid, theme};
 
-use super::super::parts::state_word;
+use super::parts::state_word;
 
 /// "Files > nas01", as on the page of a device: the way back, a picture, the name of what is
 /// open, and a word about it.

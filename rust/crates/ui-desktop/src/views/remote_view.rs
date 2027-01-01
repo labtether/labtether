@@ -13,9 +13,10 @@ use labtether_ui_kit::{
 use labtether_ui_state::{NodeRecord, Target, platform_label};
 
 use super::device_rows::{device_icon, problem_words};
+use super::heading::heading;
 use super::long_list::equal_rows;
 use super::parts::{close_panel, no_rows, on_click};
-use super::{PageView, Ui, files};
+use super::{PageView, Ui};
 use crate::DesktopShell;
 use crate::remote_view::RemoteScreen;
 use crate::remote_view::offer::{
@@ -36,7 +37,7 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
             let node = ui.state.node(&device.id);
             let picture = node.map(|node| icon_tile(device_icon(node), 32.0, Tone::Neutral));
             // Not a link: it would end the connection by a slip.
-            files::heading("Remote View", picture, device.name.clone(), None)
+            heading("Remote View", picture, device.name.clone(), None)
         });
         page.is_wide = true;
         return page;
@@ -78,7 +79,7 @@ pub(super) fn button(
     cx: &Context<DesktopShell>,
 ) -> Option<Stateful<Div>> {
     (offers_screen(node) && ui.state.can(READ)).then(|| {
-        small(secondary_button("device-remote-view", "Remote View"))
+        secondary_button("device-remote-view", "Remote View")
             .on_click(on_click(cx, move |shell, window, cx| {
                 shell.choose_screen(device.clone(), window, cx)
             }))

@@ -5,15 +5,16 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, list, px,
 };
 use labtether_ui_kit::{
-    Icon, TextStyles, Tone, empty_state, icon, note, quiet_link, secondary_button, segment,
-    segments, sheet, solid, theme,
+    Icon, TextStyles, Tone, empty_state, note, quiet_link, secondary_button, segment, segments,
+    sheet, solid, theme,
 };
 use labtether_ui_state::docker::{LOG_TAILS, LogLine, LogState, LogView};
 
 use crate::DesktopShell;
 use crate::clock::Clock;
+use crate::views::heading::heading;
 use crate::views::logo_row::logo_tile;
-use crate::views::parts::{DOT, on_click, state_word};
+use crate::views::parts::{DOT, on_click};
 use crate::views::{PageView, Ui};
 
 pub(super) fn render(ui: &Ui, log: &LogView, cx: &Context<DesktopShell>) -> PageView {
@@ -44,7 +45,7 @@ pub(super) fn render(ui: &Ui, log: &LogView, cx: &Context<DesktopShell>) -> Page
                 .child(rows.w_full().flex_1()),
         )
     };
-    page.heading = Some(heading(ui, log, cx));
+    page.heading = Some(title(ui, log, cx));
     page.toolbar(toolbar(ui, log, cx))
 }
 
@@ -85,7 +86,7 @@ fn row(line: &LogLine, times: bool, clock: &Clock) -> AnyElement {
 }
 
 /// "Containers > grafana", with its host and how the log does after it.
-fn heading(ui: &Ui, log: &LogView, cx: &Context<DesktopShell>) -> Div {
+fn title(ui: &Ui, log: &LogView, cx: &Context<DesktopShell>) -> Div {
     let back = quiet_link("log-close", "Containers")
         .on_click(on_click(cx, |shell, _, cx| shell.close_container_log(cx)));
     let (tone, state) = match &log.state {
@@ -103,37 +104,15 @@ fn heading(ui: &Ui, log: &LogView, cx: &Context<DesktopShell>) -> Div {
     let mut containers = ui.state.infra.containers.iter();
     let image = containers.find(|container| log.key.names(container));
     let image = image.map_or("", |container| &*container.image);
-    div()
-        .debug_selector(|| "container-log".to_owned())
-        .flex()
-        .flex_none()
-        .flex_row()
-        .items_center()
-        .gap(px(8.0))
-        .min_h(px(32.0))
-        .child(
-            div()
-                .flex_none()
-                .text_title()
-                .text_color(solid(theme().text3))
-                .child(back),
-        )
-        .child(icon(Icon::Right, 16.0, solid(theme().text3)))
-        .child(logo_tile([image, &*log.key.name], Icon::Containers, 32.0, tone).mx(px(2.0)))
-        .child(
-            div()
-                .min_w(px(0.0))
-                .text_title()
-                .truncate()
-                .child(log.key.name.clone()),
-        )
-        .child(
-            state_word(tone, format!("{}{DOT}{state}", log.host_name))
-                .pl(px(4.0))
-                .flex_1()
-                .min_w(px(0.0))
-                .truncate(),
-        )
+    let picture = logo_tile([image, &*log.key.name], Icon::Containers, 32.0, tone);
+    let words = format!("{}{DOT}{state}", log.host_name);
+    heading(
+        back,
+        Some(picture),
+        log.key.name.clone(),
+        Some((tone, words)),
+    )
+    .debug_selector(|| "container-log".to_owned())
 }
 
 fn toolbar(ui: &Ui, log: &LogView, cx: &Context<DesktopShell>) -> Div {

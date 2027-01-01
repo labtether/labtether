@@ -1,7 +1,6 @@
 //! Files: choose a device, walk through its folders, and look at one file or folder.
 
 mod dialog;
-mod heading;
 mod one_file;
 mod rows;
 mod transfers;
@@ -18,11 +17,11 @@ use labtether_ui_state::files::{FILES_FEATURE, FileQuestion, FilesState};
 use labtether_ui_state::{NodeRecord, Target, platform_label};
 
 pub(super) use dialog::{render as dialog, width};
-pub(super) use heading::heading;
 use one_file::details;
 use rows::{file_row, headings};
 
 use super::device_rows::{device_choice, device_icon};
+use super::heading::heading;
 use super::long_list::{Row, equal_rows};
 use super::parts::{no_rows, on_click, row_end};
 use super::{PageView, Ui};
@@ -43,10 +42,9 @@ pub(super) fn open_button(
     }
     let device = Target::new(&*node.asset_id, ui.state.device_name(&node.asset_id));
     Some(
-        small(secondary_button("device-files", "Files"))
-            .on_click(on_click(cx, move |shell, _, cx| {
-                shell.open_files_of(device.clone(), cx)
-            })),
+        secondary_button("device-files", "Files").on_click(on_click(cx, move |shell, _, cx| {
+            shell.open_files_of(device.clone(), cx)
+        })),
     )
 }
 

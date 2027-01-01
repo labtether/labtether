@@ -12,10 +12,11 @@ use labtether_ui_kit::{
 use labtether_ui_state::forms::{Form, RecordingForm, size_label};
 use labtether_ui_state::{HubAction, Target};
 
+use super::heading::heading;
 use super::long_list::equal_rows;
 use super::parts::{ActionMenu, form_button, no_rows, on_click, row_end};
 use super::recording_words::{detail, standing, title};
-use super::{PageView, Ui, files, forms};
+use super::{PageView, Ui, forms};
 use crate::DesktopShell;
 use crate::recording_player::RecordingPlayer;
 
@@ -84,14 +85,14 @@ fn open_player(ui: &Ui, player: &Entity<RecordingPlayer>, cx: &Context<DesktopSh
         }));
     let picture = icon_tile(kind_icon(recording), 32.0, Tone::Neutral);
     let started = ui.clock.short(recording.started_unix);
-    let heading = files::heading(
+    let title = heading(
         back,
         Some(picture),
         title(recording),
         Some((Tone::Neutral, started)),
     );
     let mut page = PageView::filling(player.clone());
-    page.heading = Some(heading);
+    page.heading = Some(title);
     page.is_wide = true;
     page
 }

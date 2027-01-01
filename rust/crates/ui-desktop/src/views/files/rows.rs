@@ -40,7 +40,7 @@ pub(super) fn headings(files: &FilesState, cx: &Context<DesktopShell>) -> Div {
         let sort = files.sort();
         let order = (sort.by == column).then(|| {
             let way = if sort.descending {
-                Icon::Down
+                Icon::ArrowDown
             } else {
                 Icon::Up
             };

@@ -13,7 +13,7 @@ const KEPT: &str = "Saved. Type a new one to replace it.";
 
 /// RMCP+ cipher suite choices shown in the IPMI form.
 pub const CIPHER_SUITES: [(u8, &str); 3] = [
-    (CIPHER_SUITE_AUTO, "Auto (17 -> 3)"),
+    (CIPHER_SUITE_AUTO, "Auto"),
     (CIPHER_SUITE_SHA256_AES128, "Suite 17"),
     (CIPHER_SUITE_SHA1_AES128, "Suite 3"),
 ];

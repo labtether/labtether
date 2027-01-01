@@ -67,8 +67,10 @@ hex colour.
   for what exists already (device, connection, console, channel).
 - **Main button of a form:** "Create" below a title with New, "Add" below a title with
   Add, "Save" for a change.
-- **Page of a device:** its tile, name and state with the buttons beside them, then tabs.
-  Charts stand in a grid, with the facts beside them or below in a narrow window.
+- **Page of one thing:** "Devices > pve01" with its tile and state, the buttons at the
+  end, then tabs. The same for an open folder, log, screen and recording.
+- **Page of a device:** charts stand in a grid, with the facts beside them, or below
+  them in a narrow window.
 - **Links:** in the rows of a list and beside a heading they are underlined only
   under the pointer. In the details of one thing they always are.
 - **Navigation:** one entry for each place. Pages that belong together are tabs

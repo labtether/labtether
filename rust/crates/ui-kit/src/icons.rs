@@ -51,6 +51,7 @@ pub enum Icon {
     Up,
     Right,
     Down,
+    ArrowDown,
     Plus,
     Storage,
     Laptop,
@@ -63,7 +64,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub(crate) const ALL: [Self; 37] = [
+    pub(crate) const ALL: [Self; 38] = [
         Self::Dashboard,
         Self::Alerts,
         Self::Devices,
@@ -92,6 +93,7 @@ impl Icon {
         Self::Up,
         Self::Right,
         Self::Down,
+        Self::ArrowDown,
         Self::Plus,
         Self::Storage,
         Self::Laptop,
@@ -133,6 +135,7 @@ impl Icon {
             Self::Up => "icons/up.svg",
             Self::Right => "icons/right.svg",
             Self::Down => "icons/down.svg",
+            Self::ArrowDown => "icons/arrow-down.svg",
             Self::Plus => "icons/plus.svg",
             Self::Storage => "icons/storage.svg",
             Self::Laptop => "icons/laptop.svg",
@@ -217,6 +220,7 @@ impl Icon {
             Self::Up => icon_svg!(r#"<path d="M12 19V5M6 11l6-6 6 6"/>"#),
             Self::Right => icon_svg!(r#"<path d="m9 6 6 6-6 6"/>"#),
             Self::Down => icon_svg!(r#"<path d="m7 10 5 5 5-5"/>"#),
+            Self::ArrowDown => icon_svg!(r#"<path d="M12 5v14M6 13l6 6 6-6"/>"#),
             Self::Plus => icon_svg!(r#"<path d="M12 5v14M5 12h14"/>"#),
             Self::Storage => icon_svg!(
                 r#"<path d="M21 12H3M5.8 5.4 3 12v5a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5l-2.8-6.6A2 2 0 0 0 16.4 4.2H7.6a2 2 0 0 0-1.8 1.2z"/><path d="M7 15.5h.01M10.5 15.5h.01"/>"#
