@@ -138,8 +138,8 @@ async fn run_bmc(
                     resp.extend_from_slice(&body[8..32]);
                     send_unauth(&sock, peer, PAYLOAD_OPEN_RESP, &resp).await;
                 } else {
-                    let mut resp = vec![body[0], 0x11, 0x00, 0x00];
-                    resp.extend_from_slice(&console_sid.to_le_bytes());
+                    // Real ones name the algorithm they lack and send nothing after that.
+                    let resp = [body[0], 0x04, 0x00, 0x00];
                     send_unauth(&sock, peer, PAYLOAD_OPEN_RESP, &resp).await;
                 }
             }
