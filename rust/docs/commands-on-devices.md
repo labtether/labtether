@@ -8,7 +8,7 @@ On Linux and macOS the agent runs as root, on Windows as the system account. A c
 
 | System | Commands |
 | --- | --- |
-| Linux and macOS | `uptime`, `uname`, `df`, `du`, `free`, `ps`, `top`, `journalctl`, `systemctl status`, `docker ps`, `docker images`, `ls`, `cat`, `grep`, `tail`, `head`, `whoami`, and `hostname` without arguments |
+| Linux and macOS | `uptime`, `uname`, `df`, `du`, `free`, `ps`, `top`, `journalctl`, `systemctl status`, `docker ps`, `docker images`, `ls`, `cat`, `grep`, `tail`, `head`, `whoami`, and `hostname` without arguments. macOS has no `free`, `journalctl` and `systemctl`. |
 | Windows | `systeminfo`, `tasklist`, `whoami`, `ipconfig`, `ipconfig /all`, `hostname`, `cmd /c ver`, `cmd /c echo` with plain words, `powershell -Command Get-Date` |
 
 Examples: `df -h`, `du -sh /var/log`, `docker ps -a`, `journalctl -u nginx -n 50`.
@@ -20,9 +20,10 @@ For every command, also one that you allow yourself:
 - It gets a small environment (such as `PATH`, `HOME` and the language), without the settings of the agent.
 - There is no shell. `|`, `>`, `<`, `&`, `;`, backticks and a second line are refused. Quotes keep words together.
 - When the agent stops or loses the Hub, the command stops too.
+- On macOS two things go on: a program that puts itself in a process group of its own, and a command whose agent was killed (`kill -9`) or crashed.
 - `shutdown`, `reboot`, `halt`, `poweroff` and `init` are refused as words in a command. To restart a device, use the button on its page.
 
-`cat`, `head`, `tail` and `grep` do not open password files, SSH keys, or the files with the access of the agent. `journalctl` cannot delete logs.
+`cat`, `head`, `tail` and `grep` do not open password files, SSH keys, whole disks (`/dev/sda`), or the files with the access of the agent. On Windows, start the path with its drive, for example `C:/logs/app.txt`. They refuse `/c/logs/app.txt` and network folders. `journalctl` cannot delete logs.
 
 A refused command says in the result of its run which setting is missing.
 
@@ -57,7 +58,7 @@ The file is `/etc/labtether/agent.env`, on Windows `C:\ProgramData\LabTether\age
 Put it in a script on the device, such as `/usr/local/bin/backup-photos`, and allow `=backup-photos` in the first list and `backup-photos` in the second. Nobody except root may be able to change the script:
 
 ```bash
-sudo chown root:root /usr/local/bin/backup-photos
+sudo chown 0:0 /usr/local/bin/backup-photos
 sudo chmod 755 /usr/local/bin/backup-photos
 ```
 

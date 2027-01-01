@@ -71,7 +71,7 @@ fn on_folder(command: &str, folder: &Path, version: &str) -> Result<String, Stri
             write(&folder.join(MANIFEST_NAME), &manifest.to_json())?;
             let count = manifest.files().len();
             Ok(format!(
-                "Listed {count} agent programs of {}.",
+                "Listed {count} programs of {}.",
                 manifest.version()
             ))
         }

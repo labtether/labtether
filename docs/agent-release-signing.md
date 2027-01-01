@@ -9,10 +9,11 @@ Hub.
 
 A release holds, next to the archives for people:
 
-- the agent programs, such as `labtether-agent-rs-3.0.1-linux-amd64`; the
-  installers download the same files
-- `agent-manifest.json`: the version and, for each program, its system,
-  processor, name, size and SHA-256
+- the agent programs, such as `labtether-agent-rs-3.0.1-linux-amd64`, and the
+  helpers for Remote View, such as `labtether-screen-helper-3.0.1-linux-amd64`;
+  the installers download the same files
+- `agent-manifest.json`: the version and, for each program, its kind (`agent` or
+  `screen-helper`), system, processor, name, size and SHA-256
 - `agent-manifest.json.sig`: the signatures on that list, one per key
 
 An agent takes a program when all of these are true:
@@ -24,7 +25,24 @@ An agent takes a program when all of these are true:
 - the program is for its system and processor and has the size and SHA-256 from
   the list
 
+A device that has the helper takes both programs or none. The agent checks the
+helper in the same way, replaces it together with itself and puts it back
+together with itself. Without a helper for its system and processor in the list
+there is no update for that device. A device without the helper does not get it.
+
 The rules are in `rust/crates/release-trust` and `rust/crates/agent/update`.
+
+## Changing the list
+
+Agents stay installed for years and read the lists of later releases. An agent
+leaves out every entry whose `kind`, `system` or `arch` it does not know, and
+every field that it does not know. So a later release can list more programs and
+say more about them, and older agents still update. An entry that an agent does
+know has to be complete and right, or the agent refuses the whole list.
+
+A change that an older agent must not overlook gets a new number in `schema`.
+Agents refuse a list with a number that they do not know, so the devices need a
+release in between that knows both.
 
 ## Before the first signed release
 
@@ -53,7 +71,7 @@ then sign every release, and losing one of them changes nothing for the devices.
 `rc.yml` builds the key tool at its start, in a job of its own. After the
 smoke tests it calls `rc-agent.yml` with the SHA-256 of that tool:
 
-1. `agent-programs` copies the agent programs of this run, after Apple and
+1. `agent-programs` copies the agents and helpers of this run, after Apple and
    Certum signed theirs, and writes the list. It cannot read a key.
 2. `sign-agent` runs only with `sign`, only from `main` and only in the
    environment `agent-release-signing`. It checks the SHA-256 of the list and of
@@ -61,7 +79,7 @@ smoke tests it calls `rc-agent.yml` with the SHA-256 of that tool:
    stdin. No program of the release runs there.
 
 The tool refuses to sign when the list does not match the programs, when a key
-is not in `trusted-keys.txt`, or when a program was built without that key.
+is not in `trusted-keys.txt`, or when an agent was built without that key.
 
 The programs, the list and the signature are part of the sealed candidate.
 `promote.yml` checks the signature again and builds nothing.

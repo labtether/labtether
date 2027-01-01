@@ -190,6 +190,13 @@ pub const BUILTIN_PROTECTED_READ_PATHS: &[&str] = &[
     "/etc/spwd.db",
 ];
 
+/// Where macOS keeps the passwords of its accounts and the keys of the system.
+pub const MACOS_PROTECTED_READ_PATHS: &[&str] = &[
+    "/var/db/dslocal/nodes",
+    "/var/db/SystemKey",
+    "/Library/Keychains",
+];
+
 /// Go's `allowedChildEnv` (`child_env.go`), in Go's (sorted) order. Names
 /// starting with `LC_` are also kept.
 pub const ALLOWED_CHILD_ENV: &[&str] = &[

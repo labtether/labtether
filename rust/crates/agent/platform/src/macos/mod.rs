@@ -47,5 +47,18 @@ pub fn kernel_release() -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// The one real path of a file. macOS also opens it through the data volume, `/.vol`, `/.nofollow`
+/// and `/.resolve`, and `realpath` does not follow those.
+pub fn real_path(path: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    use rustix::fs::{Mode, OFlags};
+    use std::os::unix::ffi::OsStringExt;
+
+    // A pipe without a writer must not hold the caller up.
+    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+    let file = rustix::fs::open(path, flags, Mode::empty())?;
+    let real = rustix::fs::getpath(&file)?;
+    Ok(std::ffi::OsString::from_vec(real.into_bytes()).into())
+}
+
 #[cfg(test)]
 mod tests;

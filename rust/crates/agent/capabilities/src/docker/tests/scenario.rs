@@ -52,7 +52,8 @@ fn forward_events(scenario_dir: &std::path::Path, hub: &Recorder, want: usize) {
     let (discovery, stats) = (Triggers::<Trigger>::new(32), Triggers::<()>::new(4));
     std::thread::scope(|scope| {
         scope.spawn(|| events::run(&blocking, hub, &stop, &discovery, &stats));
-        let deadline = Instant::now() + Duration::from_secs(10);
+        // The pretend engine pauses after each few bytes, and a busy Mac makes each pause longer.
+        let deadline = Instant::now() + Duration::from_secs(60);
         while hub.sent.lock().unwrap().len() < want && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }

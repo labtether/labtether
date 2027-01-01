@@ -15,7 +15,7 @@ use hyper::body::{Bytes, Incoming};
 use labtether_client_core::agent_updates::AgentRelease;
 use labtether_hub_db::unix_now;
 use labtether_release_trust::{
-    AgentFile, MANIFEST_NAME, MAX_MANIFEST_BYTES, MAX_SIGNATURE_BYTES, SIGNATURE_NAME,
+    AgentFile, Kind, MANIFEST_NAME, MAX_MANIFEST_BYTES, MAX_SIGNATURE_BYTES, SIGNATURE_NAME,
     SignedRelease, System, TrustError, TrustedKeys, parse_version, plain_version, verify,
 };
 use sha2::{Digest, Sha256};
@@ -195,7 +195,8 @@ impl ReleaseStore {
         let release = self.check().await?;
         let files = release.manifest.files().iter();
         let files: Vec<_> = files.filter(|file| file.system == system).collect();
-        if files.is_empty() {
+        // With the helpers for Remote View, which a device asks for when it has one.
+        if !files.iter().any(|file| file.kind == Kind::Agent) {
             return Err(format!(
                 "Release {} has no agent for {system}.",
                 self.0.version

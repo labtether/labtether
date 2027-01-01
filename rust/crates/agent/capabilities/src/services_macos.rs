@@ -41,6 +41,9 @@ const LIST_TIMEOUT: Duration = Duration::from_secs(15);
 #[cfg(target_os = "macos")]
 const ACTION_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The status of a service that ended because it was asked to (SIGTERM).
+const STOPPED: &str = "-15";
+
 /// Parses `launchctl list` output (`PID\tStatus\tLabel`) into sorted [`ServiceRow`]s.
 pub(crate) fn parse_launchctl_list(output: &[u8]) -> Vec<ServiceRow> {
     let text = lossy(output);
@@ -64,7 +67,7 @@ pub(crate) fn parse_launchctl_list(output: &[u8]) -> Vec<ServiceRow> {
         }
         let (active_state, sub_state) = if pid != "-" && pid.parse::<u32>().is_ok() {
             ("active", "running")
-        } else if status == "0" || status == "-" {
+        } else if matches!(status, "0" | "-" | STOPPED) {
             ("inactive", "dead")
         } else {
             ("failed", "failed")
@@ -228,9 +231,10 @@ mod tests {
             "412\t0\tcom.labtether.agent\n",
             "-\t0\tcom.apple.mdworker.shared\n",
             "-\t78\tcom.example.broken\n",
+            "-\t-15\tcom.example.stopped\n",
         );
         let rows = parse_launchctl_list(sample.as_bytes());
-        assert_eq!(rows.len(), 3);
+        assert_eq!(rows.len(), 4);
         assert_eq!(rows[0].name, "com.apple.mdworker.shared");
         assert_eq!(
             (rows[0].active_state.as_str(), rows[0].sub_state.as_str()),
@@ -241,9 +245,12 @@ mod tests {
             (rows[1].active_state.as_str(), rows[1].sub_state.as_str()),
             ("failed", "failed")
         );
-        assert_eq!(rows[2].name, "com.labtether.agent");
+        // Stopped by a person, which is no failure.
+        assert_eq!(rows[2].name, "com.example.stopped");
+        assert_eq!(rows[2].active_state, "inactive");
+        assert_eq!(rows[3].name, "com.labtether.agent");
         assert_eq!(
-            (rows[2].active_state.as_str(), rows[2].sub_state.as_str()),
+            (rows[3].active_state.as_str(), rows[3].sub_state.as_str()),
             ("active", "running")
         );
 

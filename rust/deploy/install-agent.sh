@@ -422,19 +422,20 @@ if [ "${REMOTE_VIEW}" -eq 1 ]; then
   download "${DOWNLOAD_URL}/${HELPER_PROGRAM}" "${TMP_DIR}/${HELPER_PROGRAM}"
   verify_checksum "${TMP_DIR}/SHA256SUMS" "${TMP_DIR}/${HELPER_PROGRAM}" "${HELPER_PROGRAM}"
 fi
-# Install first: /tmp may not allow programs to run.
-install -d -m 0755 "${INSTALL_DIR}"
+# Install first: /tmp may not allow programs to run. macOS makes the folders above it with the
+# umask, and the screen helper runs as the person at the Mac, who must be able to open them.
+(umask 022 && install -d -m 0755 "${INSTALL_DIR}")
 install -m 0755 "${TMP_DIR}/${PROGRAM}" "${BIN_DEST}.new"
 if [ "${REMOTE_VIEW}" -eq 1 ]; then install -m 0755 "${TMP_DIR}/${HELPER_PROGRAM}" "${HELPER_DEST}.new"; fi
 if ! "${BIN_DEST}.new" help status >/dev/null 2>&1; then
-  rm -f "${BIN_DEST}.new"
+  rm -f "${BIN_DEST}.new" "${HELPER_DEST}.new"
   die "Agent ${VERSION} is too old for this script. Give a newer --version."
 fi
 if [ -n "${CA_CERT}" ]; then
   cp "${CA_CERT}" "${CA_NEW}"
 elif [ -n "${CA_FINGERPRINT}" ]; then
   if ! "${BIN_DEST}.new" trust-hub --hub-url "${HUB_URL}" --fingerprint "${CA_FINGERPRINT}" --out "${CA_NEW}"; then
-    rm -f "${BIN_DEST}.new"
+    rm -f "${BIN_DEST}.new" "${HELPER_DEST}.new"
     die "Nothing was installed."
   fi
 fi
@@ -477,6 +478,8 @@ stop_screen_helper
 if [ "${REMOTE_VIEW}" -eq 1 ]; then
   mv -f "${HELPER_DEST}.new" "${HELPER_DEST}"
   install_screen_helper
+else
+  rm -f "${HELPER_DEST}" "${SCREEN_AUTOSTART}" "${SCREEN_PLIST}"
 fi
 STOPPED=0
 start_service || die "The agent is installed but its service did not start. Log: ${LOG_COMMAND}"

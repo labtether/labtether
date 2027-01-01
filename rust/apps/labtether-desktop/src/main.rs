@@ -3,6 +3,9 @@
 // Without this Windows opens a black console window behind the app.
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+#[cfg(target_os = "macos")]
+mod mac_menu;
+
 use gpui::{
     App, AppContext, Bounds, QuitMode, TitlebarOptions, WindowBounds, WindowOptions, px, size,
 };
@@ -76,6 +79,8 @@ fn main() {
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
             register_keybindings(cx);
+            #[cfg(target_os = "macos")]
+            mac_menu::set(cx);
             let opening = cx.open_window(window_options(cx), |window, cx| {
                 cx.new(|cx| DesktopShell::open(startup, window, cx))
             });

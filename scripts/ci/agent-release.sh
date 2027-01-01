@@ -29,25 +29,31 @@ cmd_require_key() {
     || fail "${KEYS_FILE} has no key. The owner runs scripts/release/new-agent-key.sh first."
 }
 
-# Copies the agent programs of this run under the names that agents and the Hub look for.
+# Copies the agents and their helpers for Remote View of this run under the names that agents
+# and the Hub look for.
 cmd_collect() {
-  local out="dist/agent" mac="dist/rust-darwin-universal" win="dist/rust-windows-xwin-amd64" start
+  local out="dist/agent" mac="dist/rust-darwin-universal" win="dist/rust-windows-xwin-amd64"
+  local program start kind
   if [[ "${SIGN}" == "true" ]]; then
     mac="dist/rust-darwin-universal-signed"
     win="dist/rust-windows-signed"
   fi
-  start="${out}/labtether-agent-rs-${VERSION#v}"
   rm -rf "${out}"
   mkdir -p "${out}"
-  cp dist/rust-linux-amd64/labtether-agent-rs "${start}-linux-amd64"
-  cp dist/rust-linux-arm64/labtether-agent-rs "${start}-linux-arm64"
-  cp "${mac}/labtether-agent-rs" "${start}-macos-universal"
-  cp "${win}/labtether-agent-rs.exe" "${start}-windows-amd64.exe"
+  for program in labtether-agent-rs labtether-screen-helper; do
+    start="${out}/${program}-${VERSION#v}"
+    cp "dist/rust-linux-amd64/${program}" "${start}-linux-amd64"
+    cp "dist/rust-linux-arm64/${program}" "${start}-linux-arm64"
+    cp "${mac}/${program}" "${start}-macos-universal"
+    cp "${win}/${program}.exe" "${start}-windows-amd64.exe"
+  done
   check_key_tool "${KEY_TOOL}"
   "${KEY_TOOL}" manifest --folder "${out}" --version "${VERSION}"
   cat "${out}/${MANIFEST}"
-  [[ "$(jq '.files | length' "${out}/${MANIFEST}")" == 4 ]] \
-    || fail "The list does not have the four agent programs."
+  for kind in agent screen-helper; do
+    [[ "$(jq --arg kind "${kind}" '[.files[] | select(.kind == $kind)] | length' \
+      "${out}/${MANIFEST}")" == 4 ]] || fail "The list does not have four programs of kind ${kind}."
+  done
   echo "manifest_sha256=$(sha256_of "${out}/${MANIFEST}")" >> "${GITHUB_OUTPUT}"
 }
 
