@@ -13,6 +13,7 @@ use labtether_ui_state::{
     title_case,
 };
 
+use super::device_rows::Columns;
 use super::long_list::{Row, equal_rows};
 use super::parts::{ActionMenu, DOT, one_line, row_end};
 use super::{PageView, Ui};
@@ -138,15 +139,16 @@ fn process_row(
         .child(end_cell(MENU_WIDTH).children(menu.filter(|_| !is_stopping)))
 }
 
-pub(super) fn disks(mounts: &[MountRecord]) -> PageView {
+pub(super) fn disks(ui: &Ui, mounts: &[MountRecord]) -> PageView {
     if mounts.is_empty() {
         return nothing("No disks");
     }
+    let bars = Columns::for_width(ui.page_width);
     let columns = [
         Column::Number("Size", SIZE_WIDTH),
         Column::Number("Used", SIZE_WIDTH),
         Column::Number("Free", SIZE_WIDTH),
-        Column::Number("Use", SHARE_WIDTH),
+        bars.column("Full"),
     ];
     let rows = mounts.iter().map(|mount| {
         let detail = joined([&mount.device, &mount.fs_type]);
@@ -155,7 +157,7 @@ pub(super) fn disks(mounts: &[MountRecord]) -> PageView {
             .child(number_cell(SIZE_WIDTH, format_byte_size(mount.total)))
             .child(number_cell(SIZE_WIDTH, format_byte_size(mount.used)))
             .child(number_cell(SIZE_WIDTH, format_byte_size(mount.available)))
-            .child(number_cell(SHARE_WIDTH, format!("{:.0}%", mount.use_pct)))
+            .child(bars.share(mount.use_pct))
     });
     PageView::new(
         sheet()

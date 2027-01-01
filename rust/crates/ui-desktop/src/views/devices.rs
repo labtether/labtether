@@ -1,6 +1,6 @@
 //! Devices: the list, problems first.
 
-mod details;
+pub(super) mod details;
 
 use gpui::{Context, Div, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px};
 use labtether_ui_kit::{Tone, empty_state, primary_button, segment, segments};
@@ -54,7 +54,7 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
         chosen.unwrap_or_default().to_owned(),
         state
             .selected_node()
-            .map(|node| details::details(ui, node, cx)),
+            .map(|node| details::panel(ui, node, cx)),
     )
 }
 

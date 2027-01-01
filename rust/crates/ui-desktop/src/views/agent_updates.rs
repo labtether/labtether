@@ -37,24 +37,18 @@ pub(super) fn settings_section(ui: &Ui, cx: &Context<DesktopShell>) -> Option<Di
                 hub_button(ui, "stop-agent-update", action, ButtonKind::Secondary, cx)
             });
             key_value(label, with_button(words, stop))
-        }))
-        .children(
-            by_version(updates)
-                .into_iter()
-                .map(|group| key_value(group.label, group.devices)),
-        );
-    let elsewhere = updated_elsewhere(updates);
-    let facts = facts.children((!elsewhere.is_empty()).then(|| {
-        let groups = elsewhere.into_iter();
-        key_value(
-            "Not from here",
-            lines().children(groups.map(|group| {
-                lines()
-                    .child(group.devices)
-                    .child(div().text_meta().child(group.label))
-            })),
-        )
-    }));
+        }));
+    let versions = by_version(updates).into_iter();
+    let versions: Vec<Div> = versions
+        .map(|group| group_lines(group.label, group.devices))
+        .collect();
+    let elsewhere = updated_elsewhere(updates).into_iter();
+    let elsewhere: Vec<Div> = elsewhere
+        .map(|group| group_lines(group.devices, group.label))
+        .collect();
+    let facts = facts
+        .children(groups("Versions", versions))
+        .children(groups("By hand", elsewhere));
     let facts = if updates.devices.is_empty() {
         facts.child(note("No agent has checked in since the Hub started.").px(px(0.0)))
     } else {
@@ -64,6 +58,19 @@ pub(super) fn settings_section(ui: &Ui, cx: &Context<DesktopShell>) -> Option<Di
         section_title("Agent updates").children(update),
         facts,
     ))
+}
+
+fn groups(label: &'static str, groups: Vec<Div>) -> Option<Div> {
+    (!groups.is_empty()).then(|| key_value(label, lines().gap(px(8.0)).children(groups)))
+}
+
+fn group_lines(name: String, detail: String) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .whitespace_normal()
+        .child(name)
+        .child(div().text_meta().child(detail))
 }
 
 fn lines() -> Div {

@@ -81,7 +81,6 @@ fn service_row(
         .as_ref()
         .map_or(state.label(), |action| action.busy_label());
     list_row(format!("device-service-row-{name}"))
-        .child(row_dot(tone))
         .child(one_line(name.clone(), service.description.clone()))
         .child(state_word(tone, word).w(px(STATE_WIDTH)))
         .child(
