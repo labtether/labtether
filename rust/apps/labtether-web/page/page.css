@@ -1,6 +1,17 @@
-html, body { height: 100%; margin: 0; overflow: hidden; background: #0a0a0c; color: #ededef; }
-#start, noscript p { position: fixed; inset: 0; margin: auto; height: 3em; padding: 0 1em; text-align: center; font: 15px/1.5 system-ui, sans-serif; }
-canvas { position: relative; }
+/* The colours and sizes of the app, so that nothing jumps when it takes over. */
+:root { color-scheme: dark; --canvas: #0a0a0c; --text: #ededef; --quiet: #8b8b94; --line: #2a2a30; --hover: #1a1a1d; --focus: #d6006f; }
+:root[data-theme="light"] { color-scheme: light; --canvas: #f6f6f7; --text: #18181b; --quiet: #686871; --line: #e4e4e8; --hover: #ededee; --focus: #e0007a; }
 @media (prefers-color-scheme: light) {
-  html, body { background: #f6f6f7; color: #18181b; }
+  :root:not([data-theme="dark"]) { color-scheme: light; --canvas: #f6f6f7; --text: #18181b; --quiet: #686871; --line: #e4e4e8; --hover: #ededee; --focus: #e0007a; }
 }
+html, body { height: 100%; margin: 0; overflow: hidden; background: var(--canvas); color: var(--text); }
+main { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 16px; font: 13px/18px system-ui, sans-serif; text-align: center; }
+h1 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 24px; font-weight: 600; line-height: 32px; }
+p { max-width: 380px; margin: 0; color: var(--quiet); text-wrap: balance; }
+button { height: 32px; margin-top: 14px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: none; color: inherit; font: 500 14px/20px system-ui, sans-serif; cursor: pointer; }
+button:hover { background: var(--hover); }
+button:focus-visible { border-color: var(--focus); outline: none; }
+button[hidden] { display: none; }
+.stopped p { color: var(--text); font-size: 14px; line-height: 20px; }
+canvas { position: relative; }
+@media (scripting: none) { #start { display: none; } }

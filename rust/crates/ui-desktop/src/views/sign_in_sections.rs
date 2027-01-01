@@ -1,17 +1,18 @@
 //! The parts of the Security page about signing in.
 
-use gpui::{Context, Div, ParentElement, StatefulInteractiveElement, Styled, px};
+use gpui::{Context, Div, ParentElement, StatefulInteractiveElement, Styled, div, px};
 use labtether_client_core::sso::SsoSettings;
 use labtether_client_core::two_factor::{SessionSummary, TwoFactorStatus};
 use labtether_ui_kit::{
-    ButtonKind, key_value, note, secondary_button, section, section_title, sheet, small, tall_row,
-    two_lines,
+    ButtonKind, Tone, key_value, note, secondary_button, section, section_title, sheet, small,
+    tall_row, two_lines,
 };
 use labtether_ui_state::forms::Form;
 use labtether_ui_state::forms::sign_in::SignInForm;
 use labtether_ui_state::{HubAction, SignInAction, Target, title_case};
 
 use super::Ui;
+use super::device_rows::problem_words;
 use super::forms::problem;
 use super::parts::{form_button, hub_button, on_click, row_end};
 use crate::DesktopShell;
@@ -49,9 +50,9 @@ fn two_factor(ui: &Ui, status: &TwoFactorStatus, cx: &Context<DesktopShell>) -> 
         return section(title, sheet().child(row.child(words).child(set_up)));
     }
     let left = match status.recovery_codes_left {
-        0 => "No recovery codes left".to_owned(),
-        1 => "1 recovery code left".to_owned(),
-        left => format!("{left} recovery codes left"),
+        0 => problem_words(Tone::Warn).child("No recovery codes left"),
+        1 => div().child("1 recovery code left"),
+        left => div().child(format!("{left} recovery codes left")),
     };
     let since = status
         .enabled_unix

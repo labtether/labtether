@@ -19,30 +19,53 @@ use crate::DesktopShell;
 use crate::appearance::{Appearance, FOLLOWS_SYSTEM};
 use crate::keybindings::shortcut_list;
 
+/// Two blocks fit beside each other from here on.
+const TWO_BLOCKS: f32 = 760.0;
+
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
-    let updates = ui.state.admin.agent_updates.as_ref();
-    let hub_version = updates.map(|updates| updates.hub_version.clone());
     PageView::new(
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .gap(px(28.0))
-            .child(section(section_title("Hub connection"), hub(ui, cx)))
+        column()
+            .child(section(
+                section_title("Hub connection").children(hub_buttons(ui, cx)),
+                hub(ui, cx),
+            ))
             .children(super::connections::list(ui, cx))
             .children(super::consoles::list(ui, cx))
             .children(super::tailscale::settings_section(ui, cx))
             .children(channels::sections(ui, cx))
             .children(agent_updates::settings_section(ui, cx))
-            .child(section(section_title("Appearance"), appearance(ui, cx)))
-            .child(section(section_title("Keyboard shortcuts"), shortcuts(cx)))
-            .child(section(
-                section_title("About"),
-                facts()
-                    .children(hub_version.map(|version| key_value("Hub version", version)))
-                    .child(key_value("App version", ui.version.to_owned())),
-            )),
+            .child(this_app(ui, cx)),
     )
+}
+
+fn column() -> Div {
+    div().flex().flex_col().flex_none().gap(px(28.0))
+}
+
+/// What is about this app and not about the Hub.
+fn this_app(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
+    let updates = ui.state.admin.agent_updates.as_ref();
+    let hub_version = updates.map(|updates| updates.hub_version.clone());
+    let look = section(section_title("Appearance"), appearance(ui, cx));
+    let about = section(
+        section_title("About"),
+        facts()
+            .children(hub_version.map(|version| key_value("Hub version", version)))
+            .child(key_value("App version", ui.version.to_owned())),
+    );
+    let keys = section(section_title("Keyboard shortcuts"), shortcuts(cx));
+    if ui.page_width < TWO_BLOCKS {
+        return column().child(look).child(keys).child(about);
+    }
+    let half = || column().flex_1().min_w(px(0.0));
+    div()
+        .flex()
+        .flex_none()
+        .flex_row()
+        .items_start()
+        .gap(px(24.0))
+        .child(half().child(look).child(about))
+        .child(half().child(keys))
 }
 
 fn facts() -> Div {
@@ -84,19 +107,7 @@ fn hub(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
         (None, true) => Some("Set"),
         (None, false) => Some("Not set"),
     };
-    let sign_out = state.settings.username.as_ref().and_then(|_| {
-        let hub = Target::new("", hub_name(&state.settings.hub_url));
-        hub_button(
-            ui,
-            "sign-out",
-            HubAction::SignOut(hub),
-            ButtonKind::Secondary,
-            cx,
-        )
-    });
-    let reconnect = small(secondary_button("reconnect-button", "Reconnect"))
-        .on_click(on_click(cx, |shell, _, cx| shell.refresh(cx)));
-    let sheet = facts()
+    facts()
         .child(key_value("Hub address", state.settings.hub_url.clone()))
         .child(key_value("Status", status))
         .children(
@@ -119,35 +130,39 @@ fn hub(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
                 .ca_fingerprint
                 .clone()
                 .map(|fingerprint| ca_fingerprint(fingerprint, cx)),
-        );
-    if state.settings.from_environment {
-        return sheet
-            .child(note("Set by LABTETHER_HUB_URL on this computer.").px(px(0.0)))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap(px(8.0))
-                    .pt(px(6.0))
-                    .child(reconnect)
-                    .children(sign_out),
-            );
+        )
+        .when(state.settings.from_environment, |sheet| {
+            sheet.child(note("Set by LABTETHER_HUB_URL on this computer.").px(px(0.0)))
+        })
+}
+
+/// What can be done about the connection, in the place where every section has its buttons.
+fn hub_buttons(ui: &Ui, cx: &Context<DesktopShell>) -> Option<Div> {
+    let settings = &ui.state.settings;
+    if !ui.state.has_hub() {
+        return None;
     }
-    sheet.child(
+    // In a browser it is the Hub that sent the page.
+    let may_edit = !settings.from_environment && !cfg!(target_family = "wasm");
+    let edit = may_edit.then(|| {
+        small(secondary_button("edit-connection", "Edit"))
+            .on_click(on_click(cx, |shell, window, cx| {
+                shell.edit_connection(window, cx)
+            }))
+    });
+    let reconnect = small(secondary_button("reconnect-button", "Reconnect"))
+        .on_click(on_click(cx, |shell, _, cx| shell.refresh(cx)));
+    let sign_out = settings.username.as_ref().and_then(|_| {
+        let hub = HubAction::SignOut(Target::new("", hub_name(&settings.hub_url)));
+        hub_button(ui, "sign-out", hub, ButtonKind::Secondary, cx)
+    });
+    Some(
         div()
             .flex()
+            .flex_none()
             .flex_row()
             .gap(px(8.0))
-            .pt(px(8.0))
-            // In a browser it is the Hub that sent the page.
-            .when(!cfg!(target_family = "wasm"), |row| {
-                row.child(
-                    small(secondary_button("edit-connection", "Edit"))
-                        .on_click(on_click(cx, |shell, window, cx| {
-                            shell.edit_connection(window, cx)
-                        })),
-                )
-            })
+            .children(edit)
             .child(reconnect)
             .children(sign_out),
     )
