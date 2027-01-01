@@ -7,7 +7,7 @@ use gpui::{
 use labtether_ui_kit::{TextStyles, Tone, empty_state, list_row, segment, segments};
 use labtether_ui_state::{AuditFilter, AuditLogItem, AuditOutcome};
 
-use super::audit_words::sentence;
+use super::audit_words::{reason, sentence};
 use super::long_list::{Row, different_rows};
 use super::parts::{no_rows, on_click, row_dot, state_word};
 use super::{PageView, Ui, recordings};
@@ -24,7 +24,13 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
             if admin.audit_logs.is_empty() {
                 empty_state("Nothing recorded yet", "")
             } else {
-                empty_state("No matches", "")
+                empty_state(
+                    match admin.audit_logs.filter() {
+                        AuditFilter::Failed => "Nothing failed",
+                        AuditFilter::All | AuditFilter::Denied => "Nothing denied",
+                    },
+                    "",
+                )
             }
         };
         PageView::new(no_rows(ui, empty, cx))
@@ -44,7 +50,8 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
             },
         ))
     });
-    page.toolbar(recordings::tabs(ui, cx).child(segments().children(choices)))
+    let tabs = recordings::tabs(ui, cx).justify_between();
+    page.toolbar(tabs.child(segments().children(choices)))
 }
 
 /// The entry, below the name of its day when it is the first of that day.
@@ -83,25 +90,34 @@ fn row(ui: &Ui, entry: &AuditLogItem) -> impl IntoElement {
         Some(AuditOutcome::Failed) => Some("Failed"),
         Some(AuditOutcome::Allowed) | None => None,
     };
+    let sentence = sentence(ui.state, entry);
+    let reason = refused
+        .and_then(|_| reason(entry))
+        .filter(|reason| !sentence.contains(reason))
+        .map(|reason| div().text_meta().child(reason.to_owned()));
     let time: Div = div()
         .flex_none()
         .w(px(44.0))
+        .pt(px(1.0))
         .text_meta()
         .child(ui.clock.time_of_day(entry.timestamp_unix));
+    let tone = match refused {
+        Some(_) => Tone::Bad,
+        None => Tone::Ok,
+    };
+    // Who did what to which device can be long, and its end matters.
     list_row(format!("audit-row-{}", entry.id))
-        .child(row_dot(if refused.is_some() {
-            Tone::Bad
-        } else {
-            Tone::Ok
-        }))
+        .items_start()
+        .py(px(7.0))
+        .child(div().pt(px(6.0)).child(row_dot(tone)))
         .child(time)
         .child(
             div()
                 .flex_1()
                 .min_w(px(0.0))
                 .text_body()
-                .truncate()
-                .child(sentence(ui.state, entry)),
+                .child(sentence)
+                .children(reason),
         )
-        .children(refused.map(|word| state_word(Tone::Bad, word)))
+        .children(refused.map(|word| state_word(Tone::Bad, word).pt(px(1.0))))
 }

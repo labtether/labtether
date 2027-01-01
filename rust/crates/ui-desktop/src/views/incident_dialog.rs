@@ -14,7 +14,9 @@ use labtether_ui_state::Dialog;
 use labtether_ui_state::incidents::{IncidentDialog, IncidentForm, SEVERITIES, severity_label};
 
 use super::Ui;
+use super::channel_form::scrolling;
 use super::forms::{column, problem, tick_row};
+use super::incident_words::device_names;
 use super::parts::on_click;
 use crate::DesktopShell;
 use crate::incidents::IncidentInputs;
@@ -23,11 +25,18 @@ use crate::keybindings::FORM_CONTEXT;
 pub(super) const WIDTH: f32 = 520.0;
 const ROW: f32 = 36.0;
 const DEVICES_HEIGHT: f32 = 180.0;
-const FOLLOW_UPS_HEIGHT: f32 = 200.0;
 
 pub(super) fn render(ui: &Ui, open: &IncidentDialog, cx: &Context<DesktopShell>) -> Div {
-    let content = ui.inputs.incident.as_ref().map(|inputs| match &open.form {
-        IncidentForm::New | IncidentForm::Facts(_) => facts(ui, open, inputs, cx),
+    let inputs = ui.inputs.incident.as_ref();
+    let is_review = matches!(open.form, IncidentForm::Review(_));
+    // An error while the title is empty is about the title, and stands below it.
+    let has_title = inputs.is_none_or(|it| !it.title.read(cx).text().trim().is_empty());
+    let (title_error, error) = match open.error.clone() {
+        error if is_review || has_title => (None, error),
+        error => (error, None),
+    };
+    let content = inputs.map(|inputs| match &open.form {
+        IncidentForm::New | IncidentForm::Facts(_) => facts(ui, open, inputs, title_error, cx),
         IncidentForm::Review(_) => review(inputs),
     });
     let submit = primary_button("incident-submit", open.submit_label());
@@ -42,8 +51,9 @@ pub(super) fn render(ui: &Ui, open: &IncidentDialog, cx: &Context<DesktopShell>)
         .debug_selector(|| "incident-dialog".to_owned())
         .key_context(FORM_CONTEXT)
         .w(px(WIDTH))
-        .children(content)
-        .children(open.error.clone().map(problem))
+        .min_h(px(0.0))
+        .children(content.map(scrolling))
+        .children(error.map(problem))
         .child(
             dialog_footer()
                 .child(
@@ -60,6 +70,7 @@ fn facts(
     ui: &Ui,
     open: &IncidentDialog,
     inputs: &IncidentInputs,
+    title_error: Option<String>,
     cx: &Context<DesktopShell>,
 ) -> Div {
     let severities = SEVERITIES.map(|severity| {
@@ -72,7 +83,7 @@ fn facts(
         ))
     });
     column()
-        .child(field_label("Title", inputs.title.clone()))
+        .child(field_label("Title", inputs.title.clone()).children(title_error.map(problem)))
         .child(field_label("Description", inputs.summary.clone()))
         .child(field_label(
             "Severity",
@@ -84,10 +95,11 @@ fn facts(
 /// Every device with a tick for the chosen ones. Only the rows in view are built.
 fn devices(ui: &Ui, open: &IncidentDialog, cx: &Context<DesktopShell>) -> Div {
     let count = ui.state.nodes.len();
-    let label = match open.devices.len() {
-        0 => "Devices".to_owned(),
-        1 => "Devices, 1 chosen".to_owned(),
-        chosen => format!("Devices, {chosen} chosen"),
+    // The list is longer than its window, so the label says what is ticked.
+    let label = match device_names(ui.state, &open.devices) {
+        _ if open.devices.is_empty() => "Devices".to_owned(),
+        Some(names) => format!("Devices: {names}"),
+        None => format!("Devices: {} chosen", open.devices.len()),
     };
     if count == 0 {
         return field_label(label, note("No devices yet").px(px(0.0)));
@@ -131,12 +143,9 @@ fn device(shell: &DesktopShell, index: usize, cx: &Context<DesktopShell>) -> Opt
 
 fn review(inputs: &IncidentInputs) -> Div {
     let follow_ups = div()
-        .id("incident-follow-ups")
         .flex()
         .flex_col()
         .gap(px(6.0))
-        .max_h(px(FOLLOW_UPS_HEIGHT))
-        .overflow_y_scroll()
         .children(inputs.follow_ups.iter().cloned());
     column()
         .child(field_label("Root cause", inputs.root_cause.clone()))

@@ -2,6 +2,7 @@
 
 use labtether_ui_state::{AuditLogItem, AuditOutcome, DesktopState};
 
+use self::targets::target;
 use super::file_words;
 use super::words::event_words;
 use super::{
@@ -9,10 +10,10 @@ use super::{
     recording_words,
 };
 
+mod targets;
+
 /// The actor that the Hub writes for its own API token.
 const HUB_TOKEN: &str = "api-token";
-/// Docker's short form of a container ID.
-const SHORT_ID: usize = 12;
 
 /// One line of the audit log.
 pub(super) fn sentence(state: &DesktopState, entry: &AuditLogItem) -> String {
@@ -38,12 +39,25 @@ pub(super) fn sentence(state: &DesktopState, entry: &AuditLogItem) -> String {
         };
     };
     let target = if target.is_empty() { thing } else { &target };
-    match entry.outcome {
+    let line = match entry.outcome {
         Some(AuditOutcome::Denied | AuditOutcome::Failed) => {
             format!("{who} could not {}", tried.replace("{}", target))
         }
         Some(AuditOutcome::Allowed) | None => format!("{who} {}", did.replace("{}", target)),
-    }
+    };
+    // Without a name, such as "alice created the API key".
+    line.trim_end().to_owned()
+}
+
+/// Why something was refused or did not work, without what its sentence says already. Not every
+/// entry has a reason: some keep the name of their target there.
+pub(super) fn reason(entry: &AuditLogItem) -> Option<&str> {
+    let summary = entry.summary.trim();
+    let asked = summary.split_once(" could not ");
+    let reason = asked.and_then(|(_, rest)| Some(rest.split_once(": ")?.1));
+    let reason = reason.unwrap_or(summary);
+    // These are the Hub's own codes for what the agent does.
+    (!reason.is_empty() && !reason.starts_with("sysop.")).then_some(reason)
 }
 
 fn whole_sentence(entry: &AuditLogItem, who: &str, target: &str) -> Option<String> {
@@ -239,150 +253,6 @@ pub(super) fn actor(state: &DesktopState, id: &str) -> String {
     }
 }
 
-/// What an entry is about, by name. Empty when only an ID is left of it.
-fn target(state: &DesktopState, entry: &AuditLogItem) -> String {
-    let id = entry.target.as_str();
-    let device = || state.device_name(id).to_owned();
-    if let Some(target) = recording_words::audit_target(state, entry) {
-        return target;
-    }
-    // On a failure the summary is the reason, such as "nas01 could not stop nginx: ...".
-    let asked = if entry.outcome == Some(AuditOutcome::Allowed) {
-        Some(entry.summary.as_str())
-    } else {
-        let reason = entry.summary.split_once(" could not ");
-        reason.and_then(|(_, rest)| Some(rest.split_once(": ")?.0))
-    };
-    let summary = |prefix: &str| {
-        let rest = asked?.strip_prefix(prefix)?.trim();
-        (!rest.is_empty()).then(|| rest.to_owned())
-    };
-    let on_device = |what: Option<String>, other: &str| {
-        format!("{} on {}", what.as_deref().unwrap_or(other), device())
-    };
-    match entry.event.as_str() {
-        "service.start" => on_device(summary("start "), "a service"),
-        "service.stop" => on_device(summary("stop "), "a service"),
-        "service.restart" => on_device(summary("restart "), "a service"),
-        "process.kill" => on_device(summary("stop "), "a process"),
-        "packages.install" => on_device(summary("install "), "packages"),
-        "packages.update" => on_device(summary("update "), "packages"),
-        "device.command" => {
-            let command = Some(entry.summary.trim());
-            // These are the Hub's own codes for what the agent does.
-            let command = command.filter(|it| !it.is_empty() && !it.starts_with("sysop."));
-            on_device(command.map(str::to_owned), "a command")
-        }
-        event if event.starts_with("container.") => container(state, id),
-        event if audit_connections::words(event).is_some() => id.to_owned(),
-        event if audit_records::words(event).is_some() => {
-            audit_records::target(state, entry).unwrap_or_default()
-        }
-        event if event.starts_with("image.") || event.starts_with("stack.") => id.to_owned(),
-        "setting.update" => id.replace(['.', '_'], " "),
-        "agent.update.start"
-        | "agent.update.stop"
-        | "docker.host.added"
-        | "docker.host.removed"
-        | "auth.login"
-        | "auth.login.blocked"
-        | "auth.token.blocked" => id.to_owned(),
-        event if audit_sign_in::names_its_user(event) => entry.summary.clone(),
-        // The Hub stores its own name here.
-        "backup.restore" => String::new(),
-        "notification.phone.add" | "notification.phone.delete" => String::new(),
-        "alert.silence.created" | "alert.silence.ended" => match state.node(id) {
-            Some(_) => device(),
-            None => named_elsewhere(state, id).unwrap_or_default(),
-        },
-        event if names_its_target(event) => entry.summary.trim().to_owned(),
-        event if event.starts_with("incident.") => entry.summary.trim().to_owned(),
-        "group.update" | "maintenance.start" | "maintenance.end" | "action.run"
-        | "schedule.run" | "webhook.test" | "notification.test" | "update_plan.run" => {
-            let (infra, jobs) = (&state.infra, &state.automation);
-            let mut groups = infra.groups.iter().map(|it| (&it.id, &it.name));
-            let mut actions = jobs.actions.iter().map(|it| (&it.id, &it.name));
-            let mut schedules = jobs.schedules.iter().map(|it| (&it.id, &it.name));
-            let mut webhooks = jobs.webhooks.iter().map(|it| (&it.id, &it.name));
-            let channels = state.channels.iter().flat_map(|it| &it.channels);
-            let mut channels = channels.map(|it| (&it.id, &it.name));
-            let is_it = |(known, _): &(&String, &String)| *known == id;
-            groups
-                .find(is_it)
-                .or_else(|| actions.find(is_it))
-                .or_else(|| schedules.find(is_it))
-                .or_else(|| webhooks.find(is_it))
-                .or_else(|| channels.find(is_it))
-                .map(|(_, name)| name.clone())
-                .or_else(|| named_elsewhere(state, id))
-                .unwrap_or_default()
-        }
-        _ => device(),
-    }
-}
-
-/// Whether the summary of an event is the name of its target.
-fn names_its_target(event: &str) -> bool {
-    matches!(
-        event,
-        "alert.rule.created"
-            | "alert.rule.deleted"
-            | "group.create"
-            | "group.delete"
-            | "action.create"
-            | "action.delete"
-            | "schedule.create"
-            | "schedule.enable"
-            | "schedule.disable"
-            | "schedule.delete"
-            | "webhook.create"
-            | "webhook.enable"
-            | "webhook.disable"
-            | "webhook.delete"
-            | "notification.create"
-            | "notification.update"
-            | "notification.enable"
-            | "notification.disable"
-            | "notification.delete"
-            | "auth.owner.created"
-            | "auth.user.created"
-            | "auth.user.enabled"
-            | "auth.user.disabled"
-            | "api_key.created"
-            | "api_key.deleted"
-            | "enrollment.token.created"
-            | "enrollment.token.revoked"
-            | "rollout.create"
-            | "rollout.advance"
-            | "update_plan.create"
-            | "update_plan.approve"
-            | "update_plan.cancel"
-            | "update_plan.delete"
-    )
-}
-
-/// The name that another entry gives for this ID, such as the one about its creation or deletion.
-fn named_elsewhere(state: &DesktopState, id: &str) -> Option<String> {
-    let mut entries = state.admin.audit_logs.iter();
-    let entry = entries.find(|entry| entry.target == id && names_its_target(&entry.event))?;
-    Some(entry.summary.trim().to_owned()).filter(|name| !name.is_empty())
-}
-
-/// "nginx on docker01". The Hub may write the ID of the container instead of its name.
-fn container(state: &DesktopState, target: &str) -> String {
-    let Some((id, host)) = target.split_once(" on ") else {
-        return target.to_owned();
-    };
-    let looks_like_an_id = id.len() >= SHORT_ID && id.bytes().all(|byte| byte.is_ascii_hexdigit());
-    if !looks_like_an_id {
-        return target.to_owned();
-    }
-    let mut containers = state.infra.containers.iter();
-    let known = containers.find(|it| it.id.starts_with(id) || id.starts_with(&*it.id));
-    let name = known.map_or("a container", |container| &*container.name);
-    format!("{name} on {host}")
-}
-
 #[cfg(test)]
 mod tests {
     use labtether_ui_state::{ActionItem, NodeSummary, UserItem};
@@ -522,6 +392,23 @@ mod tests {
         ] {
             let entry = entry(event, target, outcome, summary);
             assert_eq!(sentence(&state, &entry), line);
+        }
+    }
+
+    /// Risk: the log says that something failed and not why, or writes the same words twice.
+    #[test]
+    fn a_reason_is_what_the_sentence_does_not_say() {
+        for (summary, expected) in [
+            (
+                "nas01 could not stop nginx: Unit nginx.service not found.",
+                Some("Unit nginx.service not found."),
+            ),
+            ("From 192.0.2.77.", Some("From 192.0.2.77.")),
+            ("sysop.reboot", None),
+            ("", None),
+        ] {
+            let entry = entry("service.stop", "node-7f", AuditOutcome::Failed, summary);
+            assert_eq!(reason(&entry), expected);
         }
     }
 }
