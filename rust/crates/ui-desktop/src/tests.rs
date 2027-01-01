@@ -275,6 +275,15 @@ fn the_keyboard_finds_a_device_and_moves_between_pages(cx: &mut TestAppContext) 
         assert_eq!(shown.len(), 1);
         assert_eq!(shown[0].name, "pve01");
     });
+
+    // With a dialog open, the shortcut must not put typing in the page behind it.
+    click(cx, "add-device");
+    view.read_with(cx, |shell, _| assert!(shell.state().dialog.is_some()));
+    cx.simulate_keystrokes(&main_key("f"));
+    cx.simulate_input("01");
+    view.read_with(cx, |shell, _| {
+        assert_eq!(shell.state().nodes.shown().count(), 1);
+    });
 }
 
 /// Risk: Enter in a confirm dialog carries out something that a person has not read, or Tab
