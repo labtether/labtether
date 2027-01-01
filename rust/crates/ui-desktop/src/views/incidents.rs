@@ -15,13 +15,14 @@ use labtether_ui_state::incidents::{
 };
 use labtether_ui_state::{AlertSummary, ConnectionState, DeviceStatus};
 
-use super::alerts::alert_text;
+use super::alerts::{is_roomy, problem};
 use super::audit_words::actor;
+use super::device_rows::problem_words;
 use super::incident_words::{detail, event, standing};
 use super::long_list::equal_rows;
 use super::parts::{
-    ActionMenu, close_panel, device_link, device_state, device_tone, no_rows, on_click, row_dot,
-    row_end, state_word,
+    ActionMenu, DOT, close_panel, device_link, device_state, device_tone, no_rows, on_click,
+    row_dot, row_end, state_word,
 };
 use super::{PageView, Ui};
 use crate::DesktopShell;
@@ -36,7 +37,8 @@ pub(super) fn may_change(ui: &Ui) -> bool {
     ui.state.can("incidents:write")
 }
 
-/// The toolbar of the Alerts page: alerts or incidents. Add the filters with `.child(...)`.
+/// The toolbar of the Alerts page: alerts or incidents. Add the filters with `.child(...)`; they
+/// go to the right.
 pub(super) fn tabs(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
     let shown = are_on_screen(ui);
     let tab = |id: &'static str, label: &'static str, incidents: bool| {
@@ -48,6 +50,8 @@ pub(super) fn tabs(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
         .flex()
         .flex_row()
         .flex_wrap()
+        .items_center()
+        .justify_between()
         .gap(px(12.0))
         .when(ui.state.can("incidents:read"), |bar| {
             bar.child(
@@ -125,13 +129,28 @@ fn row(ui: &Ui, index: usize, cx: &Context<DesktopShell>) -> Option<AnyElement> 
     let incident = ui.state.incidents.list.shown_at(index)?;
     let id = incident.id.clone();
     let selected = ui.state.incidents.selected_id() == Some(&id);
+    // The details say it, too.
+    let has_panel = ui.state.incidents.selected().is_some();
+    let time = is_roomy(ui, has_panel).then(|| row_end(standing(ui, incident)));
+    let tone = tone(incident);
+    let about = div()
+        .flex()
+        .flex_row()
+        .child(
+            problem_words(tone)
+                .flex_none()
+                .child(severity_label(&incident.severity)),
+        )
+        .children(detail(ui, incident).map(|detail| {
+            div()
+                .min_w(px(0.0))
+                .truncate()
+                .child(format!("{DOT}{detail}"))
+        }));
     let row = clickable(tall_row(format!("incident-row-{id}")), selected)
-        .child(row_dot(tone(incident)))
-        .child(two_lines(
-            SharedString::from(incident.title.clone()),
-            detail(ui, incident),
-        ))
-        .child(row_end(standing(ui, incident)))
+        .child(row_dot(tone))
+        .child(two_lines(SharedString::from(incident.title.clone()), about))
+        .children(time)
         .on_click(on_click(cx, move |shell, _, cx| {
             shell.choose_incident(Some(id.clone()), cx);
         }));
@@ -164,7 +183,7 @@ fn details(ui: &Ui, incident: &IncidentRecord, cx: &Context<DesktopShell>) -> Di
         .children(more.and_then(|more| alerts(ui, more)))
         .children(more.and_then(|more| review(ui, more, cx)))
         .child(match more {
-            Some(more) => timeline(ui, more),
+            Some(more) => timeline(ui, more, cx),
             None => block("Timeline").child(div().text_meta().child("Loading")),
         })
 }
@@ -325,16 +344,20 @@ fn alerts(ui: &Ui, incident: &IncidentDetails) -> Option<Div> {
             acknowledged: false,
             updated_unix: alert.started_unix,
         };
-        let from = ui.clock.short(alert.started_unix);
-        let time = match alert.resolved_unix {
-            Some(end) => format!("{from} to {}", ui.clock.short(end)),
-            None => format!("Since {from}"),
+        let (from, problem) = (ui.clock.short(alert.started_unix), problem(&summary));
+        let (tone, words) = match (alert.resolved_unix, alert.severity.as_str()) {
+            (Some(end), _) => {
+                let end = ui.clock.short(end);
+                (Tone::Neutral, format!("{problem}, {from} to {end}"))
+            }
+            (None, "info" | "warning") => (Tone::Warn, format!("{problem} since {from}")),
+            (None, _) => (Tone::Bad, format!("{problem} since {from}")),
         };
-        two_lines(
-            SharedString::from(format!("{}: {}", alert.asset_name, alert_text(&summary))),
-            time,
-        )
-        .flex_none()
+        div()
+            .flex()
+            .flex_col()
+            .child(div().text_body().truncate().child(alert.asset_name.clone()))
+            .child(div().text_meta().child(problem_words(tone).child(words)))
     };
     const SHOWN: usize = 6;
     let is_active = |alert: &&IncidentAlert| alert.resolved_unix.is_none();
@@ -377,10 +400,15 @@ fn review(ui: &Ui, incident: &IncidentDetails, cx: &Context<DesktopShell>) -> Op
     let [cause, lessons] = texts.map(|(title, text)| {
         (!text.is_empty()).then(|| part(title, div().text_body().child(text.clone())))
     });
-    let items = incident
-        .action_items
-        .iter()
-        .map(|item| div().text_body().child(format!("\u{2022} {item}")));
+    let items = incident.action_items.iter().map(|item| {
+        div()
+            .flex()
+            .flex_row()
+            .gap(px(6.0))
+            .text_body()
+            .child("\u{2022}")
+            .child(div().flex_1().min_w(px(0.0)).child(item.clone()))
+    });
     let follow_ups = (!incident.action_items.is_empty())
         .then(|| part("Follow-ups", div().flex().flex_col().children(items)));
     let write = may_write.then(|| {
@@ -406,7 +434,7 @@ fn review(ui: &Ui, incident: &IncidentDetails, cx: &Context<DesktopShell>) -> Op
 }
 
 /// The newest first, below the field for a note.
-fn timeline(ui: &Ui, incident: &IncidentDetails) -> Div {
+fn timeline(ui: &Ui, incident: &IncidentDetails, cx: &Context<DesktopShell>) -> Div {
     let line = |entry: &IncidentEvent| {
         div()
             .flex()
@@ -434,9 +462,20 @@ fn timeline(ui: &Ui, incident: &IncidentDetails) -> Div {
             &ui.state.incidents.sent,
             Some((_, IncidentRequest::Note { .. }))
         );
+        let field = div()
+            .flex_1()
+            .min_w(px(0.0))
+            .child(ui.inputs.incident_note.clone());
+        let add = secondary_button("incident-add-note", "Add");
+        let add = if is_sent {
+            add
+        } else {
+            add.on_click(on_click(cx, |shell, _, cx| shell.send_note(cx)))
+        };
+        let line = div().flex().flex_row().gap(px(8.0)).child(field).child(add);
         div()
             .key_context(FORM_CONTEXT)
-            .child(field_label("Note", ui.inputs.incident_note.clone()))
+            .child(field_label("Note", line))
             .when(is_sent, |field| field.opacity(0.6))
     });
     block("Timeline")
