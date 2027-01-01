@@ -107,7 +107,7 @@ fn release(ui: &Ui, updates: &AgentUpdates, cx: &Context<DesktopShell>) -> Div {
             let checked = release.checked_unix.map(|unix| moment(ui, unix));
             let checked = checked.map(|when| div().text_meta().child(format!("Checked {when}")));
             lines()
-                .child(format!("{} is not here", release.version))
+                .child(format!("{}, not downloaded yet", release.version))
                 .child(div().text_meta().child(text.clone()))
                 .children(checked)
         }
@@ -152,21 +152,22 @@ pub(super) fn device_rows(ui: &Ui, asset_id: &str, cx: &Context<DesktopShell>) -
         }
         AgentState::Blocked(why) => Some(format!("{newer}. {why}")),
     };
-    let words = lines()
-        .child(device.version.clone())
-        .children(detail.map(|text| div().text_meta().child(text)));
     let button = update_one(updates, device).and_then(|action| {
         hub_button(ui, "device-update-agent", action, ButtonKind::Secondary, cx)
     });
-    let mut rows = vec![key_value("Agent", with_button(words, button))];
+    let words = lines()
+        .child(with_button(div().child(device.version.clone()), button))
+        .children(detail.map(note_line));
+    let mut rows = vec![key_value("Agent", words)];
     rows.extend(device.last.as_ref().map(|last| {
-        let text = format!("{}{DOT}{}", last.message, moment(ui, last.at_unix));
+        let text = last.message.clone();
         let text = if last.ok {
             div().child(text)
         } else {
             problem(text)
         };
-        key_value("Last update", text.whitespace_normal())
+        let when = note_line(moment(ui, last.at_unix));
+        key_value("Last update", lines().child(text).child(when))
     }));
     rows
 }

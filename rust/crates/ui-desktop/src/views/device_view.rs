@@ -228,7 +228,8 @@ fn options(
             },
         ));
         let name = div().text_name().truncate().child(service.clone());
-        return Some(bar().child(back).child(name));
+        // Its words start where the lines below start.
+        return Some(bar().child(back.ml(px(-10.0))).child(name));
     }
     if !view.part.has_filter() {
         return None;

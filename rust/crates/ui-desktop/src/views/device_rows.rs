@@ -6,8 +6,7 @@ use gpui::{
     prelude::FluentBuilder, px,
 };
 use labtether_ui_kit::{
-    Icon, Rgb, TextStyles, Tint, Tone, clickable, icon_tile, meter, solid, tall_row, theme,
-    two_lines,
+    Icon, Rgb, Tint, Tone, clickable, icon_tile, meter, solid, tall_row, theme, two_lines,
 };
 use labtether_ui_state::{DeviceKind, DeviceStatus, NodeRecord, TreeRow, platform_label};
 

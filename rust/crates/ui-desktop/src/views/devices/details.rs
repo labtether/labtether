@@ -71,7 +71,9 @@ pub(super) fn panel(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> D
                 .children(Measure::MAIN.into_iter().filter_map(|measure| {
                     Some(key_value(measure.label(), value_line(node, measure)?))
                 }))
-                .children(facts(ui, node, cx)),
+                .children(facts(ui, node, cx))
+                // The page of the device says the same with its tabs and buttons.
+                .children(features(node).map(|features| key_value("Features", features))),
         )
         .children(storage_of(ui, id))
 }
@@ -112,7 +114,6 @@ fn facts(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Vec<Div> {
     rows.extend(groups_of(ui, id, cx).map(|groups| key_value("Groups", groups)));
     rows.extend(services_on(ui, id, cx).map(|services| key_value("Services", services)));
     rows.extend(relations_of(ui, id, cx));
-    rows.extend(features(node).map(|features| key_value("Features", features)));
     rows
 }
 

@@ -115,7 +115,6 @@ fn details(ui: &Ui, group: &GroupItem, cx: &Context<DesktopShell>) -> Div {
         div()
             .flex()
             .flex_col()
-            .gap(px(2.0))
             .children(group.member_ids.iter().map(|id| member(ui, id, cx)))
             .into_any_element()
     } else {
