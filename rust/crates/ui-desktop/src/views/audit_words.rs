@@ -11,8 +11,6 @@ use super::{
 
 /// The actor that the Hub writes for its own API token.
 const HUB_TOKEN: &str = "api-token";
-/// Docker's short form of a container ID.
-const SHORT_ID: usize = 12;
 
 /// One line of the audit log.
 pub(super) fn sentence(state: &DesktopState, entry: &AuditLogItem) -> String {
@@ -273,7 +271,7 @@ fn target(state: &DesktopState, entry: &AuditLogItem) -> String {
             let command = command.filter(|it| !it.is_empty() && !it.starts_with("sysop."));
             on_device(command.map(str::to_owned), "a command")
         }
-        event if event.starts_with("container.") => container(state, id),
+        event if event.starts_with("container.") => audit_docker::container(state, id),
         event if audit_connections::words(event).is_some() => id.to_owned(),
         event if audit_records::words(event).is_some() => {
             audit_records::target(state, entry).unwrap_or_default()
@@ -366,21 +364,6 @@ fn named_elsewhere(state: &DesktopState, id: &str) -> Option<String> {
     let mut entries = state.admin.audit_logs.iter();
     let entry = entries.find(|entry| entry.target == id && names_its_target(&entry.event))?;
     Some(entry.summary.trim().to_owned()).filter(|name| !name.is_empty())
-}
-
-/// "nginx on docker01". The Hub may write the ID of the container instead of its name.
-fn container(state: &DesktopState, target: &str) -> String {
-    let Some((id, host)) = target.split_once(" on ") else {
-        return target.to_owned();
-    };
-    let looks_like_an_id = id.len() >= SHORT_ID && id.bytes().all(|byte| byte.is_ascii_hexdigit());
-    if !looks_like_an_id {
-        return target.to_owned();
-    }
-    let mut containers = state.infra.containers.iter();
-    let known = containers.find(|it| it.id.starts_with(id) || id.starts_with(&*it.id));
-    let name = known.map_or("a container", |container| &*container.name);
-    format!("{name} on {host}")
 }
 
 #[cfg(test)]
