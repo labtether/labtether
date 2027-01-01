@@ -217,7 +217,7 @@ impl Editor for ScheduleForm {
             },
         ];
         if self.job == Job::Command {
-            fields.push(spec(Field::Command, "Command", "zpool scrub tank"));
+            fields.push(spec(Field::Command, "Command", "du -sh /var/log"));
         }
         fields
     }
