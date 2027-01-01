@@ -17,8 +17,10 @@ struct Logo {
     on_dark: &'static [(&'static str, &'static str)],
 }
 
-/// Shapes without a colour of their own are black.
+/// Shapes without a colour of their own are black. Only for a file whose first tag has no `fill`:
+/// with two of them it is not valid, and nothing is drawn.
 const PLAIN_SHAPES: (&str, &str) = ("<svg ", "<svg fill=\"#ededef\" ");
+const BLACK_SHAPES: (&str, &str) = ("fill=\"black\"", "fill=\"#ededef\"");
 
 macro_rules! logos {
     ($($file:literal: $names:expr $(, $on_dark:expr)?;)+) => {
@@ -57,11 +59,11 @@ const LOGOS: &[Logo] = logos! {
     "netdata": ["netdata"];
     "nextcloud": ["nextcloud"];
     "node-red": ["nodered"];
-    "ollama": ["ollama"], [PLAIN_SHAPES];
+    "ollama": ["ollama"], [BLACK_SHAPES];
     "paperless-ngx": ["paperless"], [("#17541f", "#4ca65c")];
     "pi-hole": ["pihole"];
     "plex": ["plex"];
-    "portainer": ["portainer"], [PLAIN_SHAPES];
+    "portainer": ["portainer"], [BLACK_SHAPES];
     "postgres": ["postgres"];
     "prometheus": ["prometheus"];
     "proxmox": ["proxmox"], [PLAIN_SHAPES];
@@ -159,7 +161,8 @@ mod tests {
         }
     }
 
-    /// Risk: a black logo cannot be seen on a dark sheet because its file changed.
+    /// Risk: a black logo cannot be seen on a dark sheet because its file changed, or because
+    /// the change left a file that cannot be drawn.
     #[test]
     fn every_change_for_dark_sheets_finds_its_colour() {
         for logo in LOGOS {
@@ -167,6 +170,14 @@ mod tests {
             for (dark, _) in logo.on_dark {
                 assert!(logo.svg.contains(dark), "{} has no {dark}", logo.path);
             }
+            if logo.on_dark.is_empty() {
+                continue;
+            }
+            let changed = load(logo.path_on_dark).unwrap();
+            let svg = std::str::from_utf8(&changed).unwrap();
+            let first_tag = svg.split('>').next().unwrap();
+            let fills = first_tag.matches(" fill=").count();
+            assert!(fills < 2, "{} is not valid on a dark sheet", logo.path);
         }
     }
 }
