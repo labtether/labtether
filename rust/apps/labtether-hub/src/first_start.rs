@@ -81,6 +81,19 @@ fn hub_address(get: &impl Fn(&str) -> Option<String>, bound: SocketAddr, tls: bo
     format!("{scheme}://localhost:{port}")
 }
 
+/// What is left of the command line once no command took it: nothing, which
+/// starts the Hub, a question for the version, or a mistake.
+pub fn without_a_command(args: &[String]) -> Result<Option<String>, String> {
+    match args {
+        [] => Ok(None),
+        [only] if only == "--version" => Ok(Some(format!(
+            "labtether-hub-rs {}",
+            labtether_hub_server::VERSION
+        ))),
+        [first, ..] => Err(format!("Unknown command: {first}")),
+    }
+}
+
 /// Log lines printed once the Hub is listening.
 pub fn next_steps(
     get: &impl Fn(&str) -> Option<String>,
@@ -131,6 +144,53 @@ mod tests {
         let published = HashMap::from([("LABTETHER_PUBLISHED_PORT", "8443".to_owned())]);
         let lines = next_steps(&|k| published.get(k).cloned(), bound, true, None);
         assert_eq!(lines[0], "Hub address: https://localhost:8443");
+    }
+
+    /// Risk: a mistyped `import-v2` starts a Hub, which fills the new database
+    /// that the import needs empty.
+    #[test]
+    fn only_an_empty_command_line_starts_the_hub() {
+        let of = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(ToString::to_string).collect();
+            without_a_command(&args)
+        };
+        assert_eq!(of(&[]), Ok(None));
+        assert!(of(&["--version"]).is_ok_and(|text| text.is_some()));
+        assert_eq!(
+            of(&["import-v3", "--check"]),
+            Err("Unknown command: import-v3".to_owned())
+        );
+    }
+
+    /// Risk: a setting that the guide names for `.env` never reaches the
+    /// container, so the Hub asks the wrong server for its certificate.
+    #[test]
+    fn compose_files_pass_on_the_certificate_settings_of_the_guide() {
+        let guide = include_str!("../../../docs/v3-cutover-guide.md");
+        let from = guide.find("### Certificates").expect("its section");
+        let to = guide.find("### Updating from").expect("the next one");
+        let compose = [
+            include_str!("../../../deploy/docker-compose.v3.yml"),
+            include_str!("../../../deploy/docker-compose.tailscale.yml"),
+        ]
+        .concat();
+        let names = guide[from..to]
+            .split(|c: char| !(c.is_ascii_uppercase() || c == '_'))
+            .filter(|word| word.starts_with("LABTETHER_"));
+        for name in names {
+            assert!(compose.contains(&format!("{name}:")), "{name} is missing");
+        }
+    }
+
+    /// Risk: Compose refuses a service with the host's network and networks or
+    /// ports of its own, so the Hub does not start with this file.
+    #[test]
+    fn the_tailscale_file_drops_the_networks_and_ports_of_the_main_one() {
+        let overlay = include_str!("../../../deploy/docker-compose.tailscale.yml");
+        assert!(overlay.contains("    network_mode: host\n"));
+        for key in ["networks", "ports"] {
+            assert!(overlay.contains(&format!("    {key}: !reset null\n")));
+        }
     }
 
     /// Risk: a version bump that forgets one of these leaves new people with

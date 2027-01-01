@@ -119,6 +119,18 @@ async fn main() {
         std::process::exit(code);
     }
 
+    match first_start::without_a_command(&args) {
+        Ok(None) => {}
+        Ok(Some(version)) => {
+            println!("{version}");
+            return;
+        }
+        Err(err) => {
+            eprintln!("labtether-hub: {err}");
+            std::process::exit(2);
+        }
+    }
+
     let tls_material = env_bootstrap::resolve_tls_material_with(&env_get).unwrap_or_else(|err| {
         eprintln!("labtether-hub: {err}");
         std::process::exit(2);

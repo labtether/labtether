@@ -214,7 +214,7 @@ impl AcmeClient {
         let http01 = authz
             .challenges
             .into_iter()
-            .find(|c| c.kind == "http-01")
+            .find(|c| c.kind == "http-01" && !c.token.is_empty())
             .ok_or_else(|| "ACME authorization offers no http-01 challenge".to_owned())?;
         if http01.status == "valid" {
             return Ok(());

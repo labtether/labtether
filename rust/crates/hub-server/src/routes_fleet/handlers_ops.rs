@@ -70,27 +70,20 @@ pub(super) async fn create_update_plan(
     let notes =
         optional_trimmed(&req.notes, "notes", MAX_DESC_LEN).map_err(ApiError::bad_request)?;
 
-    let record = {
-        let mut guard = state
-            .data
-            .write()
-            .map_err(|_| ApiError::internal("fleet state lock failed"))?;
-        let record = UpdatePlanRecord {
-            id: guard.next_prefixed_id("upd"),
-            name,
-            targets,
-            scopes: scope_set.into_iter().collect(),
-            notes,
-            status: "planned".to_owned(),
-            created_unix: unix_now(),
-            results: Vec::new(),
-        };
-        guard.update_plans.push(record.clone());
-        record
+    let record = UpdatePlanRecord {
+        id: state.write(|data| data.next_prefixed_id("upd")),
+        name,
+        targets,
+        scopes: scope_set.into_iter().collect(),
+        notes,
+        status: "planned".to_owned(),
+        created_unix: unix_now(),
+        results: Vec::new(),
     };
     if let Some(pg) = &state.pg {
         super::pg_sync::persist_update_plan(pg, &record).await?;
     }
+    state.write(|data| data.update_plans.push(record.clone()));
     let audit = &state.audit;
     audit
         .record("update_plan.create", &record.id, "succeeded", &record.name)

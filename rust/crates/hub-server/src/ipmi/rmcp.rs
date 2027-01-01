@@ -15,6 +15,8 @@ pub(crate) const PAYLOAD_IPMI: u8 = 0x00;
 pub(crate) const PAYLOAD_SOL: u8 = 0x01;
 pub(crate) const PAYLOAD_OPEN_SESSION_REQ: u8 = 0x10;
 pub(crate) const PAYLOAD_OPEN_SESSION_RESP: u8 = 0x11;
+/// RMCP+ status codes of a BMC without an algorithm or a suite that was asked for.
+const NO_SUCH_SUITE: [u8; 6] = [0x04, 0x05, 0x06, 0x07, 0x10, 0x11];
 pub(crate) const PAYLOAD_RAKP1: u8 = 0x12;
 pub(crate) const PAYLOAD_RAKP2: u8 = 0x13;
 pub(crate) const PAYLOAD_RAKP3: u8 = 0x14;
@@ -82,14 +84,15 @@ async fn handshake_with_suite(
         PAYLOAD_OPEN_SESSION_RESP,
     )
     .await?;
-    if open_resp.len() < 8 {
+    // A refusal can end after its status code.
+    if open_resp.len() < 2 {
         return Err(IpmiError::Protocol(
             "short Open Session response".to_owned(),
         ));
     }
     let status = open_resp[1];
     if status != 0x00 {
-        if matches!(status, 0x0E..=0x11) {
+        if NO_SUCH_SUITE.contains(&status) {
             return Err(IpmiError::UnsupportedSuite(suite.id()));
         }
         return Err(rmcp_status_error("Open Session", status));

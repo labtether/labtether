@@ -58,28 +58,22 @@ pub(super) async fn create_group(
     let slug = slugify_ascii(&name);
     let node_count = asset_ids.len() as u32;
     let created_unix = unix_now();
-    let record = {
-        let mut guard = state
-            .data
-            .write()
-            .map_err(|_| ApiError::internal("fleet state lock failed"))?;
-        let record = GroupRecord {
-            id: id.clone(),
-            name,
-            slug,
-            description,
-            asset_ids,
-            node_count,
-            maintenance_windows: Vec::new(),
-            created_unix,
-            updated_unix: created_unix,
-        };
-        guard.groups.insert(id, record.clone());
-        record
+    let record = GroupRecord {
+        id: id.clone(),
+        name,
+        slug,
+        description,
+        asset_ids,
+        node_count,
+        maintenance_windows: Vec::new(),
+        created_unix,
+        updated_unix: created_unix,
     };
+    // First saved, then shown: a refused group must not be there until the next start.
     if let Some(pg) = &state.pg {
         super::pg_sync::persist_group(pg, &record).await?;
     }
+    state.write(|data| data.groups.insert(id, record.clone()));
     if let Some(live) = &state.live_groups {
         super::pg_sync::add_live_group(live, &record);
     }
@@ -137,9 +131,8 @@ pub(super) async fn add_group_maintenance(
         if !guard.groups.contains_key(&group_id) {
             return Err(ApiError::not_found(format!("group '{group_id}' not found")));
         }
-        let now = unix_now();
         let id = guard.next_prefixed_id("mw");
-        let window = MaintenanceWindowRecord {
+        MaintenanceWindowRecord {
             id,
             group_id: group_id.clone(),
             name,
@@ -148,17 +141,18 @@ pub(super) async fn add_group_maintenance(
             suppress_alerts: req.suppress_alerts,
             block_actions: req.block_actions,
             block_updates: req.block_updates,
-            created_unix: now,
-        };
-        if let Some(group) = guard.groups.get_mut(&group_id) {
-            group.maintenance_windows.push(window.clone());
-            group.updated_unix = now;
+            created_unix: unix_now(),
         }
-        window
     };
     if let Some(pg) = &state.pg {
         super::pg_sync::persist_maintenance(pg, &window).await?;
     }
+    state.write(|data| {
+        if let Some(group) = data.groups.get_mut(&group_id) {
+            group.maintenance_windows.push(window.clone());
+            group.updated_unix = window.created_unix;
+        }
+    });
     if let Some(live) = &state.live_groups {
         super::pg_sync::add_live_window(live, &window);
     }
@@ -243,22 +237,14 @@ pub(super) async fn create_service(
         return Err(ApiError::bad_request("port must be between 1 and 65535"));
     }
 
-    let record = {
-        let mut guard = state
-            .data
-            .write()
-            .map_err(|_| ApiError::internal("fleet state lock failed"))?;
-        let record = ServiceRecord {
-            id: guard.next_prefixed_id("svc"),
-            asset_id,
-            name,
-            state: state_name,
-            protocol,
-            port: req.port,
-            created_unix: unix_now(),
-        };
-        guard.services.push(record.clone());
-        record
+    let record = ServiceRecord {
+        id: state.write(|data| data.next_prefixed_id("svc")),
+        asset_id,
+        name,
+        state: state_name,
+        protocol,
+        port: req.port,
+        created_unix: unix_now(),
     };
     if let Some(pg) = &state.pg {
         let asset_exists = match &state.store {
@@ -271,5 +257,6 @@ pub(super) async fn create_service(
         };
         super::pg_sync::persist_service(pg, &record, asset_exists).await?;
     }
+    state.write(|data| data.services.push(record.clone()));
     Ok((StatusCode::CREATED, Json(record)))
 }
