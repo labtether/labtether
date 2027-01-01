@@ -1,6 +1,7 @@
 //! What one click does with a container, a stack or an image, with the words that go with it.
 
-use crate::hub_action::{Confirmation, Target};
+use crate::confirmation::Confirmation;
+use crate::hub_action::Target;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DockerVerb {
