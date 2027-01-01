@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use labtether_agent_config::Settings;
-use labtether_agent_core::v3_loop::{V3FileService, V3StackService, V3Terminals};
+use labtether_agent_core::v3_loop::{
+    LogQueue, V3FileService, V3LogReader, V3StackService, V3Terminals,
+};
 use labtether_agent_core::ws_transport::AgentCommandReply;
 use labtether_agent_core::{Features, RequestContext};
 use labtether_protocol::{
@@ -84,7 +86,7 @@ fn parse(command: &str) -> Option<Request> {
             Request::action(MSG_POWER_ACTION, json!({ "action": "shutdown" }))
         }
         ("sysop.service.start" | "sysop.service.stop" | "sysop.service.restart", Some(service))
-            if is_name(service) =>
+            if is_service_name(service, cfg!(windows)) =>
         {
             Request::action(
                 MSG_SERVICE_ACTION,
@@ -120,12 +122,23 @@ fn is_name(name: &str) -> bool {
         })
 }
 
+/// A service. Windows has names like `Bonjour Service` and `MSSQL$SQLEXPRESS`, and takes the name
+/// as it is, without a command line.
+fn is_service_name(name: &str, windows: bool) -> bool {
+    if windows {
+        labtether_agent_platform::windows::validate_existing_service_name(name).is_ok()
+    } else {
+        is_name(name)
+    }
+}
+
 /// The device commands this build and this machine can carry out.
 pub struct HubActions {
     features: Features,
     terminals: Option<Arc<dyn V3Terminals>>,
     files: Option<Arc<dyn V3FileService>>,
     stacks: Option<Arc<dyn V3StackService>>,
+    logs: Option<Arc<dyn V3LogReader>>,
     asset_id: String,
     next_id: AtomicU64,
 }
@@ -141,6 +154,7 @@ impl HubActions {
             terminals: labtether_agent_capabilities::hub_terminals(commands),
             files: labtether_agent_capabilities::hub_files(settings),
             stacks: labtether_agent_capabilities::hub_stacks(settings, commands),
+            logs: labtether_agent_capabilities::hub_logs(settings, commands),
             ..Self::with_features(features, asset_id)
         }
     }
@@ -151,6 +165,7 @@ impl HubActions {
             terminals: None,
             files: None,
             stacks: None,
+            logs: None,
             asset_id,
             next_id: AtomicU64::new(1),
         }
@@ -189,6 +204,10 @@ impl HubActions {
 
     pub fn stacks(&self) -> Option<Arc<dyn V3StackService>> {
         self.stacks.clone()
+    }
+
+    pub fn logs(&self) -> Option<Arc<LogQueue>> {
+        self.logs.as_ref().map(|reader| reader.follow())
     }
 
     /// Answers a `sysop.*` command; `None` when `command` is something else.
@@ -429,9 +448,6 @@ mod tests {
             "sysop.service.restart",
             "sysop.service.restart:",
             "sysop.service.enable:nginx.service",
-            "sysop.service.restart:--help",
-            "sysop.service.restart:nginx ssh",
-            "sysop.service.restart:nginx;id",
             "sysop.service.restart:nginx\nid",
             "sysop.packages.install:",
             "sysop.packages.install:-o=x",
@@ -439,6 +455,16 @@ mod tests {
             "sysop.packages.install:nginx,$(id)",
         ] {
             assert_eq!(parse(bad), None, "{bad:?}");
+        }
+        for bad in ["--help", "nginx ssh", "nginx;id", "MSSQL$X"] {
+            assert!(!is_service_name(bad, false), "{bad:?}");
+        }
+        // Risk: services that Windows itself lists cannot be started or stopped.
+        for good in ["W32Time", "Bonjour Service", "MSSQL$SQLEXPRESS"] {
+            assert!(is_service_name(good, true), "{good:?}");
+        }
+        for bad in ["", "a/b", "a\\b", "a\nb"] {
+            assert!(!is_service_name(bad, true), "{bad:?}");
         }
         let update = parse("sysop.packages.update:openssl,libstdc++6").unwrap();
         assert_eq!(update.payload["packages"], json!(["openssl", "libstdc++6"]));

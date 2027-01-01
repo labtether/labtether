@@ -16,7 +16,7 @@ use super::jws::AcmeAccountKey;
 use super::resolver::AcmeChallenges;
 use super::wire::{
     AuthzResponse, Directory, HttpAnswer, OrderResponse, acme_error, generate_csr, header_str,
-    is_bad_nonce,
+    is_bad_nonce, is_unknown_account,
 };
 use crate::VERSION;
 use crate::http_util::{PqHttpClient, build_pq_https_client};
@@ -143,9 +143,16 @@ impl AcmeClient {
             .collect();
         let order_payload = serde_json::to_vec(&json!({ "identifiers": identifiers }))
             .map_err(|err| format!("failed to encode newOrder payload: {err}"))?;
-        let created = self
+        let mut created = self
             .signed_post(&dir.new_order, Some(&order_payload), true, None)
             .await?;
+        if is_unknown_account(&created) {
+            self.kid = None;
+            self.ensure_account(email).await?;
+            created = self
+                .signed_post(&dir.new_order, Some(&order_payload), true, None)
+                .await?;
+        }
         if !created.status.is_success() {
             return Err(acme_error("ACME newOrder failed", &created));
         }
@@ -214,7 +221,7 @@ impl AcmeClient {
         let http01 = authz
             .challenges
             .into_iter()
-            .find(|c| c.kind == "http-01")
+            .find(|c| c.kind == "http-01" && !c.token.is_empty())
             .ok_or_else(|| "ACME authorization offers no http-01 challenge".to_owned())?;
         if http01.status == "valid" {
             return Ok(());

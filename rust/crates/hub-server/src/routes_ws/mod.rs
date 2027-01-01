@@ -21,6 +21,7 @@ use tokio::sync::broadcast;
 
 use crate::access::Standing;
 use crate::agent_access::AgentAccess;
+use crate::device_logs::DeviceLogs;
 use crate::http_util::{ApiError, extract_bearer};
 use crate::recordings::Recordings;
 use crate::sign_in_limit::Client;
@@ -48,6 +49,8 @@ pub struct WsApiState {
     engine: Arc<HubEngine>,
     /// `None` when the routes run on their own, as in a test.
     recordings: Option<Recordings>,
+    /// `None` when this Hub takes no log lines from agents.
+    logs: Option<DeviceLogs>,
 }
 
 impl WsApiState {
@@ -73,6 +76,7 @@ impl WsApiState {
             engine: Arc::new(HubEngine::with_store(Arc::clone(&store))),
             store,
             recordings: None,
+            logs: None,
         }
     }
 
@@ -86,6 +90,12 @@ impl WsApiState {
     /// Keeps what terminals show, while an admin wants that.
     pub fn with_recordings(mut self, recordings: Recordings) -> Self {
         self.recordings = Some(recordings);
+        self
+    }
+
+    /// Takes the log lines that agents send.
+    pub(crate) fn with_logs(mut self, logs: DeviceLogs) -> Self {
+        self.logs = Some(logs);
         self
     }
 

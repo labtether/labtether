@@ -77,7 +77,7 @@ If a firewall is on, allow TCP port 8443.
 
 Open the Hub address from the log, `https://192.0.2.10:8443`, and sign in with the name `admin` and `LABTETHER_ADMIN_PASSWORD` from `.env`. Without that setting the page asks for `LABTETHER_API_TOKEN` and makes the first account.
 
-The Hub makes its own certificate by default, so a browser warns until it trusts the Hub's CA (for a public domain with port 80 reachable, set `LABTETHER_TLS_MODE=acme` instead to get an automatic Let's Encrypt certificate; see [Certificates](v3-cutover-guide.md#certificates)). Copy the CA certificate out of the Hub, move `ca.crt` to your computer and add it there:
+The Hub makes its own certificate by default, so a browser warns until it trusts the Hub's CA (with a public name, the Hub can get a certificate from Let's Encrypt instead; see [Certificates](v3-cutover-guide.md#certificates)). Copy the CA certificate out of the Hub, move `ca.crt` to your computer and add it there:
 
 ```bash
 docker compose cp labtether-hub-rs:/var/lib/labtether/certs/ca.crt ca.crt
@@ -158,7 +158,7 @@ With `ask`, the person at the device allows it each time. With `on`, the screen 
 
 The device then has a Remote View button, for the roles operator and admin.
 
-A viewer sees how devices are doing, but not their screens, files, terminals, processes, cron jobs or service logs.
+A viewer sees how devices are doing, but not their screens, files, terminals, processes, cron jobs, service logs or the [Logs page](device-logs.md).
 
 The agent shows the screen of the person who is signed in at the device. The login screen and a locked screen are not shown.
 
@@ -199,8 +199,10 @@ The agent's log:
 ## Next
 
 - [Two-factor sign-in and single sign-on](sign-in.md)
+- [What the Logs page collects, and how to turn it off](device-logs.md)
 - [Get alerts by email, ntfy, Gotify, Slack or on an iPhone](v3-cutover-guide.md#notifications)
 - [Use your own certificates, a proxy or the CLI, back up, and update](v3-cutover-guide.md)
+- [Choose what actions and schedules may run on a device](commands-on-devices.md)
 - [Update agents](v3-cutover-guide.md#updates)
 - Remove an agent: run the installer with `--uninstall` (`-Uninstall` on Windows).
 - Stop the Hub: `docker compose down`. With `-v` this also deletes the database, the certificates and the encryption key.

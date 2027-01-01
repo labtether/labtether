@@ -11,44 +11,25 @@
 //! process exited normally. Advertised as `cap_commands=run` on Linux.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use labtether_agent_config::Settings;
 use labtether_agent_core::{Features, RequestContext, authorize};
-use labtether_agent_platform::tool_output::gotext::{lossy, trim_space};
-use labtether_agent_security::{Capture, CommandPolicy, DEFAULT_WAIT_DELAY, RunError, exit_error};
+use labtether_agent_security::{CommandPolicy, CommandStop};
 use labtether_protocol::{
     CommandRequestData, CommandResultData, MSG_COMMAND_REQUEST, MSG_COMMAND_RESULT, Message,
 };
 
 use crate::Commands;
-
-pub(crate) const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
-pub(crate) const MAX_REMOTE_COMMAND_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-pub(crate) const MAX_COMMAND_OUTPUT_BYTES: usize = 64 * 1024;
+use crate::device_command::{self, End, remote_command_timeout};
 
 const REQUIRED_CAPABILITIES: &[&str] =
     &["agent.command.execute", "command.execute", "agent.command"];
-
-const HELD_OUTPUT_NOTE: &str =
-    "command output did not close after process exit; descendant processes may still be running";
 
 pub fn register(features: &mut Features, _settings: &Settings, commands: &Commands) {
     let policy = Arc::clone(&commands.policy);
     features.on_message_with_context(MSG_COMMAND_REQUEST, move |message, ctx| {
         handle(message, ctx, &policy)
     });
-}
-
-pub(crate) fn remote_command_timeout(seconds: i64) -> Duration {
-    if seconds <= 0 {
-        return DEFAULT_COMMAND_TIMEOUT;
-    }
-    let max_secs = MAX_REMOTE_COMMAND_TIMEOUT.as_secs() as i64;
-    if seconds > max_secs {
-        return MAX_REMOTE_COMMAND_TIMEOUT;
-    }
-    Duration::from_secs(seconds as u64)
 }
 
 pub(crate) fn handle(
@@ -100,71 +81,13 @@ pub(crate) fn execute(
         );
     }
 
-    let mut run_req = match policy.command_line_request(&req.command) {
-        Ok(run_req) => run_req,
-        Err(refusal) => {
-            log::warn!("agentws: command blocked by runtime policy: {refusal}");
-            return make_result(req, "failed", refusal.to_string(), None);
-        }
+    let timeout = remote_command_timeout(req.timeout);
+    let ended = device_command::run(policy, &req.command, timeout, &CommandStop::default());
+    let status = match ended.end {
+        End::Succeeded => "succeeded",
+        _ => "failed",
     };
-    run_req.capture = Capture::Combined;
-    run_req.output_limit = MAX_COMMAND_OUTPUT_BYTES;
-    run_req.timeout = Some(remote_command_timeout(req.timeout));
-    run_req.wait_delay = Some(DEFAULT_WAIT_DELAY);
-
-    match policy.run(&run_req) {
-        Err(RunError::Refused(refusal)) => {
-            log::warn!("agentws: command blocked by runtime policy: {refusal}");
-            make_result(req, "failed", refusal.to_string(), None)
-        }
-        Err(error) => make_result(
-            req,
-            "failed",
-            format!("command could not start: {error}"),
-            None,
-        ),
-        Ok(finished) => {
-            let mut output = lossy(trim_space(&finished.output));
-            if finished.truncated {
-                output.push_str("\n...output truncated");
-            }
-            if finished.timed_out {
-                return make_result(
-                    req,
-                    "failed",
-                    with_agent_note(&output, "command timed out"),
-                    None,
-                );
-            }
-            if finished.signal().is_some() {
-                let sig = exit_error(finished.status)
-                    .0
-                    .unwrap_or_else(|| "signal".to_owned());
-                return make_result(
-                    req,
-                    "failed",
-                    with_agent_note(&output, &format!("command stopped by {sig}")),
-                    None,
-                );
-            }
-            match finished.status.code() {
-                Some(0) if finished.output_held => make_result(
-                    req,
-                    "failed",
-                    with_agent_note(&output, HELD_OUTPUT_NOTE),
-                    Some(0),
-                ),
-                Some(0) => make_result(req, "succeeded", output, Some(0)),
-                Some(code) => make_result(req, "failed", output, Some(i64::from(code))),
-                None => make_result(
-                    req,
-                    "failed",
-                    with_agent_note(&output, "command exit status unknown"),
-                    None,
-                ),
-            }
-        }
-    }
+    make_result(req, status, ended.output, ended.exit_code)
 }
 
 fn make_result(
@@ -180,13 +103,5 @@ fn make_result(
         status: status.to_owned(),
         output,
         exit_code,
-    }
-}
-
-fn with_agent_note(output: &str, note: &str) -> String {
-    if output.is_empty() {
-        note.to_owned()
-    } else {
-        format!("{output}\nerror: {note}")
     }
 }

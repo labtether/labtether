@@ -37,6 +37,8 @@ pub(super) struct ChallengeItem {
     #[serde(rename = "type")]
     pub kind: String,
     pub url: String,
+    /// Not every type has one: `dns-persist-01` does not.
+    #[serde(default)]
     pub token: String,
     #[serde(default)]
     pub status: String,
@@ -79,13 +81,22 @@ pub(super) fn header_str(val: Option<&HeaderValue>) -> Option<String> {
 }
 
 pub(super) fn is_bad_nonce(resp: &HttpAnswer) -> bool {
-    if resp.status != StatusCode::BAD_REQUEST {
-        return false;
-    }
+    resp.status == StatusCode::BAD_REQUEST && is_problem(resp, "badNonce")
+}
+
+/// The server has no account for the `kid` that the Hub saved, as after a new database there.
+pub(super) fn is_unknown_account(resp: &HttpAnswer) -> bool {
+    !resp.status.is_success() && is_problem(resp, "accountDoesNotExist")
+}
+
+fn is_problem(resp: &HttpAnswer, name: &str) -> bool {
     serde_json::from_slice::<Value>(&resp.body)
         .ok()
-        .and_then(|v| v["type"].as_str().map(str::to_owned))
-        .is_some_and(|kind| kind == "urn:ietf:params:acme:error:badNonce")
+        .and_then(|v| {
+            let kind = v["type"].as_str()?;
+            Some(kind.strip_prefix("urn:ietf:params:acme:error:")? == name)
+        })
+        .unwrap_or(false)
 }
 
 pub(super) fn acme_error(context: &str, resp: &HttpAnswer) -> String {

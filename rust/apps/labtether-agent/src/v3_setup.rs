@@ -6,9 +6,9 @@ use std::io::{BufRead, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use labtether_agent_config::Environment;
 use labtether_agent_config::files::{MAX_SECRET_FILE_BYTES, read_bounded};
-use labtether_agent_core::v3_loop::set_aside;
+use labtether_agent_config::{Environment, Settings};
+use labtether_agent_core::v3_loop::{set_aside, set_aside_path};
 use labtether_agent_core::{fsutil, hub_ca};
 
 use crate::v3_status;
@@ -19,6 +19,7 @@ const CA_FILE_NAME: &str = "ca.crt";
 const HUB_URL: &str = "LABTETHER_HUB_URL";
 const TOKEN_FILE: &str = "LABTETHER_AGENT_TOKEN_FILE";
 const CA_FILE: &str = "LABTETHER_TLS_CA_FILE";
+const SAVED_FOLDERS: [&str; 2] = ["labtether-2.0", "labtether-v3"];
 /// Settings that would override the ones the wizard saves.
 const REPLACED: [&str; 5] = [
     "LABTETHER_WS_URL",
@@ -36,6 +37,36 @@ fn config_dir(env: &Environment) -> PathBuf {
     return labtether_agent_platform::windows::windows_default_config_dir(env.get("ProgramData"));
     #[cfg(not(target_os = "windows"))]
     PathBuf::from("/etc/labtether")
+}
+
+/// Where the settings of this agent are, for messages.
+pub fn settings_file(env: &Environment) -> PathBuf {
+    config_dir(env).join(ENV_FILE_NAME)
+}
+
+/// Adds the files with the access of this device to those that a command may not read. The
+/// list in the settings has the files of a 2.0 agent.
+pub fn protect_own_files(settings: &mut Settings, env: &Environment) {
+    let folder = config_dir(env);
+    let credential = v3_status::credential_path(env);
+    let mut files = vec![
+        folder.join(ENV_FILE_NAME),
+        folder.join(TOKEN_FILE_NAME),
+        set_aside_path(&credential),
+        credential,
+    ];
+    files.extend(env.get(TOKEN_FILE).map(PathBuf::from));
+    let is_own = |folder: &&Path| {
+        let name = folder.file_name().unwrap_or_default().to_string_lossy();
+        name.to_lowercase().contains("labtether")
+    };
+    let folders = files.iter().filter_map(|file| file.parent());
+    let mut paths: Vec<PathBuf> = folders.filter(is_own).map(Path::to_owned).collect();
+    // The guide for the move from 2.0 renames the folder to these.
+    paths.extend(SAVED_FOLDERS.iter().map(|name| folder.with_file_name(name)));
+    paths.extend(files);
+    let paths = paths.iter().map(|path| path.to_string_lossy().into_owned());
+    settings.command_security.secret_paths.extend(paths);
 }
 
 /// The process environment, with `agent.env` filling in what it leaves out.

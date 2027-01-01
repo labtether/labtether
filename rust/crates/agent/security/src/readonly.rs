@@ -17,10 +17,30 @@ use crate::parse::normalize_executable_name;
 pub fn clean_protected_paths(paths: &[String]) -> Vec<String> {
     paths
         .iter()
-        .map(|path| path.trim())
-        .filter(|path| !path.is_empty() && gopath::is_abs(path))
-        .map(gopath::clean)
+        .map(|path| comparable(path.trim()))
+        .filter(|path| is_abs(path))
+        .map(|path| gopath::clean(&path))
         .collect()
+}
+
+/// A path in the form in which these rules compare paths.
+fn comparable(path: &str) -> String {
+    if cfg!(windows) {
+        windows_comparable(path)
+    } else {
+        path.to_owned()
+    }
+}
+
+/// Windows takes either slash, ignores case, and writes a real path as `\\?\C:\...`.
+fn windows_comparable(path: &str) -> String {
+    let slashed = lower(&path.replace('\\', "/"));
+    let plain = slashed.strip_prefix("//?/").map(str::to_owned);
+    plain.unwrap_or(slashed)
+}
+
+fn is_abs(path: &str) -> bool {
+    gopath::is_abs(path) || (cfg!(windows) && path.get(1..3) == Some(":/"))
 }
 
 /// Go's `validateReadOnlyCommand`, for a command an allowlist rule matched.
@@ -133,7 +153,7 @@ fn grep_arg_recurses(arg: &str, args: &[String], index: usize) -> bool {
 /// path, or `None` when a part is missing or unreadable.
 fn resolve(path: &str) -> Option<String> {
     let real = std::fs::canonicalize(path).ok()?;
-    real.to_str().map(str::to_owned)
+    real.to_str().map(comparable)
 }
 
 /// Go's `readPathProtected`. A relative candidate is taken from the agent's
@@ -143,11 +163,11 @@ fn read_path_protected(candidate: &str, protected: &[String]) -> bool {
     if candidate.is_empty() || candidate == "-" {
         return false;
     }
-    let mut path = candidate.to_owned();
-    if !gopath::is_abs(&path)
+    let mut path = comparable(candidate);
+    if !is_abs(&path)
         && let Some(cwd) = std::env::current_dir()
             .ok()
-            .and_then(|dir| dir.to_str().map(str::to_owned))
+            .and_then(|dir| dir.to_str().map(comparable))
     {
         path = gopath::join(&[&cwd, &path]);
     }
@@ -185,8 +205,30 @@ fn secret_path_by_name(path: &str) -> bool {
         || (parent == ".ssh" && base.starts_with("id_") && !base.ends_with(".pub"))
 }
 
-/// Go's `pathWithin` on Unix.
+/// Go's `pathWithin`, over paths from [`comparable`].
 fn path_within(path: &str, root: &str) -> bool {
     let root_dir = format!("{}/", root.strip_suffix('/').unwrap_or(root));
     path == root || path.starts_with(&root_dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Risk: on Windows a program such as Git's `cat` reads the agent's credential, because its
+    /// path is written with the other slash, in capitals or as a real path.
+    #[test]
+    fn windows_spellings_of_a_path_are_the_same() {
+        let folder = windows_comparable(r"C:\ProgramData\LabTether");
+        for spelling in [
+            r"C:\ProgramData\LabTether\device-credential.json",
+            "c:/PROGRAMDATA/labtether/device-credential.json",
+            r"\\?\C:\ProgramData\LabTether\device-credential.json",
+        ] {
+            let path = gopath::clean(&windows_comparable(spelling));
+            assert!(path_within(&path, &folder), "{spelling}");
+        }
+        let other = windows_comparable(r"C:\ProgramData\LabTether-notes\a.txt");
+        assert!(!path_within(&other, &folder));
+    }
 }

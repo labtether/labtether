@@ -20,6 +20,8 @@ use labtether_agent_config::gopath;
 #[cfg(unix)]
 use labtether_agent_platform::process;
 use labtether_agent_platform::{LookPathError, look_path};
+#[cfg(windows)]
+use labtether_agent_windows_sys::ProcessJob;
 
 #[cfg(windows)]
 use crate::capture::spawn_windows_reader;
@@ -30,6 +32,7 @@ use crate::error::Refusal;
 use crate::gotext::quote;
 use crate::lists::{COMMAND_STDERR_CAPTURE_LIMIT, DEFAULT_COMMAND_OUTPUT_LIMIT};
 use crate::policy::CommandPolicy;
+use crate::stop::CommandStop;
 
 /// Which output is kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,6 +105,8 @@ pub struct Finished {
     pub status: ExitStatus,
     /// The timeout passed and the process group was stopped.
     pub timed_out: bool,
+    /// A [`CommandStop`] ended it.
+    pub stopped: bool,
     /// A pipe was still open when `wait_delay` ran out (Go's
     /// `exec.ErrWaitDelay`): a descendant still holds the command's output.
     pub output_held: bool,
@@ -110,7 +115,11 @@ pub struct Finished {
 impl Finished {
     /// True where Go's helpers return no error.
     pub fn succeeded(&self) -> bool {
-        self.status.success() && !self.truncated && !self.timed_out && !self.output_held
+        self.status.success()
+            && !self.truncated
+            && !self.timed_out
+            && !self.stopped
+            && !self.output_held
     }
 
     /// The signal that ended the command, if one did.
@@ -160,6 +169,23 @@ impl CommandPolicy {
     /// no stdin, and its own process group. It blocks the calling thread;
     /// async callers use `spawn_blocking`.
     pub fn run(&self, request: &RunRequest) -> Result<Finished, RunError> {
+        self.start_and_wait(request, None)
+    }
+
+    /// Like [`CommandPolicy::run`], and ends the command when `stop` says so.
+    pub fn run_until(
+        &self,
+        request: &RunRequest,
+        stop: &CommandStop,
+    ) -> Result<Finished, RunError> {
+        self.start_and_wait(request, Some(stop))
+    }
+
+    fn start_and_wait(
+        &self,
+        request: &RunRequest,
+        stop: Option<&CommandStop>,
+    ) -> Result<Finished, RunError> {
         let command = self.command(request)?;
         spawn_and_wait(
             command,
@@ -167,6 +193,7 @@ impl CommandPolicy {
             request.output_limit,
             request.timeout,
             request.wait_delay,
+            stop,
         )
     }
 
@@ -206,6 +233,7 @@ impl CommandPolicy {
             DEFAULT_COMMAND_OUTPUT_LIMIT,
             Some(timeout),
             Some(DEFAULT_WAIT_DELAY),
+            None,
         )
     }
 
@@ -266,12 +294,16 @@ impl CommandPolicy {
 const WINDOWS_CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[cfg(unix)]
+const SIGKILL: i32 = 9;
+
+#[cfg(unix)]
 fn spawn_and_wait(
     mut command: Command,
     capture: Capture,
     output_limit: usize,
     timeout: Option<Duration>,
     wait_delay: Option<Duration>,
+    stop: Option<&CommandStop>,
 ) -> Result<Finished, RunError> {
     // Dropping `cancel_tx` stops every reader still waiting on a pipe.
     // Both ends are close-on-exec, so the command never inherits them.
@@ -312,9 +344,13 @@ fn spawn_and_wait(
         }
     }
 
+    let watched = stop.map(|stop| stop.watch(child.id()));
     let mut waiter = None;
     let timed_out = match timeout {
-        None => false,
+        None => {
+            let _ = process::wait_ended(child.id());
+            false
+        }
         Some(timeout) => {
             let pid = child.id();
             let (ended, ended_rx) = channel();
@@ -337,10 +373,15 @@ fn spawn_and_wait(
     if let Some(waiter) = waiter {
         let _ = waiter.join();
     }
+    drop(watched);
     let status = child.wait();
-    // After a timeout a descendant that left the group (setsid) can still
+    let killed = status
+        .as_ref()
+        .is_ok_and(|status| status.signal() == Some(SIGKILL));
+    let stopped = killed && !timed_out && stop.is_some_and(CommandStop::is_stopped);
+    // After a timeout or a stop a descendant that left the group (setsid) can still
     // hold a pipe, so the drain is always bounded then.
-    let bound = if timed_out {
+    let bound = if timed_out || stopped {
         Some(wait_delay.unwrap_or(DEFAULT_WAIT_DELAY))
     } else {
         wait_delay
@@ -358,6 +399,7 @@ fn spawn_and_wait(
         stderr: stderr.map(|s| s.bytes().to_vec()).unwrap_or_default(),
         status,
         timed_out,
+        stopped,
         output_held: !closed,
     })
 }
@@ -369,6 +411,7 @@ fn spawn_and_wait(
     output_limit: usize,
     timeout: Option<Duration>,
     wait_delay: Option<Duration>,
+    stop: Option<&CommandStop>,
 ) -> Result<Finished, RunError> {
     let (done, done_rx) = reader_channel();
     let (output, stderr, readers);
@@ -400,29 +443,31 @@ fn spawn_and_wait(
         }
     }
 
-    let (status, timed_out) = match timeout {
-        None => (child.wait().map_err(RunError::Wait)?, false),
-        Some(limit) => {
-            let deadline = Instant::now() + limit;
-            loop {
-                match child.try_wait().map_err(RunError::Wait)? {
-                    Some(status) => break (status, false),
-                    None if Instant::now() >= deadline => {
-                        let _ = child.kill();
-                        break (child.wait().map_err(RunError::Wait)?, true);
-                    }
-                    None => {
-                        let step = deadline
-                            .saturating_duration_since(Instant::now())
-                            .min(Duration::from_millis(20));
-                        std::thread::sleep(step);
-                    }
-                }
+    // Without a job only the command itself can be ended.
+    let job = ProcessJob::around(&child).ok();
+    let deadline = timeout.map(|limit| Instant::now() + limit);
+    let (mut timed_out, mut stopped) = (false, false);
+    let status = if deadline.is_none() && stop.is_none() {
+        child.wait().map_err(RunError::Wait)?
+    } else {
+        loop {
+            if let Some(status) = child.try_wait().map_err(RunError::Wait)? {
+                break status;
             }
+            let now = Instant::now();
+            timed_out = deadline.is_some_and(|deadline| now >= deadline);
+            stopped = !timed_out && stop.is_some_and(CommandStop::is_stopped);
+            if timed_out || stopped {
+                end_with_children(job.as_ref(), &mut child);
+                break child.wait().map_err(RunError::Wait)?;
+            }
+            let left = deadline.map(|deadline| deadline.saturating_duration_since(now));
+            let step = Duration::from_millis(20);
+            std::thread::sleep(left.map_or(step, |left| left.min(step)));
         }
     };
 
-    let bound = if timed_out {
+    let bound = if timed_out || stopped {
         Some(wait_delay.unwrap_or(DEFAULT_WAIT_DELAY))
     } else {
         wait_delay
@@ -436,8 +481,17 @@ fn spawn_and_wait(
         stderr: stderr.map(|s| s.bytes().to_vec()).unwrap_or_default(),
         status,
         timed_out,
+        stopped,
         output_held: !closed,
     })
+}
+
+/// Ends the command and the programs it started.
+#[cfg(windows)]
+fn end_with_children(job: Option<&ProcessJob>, child: &mut std::process::Child) {
+    if !job.is_some_and(|job| job.end().is_ok()) {
+        let _ = child.kill();
+    }
 }
 
 fn missing_pipe() -> RunError {

@@ -127,7 +127,8 @@ pub fn offline_summary(asset: &StoredAsset, age_secs: i64) -> String {
 /// Opens, changes or closes the alert of `asset` to match its status.
 ///
 /// Returns the alert when it changed. An open alert keeps its start time and its
-/// acknowledgement. While `suppressed`, no new alert opens.
+/// acknowledgement, except the alert of a rule: a bad status is then a new problem, which
+/// nobody has seen yet. While `suppressed`, no new alert opens.
 pub async fn apply_device_status(
     store: &dyn HubStore,
     asset: &StoredAsset,
@@ -152,7 +153,9 @@ pub async fn apply_device_status_with(
     let status = asset.status.trim().to_ascii_lowercase();
     let open = existing.filter(|alert| alert.active);
     let changed = if is_alert_status(&status) {
-        match open {
+        let same_problem =
+            open.filter(|alert| AlertKind::of_summary(&alert.summary) != AlertKind::Rule);
+        match same_problem {
             Some(mut alert) => {
                 if AlertKind::of_summary(&alert.summary) == AlertKind::of_summary(summary) {
                     return Ok(None);
@@ -266,5 +269,65 @@ fn display_name(asset: &StoredAsset) -> String {
         asset.asset_id.clone()
     } else {
         name.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use labtether_hub_db::MemoryStore;
+
+    use super::*;
+
+    fn device(status: &str) -> StoredAsset {
+        StoredAsset {
+            asset_id: "nas01".to_owned(),
+            name: "nas01".to_owned(),
+            status: status.to_owned(),
+            last_seen_unix: 1,
+            ..StoredAsset::default()
+        }
+    }
+
+    /// Risk: somebody acknowledged high memory, the device then goes offline, and nobody is
+    /// told because the alert still counts as acknowledged.
+    #[tokio::test]
+    async fn a_device_that_goes_offline_is_a_new_problem_after_an_acknowledged_rule() {
+        let of_rule = StoredAlert {
+            asset_id: "nas01".to_owned(),
+            summary: "Memory 91% for 5 minutes (limit 90%)".to_owned(),
+            active: true,
+            acknowledged: true,
+            started_unix: Some(100),
+            updated_unix: 100,
+            ..StoredAlert::default()
+        };
+        assert_eq!(AlertKind::of_summary(&of_rule.summary), AlertKind::Rule);
+        let store = MemoryStore::new();
+        store.upsert_asset(device("online")).await.unwrap();
+        store.upsert_alert(of_rule).await.unwrap();
+
+        let offline = device("offline");
+        let text = "Offline, no heartbeat for 2 minutes";
+        let silenced = apply_device_status(&store, &offline, text, true, 400).await;
+        assert_eq!(silenced.unwrap(), None);
+
+        for (status, text) in [("degraded", "Degraded"), ("offline", text)] {
+            let asset = device(status);
+            let changed = apply_device_status(&store, &asset, text, false, 500).await;
+            let alert = changed.unwrap().unwrap();
+            assert!(alert.active && !alert.acknowledged, "{status}");
+            assert_eq!(alert.started_unix, Some(500), "{status}");
+            assert_eq!(alert.summary, text);
+        }
+
+        // Acknowledged while degraded: the same problem got worse.
+        let mut seen = store.get_alert("nas01").await.unwrap().unwrap();
+        seen.acknowledged = true;
+        seen.summary = "Degraded".to_owned();
+        store.upsert_alert(seen).await.unwrap();
+        let changed = apply_device_status(&store, &offline, text, false, 900).await;
+        let alert = changed.unwrap().unwrap();
+        assert!(alert.acknowledged);
+        assert_eq!(alert.started_unix, Some(500));
     }
 }

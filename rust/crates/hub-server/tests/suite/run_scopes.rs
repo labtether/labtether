@@ -83,7 +83,8 @@ async fn saving_a_command_needs_the_scope_to_run_it() {
     assert_eq!((status, &off["enabled"]), (StatusCode::OK, &json!(false)));
 }
 
-/// Risk: a viewer reads in a list what a failed command printed, which can be a password.
+/// Risk: a viewer reads in a list what a failed command printed, which can be a password, or
+/// the audit log keeps it, or the person who ran it does not see it.
 #[tokio::test]
 async fn a_viewer_does_not_read_what_a_command_printed() {
     let hub = TestHub::start(HUB_TOKEN, SHARED).await;
@@ -117,7 +118,12 @@ async fn a_viewer_does_not_read_what_a_command_printed() {
     for (path, body) in [(ACTIONS, action), (SCHEDULES, schedule)] {
         let (_, saved) = post(&hub, HUB_TOKEN, path, body).await;
         let run = format!("{path}/{}/run", saved["id"].as_str().expect("id"));
-        post(&hub, HUB_TOKEN, &run, json!({})).await;
+        let (_, ran) = post(&hub, HUB_TOKEN, &run, json!({})).await;
+        let step = &ran["steps"][0];
+        assert_eq!(step["exit_code"], 1, "{path}: {ran}");
+        assert_eq!(step["output"], "login failed with hunter2", "{path}: {ran}");
+        let error = "Exit code 1 on nas01: login failed with hunter2.";
+        assert_eq!(step["error"], error, "{path}: {ran}");
         for (reader, reads) in [(operator.as_str(), true), (viewer, false)] {
             let (status, list) = call(&hub, reader, Method::GET, path, None).await;
             assert_eq!(status, StatusCode::OK, "{path}: {list}");
@@ -129,6 +135,9 @@ async fn a_viewer_does_not_read_what_a_command_printed() {
             );
         }
     }
+    let kept = audit(&hub).await;
+    assert!(kept.contains("Exit code 1 on nas01."), "{kept}");
+    assert!(!kept.contains("hunter2"), "{kept}");
     device.abort();
 }
 

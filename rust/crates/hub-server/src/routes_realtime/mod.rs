@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::access;
 use crate::audit_log::AuditLog;
 use crate::demo::device_data::DemoDeviceData;
-use crate::devices::Devices;
+use crate::devices::{Devices, commands::ANSWER_MARGIN};
 pub use crate::http_util::ErrorBody;
 use crate::http_util::{ApiError, read_json_body};
 use crate::recordings::Recordings;
@@ -209,11 +209,12 @@ async fn dispatch_command(
     require_bearer(&state, &headers)?;
     let mut req: CommandRequestData = read_json_body(body, MAX_REQUEST_BYTES).await?;
     validate_command_request(&mut req)?;
-    let timeout = Duration::from_secs(req.timeout as u64);
+    let timeout = Duration::from_secs(req.timeout as u64) + ANSWER_MARGIN;
     let (command, actor) = (audited_command(&req.command), access::actor());
     // A client that goes away must not keep the command out of the audit log.
     let work = tokio::spawn(async move {
-        let answer = state.agents.dispatch_command(&asset_id, req, timeout).await;
+        let agents = &state.agents;
+        let answer = agents.dispatch_command(&asset_id, req, timeout).await;
         let outcome = match &answer {
             Ok(reply) if reply.status == "ok" => "succeeded",
             Ok(reply) if reply.status == "rejected" => "refused",

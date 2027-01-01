@@ -13,6 +13,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{self, MissedTickBehavior};
 
 use crate::pg_backing::PgHubRepos;
+use crate::routes_admin::AdminApiState;
 use crate::routes_parity::ParityApiState;
 
 /// Timing configuration for [`MaintenanceDaemon`].
@@ -41,6 +42,7 @@ pub struct MaintenanceDaemon {
     synthetics: Arc<RwLock<SyntheticRegistry>>,
     settings: Arc<RwLock<RuntimeSettingsStore>>,
     pg: Option<Arc<PgHubRepos>>,
+    logs: Option<AdminApiState>,
 }
 
 impl MaintenanceDaemon {
@@ -62,7 +64,14 @@ impl MaintenanceDaemon {
             synthetics,
             settings,
             pg,
+            logs: None,
         }
+    }
+
+    /// Forgets old log lines in memory, too.
+    pub fn with_logs(mut self, logs: AdminApiState) -> Self {
+        self.logs = Some(logs);
+        self
     }
 
     /// Prunes expired in-memory sessions, expired Live Activities, and expired PG sessions.
@@ -105,6 +114,9 @@ impl MaintenanceDaemon {
                 .write()
                 .unwrap_or_else(PoisonError::into_inner);
             pruned += syn.prune_before(cutoff);
+        }
+        if let Some(logs) = &self.logs {
+            logs.forget_logs_before(cutoff);
         }
         if let Some(pg) = &self.pg {
             if let Ok(n) = pg.telemetry_ops.prune_metrics_before(cutoff).await {

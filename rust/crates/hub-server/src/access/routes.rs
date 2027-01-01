@@ -122,6 +122,8 @@ fn needed_v2(method: &Method, segments: &[&str]) -> Need {
         ["containers" | "stacks", ..] | ["connectors", "docker", ..] => {
             read_or_write("docker", method)
         }
+        // What the programs on the devices wrote.
+        ["logs", ..] if *method == Method::GET => Need::Inside("logs:read".to_owned()),
         ["synthetic-checks", ..] => read_or_write("services", method),
         ["assets", _, rest @ ..] => needed_asset(method, rest),
         [area @ ("actions" | "schedules"), _, "run"] => scope(area, "run"),

@@ -8,7 +8,7 @@ use axum::extract::ws::{Message, Utf8Bytes, WebSocket};
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use labtether_hub_db::{StoredAsset, unix_now};
-use labtether_protocol::HeartbeatData;
+use labtether_protocol::{HeartbeatData, LOGS_FEATURE};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
@@ -78,6 +78,9 @@ pub(super) async fn handle_agent_socket(socket: WebSocket, state: WsApiState, to
         .try_send(BrokerFrame::Registered {
             asset_id: session.asset_id.clone(),
             session_id: session.session_id,
+            features: (state.logs.iter())
+                .map(|_| LOGS_FEATURE.to_owned())
+                .collect(),
         })
         .is_err()
     {
@@ -207,6 +210,9 @@ async fn handle_client_frame(
                     return;
                 }
             };
+            if let Some(logs) = &state.logs {
+                logs.settle(&session.asset_id).await;
+            }
             state.events.publish(HubEvent::HeartbeatReceived {
                 asset_id: session.asset_id.clone(),
                 heartbeat: data,
@@ -245,6 +251,13 @@ async fn handle_client_frame(
         }
         BrokerFrame::Register { .. } => {
             send_nonblocking_error(outbound_weak, "session is already registered".to_owned());
+        }
+        // The device is the one that signed in. An agent does not wait for an answer, and a word
+        // about each batch would only end up in the log that it reads.
+        BrokerFrame::LogBatch { batch } => {
+            if let Some(logs) = &state.logs {
+                logs.take(&session.asset_id, batch).await;
+            }
         }
         BrokerFrame::StackReply { request_id, reply } => {
             state

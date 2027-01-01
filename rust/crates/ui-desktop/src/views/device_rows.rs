@@ -264,7 +264,7 @@ pub(super) fn value_line(node: &NodeRecord, measure: Measure) -> Option<Div> {
     let line = div().flex().flex_row().items_center().gap(px(10.0));
     Some(match value {
         Some(percent) => {
-            let number = div().w(px(34.0)).text_right().child(words);
+            let number = div().flex_none().w(px(40.0)).text_right().child(words);
             let color = match tone {
                 Tone::Warn | Tone::Bad => tone.word(),
                 _ => theme().text,

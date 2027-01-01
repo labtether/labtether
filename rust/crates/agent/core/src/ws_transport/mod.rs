@@ -14,7 +14,8 @@ use labtether_pq_crypto::{
     PqError, is_post_quantum_kx, native_root_cert_store, pq_client_config, root_cert_store_from_pem,
 };
 use labtether_protocol::{
-    CommandRequestData, FileAnswer, FileRequest, HeartbeatData, StackReply, StackRequest,
+    CommandRequestData, DeviceLogBatch, FileAnswer, FileRequest, HeartbeatData, StackReply,
+    StackRequest,
 };
 use rustls::NamedGroup;
 use rustls::pki_types::ServerName;
@@ -168,6 +169,10 @@ pub enum AgentWsFrame {
     Registered {
         asset_id: String,
         session_id: u64,
+        /// What this Hub takes beyond the first v3 protocol, such as
+        /// [`LOGS_FEATURE`](labtether_protocol::LOGS_FEATURE).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        features: Vec<String>,
     },
     /// The credential that replaces an enrollment token, sent once.
     DeviceCredential {
@@ -240,6 +245,10 @@ pub enum AgentWsFrame {
         request_id: String,
         reply: StackReply,
     },
+    /// New lines of the device's system log. Nothing answers them.
+    LogBatch {
+        batch: DeviceLogBatch,
+    },
     Error {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         code: Option<String>,
@@ -282,6 +291,7 @@ pub struct AgentWsSession {
     socket: WebSocketStream<HubStream>,
     asset_id: String,
     session_id: u64,
+    features: Vec<String>,
     negotiated_kx: Option<NamedGroup>,
 }
 
@@ -291,6 +301,10 @@ impl AgentWsSession {
     }
     pub fn session_id(&self) -> u64 {
         self.session_id
+    }
+    /// Whether the Hub said that it takes `feature`. An older Hub says nothing.
+    pub fn hub_takes(&self, feature: &str) -> bool {
+        self.features.iter().any(|known| known == feature)
     }
     /// TLS key exchange group negotiated on `wss://`, or `None` on `ws://`.
     pub fn negotiated_kx(&self) -> Option<NamedGroup> {
@@ -419,10 +433,12 @@ pub async fn connect_and_register(
             Some(AgentWsFrame::Registered {
                 asset_id,
                 session_id,
+                features,
             }) => Ok(AgentWsSession {
                 socket,
                 asset_id,
                 session_id,
+                features,
                 negotiated_kx: kx,
             }),
             Some(AgentWsFrame::Error { code, message }) => Err(E::ServerError { code, message }),

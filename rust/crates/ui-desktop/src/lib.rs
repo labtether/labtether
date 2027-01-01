@@ -440,6 +440,10 @@ impl DesktopShell {
     }
 
     fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // What a person types now belongs to what is on top, not to the page behind it.
+        if self.state.dialog.is_some() || self.state.palette.open {
+            return;
+        }
         let input = match self.state.active_page {
             Page::Devices if self.state.open_view().is_some() => &self.inputs.device_part_filter,
             Page::Devices => &self.inputs.devices_filter,

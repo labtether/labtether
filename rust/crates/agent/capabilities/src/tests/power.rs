@@ -226,6 +226,18 @@ fn linux_power_backend_uses_fixed_args_sanitized_env_and_bypasses_exec_blocklist
         Err(PowerError::Failed)
     );
 
+    // Risk: the Hub reports a failure for a device that is restarting.
+    let going_down = FakeBin::new();
+    going_down.program("systemctl", "kill -TERM $$");
+    let backend = LinuxPowerBackend::with_executable(
+        Arc::new(going_down.policy(&[])),
+        going_down.dir.join("systemctl"),
+    );
+    assert_eq!(
+        backend.execute(&PowerAction::REBOOT, Duration::from_secs(2)),
+        Ok(())
+    );
+
     let slow = FakeBin::new();
     slow.program("systemctl", "exec /bin/sleep 5");
     let backend =

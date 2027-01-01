@@ -170,6 +170,7 @@ pub(crate) fn is_demo_viewer_read_route(method: &Method, path: &str) -> bool {
         ["api", "v2", "audit"]
             | ["api", "v2", "audit", "events"]
             | ["api", "v2", "assets", _, "processes" | "cron"]
+            | ["api", "v2", "logs"]
             | ["api", "v2", "recordings"]
             | ["api", "v2", "security", "posture"]
             | ["api", "v2", "settings"]

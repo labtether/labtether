@@ -24,6 +24,7 @@ use crate::audit_log::AuditLog;
 use crate::daemons::collector::CollectorSupervisor;
 use crate::data_key::{KeySlot, is_sealed_text};
 use crate::demo::{DEFAULT_DEMO_PASSWORD, DemoControl};
+use crate::device_logs::DeviceLogs;
 use crate::devices::Devices;
 use crate::incidents::{FleetView, Incidents};
 use crate::notifications::{Notifications, Parts as NotificationParts};
@@ -293,7 +294,8 @@ impl AppState {
             Arc::clone(&store),
         )
         .with_access_and_engine(access.clone(), Arc::clone(&engine))
-        .with_recordings(recordings.clone());
+        .with_recordings(recordings.clone())
+        .with_logs(DeviceLogs::new(admin.clone()));
         let mcp = McpState::new(Arc::clone(&store), api_token)
             .with_tokens(Arc::clone(&api_tokens))
             .with_audit(audit.clone());

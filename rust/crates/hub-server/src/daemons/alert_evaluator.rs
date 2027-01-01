@@ -59,6 +59,9 @@ pub struct AlertEvaluatorDaemon {
     pub(super) events: RealtimeEventBus,
     /// Where the measurements of the devices are. Without it only given samples count.
     pub(super) measured_by: Option<Arc<HubEngine>>,
+    /// When this Hub began to listen. It could not hear a heartbeat before that, so the silence
+    /// of a device counts from here at the earliest.
+    listening_since_unix: i64,
 }
 
 impl AlertEvaluatorDaemon {
@@ -76,6 +79,7 @@ impl AlertEvaluatorDaemon {
             alerting,
             events,
             measured_by: None,
+            listening_since_unix: 0,
         }
     }
 
@@ -143,8 +147,9 @@ impl AlertEvaluatorDaemon {
 
         for asset in &mut assets {
             let age_secs = now_unix.saturating_sub(asset.last_seen_unix);
+            let silent_since = asset.last_seen_unix.max(self.listening_since_unix);
             if is_heartbeat_tracked_status(&asset.status)
-                && age_secs > self.config.heartbeat_timeout_secs
+                && now_unix.saturating_sub(silent_since) > self.config.heartbeat_timeout_secs
             {
                 asset.status = "offline".to_owned();
                 self.store
@@ -220,7 +225,8 @@ impl AlertEvaluatorDaemon {
     }
 
     /// Spawns periodic heartbeat and alert sweeps until `shutdown` becomes `true` or closes.
-    pub fn spawn(self, mut shutdown: watch::Receiver<bool>) -> JoinHandle<()> {
+    pub fn spawn(mut self, mut shutdown: watch::Receiver<bool>) -> JoinHandle<()> {
+        self.listening_since_unix = unix_now();
         let period = self.config.eval_interval.max(Duration::from_millis(1));
         tokio::spawn(async move {
             if *shutdown.borrow() {

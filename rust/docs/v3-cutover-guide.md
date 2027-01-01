@@ -145,7 +145,13 @@ docker build -f rust/deploy/Dockerfile.agent -t labtether-agent-rs:local rust
 | `LABTETHER_TLS_MODE=disabled` | Serves plain HTTP. Only for a proxy on the same machine that handles HTTPS. Set `LABTETHER_EXTERNAL_URL` to the `https://` address of the proxy, or nobody can sign in with a browser. |
 | `LABTETHER_TRUSTED_PROXIES` | Comma-separated proxy IP addresses or CIDRs (for example `127.0.0.1,172.16.0.0/12`). When empty, forwarded headers are ignored. Set it behind a reverse proxy so sign-in rate limits count per client address. |
 
-When using `LABTETHER_TLS_MODE=acme`:
+Let's Encrypt checks the name on port 80, which must reach the Hub from the internet. Set `LABTETHER_TLS_MODE=acme` and the public name in `LABTETHER_EXTERNAL_URL`, download [`docker-compose.acme.yml`](../deploy/docker-compose.acme.yml) beside `compose.yml`, and start with:
+
+```bash
+docker compose -f compose.yml -f docker-compose.acme.yml up -d
+```
+
+These go in `.env` too:
 
 | Setting | Default | What it is for |
 | --- | --- | --- |
@@ -248,7 +254,9 @@ The agent reads `/etc/labtether/agent.env` (`C:\ProgramData\LabTether\agent.env`
 | `LABTETHER_HUB_URL` | The Hub's address |
 | `LABTETHER_AGENT_TOKEN_FILE` | File with the token (`LABTETHER_AGENT_TOKEN` holds the token itself) |
 | `LABTETHER_TLS_CA_FILE` | The Hub's CA certificate |
+| `LABTETHER_LOG_STREAM_ENABLED` | `false` keeps the system log on the device; see [Device logs](device-logs.md) |
 | `LABTETHER_UPDATES` | `on` (default), `manual` or `off`; see [Updates](#updates) |
+| `LABTETHER_SHELL_COMMAND_ALLOWLIST_PREFIXES`, `LABTETHER_EXEC_ALLOWED_BINARIES` | What actions and schedules may run; see [Commands on devices](commands-on-devices.md) |
 
 A device joins with an enrollment token, made for one device, or with the Hub's `LABTETHER_AGENT_TOKEN`. After an enrollment token the Hub gives the device its own credential. The agent saves it as `/var/lib/labtether/device-credential.json` (`C:\ProgramData\LabTether\device-credential.json` on Windows), connects with it and then deletes the token file. Keep that file: without it the device needs a new token. When the Hub says the device is already connected, revoke its access there first, then run the installer again.
 

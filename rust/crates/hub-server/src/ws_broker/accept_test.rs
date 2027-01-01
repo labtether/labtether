@@ -66,6 +66,7 @@ where
         .try_send(BrokerFrame::Registered {
             asset_id: session.asset_id.clone(),
             session_id: session.session_id,
+            features: Vec::new(),
         })
         .is_err()
     {
@@ -204,7 +205,8 @@ fn handle_client_frame(
         | BrokerFrame::TerminalStart { .. }
         | BrokerFrame::TerminalResize { .. }
         | BrokerFrame::TerminalBreak { .. }
-        | BrokerFrame::TerminalAck { .. } => {
+        | BrokerFrame::TerminalAck { .. }
+        | BrokerFrame::LogBatch { .. } => {
             send_nonblocking_error(outbound_weak, "unexpected client frame".to_owned());
         }
         BrokerFrame::Error { .. } => {}

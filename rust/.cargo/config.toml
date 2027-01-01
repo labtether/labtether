@@ -4,5 +4,13 @@ xtask = "run --package xtask --"
 [build]
 incremental = false
 
+# A new Windows has no Visual C++ runtime. Without this, every program we ship needs VCRUNTIME140.dll and does not start there.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
+
 [env]
 AWS_LC_SYS_USE_SYSTEM = { value = "0", force = true }
+# At its start AWS-LC checks how unevenly the processor keeps time, as a source of randomness,
+# and ends the program when that check fails. On a virtual machine that happened in 1 of 10
+# starts. With this the randomness comes from the system and from the processor's own generator.
+AWS_LC_SYS_NO_JITTER_ENTROPY = { value = "1", force = true }

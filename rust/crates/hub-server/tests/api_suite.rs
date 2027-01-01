@@ -108,6 +108,9 @@ mod connector_last_seen;
 #[path = "suite/device_files.rs"]
 mod device_files;
 
+#[path = "suite/device_logs.rs"]
+mod device_logs;
+
 #[path = "suite/people.rs"]
 mod people;
 

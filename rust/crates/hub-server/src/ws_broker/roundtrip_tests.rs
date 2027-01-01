@@ -102,6 +102,7 @@ async fn websocket_agent_registration_command_reply_terminal_and_events() {
         BrokerFrame::Registered {
             asset_id,
             session_id,
+            ..
         } => {
             assert_eq!(asset_id, "lab-node-01");
             assert!(session_id > 0);

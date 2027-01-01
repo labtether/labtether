@@ -1,5 +1,8 @@
 //! Thin GPUI entry point for the LabTether desktop application.
 
+// Without this Windows opens a black console window behind the app.
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 use gpui::{App, AppContext, QuitMode, TitlebarOptions, WindowOptions, px, size};
 use labtether_ui_desktop::keybindings::register_keybindings;
 use labtether_ui_desktop::{

@@ -1,18 +1,22 @@
 //! PostgreSQL write-through persistence and startup hydration for `AdminApiState`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use labtether_hub_core::alerting::{
     AlertRule as CoreAlertRule, AlertSilence as CoreAlertSilence, AlertingEngine, Comparator,
     Severity,
 };
 use labtether_hub_db::pg_alerting::{PgAlertRuleRow, PgAlertSilenceRow};
-use labtether_hub_db::unix_now;
+use labtether_hub_db::pg_telemetry_ops::PgLogEntryRow;
+use labtether_hub_db::{StoredAsset, unix_now};
 
 use crate::pg_backing::PgHubRepos;
 
-use super::AdminRecords;
 use super::models::{AlertRule, AlertSilence, LogEntry};
+use super::{AdminRecords, MAX_RECORDS};
+
+const NEWEST_LOGS: i64 = 1_000;
+const NEWEST_LOGS_PER_DEVICE: i64 = 200;
 
 pub(super) async fn hydrate_admin_records(
     pg: &PgHubRepos,
@@ -84,24 +88,6 @@ pub(super) async fn hydrate_admin_records(
         })
         .collect();
 
-    let logs = pg
-        .telemetry_ops
-        .query_logs(None, None, 1_000)
-        .await
-        .map_err(|e| format!("hydrate logs: {e}"))?;
-    records.logs = logs
-        .into_iter()
-        .rev()
-        .map(|l| LogEntry {
-            id: format!("log-{}", l.id),
-            asset_id: l.asset_id,
-            level: l.level,
-            source: l.source,
-            message: l.message,
-            timestamp_unix: l.recorded_unix,
-        })
-        .collect();
-
     if let Some(engine_lock) = alerting
         && let Ok(mut engine) = engine_lock.write()
     {
@@ -113,8 +99,39 @@ pub(super) async fn hydrate_admin_records(
         }
     }
 
-    records.advance_id_past_existing();
     Ok(())
+}
+
+/// The newest lines of all devices, and those of each device, which a busy one may have pushed out
+/// of the first. Oldest first.
+pub(super) async fn newest_logs(
+    pg: &PgHubRepos,
+    devices: &[StoredAsset],
+) -> Result<VecDeque<LogEntry>, String> {
+    let all = [(None, NEWEST_LOGS)].into_iter();
+    let each = devices
+        .iter()
+        .map(|device| (Some(device.asset_id.as_str()), NEWEST_LOGS_PER_DEVICE));
+    let mut lines = BTreeMap::new();
+    for (device, limit) in all.chain(each) {
+        let found = pg.telemetry_ops.query_logs(device, None, limit).await;
+        for line in found.map_err(|e| format!("hydrate logs: {e}"))? {
+            lines.insert((line.recorded_unix, line.id), line);
+        }
+    }
+    let skip = lines.len().saturating_sub(MAX_RECORDS);
+    Ok(lines
+        .into_values()
+        .skip(skip)
+        .map(|l| LogEntry {
+            id: format!("log-{}", l.id),
+            asset_id: l.asset_id,
+            level: l.level,
+            source: l.source,
+            message: l.message,
+            timestamp_unix: l.recorded_unix,
+        })
+        .collect())
 }
 
 pub(super) async fn persist_rule(pg: &PgHubRepos, rule: &AlertRule) -> Result<(), String> {
@@ -158,17 +175,21 @@ pub(super) async fn persist_silence(pg: &PgHubRepos, silence: &AlertSilence) -> 
         .map_err(|e| format!("persist alert silence: {e}"))
 }
 
-pub(super) async fn persist_log(pg: &PgHubRepos, entry: &LogEntry) -> Result<(), String> {
+pub(super) async fn persist_logs(pg: &PgHubRepos, lines: &[LogEntry]) -> Result<(), String> {
+    let rows: Vec<PgLogEntryRow> = lines
+        .iter()
+        .map(|line| PgLogEntryRow {
+            id: 0,
+            asset_id: line.asset_id.clone(),
+            source: line.source.clone(),
+            level: line.level.clone(),
+            message: line.message.clone(),
+            recorded_unix: line.timestamp_unix,
+        })
+        .collect();
     pg.telemetry_ops
-        .insert_log_entry(
-            &entry.asset_id,
-            &entry.source,
-            &entry.level,
-            &entry.message,
-            entry.timestamp_unix,
-        )
+        .insert_log_entries(&rows)
         .await
-        .map(|_| ())
         .map_err(|e| format!("persist log entry: {e}"))
 }
 

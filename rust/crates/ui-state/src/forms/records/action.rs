@@ -136,7 +136,7 @@ impl Editor for ActionForm {
             spec(Field::Description, "Description", ""),
         ];
         let commands = self.steps.iter().map(|step| Field::StepCommand(step.key));
-        fields.extend(commands.map(|field| spec(field, "Command", "zpool status -x")));
+        fields.extend(commands.map(|field| spec(field, "Command", "df -h")));
         fields
     }
 

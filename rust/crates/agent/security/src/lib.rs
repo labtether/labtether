@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 
 pub mod log_sanitize;
+pub mod log_secrets;
 pub mod outbound;
 
 mod capture;
@@ -31,10 +32,12 @@ mod readonly;
 mod run;
 #[cfg(target_os = "linux")]
 pub mod screen_stream;
+mod stop;
 #[cfg(unix)]
 mod stream;
 
 pub use log_sanitize::sanitize_log_value;
+pub use log_secrets::hide_secrets;
 pub use outbound::Outbound;
 
 pub use capture::CappedBuffer;
@@ -47,5 +50,6 @@ pub use piped::{PipedChild, PipedKiller};
 pub use policy::CommandPolicy;
 pub use pty::{PtyKiller, PtyMasterHandle, PtyParts, PtySession};
 pub use run::{Capture, DEFAULT_WAIT_DELAY, Finished, RunError, RunRequest};
+pub use stop::CommandStop;
 #[cfg(unix)]
 pub use stream::{Stopper, Streaming};

@@ -305,3 +305,10 @@ fn pem_helpers_round_trip_and_reject_invalid_material() {
         ));
     }
 }
+
+/// Risk: without this setting AWS-LC ends the Hub, agent, command line or app now and then
+/// while it starts on a virtual machine, without a message.
+#[test]
+fn aws_lc_is_built_without_the_check_that_ends_programs() {
+    assert_eq!(option_env!("AWS_LC_SYS_NO_JITTER_ENTROPY"), Some("1"));
+}

@@ -1,8 +1,8 @@
 //! Live PostgreSQL round-trip integration test for migrations 0007 and 0008 repositories.
 
 use labtether_hub_db::pg_telemetry_ops::{
-    PgPowerRequestRow, PgRuntimeSettingRow, PgServiceCatalogRow, PgSyntheticCheckRow,
-    PgTelemetryOpsError, PgTelemetryOpsRepo, PgUpdatePlanRow,
+    PgLogEntryRow, PgPowerRequestRow, PgRuntimeSettingRow, PgServiceCatalogRow,
+    PgSyntheticCheckRow, PgTelemetryOpsError, PgTelemetryOpsRepo, PgUpdatePlanRow,
 };
 use labtether_hub_db::pg_test_db::TestPgDb;
 use labtether_hub_db::{HubStore, StoredAsset};
@@ -128,24 +128,31 @@ async fn verify_device_history(repo: &PgTelemetryOpsRepo) {
 }
 
 async fn verify_logs(repo: &PgTelemetryOpsRepo) {
+    let line = |asset: &str, source: &str, level: &str, message: &str, at: i64| PgLogEntryRow {
+        id: 0,
+        asset_id: asset.to_owned(),
+        source: source.to_owned(),
+        level: level.to_owned(),
+        message: message.to_owned(),
+        recorded_unix: at,
+    };
+    let good = line("node-01", "agent", "warn", "disk high", 200);
+    let bad = line("node-01", "agent", "fatal", "bad level", 100);
     assert!(matches!(
-        repo.insert_log_entry("node-01", "agent", "fatal", "bad level", 100)
-            .await,
+        repo.insert_log_entries(&[good.clone(), bad]).await,
         Err(PgTelemetryOpsError::InvalidInput { field: "level", .. })
     ));
-
-    let hub_info = repo
-        .insert_log_entry("", "hub", "info", "started", 100)
-        .await
-        .expect("insert hub log");
-    let node_warn = repo
-        .insert_log_entry("node-01", "agent", "warn", "disk high", 200)
-        .await
-        .expect("insert warn log");
-    let node_err = repo
-        .insert_log_entry("node-01", "agent", "error", "smart fail", 300)
-        .await
-        .expect("insert error log");
+    repo.insert_log_entries(&[
+        line("", "hub", "info", "started", 100),
+        good,
+        line("node-01", "agent", "error", "smart fail", 300),
+    ])
+    .await
+    .expect("insert logs");
+    let all = repo.query_logs(None, None, 10).await.expect("all logs");
+    let messages: Vec<&str> = all.iter().map(|row| row.message.as_str()).collect();
+    assert_eq!(messages, ["smart fail", "disk high", "started"]);
+    let [node_err, node_warn, hub_info] = <[PgLogEntryRow; 3]>::try_from(all).expect("3 logs");
 
     assert_eq!(
         repo.query_logs(Some("node-01"), None, 10)

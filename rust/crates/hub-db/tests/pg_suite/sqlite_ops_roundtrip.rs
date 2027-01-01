@@ -7,8 +7,9 @@ use serde_json::json;
 use labtether_hub_db::pg_incidents::{PgDeviceIncidents, PgIncidentDocument};
 use labtether_hub_db::pg_recordings::{PgRecording, PgRecordings};
 use labtether_hub_db::pg_telemetry_ops::{
-    PgPowerRequestRow, PgRuntimeSettingRow, PgServiceCatalogRow, PgSyntheticCheckRow,
-    PgTelemetryOpsRepo, PgUpdatePlanProgress, PgUpdatePlanRow, PgUpdateTargetRow,
+    PgLogEntryRow, PgPowerRequestRow, PgRuntimeSettingRow, PgServiceCatalogRow,
+    PgSyntheticCheckRow, PgTelemetryOpsRepo, PgUpdatePlanProgress, PgUpdatePlanRow,
+    PgUpdateTargetRow,
 };
 use labtether_hub_db::{DbPool, HubStore, SqliteStore, StoredAsset};
 
@@ -89,9 +90,19 @@ async fn sqlite_incidents_recordings_and_telemetry_ops_round_trip() {
     assert_eq!(avgs.len(), 1);
     assert!((avgs[0].value - 50.0).abs() < 0.01);
 
-    ops.insert_log_entry("node-01", "systemd", "info", "started", now)
+    let line = PgLogEntryRow {
+        id: 0,
+        asset_id: "node-01".to_owned(),
+        source: "systemd".to_owned(),
+        level: "info".to_owned(),
+        message: "started".to_owned(),
+        recorded_unix: now,
+    };
+    ops.insert_log_entries(&[line.clone(), line])
         .await
-        .expect("insert log");
+        .expect("insert logs");
+    let lines = ops.query_logs(None, None, 10).await.expect("logs");
+    assert_eq!(lines.len(), 2);
     ops.upsert_synthetic_check(&PgSyntheticCheckRow {
         id: "syn-01".to_owned(),
         name: "Web".to_owned(),

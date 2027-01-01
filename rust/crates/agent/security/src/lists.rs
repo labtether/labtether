@@ -253,3 +253,31 @@ pub const DEFAULT_COMMAND_OUTPUT_LIMIT: usize = 8 * 1024 * 1024;
 pub const COMMAND_STDERR_CAPTURE_LIMIT: usize = 64 * 1024;
 /// Go's `maxCommandBytes` in `ParseCommandLine`.
 pub const MAX_COMMAND_BYTES: usize = 64 * 1024;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Risk: a list in the settings replaces the default one. Somebody who copies an old list
+    /// from the docs takes programs away from the agent that it needs.
+    #[test]
+    fn the_docs_have_the_lists_to_copy() {
+        let page = include_str!("../../../../docs/commands-on-devices.md");
+        for (setting, list) in [
+            (
+                "LABTETHER_SHELL_COMMAND_ALLOWLIST_PREFIXES",
+                DEFAULT_SHELL_ALLOWLIST_PREFIXES,
+            ),
+            (
+                "LABTETHER_EXEC_ALLOWED_BINARIES",
+                DEFAULT_ALLOWED_EXEC_BINARIES,
+            ),
+        ] {
+            let line = format!("\n{setting}={},zpool", list.join(","));
+            assert!(
+                page.contains(&line),
+                "{setting} in the docs is not the default"
+            );
+        }
+    }
+}

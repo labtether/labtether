@@ -6,7 +6,7 @@
 //! `labtether-agent-windows-sys` with no subprocesses and no `unsafe` code.
 
 use labtether_agent_platform::windows::{
-    ServiceRuntimeState, parse_sc_query_state, validate_windows_service_name,
+    ServiceRuntimeState, parse_sc_query_state, validate_existing_service_name,
 };
 use serde_json::json;
 
@@ -233,7 +233,7 @@ pub fn validate_windows_service_action(
             ));
         }
     };
-    validate_windows_service_name(service_name)?;
+    validate_existing_service_name(service_name)?;
     Ok((verb, service_name.to_owned()))
 }
 
@@ -415,15 +415,17 @@ mod tests {
         assert!(parse_windows_process_csv(csv, 0).is_empty());
     }
 
-    /// Risk: accepting shell metacharacters, `..` traversal, flags, or unknown
-    /// verbs allows unintended `sc.exe` actions or command injection.
+    /// Risk: an unknown verb or a path instead of a name reaches the service control manager,
+    /// or the name of a real service is refused.
     #[test]
-    fn service_action_validation_blocks_injection_and_unknown_verbs() {
+    fn service_actions_take_real_names_and_known_verbs_only() {
         for (name, action) in [
             ("LabTetherAgent", "start"),
             ("W32Time", "stop"),
             ("W32Time", "restart"),
             ("com.docker.service", "query"),
+            ("MSSQL$SQLEXPRESS", "restart"),
+            ("Bonjour Service", "start"),
         ] {
             assert_eq!(
                 validate_windows_service_action(name, action),
@@ -439,19 +441,7 @@ mod tests {
             );
         }
 
-        for bad_name in [
-            "",
-            "-delete",
-            "foo..bar",
-            "svc;whoami",
-            "svc&calc",
-            "svc|dir",
-            "$(cmd)",
-            "svc name",
-            "a/b",
-            r"a\b",
-            "svc\nSTOP",
-        ] {
+        for bad_name in ["", "a/b", r"a\b", "svc\nSTOP"] {
             assert!(
                 validate_windows_service_action(bad_name, "query").is_err(),
                 "expected name rejection for {bad_name:?}"

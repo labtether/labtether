@@ -24,6 +24,8 @@ mod connectors;
 #[cfg(unix)]
 pub(crate) mod fakebin;
 #[cfg(target_os = "linux")]
+mod hub_logs;
+#[cfg(target_os = "linux")]
 mod log_stream;
 #[cfg(target_os = "linux")]
 mod logs;

@@ -4,7 +4,8 @@ use std::fmt;
 use std::time::Duration;
 
 use labtether_protocol::{
-    CommandRequestData, FileAnswer, FileRequest, HeartbeatData, StackReply, StackRequest,
+    CommandRequestData, DeviceLogBatch, FileAnswer, FileRequest, HeartbeatData, StackReply,
+    StackRequest,
 };
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +34,10 @@ pub enum BrokerFrame {
     Registered {
         asset_id: String,
         session_id: u64,
+        /// What this Hub takes beyond the first v3 protocol, such as
+        /// [`LOGS_FEATURE`](labtether_protocol::LOGS_FEATURE).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        features: Vec<String>,
     },
     /// The device's own credential, sent once after it joined with an enrollment token.
     DeviceCredential {
@@ -105,6 +110,10 @@ pub enum BrokerFrame {
     StackReply {
         request_id: String,
         reply: StackReply,
+    },
+    /// New lines of the device's system log. Nothing answers them.
+    LogBatch {
+        batch: DeviceLogBatch,
     },
     Error {
         message: String,

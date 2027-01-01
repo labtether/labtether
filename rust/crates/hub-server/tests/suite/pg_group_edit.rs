@@ -146,6 +146,12 @@ async fn group_changes_survive_a_restart_and_a_restored_backup() {
     let (status, refused) = send(&hub, Method::PATCH, &path, change).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{refused}");
     assert_eq!(refused["error"], "The Hub could not save this. Try again.");
+    let new = json!({"name": "Taken", "asset_ids": []});
+    let (status, refused) = send(&hub, Method::POST, GROUPS, new).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{refused}");
+    assert_eq!(refused["error"], "The Hub could not save this. Try again.");
+    let shown = list(&hub, GROUPS).await;
+    assert_eq!(shown.as_array().map(Vec::len), Some(1), "{shown}");
     let id = group["id"].as_str().expect("id");
     let members = repos.groups.list_group_members(id).await;
     assert_eq!(members.expect("members"), ["nas02", "nas03"]);
