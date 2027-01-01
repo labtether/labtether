@@ -422,8 +422,9 @@ if [ "${REMOTE_VIEW}" -eq 1 ]; then
   download "${DOWNLOAD_URL}/${HELPER_PROGRAM}" "${TMP_DIR}/${HELPER_PROGRAM}"
   verify_checksum "${TMP_DIR}/SHA256SUMS" "${TMP_DIR}/${HELPER_PROGRAM}" "${HELPER_PROGRAM}"
 fi
-# Install first: /tmp may not allow programs to run.
-install -d -m 0755 "${INSTALL_DIR}"
+# Install first: /tmp may not allow programs to run. macOS makes the folders above it with the
+# umask, and the screen helper runs as the person at the Mac, who must be able to open them.
+(umask 022 && install -d -m 0755 "${INSTALL_DIR}")
 install -m 0755 "${TMP_DIR}/${PROGRAM}" "${BIN_DEST}.new"
 if [ "${REMOTE_VIEW}" -eq 1 ]; then install -m 0755 "${TMP_DIR}/${HELPER_PROGRAM}" "${HELPER_DEST}.new"; fi
 if ! "${BIN_DEST}.new" help status >/dev/null 2>&1; then
