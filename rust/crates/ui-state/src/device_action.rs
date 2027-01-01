@@ -1,6 +1,7 @@
 //! What a person can change on one device from its view, with the words that go with it.
 
-use crate::hub_action::{Confirmation, Target};
+use crate::confirmation::Confirmation;
+use crate::hub_action::Target;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServiceVerb {
