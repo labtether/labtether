@@ -127,6 +127,11 @@ impl TelemetryStore {
         self.assets.get(asset_id.trim()).map_or(0, VecDeque::len)
     }
 
+    /// Drops what was measured on a device that was removed.
+    pub fn forget_asset(&mut self, asset_id: &str) {
+        self.assets.remove(asset_id);
+    }
+
     /// Validates and appends one metric point, evicting the oldest point for that asset when full.
     pub fn ingest(&mut self, mut point: MetricPoint) -> Result<(), TelemetryError> {
         if !point.value.is_finite() {

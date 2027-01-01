@@ -31,7 +31,7 @@ use super::transport::EngineEndpoint;
 use crate::Commands;
 use command::Ended;
 use discovery::Known;
-use files::{StackFiles, checked_env, checked_text, non_empty_env, version_of};
+use files::{StackFiles, checked_env, checked_text, version_of};
 use runs::{Run, Runs};
 
 const PING_LIMIT: Duration = Duration::from_secs(5);
@@ -104,8 +104,25 @@ impl HubStacks {
         found
     }
 
-    fn check(&self, name: &str, text: &ComposeText, env: Option<&ComposeText>) -> Ended {
-        let folder = match self.files.temporary(&text.0, non_empty_env(env)) {
+    /// The `.env` text a stack gets: what was sent, or what is saved when nothing was.
+    fn env_for(
+        &self,
+        name: &str,
+        sent: Option<&ComposeText>,
+    ) -> Result<Option<String>, StackReply> {
+        if let Some(sent) = sent {
+            return Ok(Some(sent.0.clone()));
+        }
+        let saved = self.files.read_env(name);
+        if saved.is_none() && self.files.has_env(name) {
+            let message = format!("The .env file of {name} could not be read.");
+            return Err(refused(StackRefusal::Failed, message));
+        }
+        Ok(saved)
+    }
+
+    fn check(&self, name: &str, text: &ComposeText, env: Option<&str>) -> Ended {
+        let folder = match self.files.temporary(&text.0, env) {
             Ok(folder) => folder,
             Err(reason) => return Ended::could_not(reason),
         };
@@ -118,7 +135,8 @@ impl HubStacks {
         )
     }
 
-    /// `expected` is the version of the text that is replaced. `None` replaces any.
+    /// `expected` is the version of the text that is replaced. `None` replaces any. Without
+    /// `env` the saved `.env` stays.
     fn deploy(
         &self,
         name: &str,
@@ -147,11 +165,13 @@ impl HubStacks {
             let message = format!("The Compose file of {name} has changed since you opened it.");
             return Err(refused(StackRefusal::Changed, message));
         }
+        let env = self.env_for(name, env)?;
+        let env = env.as_deref();
         let checked = self.check(name, text, env);
         if !checked.ok {
             return Ok(checked);
         }
-        let folder = match self.files.write(name, &text.0, non_empty_env(env)) {
+        let folder = match self.files.write(name, &text.0, env) {
             Ok(folder) => folder,
             Err(reason) => return Ok(Ended::could_not(reason)),
         };
@@ -322,7 +342,8 @@ impl HubStacks {
                 }
             }
             StackRequest::Check { text, env, .. } => {
-                let Ended { ok, output } = self.check(&name, text, env.as_ref());
+                let env = self.env_for(&name, env.as_ref())?;
+                let Ended { ok, output } = self.check(&name, text, env.as_deref());
                 StackReply::Ran { ok, output }
             }
             StackRequest::Deploy {

@@ -140,3 +140,58 @@ fn a_stopped_unraid_vm_is_started_after_a_question(cx: &mut TestAppContext) {
     let action = hub.sent.lock().unwrap()[0].clone();
     assert!(matches!(action, HubAction::Guest(_, GuestAction::Start)));
 }
+
+/// Risk: an admin finds no way to remove a device that is gone, it goes without a question, or
+/// the app offers it for a device that the Hub would refuse.
+#[gpui::test]
+fn only_a_device_whose_agent_is_gone_can_be_removed(cx: &mut TestAppContext) {
+    let seen = |id, platform: &str, source: &str, connected| {
+        let mut record = NodeRecord::from(NodeSummary {
+            platform: platform.to_owned(),
+            ..node(id, id, if connected { "online" } else { "offline" })
+        });
+        record.source = Some(source.to_owned());
+        record.connected = connected;
+        record
+    };
+    let mut state = admin_state();
+    state.set_nodes(vec![
+        seen("old01", "linux", "agent", false),
+        seen("nas01", "linux", "agent", true),
+        seen("vm01", "proxmox", "proxmox", false),
+        seen("box01", "docker", "docker", false),
+    ]);
+    let (view, hub, answers, cx) = mount(state, cx);
+    click(cx, "nav-devices");
+    for row in [
+        "device-row-nas01",
+        "device-row-vm01",
+        "device-row-box01",
+        "device-row-old01",
+    ] {
+        click(cx, row);
+        click(cx, "device-menu");
+        let offered = cx.debug_bounds("device-menu-remove-device").is_some();
+        assert_eq!(offered, row == "device-row-old01", "{row}");
+        if !offered {
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+        }
+    }
+    click(cx, "device-menu-remove-device");
+    assert!(hub.sent.lock().unwrap().is_empty());
+    click(cx, "dialog-confirm");
+    let action = hub.sent.lock().unwrap()[0].clone();
+    assert!(matches!(&action, HubAction::RemoveDevice(target) if target.id == "old01"));
+
+    // The next list of the Hub is without it, and so is the panel beside the list.
+    let nodes = view.read_with(cx, |shell, _| {
+        let nodes = shell.state().nodes.iter();
+        nodes.filter(|one| one.name != "old01").cloned().collect()
+    });
+    let (nodes, alerts) = (Some(nodes), None);
+    assert!(answers.send(HubUpdate::Fleet { nodes, alerts }).is_ok());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("device-row-old01").is_none());
+    assert!(cx.debug_bounds("device-detail").is_none());
+}

@@ -200,7 +200,14 @@ async fn handle_client_frame(
             }
             state.agents.note_stacks(session, &data.capabilities);
             let stored = stored_asset_from_heartbeat(session, &data);
-            let alert = match state.engine.record_device(stored, &data).await {
+            let recorded = {
+                let _not_removed_meanwhile = state.engine.recording().await;
+                if !state.agents.is_current(session) {
+                    return;
+                }
+                state.engine.record_device(stored, &data).await
+            };
+            let alert = match recorded {
                 Ok(alert) => alert,
                 Err(err) => {
                     send_nonblocking_error(

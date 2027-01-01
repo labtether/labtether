@@ -66,6 +66,7 @@ fn row(ui: &Ui, action: &ActionItem, cx: &Context<DesktopShell>) -> impl IntoEle
     let has_room = list_width(ui, has_panel) >= WITH_TIMES;
     let why = || failure(ui, action.last_run_unix, &[action.last_error.as_deref()]);
     clickable(tall_row(format!("action-row-{id}")), selected)
+        .aria_label(action.name.clone())
         .child(named(&action.name, detail.join(DOT), failed.then(why)))
         .children((!is_running && has_room).then(|| {
             let (status, time) = (action.last_run_status, action.last_run_unix);

@@ -54,6 +54,7 @@ macro_rules! write_targets_tx {
         }
     };
 }
+pub(crate) use write_targets_tx;
 
 impl PgGroupsRepo {
     pub fn new(pool: impl Into<DbPool>) -> Self {

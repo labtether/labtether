@@ -215,6 +215,13 @@ impl AgentBroker {
             .collect()
     }
 
+    /// Whether this is still the connection of its device.
+    pub(crate) fn is_current(&self, session: &AgentSessionInfo) -> bool {
+        let guard = self.lock_inner();
+        let current = guard.sessions.get(&session.asset_id);
+        current.is_some_and(|known| known.info.session_id == session.session_id)
+    }
+
     /// The live connection of `asset_id` and its outbound queue. The queue is weak, so
     /// whoever keeps it never holds a connection that was replaced.
     pub fn connection(

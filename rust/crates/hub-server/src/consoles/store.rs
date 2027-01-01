@@ -142,6 +142,17 @@ impl Consoles {
         records
     }
 
+    /// Drops the serial ports of a removed device from memory. A BMC has an address of its own,
+    /// so its console stays without the device. The caller has changed the database.
+    pub(crate) fn forget_device(&self, device: &str) {
+        let mut saved = self.saved.write().unwrap_or_else(PoisonError::into_inner);
+        let on_it = |item: &SavedConsole| item.asset_id.as_deref() == Some(device);
+        saved.retain(|_, item| item.kind != ConsoleKind::Serial || !on_it(item));
+        for item in saved.values_mut().filter(|item| on_it(item)) {
+            item.asset_id = None;
+        }
+    }
+
     pub(super) fn get_saved(&self, id: &str) -> Result<SavedConsole, ApiError> {
         self.saved
             .read()

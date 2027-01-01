@@ -237,14 +237,15 @@ impl DockerForm {
                     let why = "The .env file can have at most 64 KB.";
                     return Err(DockerFormError::at(DockerField::StackEnv, why));
                 }
-                let env = (!env_text.trim().is_empty()).then_some(env_text);
+                // Without the field, a stack keeps the `.env` that was cleared here.
+                let has_env = form.saved.is_some() || !env_text.trim().is_empty();
                 let device = form.devices.get(form.device).cloned();
                 Ok(DockerRequest::DeployStack {
                     device: device.ok_or_else(|| nowhere(field))?,
                     name,
                     text: StackText {
                         text: compose,
-                        env,
+                        env: has_env.then_some(env_text),
                         replace: form.saved.is_some(),
                         version: form.version.clone().filter(|_| !form.is_overtaken),
                     },

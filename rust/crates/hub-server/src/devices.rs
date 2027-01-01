@@ -164,6 +164,11 @@ impl Devices {
         None
     }
 
+    /// Closes the connection of one agent, if it has one.
+    pub(crate) fn disconnect(&self, asset_id: &str) {
+        self.agents.unregister_session(asset_id);
+    }
+
     /// Closes the connection of every agent.
     pub(crate) fn disconnect_all(&self) {
         for agent in self.agents.list_connected_agents() {

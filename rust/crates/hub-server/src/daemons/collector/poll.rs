@@ -221,7 +221,7 @@ async fn execute_poll(
     }
 }
 
-pub(super) fn docker_asset_id(id: &str) -> String {
+pub(crate) fn docker_asset_id(id: &str) -> String {
     format!("docker:{id}")
 }
 

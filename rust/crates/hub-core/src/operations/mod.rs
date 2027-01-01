@@ -1,6 +1,7 @@
 //! Operations domain: Wake-on-LAN, power guardrails, update rollouts,
 //! service catalog, and bounded runtime settings.
 
+mod device_gone;
 mod power;
 mod services;
 mod settings;

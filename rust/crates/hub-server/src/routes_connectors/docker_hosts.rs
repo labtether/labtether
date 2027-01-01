@@ -19,7 +19,7 @@ use super::containers::list_error;
 use super::errors::ApiError;
 use super::{ConnectorsApiState, MAX_REQUEST_BYTES, read_json_body, require_bearer};
 use crate::access;
-use crate::daemons::collector::{CollectorSupervisor, ConnectorTarget};
+use crate::daemons::collector::{CollectorSupervisor, ConnectorTarget, docker_asset_id};
 use crate::data_key::KeySlot;
 
 /// Longest wait for one answer when a host is checked or asked for its containers.
@@ -99,6 +99,13 @@ impl Access {
 }
 
 impl ConnectorsApiState {
+    /// The name of the Docker host that is this device.
+    pub(crate) fn docker_host_of(&self, asset_id: &str) -> Option<String> {
+        let mut hosts = self.hosts.all().into_iter();
+        let host = hosts.find(|host| docker_asset_id(&host.row.id) == asset_id)?;
+        Some(host.row.name)
+    }
+
     /// Keeps the hosts in step with the workers that ask them every minute.
     /// The client keys of the hosts are encrypted with `key`.
     pub fn with_docker_hosts(mut self, collector: CollectorSupervisor, key: KeySlot) -> Self {

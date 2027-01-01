@@ -112,6 +112,7 @@ fn screen_row(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Statefu
         None => (Tone::Neutral, platform_label(&node.platform)),
     };
     clickable(tall_row(format!("screen-row-{id}")), is_chosen)
+        .aria_label(format!("{name}, {detail}"))
         .child(icon_tile(device_icon(node), 32.0, tone))
         .child(two_lines(
             SharedString::from(name.clone()),

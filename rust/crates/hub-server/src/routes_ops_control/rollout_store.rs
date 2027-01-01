@@ -121,6 +121,36 @@ impl OpsControlState {
         self.save_rollout(plan_id).await
     }
 
+    /// Whether an update of this device runs now.
+    pub(crate) fn is_updating(&self, device: &str) -> bool {
+        let planner = read_lock(&self.updates);
+        let plans = planner.list_plans();
+        let mut targets = plans.iter().flat_map(|plan| &plan.targets);
+        targets.any(|t| t.asset_id == device && t.state == UpdateTargetState::Running)
+    }
+
+    /// The ids of the rollouts that are only for this device.
+    pub(crate) fn rollouts_only_for(&self, device: &str) -> Vec<String> {
+        let planner = read_lock(&self.updates);
+        let plans = planner.list_plans();
+        let only = plans.iter().filter(|plan| {
+            !plan.targets.is_empty() && plan.targets.iter().all(|t| t.asset_id == device)
+        });
+        only.map(|plan| plan.plan_id.clone()).collect()
+    }
+
+    /// Takes a removed device out of the rollouts. The caller has deleted its rows.
+    pub(crate) async fn forget_device(&self, device: &str) {
+        let changed = write_lock(&self.updates).forget_asset(device, unix_now());
+        for id in changed {
+            let still_there = read_lock(&self.updates).get_plan(&id).is_some();
+            // The place of the device went with its row. This saves how the rest stands.
+            if still_there && let Err(err) = self.save_rollout(&id).await {
+                eprintln!("labtether-hub: rollout {id}: {}", err.message());
+            }
+        }
+    }
+
     pub(super) async fn save_rollout(&self, plan_id: &str) -> Result<UpdatePlan, ApiError> {
         let plan = read_lock(&self.updates).get_plan(plan_id).cloned();
         let plan =

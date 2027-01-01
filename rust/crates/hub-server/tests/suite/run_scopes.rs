@@ -219,9 +219,10 @@ async fn commands_are_in_the_audit_log_without_their_arguments() {
     assert!(!log.contains("s3cret"), "{log}");
 }
 
-/// Risk: a staged rollout installs updates during a maintenance window that blocks them.
+/// Risk: a staged rollout, or a person on the page of a device, installs updates during a
+/// maintenance window that blocks them.
 #[tokio::test]
-async fn a_rollout_waits_for_the_maintenance_window() {
+async fn updates_wait_for_the_maintenance_window() {
     let hub = TestHub::start(HUB_TOKEN, SHARED).await;
     let mut agent = come_back(&hub, SHARED, "nas01").await;
     assert_eq!(heartbeat(&hub, "nas01", "nas01").await.0, StatusCode::OK);
@@ -249,6 +250,13 @@ async fn a_rollout_waits_for_the_maintenance_window() {
         refused["error"],
         "A maintenance window on Storage blocks this."
     );
+    let update = json!({"packages": ["curl"]});
+    for action in ["update", "install"] {
+        let path = format!("/api/v2/assets/nas01/packages/{action}");
+        let (status, answer) = post(&hub, HUB_TOKEN, &path, update.clone()).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+        assert_eq!(answer["error"], refused["error"]);
+    }
     let quiet = tokio::time::timeout(Duration::from_millis(300), agent.next()).await;
     assert!(quiet.is_err(), "nothing was sent: {quiet:?}");
     assert!(audit(&hub).await.contains("rollout.create"));

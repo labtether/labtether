@@ -9,8 +9,8 @@ use labtether_ui_kit::{
 };
 use labtether_ui_state::device_details::{CronRecord, InterfaceRecord, MountRecord, ProcessRecord};
 use labtether_ui_state::{
-    DesktopState, DeviceAction, HubAction, NodeRecord, PartContent, Target, format_byte_size,
-    title_case,
+    DesktopState, DeviceAction, HubAction, NodeRecord, PartContent, Rows, Target, TextFilter,
+    format_byte_size, title_case,
 };
 
 use super::device_rows::Columns;
@@ -97,21 +97,46 @@ pub(super) fn nothing(words: &'static str) -> PageView {
     PageView::new(sheet().child(empty_state(words, "")))
 }
 
-pub(super) fn processes(count: usize, cx: &Context<DesktopShell>) -> PageView {
+/// Windows gives no user and no share of the processor, so there the table has no such columns.
+#[derive(Clone, Copy)]
+struct Known {
+    user: bool,
+    cpu: bool,
+}
+
+impl Known {
+    fn of(rows: &Rows<ProcessRecord, TextFilter>) -> Self {
+        Self {
+            user: rows.shown().any(|process| !process.user.is_empty()),
+            cpu: rows.shown().any(|process| process.cpu_pct.is_some()),
+        }
+    }
+}
+
+pub(super) fn processes(
+    rows: &Rows<ProcessRecord, TextFilter>,
+    cx: &Context<DesktopShell>,
+) -> PageView {
+    let known = Known::of(rows);
     let row: Row = |ui, index, cx| {
         let (view, node) = ui.state.open_view()?;
         let PartContent::Processes(rows) = &view.content else {
             return None;
         };
-        Some(process_row(ui, node, rows.shown_at(index)?, cx).into_any_element())
+        let known = Known::of(rows);
+        Some(process_row(ui, node, rows.shown_at(index)?, known, cx).into_any_element())
     };
-    let columns = [
-        Column::Number("PID", PID_WIDTH),
-        Column::Text("User", USER_WIDTH),
-        Column::Number("CPU", SHARE_WIDTH),
-        Column::Number("Memory", SIZE_WIDTH),
-    ];
+    let columns: Vec<Column> = [
+        Some(Column::Number("PID", PID_WIDTH)),
+        known.user.then_some(Column::Text("User", USER_WIDTH)),
+        known.cpu.then_some(Column::Number("CPU", SHARE_WIDTH)),
+        Some(Column::Number("Memory", SIZE_WIDTH)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     let headings = headings("Name", &columns, MENU_WIDTH);
+    let count = rows.shown_count();
     equal_rows("device-processes", count, Some(headings), row, cx)
 }
 
@@ -119,6 +144,7 @@ fn process_row(
     ui: &Ui,
     node: &NodeRecord,
     process: &ProcessRecord,
+    known: Known,
     cx: &Context<DesktopShell>,
 ) -> impl IntoElement {
     let share = |value: Option<f64>| value.map_or_else(String::new, |value| format!("{value:.1}%"));
@@ -143,8 +169,13 @@ fn process_row(
         .child(one_line(process.name.clone(), process.command.clone()))
         .children(is_stopping.then(|| row_end("Stopping")))
         .child(number_cell(PID_WIDTH, pid.to_string()))
-        .child(text_cell(AFTER_NUMBER + USER_WIDTH, process.user.clone()).pl(px(AFTER_NUMBER)))
-        .child(number_cell(SHARE_WIDTH, share(process.cpu_pct)))
+        .when(known.user, |row| {
+            let user = text_cell(AFTER_NUMBER + USER_WIDTH, process.user.clone());
+            row.child(user.pl(px(AFTER_NUMBER)))
+        })
+        .when(known.cpu, |row| {
+            row.child(number_cell(SHARE_WIDTH, share(process.cpu_pct)))
+        })
         .child(number_cell(SIZE_WIDTH, format_byte_size(memory)))
         .child(end_cell(MENU_WIDTH).children(menu.filter(|_| !is_stopping)))
 }
@@ -200,7 +231,7 @@ pub(super) fn network(interfaces: &[InterfaceRecord]) -> PageView {
     let rows = interfaces.iter().map(|interface| {
         let addresses = match interface.ips.as_slice() {
             [] => "No address".to_owned(),
-            ips => ips.join(", "),
+            ips => short_first(ips).join(", "),
         };
         tall_row(format!("interface-row-{}", interface.name))
             .child(two_lines(interface.name.clone(), addresses))
@@ -221,6 +252,19 @@ pub(super) fn network(interfaces: &[InterfaceRecord]) -> PageView {
             .child(headings("Name", &columns, 0.0))
             .children(rows),
     )
+}
+
+/// The line has room for one or two addresses: first those that people know a device by, and
+/// last those that work only on the same cable.
+fn short_first(ips: &[String]) -> Vec<&str> {
+    let mut ips: Vec<&str> = ips.iter().map(String::as_str).collect();
+    ips.sort_by_key(|ip| {
+        (
+            ip.to_ascii_lowercase().starts_with("fe80:"),
+            ip.contains(':'),
+        )
+    });
+    ips
 }
 
 pub(super) fn cron(count: usize, cx: &Context<DesktopShell>) -> PageView {
@@ -266,4 +310,16 @@ fn cron_row(ui: &Ui, index: usize, job: &CronRecord) -> impl IntoElement {
 fn joined(words: [&str; 2]) -> String {
     let words: Vec<&str> = words.into_iter().filter(|word| !word.is_empty()).collect();
     words.join(DOT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_first;
+
+    /// Risk: the address that a person needs is cut off behind three long ones.
+    #[test]
+    fn the_known_address_comes_first() {
+        let ips = ["fe80::1", "2001:db8::5", "192.0.2.10"].map(str::to_owned);
+        assert_eq!(short_first(&ips), ["192.0.2.10", "2001:db8::5", "fe80::1"]);
+    }
 }

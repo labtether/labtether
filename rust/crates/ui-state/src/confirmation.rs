@@ -25,6 +25,10 @@ impl HubAction {
             Self::RevokeDeviceAccess(_) => {
                 Some("The device is disconnected now. It needs a new token to connect again.")
             }
+            Self::RemoveDevice(_) => Some(
+                "Its alerts, services, links, measurements and log lines are deleted. To add it \
+                 again, run the installer with a new token.",
+            ),
             Self::RemoveDockerHost(_) => {
                 Some("Its containers leave the list. Nothing changes on the host.")
             }
@@ -71,6 +75,7 @@ impl HubAction {
         asks.then(|| Confirmation {
             title: match self {
                 Self::RevokeDeviceAccess(_) => format!("Revoke access of {target}?"),
+                Self::RemoveDevice(_) => format!("Remove {target}?"),
                 _ => format!("{} {target}?", self.label()),
             },
             body,

@@ -58,7 +58,9 @@ async fn pass_on(
         },
         HubEvent::AgentConnected { asset_id, .. } => ("agent.connected", asset_id, None),
         HubEvent::AgentDisconnected { asset_id } => ("agent.disconnected", asset_id, None),
-        HubEvent::HeartbeatReceived { .. } | HubEvent::CommandCompleted { .. } => return,
+        HubEvent::DeviceRemoved { .. }
+        | HubEvent::HeartbeatReceived { .. }
+        | HubEvent::CommandCompleted { .. } => return,
     };
     let device = match devices.find(&asset_id).await {
         Some(asset) => asset.name,

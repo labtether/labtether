@@ -25,6 +25,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::MissedTickBehavior;
 
 pub(crate) use connection::ConnectionTarget;
+pub(crate) use poll::docker_asset_id;
 
 use crate::connections::Inventory;
 

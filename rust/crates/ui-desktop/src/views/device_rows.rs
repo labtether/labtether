@@ -133,22 +133,22 @@ pub(super) fn device_row(
     let needs_person = matches!(tone, Tone::Warn | Tone::Bad);
     let depth = place.map_or(0, |place| place.depth);
     let size = if depth > 0 { GUEST_TILE } else { TILE };
-    let detail = if needs_person {
-        problem_words(tone).truncate().child(device_words(ui, node))
+    let name = ui.state.device_name(&node.asset_id).to_owned();
+    let about = if needs_person {
+        device_words(ui, node)
     } else {
-        div().truncate().child(what_it_is(node, place))
+        what_it_is(node, place)
     };
+    let detail = problem_words(tone).truncate().child(about.clone());
     let asset_id = node.asset_id.clone();
     clickable(tall_row(format!("{list}-row-{asset_id}")), selected)
+        .aria_label(format!("{name}, {about}"))
         .relative()
         .h(px(ROW))
         .pl(px(EDGE + STEP * depth as f32))
         .children(place.map(lines).unwrap_or_default())
         .child(icon_tile(device_icon(node), size, tone))
-        .child(two_lines(
-            SharedString::from(ui.state.device_name(&node.asset_id).to_owned()),
-            detail,
-        ))
+        .child(two_lines(SharedString::from(name), detail))
         .when(columns != Columns::None, |row| {
             row.children(Measure::MAIN.map(|measure| value_cell(node, measure, columns)))
         })
@@ -167,6 +167,7 @@ pub(super) fn device_choice(
 ) -> Stateful<Div> {
     let name = ui.state.device_name(&node.asset_id).to_owned();
     clickable(tall_row(id), selected)
+        .aria_label(format!("{name}, {detail}"))
         .child(icon_tile(device_icon(node), TILE, Tone::Neutral))
         .child(two_lines(SharedString::from(name), detail))
 }

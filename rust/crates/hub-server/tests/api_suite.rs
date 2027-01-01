@@ -39,6 +39,9 @@ mod record_edit;
 #[path = "suite/removal.rs"]
 mod removal;
 
+#[path = "suite/device_removal_refusals.rs"]
+mod device_removal_refusals;
+
 #[path = "suite/access_removal.rs"]
 mod access_removal;
 

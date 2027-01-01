@@ -218,7 +218,7 @@ async fn pass_on(mut socket: Socket, events: &mpsc::UnboundedSender<HubEvent>) -
         let matters = event.is_some_and(|event| {
             matches!(
                 event.event.as_str(),
-                "agent_connected" | "agent_disconnected" | "alert_changed"
+                "agent_connected" | "agent_disconnected" | "alert_changed" | "device_removed"
             )
         });
         if matters && events.send(HubEvent::FleetChanged).is_err() {

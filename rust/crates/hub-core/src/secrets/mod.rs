@@ -1,6 +1,7 @@
 //! Post-quantum-safe secret vault, single-use enrollment tokens, and agent certificate tracking.
 
 mod agent_access;
+mod device_gone;
 mod enrollment;
 mod vault;
 

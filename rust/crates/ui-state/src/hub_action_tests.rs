@@ -18,6 +18,7 @@ fn everything_that_interrupts_a_person_asks_first_and_names_the_target() {
         HubAction::RevokeApiKey(nas()),
         HubAction::RevokeEnrollmentToken(nas()),
         HubAction::RevokeDeviceAccess(nas()),
+        HubAction::RemoveDevice(nas()),
         HubAction::RemoveDockerHost(nas()),
         HubAction::RemoveConnection(nas()),
         HubAction::Guest(nas(), GuestAction::Start),

@@ -2,6 +2,7 @@
 //! schedules, webhooks, update plans, and Hub backup export/restore.
 
 mod actions;
+mod device_gone;
 mod group_edit;
 mod handlers_infra;
 mod handlers_ops;

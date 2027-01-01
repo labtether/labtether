@@ -154,6 +154,7 @@ fn console_row(ui: &Ui, index: usize, cx: &Context<DesktopShell>) -> Option<AnyE
     let detail = console_summary(ui, console);
     Some(
         clickable(tall_row(format!("console-open-{}", console.id)), false)
+            .aria_label(console.name.clone())
             .child(icon_tile(Icon::Terminal, 32.0, Tone::Neutral))
             .child(two_lines(console.name.clone(), detail))
             .on_click(on_click(cx, move |shell, window, cx| {

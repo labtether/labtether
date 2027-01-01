@@ -198,7 +198,13 @@ pub(crate) async fn post_heartbeat(
     access
         .admit_known(token, &heartbeat.asset_id, &heartbeat.name)
         .await?;
-    let outcome = state.engine().accept_heartbeat(&heartbeat).await;
+    let outcome = {
+        let _not_removed_meanwhile = state.engine().recording().await;
+        if !access.still_admits(token, &heartbeat.asset_id) {
+            return Err(ApiError::unauthorized());
+        }
+        state.engine().accept_heartbeat(&heartbeat).await
+    };
     let outcome = outcome.map_err(map_hub_error)?;
     if let Some(alert) = outcome.alert {
         state.events().publish(HubEvent::AlertChanged {

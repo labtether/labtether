@@ -14,7 +14,7 @@ pub(super) fn can_still_run(plan_status: &str) -> bool {
 
 /// New targets by the id of what they belong to.
 #[derive(Default)]
-pub(super) struct TargetChanges {
+pub(crate) struct TargetChanges {
     schedules: Vec<(String, Vec<String>)>,
     actions: Vec<(String, Vec<ActionStep>)>,
     plans: Vec<(String, Vec<String>)>,
@@ -49,16 +49,33 @@ impl TargetChanges {
         }
     }
 
+    /// Takes `device` out of what can still run. `gone` stands for it where nothing else would
+    /// be left: an action stops at that step, and a schedule without a device says why it did
+    /// not run.
+    pub(super) fn without(data: &FleetData, device: &str, gone: &str) -> Self {
+        let mut changes = Self::find(data, |target| (target == device).then(|| gone.to_owned()));
+        for (_, targets) in changes.schedules.iter_mut().chain(&mut changes.plans) {
+            if targets.iter().any(|target| target != gone) {
+                targets.retain(|target| target != gone);
+            }
+        }
+        changes
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.schedules.is_empty() && self.actions.is_empty() && self.plans.is_empty()
     }
 
-    pub(super) fn rows(&self) -> PgSavedTargets {
+    pub(crate) fn rows(&self) -> PgSavedTargets {
         PgSavedTargets {
             schedule_targets: rows(&self.schedules),
             action_steps: rows(&self.actions),
             plan_targets: rows(&self.plans),
         }
+    }
+
+    pub(super) fn schedule_ids(&self) -> Vec<String> {
+        self.schedules.iter().map(|(id, _)| id.clone()).collect()
     }
 
     pub(super) fn apply(self, data: &mut FleetData) {

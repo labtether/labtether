@@ -87,7 +87,7 @@ fn content(ui: &Ui, view: &DeviceView, node: &NodeRecord, cx: &Context<DesktopSh
         }
         PartContent::Processes(rows) => match rows.shown_count() {
             0 => empty("No processes"),
-            count => device_lists::processes(count, cx),
+            _ => device_lists::processes(rows, cx),
         },
         PartContent::Services(rows) => match rows.shown_count() {
             0 => empty("No services"),

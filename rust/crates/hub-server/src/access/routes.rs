@@ -144,6 +144,8 @@ fn needed_v2(method: &Method, segments: &[&str]) -> Need {
 
 fn needed_asset(method: &Method, segments: &[&str]) -> Need {
     match segments {
+        // Takes the access of the device away, and what was measured and logged on it.
+        [] if *method == Method::DELETE => Need::Admin,
         // Reading files is a POST because it sends a path.
         ["files", "list" | "search" | "read" | "downloads", ..] => scope("files", "read"),
         // What a program wrote, not whether it runs.
