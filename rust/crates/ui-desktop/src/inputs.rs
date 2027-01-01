@@ -59,7 +59,7 @@ impl Inputs {
             }),
             logs_filter: cx.new(|cx| {
                 let mut input = TextInput::new("logs-filter", "Filter logs", cx)
-                    .placeholder("Search messages")
+                    .placeholder("Search logs")
                     .leading(Icon::Search);
                 input.set_text(state.access.logs.rows().filter().query.clone(), cx);
                 input

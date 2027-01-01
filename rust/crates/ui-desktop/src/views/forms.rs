@@ -17,6 +17,7 @@ use labtether_ui_state::forms::{
     Field, FieldSpec, Form, GroupForm, KeyAccess, KeyForm, KeyLife, OpenForm, Role, SILENCE_HOURS,
 };
 
+use super::incident_words::device_names;
 use super::parts::on_click;
 use super::{
     Ui, add_device, channel_form, connections, consoles, dialogs, record_forms, recordings,
@@ -331,10 +332,10 @@ pub(super) fn copy_block(
 /// Every device with a tick for the ones in the group. Only the rows in view are built.
 fn members(ui: &Ui, form: &GroupForm, cx: &Context<DesktopShell>) -> Div {
     let count = ui.state.nodes.len();
-    let label = match form.members.len() {
-        0 => "Devices".to_owned(),
-        1 => "Devices, 1 chosen".to_owned(),
-        chosen => format!("Devices, {chosen} chosen"),
+    let label = match device_names(ui.state, &form.members) {
+        _ if form.members.is_empty() => "Devices".to_owned(),
+        Some(names) => format!("Devices: {names}"),
+        None => format!("Devices: {} chosen", form.members.len()),
     };
     if count == 0 {
         return field_label(label, note("No devices yet").px(px(0.0)));
