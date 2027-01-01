@@ -214,6 +214,15 @@ root_only /
         self.assertIn("failureflag $ServiceName 1", script)
         self.assertIn("Unregister-ScheduledTask", script)
 
+    def test_windows_installer_ends_the_loop_that_starts_the_screen_helper(self):
+        # Risk: stopping the task leaves its loop running. It starts the helper again, so a
+        # second install or an uninstall fails on the locked file, and the loop never ends.
+        script = (REPO / "rust/deploy/install-agent.ps1").read_text(encoding="utf-8")
+        removal = script.split("function Remove-AgentService {", 1)[1].split("\nfunction ", 1)[0]
+        stop = removal.index("Stop-ScreenHelperLoops")
+        self.assertLess(removal.index("Unregister-ScheduledTask"), stop)
+        self.assertLess(stop, removal.index("Get-Process"))
+
 
 if __name__ == "__main__":
     unittest.main()
