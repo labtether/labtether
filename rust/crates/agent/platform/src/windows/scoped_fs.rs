@@ -171,6 +171,15 @@ pub fn to_windows_os_path(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
+/// Whether both paths are the same file and only upper and lower case of its name change. Windows
+/// finds `Notes.txt` under `notes.txt` too, so the new name looks taken by the file itself.
+fn only_case_differs(old: &Path, new: &Path) -> bool {
+    let lower = |path: &Path| path.to_string_lossy().to_lowercase();
+    old != new
+        && lower(old) == lower(new)
+        && matches!((fs::canonicalize(old), fs::canonicalize(new)), (Ok(a), Ok(b)) if a == b)
+}
+
 /// Confines relative filesystem operations strictly beneath a canonicalized
 /// root directory on Windows.
 pub struct ScopedRoot {
@@ -358,7 +367,8 @@ impl ScopedRoot {
     pub fn rename_new(&self, old_rel: &str, new_rel: &str) -> io::Result<()> {
         let old_target = self.resolve_target_parent(old_rel)?;
         let new_target = self.resolve_target_parent(new_rel)?;
-        if fs::symlink_metadata(&new_target).is_ok() {
+        if fs::symlink_metadata(&new_target).is_ok() && !only_case_differs(&old_target, &new_target)
+        {
             return Err(io::Error::from(ErrorKind::AlreadyExists));
         }
         fs::rename(old_target, new_target)
