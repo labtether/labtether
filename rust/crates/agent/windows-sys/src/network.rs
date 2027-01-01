@@ -34,9 +34,11 @@ fn wide_ptr_to_string(ptr: *const u16) -> String {
     }
     let mut len = 0usize;
     loop {
-        // SAFETY: `ptr` comes from Windows' `GetAdaptersAddresses` buffer and
-        // references a NUL-terminated UTF-16 string.
-        let unit = unsafe { *ptr.add(len) };
+        // SAFETY: `ptr` comes from Windows' `GetAdaptersAddresses` buffer and references a
+        // NUL-terminated UTF-16 string, and every unit before `len` was not the NUL.
+        let next = unsafe { ptr.add(len) };
+        // SAFETY: `next` is inside that string, at the latest on its NUL.
+        let unit = unsafe { *next };
         if unit == 0 {
             break;
         }
