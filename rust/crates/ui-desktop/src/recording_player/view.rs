@@ -6,17 +6,15 @@ use std::time::Duration;
 use gpui::{
     App, Bounds, Context, Div, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Render, Role, Stateful,
-    StatefulInteractiveElement, Styled, Window, black, canvas, div, px, relative,
+    StatefulInteractiveElement, Styled, Window, black, canvas, div, prelude::FluentBuilder, px,
+    relative,
 };
-use labtether_ui_kit::{
-    TextStyles, primary_button, quiet_button, segment, segments, small, solid, theme,
-};
+use labtether_ui_kit::{TextStyles, primary_button, segment, segments, solid, theme};
 
 use super::worker::Command;
 use super::{RecordingPlayer, STEP};
-use crate::Clock;
 use crate::remote_view::picture::Place;
-use crate::views::recording_words::{clock_time, title};
+use crate::views::recording_words::clock_time;
 
 const SPEEDS: [(u32, &str); 4] = [(1, "1x"), (2, "2x"), (4, "4x"), (8, "8x")];
 const TRACK_HEIGHT: f32 = 4.0;
@@ -46,38 +44,22 @@ impl Render for RecordingPlayer {
             .min_h(px(0.0))
             .size_full()
             .gap(px(12.0))
-            .child(self.heading(cx))
             .child(self.screen(window, cx))
             .children(problem)
-            .child(self.controls(cx))
+            .child(self.controls(window, cx))
     }
 }
 
 impl RecordingPlayer {
-    fn heading(&self, cx: &Context<Self>) -> Div {
-        let speeds = SPEEDS.map(|(speed, label)| {
+    fn speeds(&self, cx: &Context<Self>) -> Div {
+        segments().children(SPEEDS.map(|(speed, label)| {
             segment(format!("player-speed-{speed}"), label, self.speed == speed).on_click(
                 cx.listener(move |player, _, window, cx| {
                     window.focus(&player.focus, cx);
                     player.set_speed(speed, cx);
                 }),
             )
-        });
-        let started = Clock::system().short(self.recording.started_unix);
-        div()
-            .flex()
-            .flex_none()
-            .flex_row()
-            .items_center()
-            .gap(px(12.0))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .child(div().text_name().truncate().child(title(&self.recording)))
-                    .child(div().text_meta().truncate().child(started)),
-            )
-            .child(segments().children(speeds))
+        }))
     }
 
     fn screen(&self, window: &Window, cx: &App) -> Div {
@@ -121,7 +103,7 @@ impl RecordingPlayer {
             .child(canvas(|_, _, _| (), paint).size_full())
     }
 
-    fn controls(&self, cx: &Context<Self>) -> Div {
+    fn controls(&self, window: &Window, cx: &Context<Self>) -> Div {
         // The word changes and the slider must not move with it.
         let button = |label| {
             primary_button("player-toggle", label)
@@ -154,7 +136,7 @@ impl RecordingPlayer {
             .items_center()
             .gap(px(16.0))
             .child(toggle)
-            .child(self.slider(cx))
+            .child(self.slider(window, cx))
             .child(
                 div()
                     .debug_selector(|| "player-time".to_owned())
@@ -164,9 +146,10 @@ impl RecordingPlayer {
                     .text_right()
                     .child(time),
             )
+            .child(self.speeds(cx))
     }
 
-    fn slider(&self, cx: &Context<Self>) -> Stateful<Div> {
+    fn slider(&self, window: &Window, cx: &Context<Self>) -> Stateful<Div> {
         let (now, all) = (self.moment(), self.duration());
         let part = if all.is_zero() {
             0.0
@@ -174,6 +157,8 @@ impl RecordingPlayer {
             (now.as_secs_f32() / all.as_secs_f32()).clamp(0.0, 1.0)
         };
         let theme = theme();
+        // The arrow keys move it then.
+        let has_keyboard = self.focus.is_focused(window) && window.last_input_was_keyboard();
         let bar = |color| {
             div()
                 .absolute()
@@ -216,7 +201,7 @@ impl RecordingPlayer {
                     .h(px(KNOB))
                     .w_full()
                     .child(bar(solid(theme.track)).w_full())
-                    .child(bar(solid(theme.accent)).w(relative(part)))
+                    .child(bar(solid(theme.text2)).w(relative(part)))
                     .child(
                         // As wide as the way that the knob has.
                         div().absolute().inset_0().pr(px(KNOB)).child(
@@ -226,7 +211,10 @@ impl RecordingPlayer {
                                     .left(relative(part))
                                     .size(px(KNOB))
                                     .rounded_full()
-                                    .bg(solid(theme.accent)),
+                                    .bg(solid(theme.text))
+                                    .when(has_keyboard, |knob| {
+                                        knob.border_2().border_color(solid(theme.accent))
+                                    }),
                             ),
                         ),
                     )
@@ -285,9 +273,4 @@ impl RecordingPlayer {
         }
         cx.stop_propagation();
     }
-}
-
-/// The way back to the list.
-pub(crate) fn back_button() -> Stateful<Div> {
-    small(quiet_button("close-player", "Back to recordings"))
 }

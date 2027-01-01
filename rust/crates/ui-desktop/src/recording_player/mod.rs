@@ -10,8 +10,6 @@ mod stage;
 mod view;
 mod worker;
 
-pub(crate) use view::back_button;
-
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Weak;
@@ -83,7 +81,7 @@ impl RecordingPlayer {
                 cx.notify();
             });
         });
-        let focus = cx.focus_handle();
+        let focus = cx.focus_handle().tab_index(0).tab_stop(true);
         window.focus(&focus, cx);
         Self {
             recording,
@@ -99,6 +97,10 @@ impl RecordingPlayer {
             focus,
             _updates: task,
         }
+    }
+
+    pub(crate) const fn recording(&self) -> &RecordingRecord {
+        &self.recording
     }
 
     fn take_update(&mut self, update: Update, window: &mut Window, cx: &mut Context<Self>) {
