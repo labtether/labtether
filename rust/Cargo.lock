@@ -4090,6 +4090,7 @@ dependencies = [
 name = "labtether-desktop"
 version = "3.0.0-rc.1"
 dependencies = [
+ "embed-resource",
  "gpui",
  "gpui_platform",
  "gpui_platform_macos",
