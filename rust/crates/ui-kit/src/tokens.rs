@@ -140,7 +140,7 @@ pub const DARK: Palette = Palette {
     ring: Tint::new(WHITE, 0.06),
     field_line: Rgb::from_hex(0x2A2A30),
     track: Tint::new(WHITE, 0.08),
-    thumb: Rgb::from_hex(0x3A3A42),
+    thumb: Rgb::from_hex(0x38383F),
     scrim: Tint::new(BLACK, 0.5),
     text: Rgb::from_hex(0xEDEDEF),
     text2: Rgb::from_hex(0xA1A1AA),

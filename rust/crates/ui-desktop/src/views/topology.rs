@@ -35,7 +35,9 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
         None => ui.page_width,
     };
     // Scrolling draws the page again, with the devices that come into view.
-    let top = -f32::from(ui.map_scroll.offset().y);
+    // GPUI pulls a scroll past the end back only after this, so the end counts here already.
+    let end = f32::from(ui.map_scroll.max_offset().y);
+    let top = (-f32::from(ui.map_scroll.offset().y)).clamp(0.0, end.max(0.0));
     let height = match f32::from(ui.map_scroll.bounds().size.height) {
         // Nothing was drawn yet.
         0.0 => FIRST_HEIGHT,

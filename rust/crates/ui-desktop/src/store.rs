@@ -75,6 +75,7 @@ impl HubStore {
         word.map_or(Appearance::System, |word| Appearance::parse(&word))
     }
 
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn save_appearance(&self, appearance: Appearance) {
         // Without the file the app follows the system, which is no reason to stop a person.
         let _ = write_private(&self.appearance_file(), appearance.word().as_bytes());
