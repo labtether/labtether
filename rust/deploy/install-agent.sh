@@ -427,14 +427,14 @@ install -d -m 0755 "${INSTALL_DIR}"
 install -m 0755 "${TMP_DIR}/${PROGRAM}" "${BIN_DEST}.new"
 if [ "${REMOTE_VIEW}" -eq 1 ]; then install -m 0755 "${TMP_DIR}/${HELPER_PROGRAM}" "${HELPER_DEST}.new"; fi
 if ! "${BIN_DEST}.new" help status >/dev/null 2>&1; then
-  rm -f "${BIN_DEST}.new"
+  rm -f "${BIN_DEST}.new" "${HELPER_DEST}.new"
   die "Agent ${VERSION} is too old for this script. Give a newer --version."
 fi
 if [ -n "${CA_CERT}" ]; then
   cp "${CA_CERT}" "${CA_NEW}"
 elif [ -n "${CA_FINGERPRINT}" ]; then
   if ! "${BIN_DEST}.new" trust-hub --hub-url "${HUB_URL}" --fingerprint "${CA_FINGERPRINT}" --out "${CA_NEW}"; then
-    rm -f "${BIN_DEST}.new"
+    rm -f "${BIN_DEST}.new" "${HELPER_DEST}.new"
     die "Nothing was installed."
   fi
 fi

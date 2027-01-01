@@ -29,7 +29,8 @@ use std::time::Duration;
 
 use labtether_agent_config::Settings;
 use labtether_agent_core::Features;
-use labtether_agent_security::CommandPolicy;
+use labtether_agent_platform::process::{current_euid, current_user_account};
+use labtether_agent_security::{CommandPolicy, RunRequest};
 use labtether_protocol::{
     MSG_PACKAGE_ACTION, MSG_PACKAGE_LIST, MSG_PACKAGE_LISTED, Message, PackageInfo,
     PackageInventory, PackageListedData,
@@ -46,6 +47,32 @@ use lists::{detect_backend, detect_manager, list_installed, list_upgradable};
 /// an error.
 pub(crate) const MAX_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
 const MAX_REQUEST_ID_BYTES: usize = 512;
+
+/// The command for a package manager. The agent of a Mac is root and starts without `HOME`, and
+/// Homebrew wants neither: `as-brew-user` lets it go on as the person that Homebrew belongs to.
+pub(crate) fn request(
+    program: &str,
+    args: impl IntoIterator<Item = impl Into<String>>,
+    as_root: bool,
+) -> RunRequest {
+    let brew = program == "brew";
+    let hand_over = (brew && as_root).then(|| "as-brew-user".to_owned());
+    let mut request = RunRequest::new(
+        program,
+        hand_over
+            .into_iter()
+            .chain(args.into_iter().map(Into::into)),
+    );
+    if let (true, (_, Some(home))) = (brew, current_user_account()) {
+        let home = home.to_string_lossy().into_owned();
+        request.env_overrides.push(("HOME".to_owned(), home));
+    }
+    request
+}
+
+fn is_root() -> bool {
+    current_euid() == 0
+}
 
 pub fn register(features: &mut Features, _settings: &Settings, commands: &Commands) {
     let policy = Arc::clone(&commands.policy);

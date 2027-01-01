@@ -9,7 +9,7 @@ use crate::error::Refusal;
 use crate::gotext::lower;
 use crate::lists::{
     BUILTIN_PROTECTED_READ_PATHS, JOURNALCTL_CHANGING_OPTIONS,
-    JOURNALCTL_READ_OPTIONS_LIKE_CHANGING,
+    JOURNALCTL_READ_OPTIONS_LIKE_CHANGING, MACOS_PROTECTED_READ_PATHS,
 };
 use crate::parse::normalize_executable_name;
 
@@ -210,6 +210,11 @@ fn grep_arg_recurses(arg: &str, args: &[String], index: usize) -> bool {
 /// Go's `filepath.EvalSymlinks` for an absolute, cleaned path: the real
 /// path, or `None` when a part is missing or unreadable.
 fn resolve(path: &str) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    let real = labtether_agent_platform::real_path(path.as_ref())
+        .or_else(|_| std::fs::canonicalize(path))
+        .ok()?;
+    #[cfg(not(target_os = "macos"))]
     let real = std::fs::canonicalize(path).ok()?;
     real.to_str().map(comparable)
 }
@@ -237,8 +242,12 @@ fn read_path_protected(candidate: &str, protected: &[String]) -> bool {
     if let Some(real) = resolve(&path).filter(|real| *real != path) {
         targets.push(real);
     }
+    let of_macos = MACOS_PROTECTED_READ_PATHS
+        .iter()
+        .filter(|_| cfg!(target_os = "macos"));
     let roots = BUILTIN_PROTECTED_READ_PATHS
         .iter()
+        .chain(of_macos)
         .map(|root| (*root).to_owned())
         .chain(protected.iter().cloned());
     for root in roots {
@@ -291,6 +300,53 @@ mod tests {
         }
         let other = windows_comparable(r"C:\ProgramData\LabTether-notes\a.txt");
         assert!(!path_within(&other, &folder));
+    }
+
+    /// Risk: on a Mac a person who may run `cat` reads the agent's credential or an SSH key,
+    /// because macOS opens the same file under other paths too.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn other_macos_paths_of_a_private_file_are_refused() {
+        use std::os::unix::fs::MetadataExt;
+
+        let name = format!("lt-private-{}", std::process::id());
+        let folder = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(name);
+        let (state, ssh) = (folder.join("state"), folder.join(".ssh"));
+        for made in [&state, &ssh] {
+            std::fs::create_dir_all(made).unwrap();
+        }
+        let (credential, key) = (state.join("credential.json"), ssh.join("id_test"));
+        let open = folder.join("notes.txt");
+        for file in [&credential, &key, &open] {
+            std::fs::write(file, "x").unwrap();
+        }
+        let spellings = |path: &std::path::Path| {
+            let meta = std::fs::metadata(path).unwrap();
+            let path = path.display().to_string();
+            [
+                format!("/System/Volumes/Data{path}"),
+                format!("/.vol/{}/{}", meta.dev(), meta.ino()),
+                format!("/.nofollow{path}"),
+                format!("/.resolve/0{path}"),
+                path.to_uppercase(),
+                path,
+            ]
+        };
+        let protected = clean_protected_paths(&[state.display().to_string()]);
+        let refused = |path: &str| {
+            let command = ["cat".to_owned(), path.to_owned()];
+            validate_read_only_command(&command, &protected).is_err()
+        };
+        for path in spellings(&credential).iter().chain(&spellings(&key)) {
+            assert!(refused(path), "{path}");
+        }
+        for path in &spellings(&open) {
+            assert!(!refused(path), "{path}");
+        }
+        assert!(refused("/var/db/dslocal/nodes/Default/users/demo.plist"));
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     /// Risk: one of the other names that Git's `cat` or Windows has for the same file gets past

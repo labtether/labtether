@@ -253,4 +253,30 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
         let _ = fs::remove_dir_all(&outside);
     }
+
+    /// Risk: a person cannot correct a capital in the name of a file, or that overwrites another.
+    #[test]
+    fn a_rename_may_change_only_the_case() {
+        let name = format!("lt-rename-case-{}", std::process::id());
+        let base = std::env::temp_dir().join(name);
+        fs::create_dir_all(&base).unwrap();
+        fs::write(base.join("notes.txt"), "notes").unwrap();
+        fs::write(base.join("other.txt"), "other").unwrap();
+        fs::hard_link(base.join("notes.txt"), base.join("second.txt")).unwrap();
+
+        let root = ScopedRoot::open(&base).unwrap();
+        root.rename_new("notes.txt", "Notes.txt").unwrap();
+        for taken in ["other.txt", "OTHER.txt", "second.txt"] {
+            let error = root.rename_new("Notes.txt", taken).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::AlreadyExists, "{taken}");
+        }
+        let mut names: Vec<_> = fs::read_dir(&base)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["Notes.txt", "other.txt", "second.txt"]);
+        assert_eq!(fs::read(base.join("other.txt")).unwrap(), b"other");
+        fs::remove_dir_all(&base).unwrap();
+    }
 }

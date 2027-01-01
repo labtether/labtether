@@ -280,17 +280,25 @@ impl ScopedRoot {
         .map_err(io::Error::from)
     }
 
-    /// Renames `old_rel` to `new_rel` unless something has that name already.
+    /// Renames `old_rel` to `new_rel` unless something else has that name already. On most disks
+    /// of a Mac `Notes.txt` finds `notes.txt`, which may still get its capital.
     pub fn rename_new(&self, old_rel: &str, new_rel: &str) -> io::Result<()> {
         let (old_parent, old_name) = self.open_parent(old_rel)?;
         let (new_parent, new_name) = self.open_parent(new_rel)?;
         let (old_dir, new_dir) = (old_parent.as_fd(), new_parent.as_fd());
         match statat(new_dir, new_name.as_str(), AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(_) => Err(io::Error::from(Errno::EXIST)),
-            Err(Errno::NOENT) => renameat(old_dir, old_name.as_str(), new_dir, new_name.as_str())
-                .map_err(io::Error::from),
-            Err(err) => Err(io::Error::from(err)),
+            Ok(there) => {
+                let old = statat(old_dir, old_name.as_str(), AtFlags::SYMLINK_NOFOLLOW)?;
+                let itself = (old.st_dev, old.st_ino) == (there.st_dev, there.st_ino)
+                    && old_name.to_lowercase() == new_name.to_lowercase();
+                if !itself {
+                    return Err(io::Error::from(Errno::EXIST));
+                }
+            }
+            Err(Errno::NOENT) => {}
+            Err(err) => return Err(io::Error::from(err)),
         }
+        renameat(old_dir, old_name.as_str(), new_dir, new_name.as_str()).map_err(io::Error::from)
     }
 
     fn open_resolved(
