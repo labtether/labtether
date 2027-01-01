@@ -166,7 +166,18 @@ async fn acme_new_order(
     Json(jws): Json<Value>,
 ) -> Response {
     let protected = decode_b64_json(jws["protected"].as_str().expect("protected"));
-    assert_eq!(protected["kid"], format!("{}/acct/1", state.base_url));
+    if protected["kid"] != format!("{}/acct/1", state.base_url) {
+        return with_nonce(
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "type": "urn:ietf:params:acme:error:accountDoesNotExist",
+                    "detail": "Account not found"
+                })),
+            )
+                .into_response(),
+        );
+    }
     // Force a single RFC 8555 §6.5 badNonce error to prove the client retries cleanly.
     if !state.injected_bad_nonce.swap(true, Ordering::SeqCst) {
         return with_nonce(
@@ -452,6 +463,17 @@ async fn acme_issues_persists_and_hot_reloads_pq_tls_cert_while_preserving_loopb
         .expect("renewal pass");
     assert_eq!(mock_acme.state.account_calls.load(Ordering::SeqCst), 1);
     assert_eq!(mock_acme.state.order_seq.load(Ordering::SeqCst), 2);
+
+    // 6. Risk: the server lost the saved account, and no renewal ever works again.
+    let gone = json!({
+        "directory_url": cfg.directory_url,
+        "kid": format!("{}/acct/gone", mock_acme.state.base_url),
+    });
+    fs::write(cache_dir.join("account.json"), gone.to_string()).expect("account.json");
+    issue_once(&cfg, acme_handle.challenges(), &acme_handle.resolver())
+        .await
+        .expect("renewal with a new account");
+    assert_eq!(mock_acme.state.account_calls.load(Ordering::SeqCst), 2);
 
     let _ = shutdown_tx.send(true);
     let _ = https_task.await;
