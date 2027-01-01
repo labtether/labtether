@@ -10,12 +10,12 @@ use std::time::Duration;
 use labtether_agent_windows_sys::{
     CpuTimes, ServiceState, list_services, query_service_state, read_fixed_drives,
     read_memory_info, read_os_version, read_system_cpu_times, restart_service, start_service,
-    stop_service, uptime_seconds,
+    stop_service, uptime_seconds, wait_for_service_start, wait_for_service_stop,
 };
 
 use super::{
     ServiceRuntimeState, WINDOWS_PLATFORM, WindowsDiskMetric, WindowsHostInfo, WindowsMemoryMetric,
-    parse_windows_os_version, validate_windows_service_name,
+    parse_windows_os_version, validate_existing_service_name,
 };
 
 fn map_service_state(state: ServiceState) -> ServiceRuntimeState {
@@ -29,7 +29,7 @@ fn map_service_state(state: ServiceState) -> ServiceRuntimeState {
 }
 
 fn validated_service_name(name: &str) -> io::Result<&str> {
-    validate_windows_service_name(name)
+    validate_existing_service_name(name)
         .map(|()| name)
         .map_err(|msg| io::Error::new(io::ErrorKind::InvalidInput, msg))
 }
@@ -48,19 +48,25 @@ pub fn list_windows_service_states() -> io::Result<Vec<(String, String, ServiceR
         .collect())
 }
 
-/// Starts a Windows service via Win32 SCM.
+/// Starts a Windows service via Win32 SCM and waits until it runs.
 pub fn start_windows_service(name: &str) -> io::Result<()> {
-    start_service(validated_service_name(name)?)
+    let name = validated_service_name(name)?;
+    start_service(name)?;
+    wait_for_service_start(name)
 }
 
-/// Stops a Windows service via Win32 SCM.
+/// Stops a Windows service via Win32 SCM and waits until it has stopped.
 pub fn stop_windows_service(name: &str) -> io::Result<()> {
-    stop_service(validated_service_name(name)?)
+    let name = validated_service_name(name)?;
+    stop_service(name)?;
+    wait_for_service_stop(name)
 }
 
-/// Restarts a Windows service via Win32 SCM.
+/// Restarts a Windows service via Win32 SCM and waits until it runs.
 pub fn restart_windows_service(name: &str) -> io::Result<()> {
-    restart_service(validated_service_name(name)?)
+    let name = validated_service_name(name)?;
+    restart_service(name)?;
+    wait_for_service_start(name)
 }
 
 /// Reads Windows OS edition and build number from the registry.

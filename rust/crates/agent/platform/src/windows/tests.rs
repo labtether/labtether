@@ -206,3 +206,28 @@ fn service_name_validator_accepts_safe_names_and_blocks_injection() {
         );
     }
 }
+
+/// Risk: services with a space or a dollar sign in their name, like those of SQL Server,
+/// are on the page but cannot be started or stopped there.
+#[test]
+fn every_name_that_windows_allows_for_a_service_is_accepted() {
+    for ok in [
+        "MSSQL$SQLEXPRESS",
+        "Bonjour Service",
+        "CDPUserSvc_1a2b3",
+        "Café (x86)",
+    ] {
+        assert_eq!(validate_existing_service_name(ok), Ok(()), "{ok}");
+    }
+    let too_long = "a".repeat(MAX_WINDOWS_SERVICE_NAME_LEN + 1);
+    for bad in [
+        "",
+        "a/b",
+        r"a\b",
+        "svc\nSTOP",
+        "svc\0name",
+        too_long.as_str(),
+    ] {
+        assert!(validate_existing_service_name(bad).is_err(), "{bad:?}");
+    }
+}

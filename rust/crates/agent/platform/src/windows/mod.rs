@@ -363,5 +363,23 @@ pub fn validate_windows_service_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Checks the name of a service that Windows already has, like `MSSQL$SQLEXPRESS` or
+/// `Bonjour Service`. It only goes to the service control manager, never to a command line,
+/// so the rules are those of Windows itself.
+pub fn validate_existing_service_name(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.encode_utf16().count() > MAX_WINDOWS_SERVICE_NAME_LEN {
+        return Err(format!(
+            "a service name has 1 to {MAX_WINDOWS_SERVICE_NAME_LEN} characters"
+        ));
+    }
+    if name
+        .chars()
+        .any(|c| matches!(c, '/' | '\\') || c.is_control())
+    {
+        return Err("a service name has no slashes or control characters".to_owned());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests;
