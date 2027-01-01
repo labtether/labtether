@@ -148,6 +148,7 @@ fn row(ui: &Ui, index: usize, cx: &Context<DesktopShell>) -> Option<AnyElement> 
                 .child(format!("{DOT}{detail}"))
         }));
     let row = clickable(tall_row(format!("incident-row-{id}")), selected)
+        .aria_label(incident.title.clone())
         .child(row_dot(tone))
         .child(two_lines(SharedString::from(incident.title.clone()), about))
         .children(time)

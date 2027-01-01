@@ -132,6 +132,7 @@ pub(super) fn file_row(
     let opens = file.kind.opens_as_folder();
     let clicked = path.clone();
     clickable(list_row(format!("file-row-{path}")), selected)
+        .aria_label(file.name.clone())
         .child(file_icon(file))
         .child(file_name(&file.name, detail))
         .child(row_end(file_size(file)).w(px(SIZE_WIDTH)).text_right())

@@ -131,6 +131,7 @@ fn row(ui: &Ui, index: usize, cx: &Context<DesktopShell>) -> Option<AnyElement> 
         .build();
     let chosen = recording.clone();
     let row = clickable(tall_row(format!("recording-row-{id}")), false)
+        .aria_label(name.clone())
         .child(icon_tile(kind_icon(recording), 32.0, Tone::Neutral))
         .child(two_lines(
             SharedString::from(name),

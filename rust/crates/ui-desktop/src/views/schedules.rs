@@ -80,6 +80,7 @@ fn row(ui: &Ui, schedule: &ScheduleItem, cx: &Context<DesktopShell>) -> impl Int
     let width = list_width(ui, has_panel);
     let is_running = status == Some(RunStatus::Running);
     clickable(tall_row(format!("schedule-row-{id}")), selected)
+        .aria_label(schedule.name.clone())
         .child(named(&schedule.name, detail.join(DOT), failed.then(why)))
         .when(width >= WITH_LAST_RUN || is_running, |row| {
             row.child(time_cell().child(last_run(ui, status, schedule.last_run_unix, "")))

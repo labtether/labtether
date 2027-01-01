@@ -95,6 +95,7 @@ fn row(ui: &Ui, group: &GroupItem, cx: &Context<DesktopShell>) -> impl IntoEleme
         format!("{members}{DOT}{}", group.description)
     };
     clickable(tall_row(format!("group-row-{id}")), selected)
+        .aria_label(format!("{}, {detail}", group.name))
         .child(two_lines(SharedString::from(group.name.clone()), detail))
         .children(window_words(ui, group).map(row_end))
         .on_click(on_click(cx, move |shell, _, cx| {
