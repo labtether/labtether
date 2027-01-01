@@ -293,7 +293,8 @@ fn a_confirm_dialog_starts_on_cancel_and_keeps_the_keyboard(cx: &mut TestAppCont
             revoked: false,
         }]);
     let (view, hub, _answers, cx) = mount(state, cx);
-    click(cx, "nav-security");
+    click(cx, "nav-settings");
+    click(cx, "page-tab-security");
 
     click(cx, "revoke-token-t1");
     assert!(cx.debug_bounds("confirm-dialog").is_some());
@@ -354,7 +355,8 @@ fn escape_closes_only_the_menu_and_enter_sends_a_silence(cx: &mut TestAppContext
     }]);
     state.infra.selected_group_id = Some("g1".to_owned());
     let (view, hub, answers, cx) = mount(state, cx);
-    click(cx, "nav-groups");
+    click(cx, "nav-settings");
+    click(cx, "page-tab-groups");
     click(cx, "group-menu");
     assert!(cx.debug_bounds("group-menu-start-maintenance").is_some());
     cx.simulate_keystrokes("escape");
@@ -393,7 +395,8 @@ fn a_group_that_someone_else_changed_keeps_what_was_typed(cx: &mut TestAppContex
         .set_groups(vec![group("Storage", "Disks", &["node-nas01"], "v1")]);
     state.infra.selected_group_id = Some("g1".to_owned());
     let (view, hub, answers, cx) = mount(state, cx);
-    click(cx, "nav-groups");
+    click(cx, "nav-settings");
+    click(cx, "page-tab-groups");
     click(cx, "group-edit");
     cx.simulate_keystrokes(&main_key("a"));
     cx.simulate_input("Rack B");

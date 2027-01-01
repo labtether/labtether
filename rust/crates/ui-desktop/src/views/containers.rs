@@ -5,8 +5,9 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, px,
 };
 use labtether_ui_kit::{
-    TextStyles, Tone, clickable, detail_panel, empty_state, primary_button, secondary_button,
-    segment, segments, small, tall_row, two_lines,
+    Icon, TextStyles, Tone, clickable, detail_panel, empty_state, icon_tile, primary_button,
+    secondary_button, segment, segments, service_logo, small, solid, tall_row, theme, tile,
+    two_lines,
 };
 use labtether_ui_state::docker::ContainerKey;
 use labtether_ui_state::forms::{DockerHostForm, Form};
@@ -17,12 +18,13 @@ use labtether_ui_state::{
 
 use super::long_list::{Row, equal_rows};
 use super::parts::{
-    ActionMenu, DOT, close_panel, container_tone, device_link, form_button, no_rows, on_click,
-    row_dot, state_word,
+    ActionMenu, DOT, close_panel, container_tone, device_link_in_row, form_button, no_rows,
+    on_click, state_word,
 };
 use super::{PageView, Ui, docker};
 use crate::DesktopShell;
 
+const TILE: f32 = 32.0;
 const NAME_MIN_WIDTH: f32 = 140.0;
 const PORTS_WIDTH: f32 = 140.0;
 const STATE_WIDTH: f32 = 200.0;
@@ -203,7 +205,10 @@ fn headings(ui: &Ui) -> Div {
         .gap(px(12.0))
         .px(px(12.0))
         .py(px(8.0))
-        .child(div().flex_none().w(px(8.0)))
+        .mb(px(4.0))
+        .border_b_1()
+        .border_color(solid(theme().divider))
+        .child(div().flex_none().w(px(TILE)))
         .child(heading("Name").flex_1().min_w(px(NAME_MIN_WIDTH)))
         .children((!has_panel(ui)).then(|| heading("Ports").w(px(PORTS_WIDTH))))
         .child(heading("State").w(px(STATE_WIDTH)).flex_shrink_1())
@@ -219,7 +224,7 @@ fn row(ui: &Ui, container: &ContainerItem, cx: &Context<DesktopShell>) -> impl I
         "" => container.status.label().to_owned(),
         detail => detail.to_owned(),
     };
-    let host = device_link(
+    let host = device_link_in_row(
         ui,
         format!("container-host-{id}"),
         &container.host_id,
@@ -283,7 +288,12 @@ fn row(ui: &Ui, container: &ContainerItem, cx: &Context<DesktopShell>) -> impl I
             .truncate()
             .child(container.ports.join(", "))
     });
-    row.child(row_dot(tone))
+    let logo = service_logo(&container.image, 18.0).or_else(|| service_logo(&container.name, 18.0));
+    let picture = match logo {
+        Some(logo) => tile(TILE, tone, logo),
+        None => icon_tile(Icon::Containers, TILE, tone),
+    };
+    row.child(picture)
         .child(name.min_w(px(NAME_MIN_WIDTH)))
         .children(ports)
         .child(

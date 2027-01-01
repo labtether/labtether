@@ -4,6 +4,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use labtether_client_core::hub_records::NodeRecord;
 
+use crate::status::DeviceStatus;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Relation {
     DependsOn,
@@ -89,13 +91,19 @@ pub struct Link<'a> {
     pub other_id: &'a str,
 }
 
-/// A row of the Topology page.
+/// A device and its place below its host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TreeRow {
     /// How many hosts it stands below.
     pub depth: usize,
     /// Place of the device in the list of devices.
     pub node: usize,
+    /// How many devices run on it.
+    pub guests: usize,
+    /// No other guest of the same host follows.
+    pub is_last: bool,
+    /// Bit `n` is set while a guest at depth `n + 1` still follows further down.
+    pub rails: u32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -115,6 +123,10 @@ impl Topology {
 
     pub fn edge(&self, id: &str) -> Option<&TopologyEdge> {
         self.edges.iter().find(|edge| edge.id == id)
+    }
+
+    pub fn edges(&self) -> &[TopologyEdge] {
+        &self.edges
     }
 
     pub fn links_of(&self, id: &str) -> Vec<Link<'_>> {
@@ -140,7 +152,8 @@ impl Topology {
             .collect()
     }
 
-    /// Every device once, each one below the device it runs on.
+    /// Every device once, each one below the device it runs on. A host with a problem, or with a
+    /// guest that has one, comes first.
     pub fn tree(&self, nodes: &[NodeRecord]) -> Vec<TreeRow> {
         let places: HashMap<&str, usize> = nodes
             .iter()
@@ -164,26 +177,44 @@ impl Topology {
         }
         let mut placed = HashSet::new();
         let mut rows = Vec::with_capacity(nodes.len());
+        let mut urgent = Vec::new();
         // The second round takes what is left: devices that run on each other in a circle.
         let roots = (0..nodes.len()).filter(|index| !hosts.contains_key(index));
         for root in roots.chain(0..nodes.len()) {
+            let first = rows.len();
+            let mut has_problem = false;
             let mut open = vec![TreeRow {
                 depth: 0,
                 node: root,
+                guests: 0,
+                is_last: true,
+                rails: 0,
             }];
-            while let Some(row) = open.pop() {
+            while let Some(mut row) = open.pop() {
                 if !placed.insert(row.node) {
                     continue;
                 }
-                rows.push(row);
-                let below = guests.get(&row.node).into_iter().flatten();
-                open.extend(below.map(|&node| TreeRow {
+                let below = guests.get(&row.node).map_or(&[][..], Vec::as_slice);
+                row.guests = below.len();
+                has_problem |= DeviceStatus::parse(&nodes[row.node].status).is_problem();
+                let follows = row.depth > 0 && !row.is_last;
+                let rails = row.rails | u32::from(follows) << (row.depth.saturating_sub(1)).min(31);
+                // The list is the wrong way round, so the last guest stands first in it.
+                open.extend(below.iter().enumerate().map(|(place, &node)| TreeRow {
                     depth: row.depth + 1,
                     node,
+                    guests: 0,
+                    is_last: place == 0,
+                    rails,
                 }));
+                rows.push(row);
+            }
+            if has_problem {
+                urgent.extend(rows.drain(first..));
             }
         }
-        rows
+        urgent.append(&mut rows);
+        urgent
     }
 
     /// Every device that is affected, directly or not, when `id` is offline.
@@ -246,6 +277,49 @@ mod tests {
             .map(|l| (l.word, l.other_id))
             .collect();
         assert_eq!(words, [("Hosts", "docker01"), ("Connected to", "gateway")]);
+    }
+
+    /// Risk: a guest that is offline stands at the end of a long list below its healthy host, or
+    /// the lines of the tree join a guest to the wrong host.
+    #[test]
+    fn hosts_with_a_problem_come_first_and_lines_end_at_the_last_guest() {
+        let node = |id: &str, status: &str| {
+            NodeRecord::from(NodeSummary {
+                asset_id: id.to_owned(),
+                name: id.to_owned(),
+                status: status.to_owned(),
+                platform: String::new(),
+                capabilities: Vec::new(),
+                last_seen_unix: 0,
+            })
+        };
+        let nodes = [
+            node("vm02", "offline"),
+            node("app", "online"),
+            node("nas01", "online"),
+            node("pve01", "online"),
+            node("vm01", "online"),
+        ];
+        let topology = Topology::new(vec![
+            edge("vm01", Relation::HostedOn, "pve01"),
+            edge("vm02", Relation::HostedOn, "pve01"),
+            edge("app", Relation::HostedOn, "vm02"),
+        ]);
+        let rows: Vec<_> = topology
+            .tree(&nodes)
+            .iter()
+            .map(|row| (&*nodes[row.node].name, row.guests, row.is_last, row.rails))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("pve01", 2, true, 0),
+                ("vm02", 1, false, 0),
+                ("app", 0, true, 1),
+                ("vm01", 0, true, 0),
+                ("nas01", 0, true, 0),
+            ]
+        );
     }
 
     /// Risk: a device is missing from the page because its host is not listed, or because two

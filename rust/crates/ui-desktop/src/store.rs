@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use gpui::{AppContext, AsyncApp};
 use serde::{Deserialize, Serialize};
 
+use crate::appearance::Appearance;
+
 const KEYCHAIN_USER: &str = "api-token";
 
 /// The Hub a person set up in the app.
@@ -65,6 +67,17 @@ impl HubStore {
 
     pub fn load(&self) -> Option<SavedHub> {
         serde_json::from_slice(&fs::read(self.hub_file()).ok()?).ok()
+    }
+
+    /// The theme that a person chose, or that of the system.
+    pub(crate) fn load_appearance(&self) -> Appearance {
+        let word = fs::read_to_string(self.appearance_file());
+        word.map_or(Appearance::System, |word| Appearance::parse(&word))
+    }
+
+    pub(crate) fn save_appearance(&self, appearance: Appearance) {
+        // Without the file the app follows the system, which is no reason to stop a person.
+        let _ = write_private(&self.appearance_file(), appearance.word().as_bytes());
     }
 
     /// Reads the token of the Hub at `hub_url`. It is never the token of another Hub.
@@ -154,6 +167,10 @@ impl HubStore {
         self.folder.join("desktop.json")
     }
 
+    fn appearance_file(&self) -> PathBuf {
+        self.folder.join("appearance")
+    }
+
     fn token_file(&self) -> PathBuf {
         self.folder.join("api-token.json")
     }
@@ -193,7 +210,23 @@ fn create_private_folder(folder: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{HubStore, SavedHub, write_private};
+    use super::{Appearance, HubStore, SavedHub, write_private};
+
+    /// Risk: the app forgets the theme a person chose, or does not start with a damaged file.
+    #[test]
+    fn the_chosen_theme_is_there_after_a_restart() {
+        let folder = std::env::temp_dir().join(format!("labtether-theme-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let store = HubStore::in_folder(&folder);
+        assert_eq!(store.load_appearance(), Appearance::System);
+        for chosen in [Appearance::Light, Appearance::Dark, Appearance::System] {
+            store.save_appearance(chosen);
+            assert_eq!(store.load_appearance(), chosen);
+        }
+        std::fs::write(store.appearance_file(), [0xFF, 0x00]).unwrap();
+        assert_eq!(store.load_appearance(), Appearance::System);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 
     /// Risk: another user of the computer reads the API token, or the token of the old Hub is
     /// sent to a new one.

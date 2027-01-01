@@ -6,13 +6,14 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use labtether_ui_kit::{
-    Icon, TextStyles, Tone, empty_state, icon, link, note, quiet_button, secondary_button, segment,
-    segments, sheet, small, solid, status_dot, theme,
+    Icon, TextStyles, Tone, empty_state, icon, icon_tile, note, quiet_button, quiet_link,
+    secondary_button, segment, segments, sheet, small, solid, status_dot, theme,
 };
 use labtether_ui_state::{
     DevicePart, DeviceView, HistoryWindow, NodeRecord, PartContent, ProcessSort,
 };
 
+use super::device_rows::device_icon;
 use super::devices::{device_words, node_tone};
 use super::long_list::different_rows;
 use super::parts::{on_click, row_end, state_word};
@@ -74,7 +75,7 @@ fn content(ui: &Ui, view: &DeviceView, node: &NodeRecord, cx: &Context<DesktopSh
 
 /// "Devices > nas01", with the state of the device after it.
 fn heading(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Div {
-    let back = link("device-view-back", "Devices")
+    let back = quiet_link("device-view-back", "Devices")
         .on_click(on_click(cx, |shell, _, cx| shell.close_device_view(cx)));
     div()
         .debug_selector(|| "device-view".to_owned())
@@ -88,10 +89,11 @@ fn heading(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Div {
             div()
                 .flex_none()
                 .text_title()
-                .text_color(solid(theme().text2))
+                .text_color(solid(theme().text3))
                 .child(back),
         )
         .child(icon(Icon::Right, 16.0, solid(theme().text3)))
+        .child(icon_tile(device_icon(node), 32.0, node_tone(node)).mx(px(2.0)))
         .child(
             div()
                 .min_w(px(0.0))
@@ -109,7 +111,9 @@ fn heading(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Div {
 }
 
 fn toolbar(ui: &Ui, view: &DeviceView, node: &NodeRecord, cx: &Context<DesktopShell>) -> Div {
-    let parts = ui.state.device_parts(node).into_iter().map(|part| {
+    let parts = ui.state.device_parts(node);
+    let has_choice = parts.len() > 1;
+    let parts = parts.into_iter().map(|part| {
         segment(
             format!("device-part-{}", part.area()),
             part.label(),
@@ -144,7 +148,7 @@ fn toolbar(ui: &Ui, view: &DeviceView, node: &NodeRecord, cx: &Context<DesktopSh
         .child(
             bar()
                 .justify_between()
-                .child(segments().children(parts))
+                .children(has_choice.then(|| segments().children(parts)))
                 .when(view.part == DevicePart::Overview, |bar| {
                     bar.child(windows(view, cx))
                 }),

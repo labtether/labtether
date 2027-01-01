@@ -7,6 +7,8 @@ use std::borrow::Cow;
 
 use gpui::{AssetSource, Hsla, IntoElement, SharedString, Styled, px, svg};
 
+use crate::logos;
+
 macro_rules! icon_svg {
     ($path:literal) => {
         concat!(
@@ -50,10 +52,18 @@ pub enum Icon {
     Right,
     Down,
     Plus,
+    Storage,
+    Laptop,
+    Board,
+    Vm,
+    Router,
+    Switch,
+    Sun,
+    Moon,
 }
 
 impl Icon {
-    pub(crate) const ALL: [Self; 29] = [
+    pub(crate) const ALL: [Self; 37] = [
         Self::Dashboard,
         Self::Alerts,
         Self::Devices,
@@ -83,6 +93,14 @@ impl Icon {
         Self::Right,
         Self::Down,
         Self::Plus,
+        Self::Storage,
+        Self::Laptop,
+        Self::Board,
+        Self::Vm,
+        Self::Router,
+        Self::Switch,
+        Self::Sun,
+        Self::Moon,
     ];
 
     pub(crate) const fn asset_path(self) -> &'static str {
@@ -116,42 +134,19 @@ impl Icon {
             Self::Right => "icons/right.svg",
             Self::Down => "icons/down.svg",
             Self::Plus => "icons/plus.svg",
+            Self::Storage => "icons/storage.svg",
+            Self::Laptop => "icons/laptop.svg",
+            Self::Board => "icons/board.svg",
+            Self::Vm => "icons/vm.svg",
+            Self::Router => "icons/router.svg",
+            Self::Switch => "icons/switch.svg",
+            Self::Sun => "icons/sun.svg",
+            Self::Moon => "icons/moon.svg",
         }
     }
 
     fn from_asset_path(path: &str) -> Option<Self> {
-        match path {
-            "icons/dashboard.svg" => Some(Self::Dashboard),
-            "icons/alerts.svg" => Some(Self::Alerts),
-            "icons/devices.svg" => Some(Self::Devices),
-            "icons/services.svg" => Some(Self::Services),
-            "icons/containers.svg" => Some(Self::Containers),
-            "icons/topology.svg" => Some(Self::Topology),
-            "icons/groups.svg" => Some(Self::Groups),
-            "icons/terminal.svg" => Some(Self::Terminal),
-            "icons/files.svg" => Some(Self::Files),
-            "icons/remote-view.svg" => Some(Self::RemoteView),
-            "icons/logs.svg" => Some(Self::Logs),
-            "icons/health.svg" => Some(Self::Health),
-            "icons/actions.svg" => Some(Self::Actions),
-            "icons/schedules.svg" => Some(Self::Schedules),
-            "icons/webhooks.svg" => Some(Self::Webhooks),
-            "icons/users.svg" => Some(Self::Users),
-            "icons/security.svg" => Some(Self::Security),
-            "icons/audit-log.svg" => Some(Self::AuditLog),
-            "icons/settings.svg" => Some(Self::Settings),
-            "icons/search.svg" => Some(Self::Search),
-            "icons/close.svg" => Some(Self::Close),
-            "icons/more.svg" => Some(Self::More),
-            "icons/check.svg" => Some(Self::Check),
-            "icons/refresh.svg" => Some(Self::Refresh),
-            "icons/file.svg" => Some(Self::File),
-            "icons/up.svg" => Some(Self::Up),
-            "icons/right.svg" => Some(Self::Right),
-            "icons/down.svg" => Some(Self::Down),
-            "icons/plus.svg" => Some(Self::Plus),
-            _ => None,
-        }
+        Self::ALL.into_iter().find(|icon| icon.asset_path() == path)
     }
 
     const fn svg(self) -> &'static str {
@@ -223,17 +218,42 @@ impl Icon {
             Self::Right => icon_svg!(r#"<path d="m9 6 6 6-6 6"/>"#),
             Self::Down => icon_svg!(r#"<path d="m7 10 5 5 5-5"/>"#),
             Self::Plus => icon_svg!(r#"<path d="M12 5v14M5 12h14"/>"#),
+            Self::Storage => icon_svg!(
+                r#"<path d="M21 12H3M5.8 5.4 3 12v5a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5l-2.8-6.6A2 2 0 0 0 16.4 4.2H7.6a2 2 0 0 0-1.8 1.2z"/><path d="M7 15.5h.01M10.5 15.5h.01"/>"#
+            ),
+            Self::Laptop => icon_svg!(
+                r#"<rect x="5" y="5" width="14" height="10" rx="1.5"/><path d="M3 19h18"/>"#
+            ),
+            Self::Board => icon_svg!(
+                r#"<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M10 3v3M14 3v3M10 18v3M14 18v3M3 10h3M3 14h3M18 10h3M18 14h3"/>"#
+            ),
+            Self::Vm => icon_svg!(
+                r#"<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M3 9h18M6.5 6.8h.01M9.5 6.8h.01"/>"#
+            ),
+            Self::Router => icon_svg!(
+                r#"<rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 16.5h.01M10.5 16.5h.01M16 13v-3M12.5 6.6a5 5 0 0 1 7 0M14.3 8.5a2.4 2.4 0 0 1 3.4 0"/>"#
+            ),
+            Self::Switch => icon_svg!(
+                r#"<rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 11v2M10.3 11v2M13.7 11v2M17 11v2"/>"#
+            ),
+            Self::Sun => icon_svg!(
+                r#"<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/>"#
+            ),
+            Self::Moon => icon_svg!(
+                r#"<path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7z"/>"#
+            ),
         }
     }
 }
 
-/// Static GPUI [`AssetSource`] serving LabTether's built-in SVG line icons with zero allocation.
+/// Static GPUI [`AssetSource`] serving LabTether's built-in line icons and the logos of services.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct IconAssets;
 
 impl AssetSource for IconAssets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
-        Ok(Icon::from_asset_path(path).map(|icon| Cow::Borrowed(icon.svg().as_bytes())))
+        let icon = Icon::from_asset_path(path).map(|icon| Cow::Borrowed(icon.svg().as_bytes()));
+        Ok(icon.or_else(|| logos::load(path)))
     }
 
     fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {

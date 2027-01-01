@@ -2,16 +2,19 @@
 
 use gpui::{
     AnyElement, Context, Div, IntoElement, ParentElement, SharedString, Stateful,
-    StatefulInteractiveElement,
+    StatefulInteractiveElement, Styled,
 };
-use labtether_ui_kit::{ButtonKind, Tone, empty_state, segment, segments, tall_row, two_lines};
+use labtether_ui_kit::{
+    ButtonKind, Icon, Tone, empty_state, icon_tile, segment, segments, tall_row, two_lines,
+};
 use labtether_ui_state::{
     AlertFilter, AlertRecord, AlertSummary, DeviceStatus, HubAction, Target, title_case,
 };
 
+use super::device_rows::{device_icon, problem_words};
 use super::long_list::equal_rows;
 use super::parts::{
-    ActionMenu, device_link, device_tone, hub_button, no_rows, on_click, row_dot, row_end,
+    ActionMenu, device_link_in_row, device_tone, hub_button, no_rows, on_click, row_end,
     silence_item, silenced,
 };
 use super::{PageView, Ui, alert_rules, incidents};
@@ -64,7 +67,7 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
 fn listed_alert(ui: &Ui, index: usize, cx: &Context<DesktopShell>) -> Option<AnyElement> {
     let alert = ui.state.alerts.shown_at(index)?;
     let id = alert.asset_id.as_str();
-    let name = device_link(ui, format!("alert-device-{id}"), id, &alert.asset_name, cx);
+    let name = device_link_in_row(ui, format!("alert-device-{id}"), id, &alert.asset_name, cx);
     let target = Target::new(id, device_of(ui, alert));
     let menu = ActionMenu::new(ui, format!("alert-menu-{id}"), &target.name, cx);
     let about = (target.clone(), alert_text(alert));
@@ -100,13 +103,12 @@ pub(super) fn alert_row(
     alert: &AlertRecord,
     name: Option<AnyElement>,
 ) -> Stateful<Div> {
+    let node = ui.state.node(&alert.asset_id);
     let tone = match alert.severity.as_str() {
         _ if alert.acknowledged => Tone::Neutral,
         "info" | "warning" => Tone::Warn,
         "critical" => Tone::Bad,
-        _ => ui
-            .state
-            .node(&alert.asset_id)
+        _ => node
             .map(|node| device_tone(DeviceStatus::parse(&node.status)))
             .filter(|tone| *tone == Tone::Warn)
             .unwrap_or(Tone::Bad),
@@ -120,8 +122,15 @@ pub(super) fn alert_row(
     };
     let name = name.unwrap_or_else(|| SharedString::from(device_of(ui, alert)).into_any_element());
     tall_row(id.to_owned())
-        .child(row_dot(tone))
-        .child(two_lines(name, alert_text(alert)))
+        .child(icon_tile(
+            node.map_or(Icon::Alerts, device_icon),
+            32.0,
+            tone,
+        ))
+        .child(two_lines(
+            name,
+            problem_words(tone).truncate().child(alert_text(alert)),
+        ))
         .child(row_end(when))
 }
 

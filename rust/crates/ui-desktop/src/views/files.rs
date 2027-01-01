@@ -21,6 +21,7 @@ use labtether_ui_state::{NodeRecord, Target, platform_label};
 pub(super) use dialog::{render as dialog, width};
 use one_file::{details, file_menu};
 
+use super::device_rows::device_choice;
 use super::long_list::{Row, equal_rows};
 use super::parts::{no_rows, on_click, one_line, row_end, state_word};
 use super::{PageView, Ui};
@@ -90,15 +91,17 @@ fn devices(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
         let name = ui.state.device_name(&node.asset_id).to_owned();
         let device = Target::new(&*node.asset_id, &*name);
         Some(
-            clickable(list_row(format!("files-device-{}", node.asset_id)), false)
-                .child(one_line(
-                    SharedString::from(name),
-                    platform_label(&node.platform),
-                ))
-                .on_click(on_click(cx, move |shell, _, cx| {
-                    shell.open_files_of(device.clone(), cx);
-                }))
-                .into_any_element(),
+            device_choice(
+                ui,
+                format!("files-device-{}", node.asset_id),
+                node,
+                platform_label(&node.platform),
+                false,
+            )
+            .on_click(on_click(cx, move |shell, _, cx| {
+                shell.open_files_of(device.clone(), cx);
+            }))
+            .into_any_element(),
         )
     };
     equal_rows("files-devices", count, None, row, cx).toolbar_if(transfers::render(ui, cx))

@@ -99,9 +99,10 @@ fn switching_the_hub_forgets_everything_the_last_one_sent() {
 /// Risk: a page is left out of the sidebar and cannot be opened with the mouse.
 #[test]
 fn the_sidebar_holds_every_page_once() {
-    let listed: Vec<Page> = Page::GROUPS
-        .iter()
-        .flat_map(|group| group.pages.iter().copied())
+    let listed: Vec<Page> = Page::SIDEBAR
+        .into_iter()
+        .flatten()
+        .flat_map(|section| section.pages.iter().copied())
         .collect();
     assert_eq!(listed.len(), Page::ALL.len());
     assert!(Page::ALL.iter().all(|page| listed.contains(page)));

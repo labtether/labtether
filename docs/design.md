@@ -10,8 +10,15 @@ colour roles.
 |---|---|
 | `rust/crates/ui-kit/src/tokens.rs` | Every colour, for the dark and the light theme. A test checks text at 4.5:1 and status dots at 3:1 |
 | `rust/crates/ui-kit/src/text.rs` | The type scale and the fonts |
-| `rust/crates/ui-kit/src/icons.rs` | The line icons |
+| `rust/crates/ui-kit/src/icons.rs` | The line icons, one for each kind of device |
+| `rust/crates/ui-kit/src/logos.rs` | The logos of well-known services, by name or container image |
+| `rust/crates/ui-kit/src/picture.rs` | The tile at the start of a row, and the thin bar |
 | `rust/crates/ui-kit/src/layout.rs` | Sheets, rows and spacing |
+| `rust/crates/ui-state/src/pages.rs` | The sidebar, and which pages are tabs of one entry |
+
+The app follows the theme of the system until a person chooses light or dark in
+Settings or with the button beside the search field. On Linux it is dark until
+then. The choice stays on that computer or in that browser.
 
 Views read colours through `theme()` and pick them by role. No view names a
 hex colour.
@@ -43,6 +50,20 @@ hex colour.
   paths, code, logs and terminals.
 - **Icons:** outlined, in the colour of the text beside them. Never in a
   coloured box.
-- **Not used:** gradients, glows, glass, left accent bars, KPI tiles, emoji,
-  rainbow charts, raw IDs in normal views.
+- **Devices:** an outlined tile shows the kind of device. Only a warning or a
+  fault puts a dot on its corner, and the words next to it say the same.
+- **Measurements:** a thin grey bar with the number after it, in columns under
+  one line of headings. It has a colour only when it breaks an alert rule. A
+  narrow page shows only the numbers, and then only the names.
+- **Guests:** a VM or a container hangs on a line below its host. A list that
+  is filtered has no lines.
+- **Services:** the service's own logo, or a globe. No word while it is up.
+- **Topology:** hosts stand in rows with their guests below them. Links run
+  between the rows, never through a device, and side by side where they meet.
+- **Links:** in the rows of a list and beside a heading they are underlined only
+  under the pointer. In the details of one thing they always are.
+- **Navigation:** one entry for each place. Pages that belong together are tabs
+  below one title: Automations and Settings.
+- **Not used:** gradients, glows, glass, left accent bars, KPI tiles, rows of
+  counts, emoji, rainbow charts, raw IDs in normal views.
 - **Words:** the "No AI slop" rules in [AGENTS.md](../AGENTS.md).

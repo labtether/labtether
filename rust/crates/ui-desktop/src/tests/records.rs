@@ -46,7 +46,8 @@ fn error_at(view: &Entity<DesktopShell>, cx: &mut VisualTestContext) -> Option<(
 #[gpui::test]
 fn a_refused_schedule_says_why_beside_the_field_and_keeps_the_text(cx: &mut TestAppContext) {
     let (view, hub, answers, cx) = mount(connected_state(), cx);
-    click(cx, "nav-schedules");
+    click(cx, "nav-automations");
+    click(cx, "page-tab-schedules");
     click(cx, "new-schedule");
     cx.simulate_input("Scrub");
     click(cx, "form-time");
@@ -86,7 +87,8 @@ fn a_schedule_that_someone_else_changed_keeps_both_changes(cx: &mut TestAppConte
     let before = schedule("0 3 * * *", &["node-nas01"], "v1");
     state.automation.set_schedules(vec![before]);
     let (view, hub, answers, cx) = mount(state, cx);
-    click(cx, "nav-schedules");
+    click(cx, "nav-automations");
+    click(cx, "page-tab-schedules");
     click(cx, "schedule-menu-s1");
     click(cx, "schedule-menu-s1-edit");
     click(cx, "form-targets");

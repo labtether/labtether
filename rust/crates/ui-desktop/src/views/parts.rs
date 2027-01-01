@@ -7,7 +7,7 @@ use gpui::{
 };
 use labtether_ui_kit::{
     ButtonKind, Icon, RowMenu, TextStyles, Tone, button, empty_state, icon_button, link, note,
-    primary_button, secondary_button, sheet, small, solid, status_dot,
+    primary_button, quiet_link, secondary_button, sheet, small, solid, status_dot,
 };
 use labtether_ui_state::forms::{Form, SILENCE_HOURS, SilenceSubject};
 use labtether_ui_state::{
@@ -100,6 +100,28 @@ pub(super) fn device_link(
     fallback: &str,
     cx: &Context<DesktopShell>,
 ) -> AnyElement {
+    device_link_like(link, ui, id, asset_id, fallback, cx)
+}
+
+/// A [`device_link`] for the rows of a list.
+pub(super) fn device_link_in_row(
+    ui: &Ui,
+    id: impl Into<SharedString>,
+    asset_id: &str,
+    fallback: &str,
+    cx: &Context<DesktopShell>,
+) -> AnyElement {
+    device_link_like(quiet_link, ui, id, asset_id, fallback, cx)
+}
+
+fn device_link_like(
+    link: fn(SharedString, String) -> Stateful<Div>,
+    ui: &Ui,
+    id: impl Into<SharedString>,
+    asset_id: &str,
+    fallback: &str,
+    cx: &Context<DesktopShell>,
+) -> AnyElement {
     if ui.state.node(asset_id).is_none() {
         let text = if fallback.is_empty() {
             asset_id
@@ -114,7 +136,7 @@ pub(super) fn device_link(
     }
     let name = ui.state.device_name(asset_id).to_owned();
     let asset_id = asset_id.to_owned();
-    link(id, name)
+    link(id.into(), name)
         .on_click(cx.listener(move |shell, _: &ClickEvent, _, cx| {
             cx.stop_propagation();
             shell.open_device(&asset_id, cx);

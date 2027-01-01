@@ -157,6 +157,14 @@ pub fn icon_button(
 /// Text that opens another page, such as a device name. It keeps the size and colour of the
 /// text around it.
 pub fn link(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Stateful<Div> {
+    quiet_link(id, label)
+        .underline()
+        .text_decoration_color(solid(theme().text3))
+}
+
+/// A [`link`] where a line under every one would be too much, as in the rows of a list. The line
+/// shows under the pointer and with the keyboard.
+pub fn quiet_link(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Stateful<Div> {
     let label: SharedString = label.into();
     named(id)
         .role(Role::Link)
@@ -164,10 +172,12 @@ pub fn link(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Stat
         .tab_index(0)
         .min_w(px(0.0))
         .truncate()
-        .underline()
-        .text_decoration_color(solid(theme().text3))
         .cursor_pointer()
-        .hover(|style| style.text_decoration_color(solid(theme().text)))
-        .focus_visible(|style| style.text_decoration_color(solid(theme().accent)))
+        .hover(|style| style.underline().text_decoration_color(solid(theme().text)))
+        .focus_visible(|style| {
+            style
+                .underline()
+                .text_decoration_color(solid(theme().accent))
+        })
         .child(label)
 }

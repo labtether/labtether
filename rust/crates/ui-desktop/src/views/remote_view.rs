@@ -3,14 +3,15 @@
 
 use gpui::{
     AnyElement, App, Context, Div, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use labtether_ui_kit::{
-    TextStyles, clickable, detail_panel, empty_state, field_label, primary_button, quiet_button,
-    secondary_button, segment, segments, sheet, small, solid, tall_row, theme, two_lines,
+    TextStyles, detail_panel, empty_state, field_label, primary_button, quiet_button,
+    secondary_button, segment, segments, sheet, small, solid, theme,
 };
 use labtether_ui_state::{NodeRecord, Target, platform_label};
 
+use super::device_rows::device_choice;
 use super::long_list::equal_rows;
 use super::parts::{close_panel, no_rows, on_click};
 use super::{PageView, Ui};
@@ -96,16 +97,15 @@ fn screen_row(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Statefu
     let app: &App = cx;
     let chosen = ui.remote.read(app).device();
     let is_chosen = chosen.is_some_and(|device| device.id == id);
-    clickable(tall_row(format!("screen-row-{id}")), is_chosen)
-        .child(two_lines(
-            SharedString::from(name.clone()),
-            obstacle(node)
-                .map_or_else(|| platform_label(&node.platform), |(why, _)| why.to_owned()),
-        ))
-        .on_click(on_click(cx, move |shell, window, cx| {
+    let detail =
+        obstacle(node).map_or_else(|| platform_label(&node.platform), |(why, _)| why.to_owned());
+    device_choice(ui, format!("screen-row-{id}"), node, detail, is_chosen).on_click(on_click(
+        cx,
+        move |shell, window, cx| {
             let device = Target::new(id.as_str(), name.clone());
             shell.choose_screen(device, window, cx);
-        }))
+        },
+    ))
 }
 
 fn connect_panel(

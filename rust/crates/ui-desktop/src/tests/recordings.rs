@@ -37,7 +37,8 @@ fn only_what_a_person_chose_changes(cx: &mut TestAppContext) {
     let mut state = connected_state();
     state.admin.recordings = Some(list());
     let (_view, hub, _answers, cx) = mount(state, cx);
-    click(cx, "nav-audit-log");
+    click(cx, "nav-settings");
+    click(cx, "page-tab-audit-log");
     click(cx, "tab-recordings");
     click(cx, "recording-settings");
     click(cx, "recording-on");

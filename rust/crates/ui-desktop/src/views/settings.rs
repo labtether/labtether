@@ -7,7 +7,7 @@ use gpui::{
 };
 use labtether_ui_kit::{
     ButtonKind, TextStyles, key_value, note, quiet_button, secondary_button, section,
-    section_title, sheet, small,
+    section_title, segment, segments, sheet, small,
 };
 
 use labtether_ui_state::{HubAction, Target, hub_name};
@@ -16,6 +16,7 @@ use super::parts::{connection_words, hub_button, not_set_up, on_click};
 use super::security::encryption_words;
 use super::{PageView, Ui, agent_updates, channels};
 use crate::DesktopShell;
+use crate::appearance::{Appearance, FOLLOWS_SYSTEM};
 use crate::keybindings::shortcut_list;
 
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
@@ -33,6 +34,7 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
             .children(super::tailscale::settings_section(ui, cx))
             .children(channels::sections(ui, cx))
             .children(agent_updates::settings_section(ui, cx))
+            .child(section(section_title("Appearance"), appearance(ui, cx)))
             .child(section(section_title("Keyboard shortcuts"), shortcuts(cx)))
             .child(section(
                 section_title("About"),
@@ -45,6 +47,30 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
 
 fn facts() -> Div {
     sheet().px(px(16.0)).py(px(10.0))
+}
+
+fn appearance(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
+    let chosen = match ui.appearance {
+        // Where the system says nothing the app is dark.
+        Appearance::System if !FOLLOWS_SYSTEM => Appearance::Dark,
+        chosen => chosen,
+    };
+    let choices = Appearance::CHOICES.iter().map(|&choice| {
+        let id = format!("appearance-{}", choice.word());
+        segment(id, choice.label(), choice == chosen)
+            .on_click(on_click(cx, move |shell, window, cx| {
+                shell.choose_appearance(choice, window, cx)
+            }))
+    });
+    facts().child(
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .child(div().text_body().child("Theme"))
+            .child(segments().children(choices)),
+    )
 }
 
 fn hub(ui: &Ui, cx: &Context<DesktopShell>) -> Div {

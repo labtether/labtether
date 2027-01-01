@@ -9,6 +9,7 @@ use gpui::{AppContext, Context, Window};
 use labtether_ui_state::{ConnectionState, DesktopState};
 use tokio::sync::oneshot;
 
+use crate::appearance::Appearance;
 use crate::{Clock, DesktopShell, HubStore, LiveHubConfig, SavedHub};
 
 /// The Hub set up outside the app, in `LABTETHER_*` variables. It wins over a saved one.
@@ -96,7 +97,15 @@ fn look_up(environment: &Environment, store: Option<&HubStore>) -> Found {
     })
 }
 
-static PRELOADED: Mutex<Option<oneshot::Receiver<Found>>> = Mutex::new(None);
+/// The Hub to use, and the theme that a person chose.
+type Saved = (Found, Appearance);
+
+fn look_up_all(environment: &Environment, store: Option<&HubStore>) -> Saved {
+    let appearance = store.map(HubStore::load_appearance).unwrap_or_default();
+    (look_up(environment, store), appearance)
+}
+
+static PRELOADED: Mutex<Option<oneshot::Receiver<Saved>>> = Mutex::new(None);
 
 /// Starts reading saved Hub config and warming the OS timezone database on a background thread
 /// before the windowing platform boots, so startup overlaps disk I/O with OS initialization.
@@ -109,11 +118,11 @@ pub fn warm_startup(environment: Environment, store: Option<HubStore>) {
         .name("startup-preload".to_owned())
         .spawn(move || {
             let _ = Clock::system();
-            let _ = tx.send(look_up(&environment, store.as_ref()));
+            let _ = tx.send(look_up_all(&environment, store.as_ref()));
         });
 }
 
-fn take_preloaded() -> Option<oneshot::Receiver<Found>> {
+fn take_preloaded() -> Option<oneshot::Receiver<Saved>> {
     PRELOADED
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -141,12 +150,13 @@ impl DesktopShell {
             {
                 return found;
             }
-            look_up(&environment, store.as_ref())
+            look_up_all(&environment, store.as_ref())
         });
         cx.spawn_in(window, async move |shell, cx| {
-            let found = search.await;
+            let (found, appearance) = search.await;
             let _ = shell.update_in(cx, |shell, window, cx| {
                 shell.state.starting = false;
+                shell.use_appearance(appearance, window, cx);
                 shell.use_found(found, api_token, window, cx);
                 cx.notify();
             });

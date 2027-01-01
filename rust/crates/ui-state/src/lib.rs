@@ -7,9 +7,12 @@ mod alert_rules;
 mod automation_ui;
 mod connection;
 mod device_action;
+mod device_kind;
 mod device_view;
+mod devices;
 pub mod docker;
 pub mod files;
+mod fleet_map;
 pub mod forms;
 mod hub_action;
 pub mod incidents;
@@ -48,16 +51,19 @@ pub use connection::{
     complete_hub_address, hub_address, hub_name, pem_from_text,
 };
 pub use device_action::{DeviceAction, ServiceVerb};
+pub use device_kind::DeviceKind;
 pub use device_view::{
     DevicePart, DeviceQuery, DeviceView, HistoryWindow, PartContent, PartData, PartQuery,
     ProcessSort, ServiceState, TextFilter, format_byte_size, service_state,
 };
+pub use devices::DeviceFilter;
+pub use fleet_map::{Cluster, FleetMap, MapLink};
 pub use hub_action::{
     Confirmation, ContainerAction, GroupWindowKind, HubAction, PowerAction, Target,
 };
 pub use infra::{
-    ContainerHostItem, ContainerItem, GroupItem, GroupWindow, InfraState, ListFilter, ServiceItem,
-    SilenceItem,
+    ContainerHostItem, ContainerItem, GroupItem, GroupWindow, InfraState, ListFilter,
+    ServiceFilter, ServiceItem, SilenceItem,
 };
 pub use labtether_client_core::agent_updates::AgentUpdates;
 pub use labtether_client_core::connections::{
@@ -72,7 +78,7 @@ pub use labtether_client_core::record_edits::{Percent, StepRecord};
 pub use labtether_client_core::{AlertSummary, NodeSummary, cron};
 pub use logs::{DEFAULT_LOG_MAX_ROWS, LogFilter, LogLevelFilter, LogRow, LogStreamState};
 pub use notifications::{MAX_VISIBLE_TOASTS, NotificationState, ToastItem, ToastLevel};
-pub use pages::{Page, PageGroup};
+pub use pages::{Page, Section};
 pub use palette::{CommandPaletteState, PaletteEntry, PaletteTarget, PaletteUiEvent};
 pub use qr::{QrBar, QrPicture, qr_picture};
 pub use rights::{Rights, SignInKind};
@@ -94,27 +100,6 @@ pub struct FleetCounts {
     pub stopped: usize,
     /// Alerts that nobody has acknowledged.
     pub active_alerts: usize,
-}
-
-/// Which devices the Devices page shows.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct DeviceFilter {
-    pub list: ListFilter,
-    /// Text that the name, ID or platform must hold.
-    pub query: String,
-}
-
-impl RowFilter<NodeRecord> for DeviceFilter {
-    fn shows(&self, node: &NodeRecord) -> bool {
-        let query = self.query.trim();
-        (self.list == ListFilter::All
-            || DeviceStatus::parse(&node.status).is_problem()
-            || !node.breaches.is_empty())
-            && (query.is_empty()
-                || [&node.name, &node.asset_id, &node.platform]
-                    .into_iter()
-                    .any(|text| logs::contains_ignoring_case(text, query)))
-    }
 }
 
 /// Which alerts the Alerts page shows.
@@ -342,17 +327,11 @@ impl DesktopState {
         pages
     }
 
-    /// The sidebar: headings with their pages. A heading without pages is left out.
-    pub fn menu(&self) -> Vec<(Option<&'static str>, Vec<Page>)> {
-        Page::GROUPS
-            .iter()
-            .map(|group| {
-                let mut pages = group.pages.to_vec();
-                pages.retain(|&page| self.may_open(page));
-                (group.title, pages)
-            })
-            .filter(|(_, pages)| !pages.is_empty())
-            .collect()
+    /// The pages of a sidebar entry that open for this person. An entry without any is left out.
+    pub fn open_pages_of(&self, section: &Section) -> Vec<Page> {
+        let mut pages = section.pages.to_vec();
+        pages.retain(|&page| self.may_open(page));
+        pages
     }
 
     pub fn palette_event(&mut self, event: PaletteUiEvent) -> Option<PaletteTarget> {
@@ -382,85 +361,6 @@ impl DesktopState {
 
     pub const fn fleet_counts(&self) -> FleetCounts {
         self.counts
-    }
-
-    pub fn set_nodes(&mut self, nodes: Vec<impl Into<NodeRecord>>) {
-        let mut nodes: Vec<NodeRecord> = nodes.into_iter().map(Into::into).collect();
-        sort_devices(&mut nodes);
-        self.device_places = places(nodes.iter().map(|node| &node.asset_id));
-        for slot in [
-            &mut self.selected_asset_id,
-            &mut self.infra.selected_topology_node_id,
-        ] {
-            if slot
-                .as_ref()
-                .is_some_and(|id| !self.device_places.contains_key(id))
-            {
-                *slot = None;
-            }
-        }
-        self.counts = FleetCounts {
-            total: nodes.len(),
-            active_alerts: self.counts.active_alerts,
-            ..FleetCounts::default()
-        };
-        for node in &nodes {
-            match DeviceStatus::parse(&node.status) {
-                DeviceStatus::Online => self.counts.online += 1,
-                DeviceStatus::Degraded => self.counts.degraded += 1,
-                DeviceStatus::Offline => self.counts.offline += 1,
-                DeviceStatus::Unknown => self.counts.unknown += 1,
-                DeviceStatus::Stopped => self.counts.stopped += 1,
-            }
-        }
-        self.nodes.set_items(nodes);
-        self.infra.tree = self.infra.topology.tree(&self.nodes);
-    }
-
-    pub fn set_topology(&mut self, topology: Topology) {
-        self.infra.tree = topology.tree(&self.nodes);
-        self.infra.topology = topology;
-    }
-
-    pub fn filter_devices(&mut self, list: ListFilter) {
-        let query = self.nodes.filter().query.clone();
-        self.nodes.set_filter(DeviceFilter { list, query });
-    }
-
-    pub fn search_devices(&mut self, query: impl Into<String>) {
-        let (list, query) = (self.nodes.filter().list, query.into());
-        self.nodes.set_filter(DeviceFilter { list, query });
-    }
-
-    pub fn node(&self, asset_id: &str) -> Option<&NodeRecord> {
-        self.nodes.get(*self.device_places.get(asset_id)?)
-    }
-
-    /// The name of a device, or its ID when the Hub does not list it.
-    pub fn device_name<'a>(&'a self, asset_id: &'a str) -> &'a str {
-        self.node(asset_id)
-            .map(|node| node.name.trim())
-            .filter(|name| !name.is_empty())
-            .unwrap_or(asset_id)
-    }
-
-    /// The name of a device or a group, or the ID when the Hub does not list it.
-    pub fn target_name<'a>(&'a self, id: &'a str) -> &'a str {
-        let mut groups = self.infra.groups.iter();
-        match groups.find(|group| group.id == id) {
-            Some(group) => &group.name,
-            None => self.device_name(id),
-        }
-    }
-
-    pub fn selected_node(&self) -> Option<&NodeRecord> {
-        self.node(self.selected_asset_id.as_deref()?)
-    }
-
-    pub fn select_node(&mut self, asset_id: Option<String>) {
-        self.selected_asset_id = asset_id
-            .map(|id| id.trim().to_owned())
-            .filter(|id| !id.is_empty());
     }
 
     pub fn set_alerts(&mut self, alerts: Vec<impl Into<AlertRecord>>) {

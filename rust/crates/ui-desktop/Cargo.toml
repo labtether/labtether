@@ -53,6 +53,7 @@ web-sys = { workspace = true, features = [
     "HtmlInputElement",
     "Location",
     "MessageEvent",
+    "Storage",
     "WebSocket",
     "Window",
 ] }

@@ -1,72 +1,59 @@
 //! Topology: which device runs on which, and what stops when one goes offline.
 
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    AnyElement, Context, Div, InteractiveElement, ParentElement, StatefulInteractiveElement,
+    Styled, div, prelude::FluentBuilder, px,
 };
 use labtether_client_core::record_edits::RecordKind as Kind;
-use labtether_ui_kit::{
-    Icon, TextStyles, clickable, detail_panel, empty_state, icon, key_value, list_row,
-    secondary_button, small, solid, theme,
-};
+use labtether_ui_kit::{TextStyles, detail_panel, empty_state, key_value, secondary_button, small};
 use labtether_ui_state::forms::records::{LinkForm, RecordKind};
 use labtether_ui_state::{DeviceStatus, HubAction, NodeSummary, Target};
 
-use super::long_list::{Row, equal_rows};
+use super::fleet_map;
+use super::frame::PANEL_WIDTH;
 use super::parts::{
     ActionMenu, close_panel, device_link, device_state, device_tone, link_list, no_rows, on_click,
-    row_dot, state_word,
+    state_word,
 };
 use super::record_buttons::{edit_item, opens_new};
 use super::{PageView, Ui};
 use crate::DesktopShell;
 
+/// How much of the map the first frame draws.
+const FIRST_HEIGHT: f32 = 2_000.0;
+
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     let state = ui.state;
-    let device_row: Row = |ui, index, cx| {
-        let place = ui.state.infra.topology_rows().get(index)?;
-        let node = ui.state.nodes.get(place.node)?;
-        Some(row(ui, place.depth, node, cx).into_any_element())
-    };
-    let page = match state.infra.topology_rows().len() {
-        0 => PageView::new(no_rows(ui, || empty_state("No devices yet", ""), cx)),
-        count => equal_rows("topology", count, None, device_row, cx),
-    };
+    let map = state.infra.map();
     let chosen = state.infra.selected_topology_node_id.as_deref();
-    page.panel(
-        chosen.unwrap_or_default().to_owned(),
-        chosen
-            .and_then(|id| state.node(id))
-            .map(|node| details(ui, node, cx)),
+    let chosen = chosen.and_then(|id| state.node(id));
+    if map.clusters.is_empty() {
+        return PageView::new(no_rows(ui, || empty_state("No devices yet", ""), cx));
+    }
+    let width = match chosen {
+        Some(_) => ui.page_width - PANEL_WIDTH,
+        None => ui.page_width,
+    };
+    // Scrolling draws the page again, with the devices that come into view.
+    let top = -f32::from(ui.map_scroll.offset().y);
+    let height = match f32::from(ui.map_scroll.bounds().size.height) {
+        // Nothing was drawn yet.
+        0.0 => FIRST_HEIGHT,
+        height => height,
+    };
+    PageView::filling(
+        div()
+            .id("topology-map")
+            .size_full()
+            .overflow_y_scroll()
+            .restrict_scroll_to_axis()
+            .track_scroll(ui.map_scroll)
+            .child(fleet_map::draw(ui, map, width, Some(top..top + height), cx)),
     )
-}
-
-fn row(ui: &Ui, depth: usize, node: &NodeSummary, cx: &Context<DesktopShell>) -> impl IntoElement {
-    let id = node.asset_id.clone();
-    let selected = ui.state.infra.selected_topology_node_id.as_deref() == Some(id.as_str());
-    let status = DeviceStatus::parse(&node.status);
-    let tone = device_tone(status);
-    clickable(list_row(format!("topology-node-{id}")), selected)
-        .pl(px(11.0 + 28.0 * depth as f32))
-        .child(row_dot(tone))
-        .child(icon(Icon::Devices, 16.0, solid(theme().text3)))
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .text_name()
-                .truncate()
-                .child(SharedString::from(
-                    ui.state.device_name(&node.asset_id).to_owned(),
-                )),
-        )
-        .when(status.is_problem(), |row| {
-            row.child(state_word(tone, device_state(ui.clock, node)))
-        })
-        .on_click(on_click(cx, move |shell, _, cx| {
-            shell.state.infra.selected_topology_node_id = Some(id.clone());
-            cx.notify();
-        }))
+    .panel(
+        chosen.map_or_else(String::new, |node| node.asset_id.clone()),
+        chosen.map(|node| details(ui, node, cx)),
+    )
 }
 
 fn details(ui: &Ui, node: &NodeSummary, cx: &Context<DesktopShell>) -> Div {

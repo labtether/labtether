@@ -213,21 +213,19 @@ mod tests {
         assert!(rights(SignInKind::HubToken, "", &[]).can("users:write"));
     }
 
-    /// Risk: the menu leads a viewer to pages that say no, shows a heading with nothing below
-    /// it, or hides the page where they protect their own account.
+    /// Risk: the sidebar or a tab leads a viewer to a page that says no, or hides the page where
+    /// they protect their own account.
     #[test]
     fn the_menu_holds_only_pages_that_open() {
         let mut state = DesktopState::default();
         assert_eq!(state.open_pages(), Page::ALL);
 
         state.rights = Some(rights(SignInKind::Person, "viewer", &["*"]));
-        let menu = state.menu();
-        let headings: Vec<_> = menu.iter().filter_map(|(title, _)| *title).collect();
+        assert!(state.open_pages_of(Page::Terminal.section()).is_empty());
         assert_eq!(
-            headings,
-            ["Infrastructure", "Monitoring", "Automation", "Admin"]
+            state.open_pages_of(Page::Settings.section()),
+            [Page::Settings, Page::Groups, Page::Security, Page::Health]
         );
-        assert_eq!(menu[4].1, [Page::Security, Page::Settings]);
         state.palette_event(PaletteUiEvent::Open);
         state.palette_event(PaletteUiEvent::SetQuery("terminal".to_owned()));
         assert!(state.palette.entries.is_empty());

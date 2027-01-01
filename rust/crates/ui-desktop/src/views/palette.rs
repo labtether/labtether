@@ -26,7 +26,9 @@ pub(super) fn search_field(cx: &Context<DesktopShell>) -> Div {
         .debug_selector(|| "header-bar".to_owned())
         .flex()
         .flex_none()
-        .pt(px(20.0))
+        .flex_row()
+        .justify_between()
+        .pt(px(24.0))
         .child(
             div()
                 .id("open-command-palette")

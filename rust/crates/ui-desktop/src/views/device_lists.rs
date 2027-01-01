@@ -44,6 +44,9 @@ pub(super) fn headings(first: &'static str, columns: &[Column], end: f32) -> Div
         .gap(px(12.0))
         .px(px(12.0))
         .py(px(8.0))
+        .mb(px(4.0))
+        .border_b_1()
+        .border_color(solid(theme().divider))
         .child(heading(first).flex_1())
         .children(columns.iter().map(|column| match *column {
             Column::Text(label, width) => heading(label).w(px(width)),

@@ -13,8 +13,27 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{Event, EventTarget};
 
+use crate::appearance::Appearance;
 use crate::{DesktopShell, LiveHubConfig, address};
 pub(crate) use sign_in::Gate;
+
+const APPEARANCE: &str = "labtether-appearance";
+
+/// Keeps the theme in this browser. One that keeps nothing follows the system.
+pub(crate) fn save_appearance(appearance: Appearance) {
+    if let Some(storage) = storage() {
+        let _ = storage.set_item(APPEARANCE, appearance.word());
+    }
+}
+
+fn saved_appearance() -> Appearance {
+    let word = storage().and_then(|storage| storage.get_item(APPEARANCE).ok()?);
+    word.map_or(Appearance::System, |word| Appearance::parse(&word))
+}
+
+fn storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.local_storage().ok()?
+}
 
 /// What only the browser needs.
 pub(crate) struct WebShell {
@@ -55,6 +74,7 @@ impl DesktopShell {
         let mut shell = Self::new(DesktopState::default(), window, cx);
         shell.version = version.to_owned();
         shell.state.starting = true;
+        shell.use_appearance(saved_appearance(), window, cx);
         let Some(browser) = web_sys::window() else {
             return shell;
         };

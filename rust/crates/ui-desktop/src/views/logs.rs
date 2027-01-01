@@ -11,7 +11,7 @@ use labtether_ui_kit::{
 use labtether_ui_state::{LogLevelFilter, LogRow};
 
 use super::long_list::{Row, different_rows};
-use super::parts::{device_link, no_rows, on_click, row_dot};
+use super::parts::{device_link_in_row, no_rows, on_click, row_dot};
 use super::{PageView, Ui};
 use crate::DesktopShell;
 
@@ -148,7 +148,7 @@ fn row(ui: &Ui, entry: &LogRow, cx: &Context<DesktopShell>) -> impl IntoElement 
                 .w(px(96.0))
                 .text_meta()
                 .text_color(solid(theme().text))
-                .child(device_link(
+                .child(device_link_in_row(
                     ui,
                     format!("log-device-{id}"),
                     &entry.asset_id,

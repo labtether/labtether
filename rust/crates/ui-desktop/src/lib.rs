@@ -23,6 +23,7 @@
 #[cfg(any(test, target_family = "wasm"))]
 mod address;
 mod answers;
+mod appearance;
 #[cfg(not(target_family = "wasm"))]
 mod browser_sign_in;
 mod clock;
@@ -71,18 +72,19 @@ mod web;
 use std::sync::Arc;
 
 use gpui::{
-    ClipboardItem, Context, Entity, FocusHandle, ScrollStrategy, SharedString, Subscription, Task,
-    UniformListScrollHandle, Window, WindowAppearance,
+    ClipboardItem, Context, Entity, FocusHandle, ScrollHandle, ScrollStrategy, SharedString,
+    Subscription, Task, UniformListScrollHandle, Window,
 };
 pub use labtether_ui_kit::IconAssets;
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_family = "wasm")))]
 use labtether_ui_kit::resolve_ui_font;
-use labtether_ui_kit::{ui_font, use_light_theme};
+use labtether_ui_kit::ui_font;
 use labtether_ui_state::{
     DesktopState, Dialog, Page, PaletteTarget, PaletteUiEvent, Target, ToastLevel,
 };
 use tokio::sync::mpsc;
 
+use appearance::Appearance;
 pub use clock::Clock;
 use docker::DockerUi;
 pub use docker_calls::DockerAnswer;
@@ -137,6 +139,10 @@ pub struct DesktopShell {
     sessions_started: u64,
     store: Option<HubStore>,
     version: String,
+    appearance: Appearance,
+    /// How wide the page between the sidebar and the edge of the window is.
+    page_width: f32,
+    map_scroll: ScrollHandle,
     log_redraw_cooling: bool,
     log_redraw_dirty: bool,
     #[cfg(target_family = "wasm")]
@@ -162,13 +168,12 @@ impl DesktopShell {
                     }
                 });
             }),
-            cx.observe_window_appearance(window, |_, window, cx| {
-                follow_system_theme(window);
+            cx.observe_window_appearance(window, |shell, window, cx| {
+                shell.follow_appearance(window);
                 cx.notify();
             }),
             Self::return_to_terminal(&focus, window, cx),
         ];
-        follow_system_theme(window);
         let inputs = Inputs::new(&state, &mut subscriptions, cx);
         let remote = Self::new_remote_screen(&mut subscriptions, window, cx);
         let docker = DockerUi::new(&mut subscriptions, cx);
@@ -179,7 +184,7 @@ impl DesktopShell {
                 cx.notify();
             }
         });
-        Self {
+        let shell = Self {
             state,
             inputs,
             form_inputs: None,
@@ -204,13 +209,18 @@ impl DesktopShell {
             sessions_started: 0,
             store: None,
             version: env!("CARGO_PKG_VERSION").to_owned(),
+            appearance: Appearance::default(),
+            page_width: 0.0,
+            map_scroll: ScrollHandle::new(),
             log_redraw_cooling: false,
             log_redraw_dirty: false,
             #[cfg(target_family = "wasm")]
             web: web::WebShell::new(cx),
             _subscriptions: subscriptions,
             _fresh_times: Self::keep_times_fresh(cx),
-        }
+        };
+        shell.follow_appearance(window);
+        shell
     }
 
     pub fn with_live_hub(
@@ -433,27 +443,13 @@ impl DesktopShell {
         let input = match self.state.active_page {
             Page::Devices if self.state.open_view().is_some() => &self.inputs.device_part_filter,
             Page::Devices => &self.inputs.devices_filter,
+            Page::Services => &self.inputs.services_filter,
             Page::Files => &self.inputs.files_filter,
             Page::Logs => &self.inputs.logs_filter,
             Page::Containers if self.state.infra.docker.log.is_some() => &self.docker.search,
             _ => return,
         };
         input.update(cx, |input, cx| input.focus(window, cx));
-    }
-}
-
-/// GPUI says "light" on Linux even when the desktop does not say anything, so there the app
-/// stays dark.
-fn follow_system_theme(window: &Window) {
-    if cfg!(any(
-        target_os = "macos",
-        target_os = "windows",
-        target_family = "wasm"
-    )) {
-        use_light_theme(matches!(
-            window.appearance(),
-            WindowAppearance::Light | WindowAppearance::VibrantLight
-        ));
     }
 }
 

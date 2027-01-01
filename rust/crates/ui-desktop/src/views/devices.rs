@@ -1,34 +1,31 @@
 //! Devices: the list, problems first, and the details of one device.
 
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Stateful,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use labtether_ui_kit::{
-    ButtonKind, TextStyles, Tone, chip, clickable, detail_panel, empty_state, key_value, link,
-    primary_button, secondary_button, segment, segments, small, solid, tall_row, theme, two_lines,
+    ButtonKind, TextStyles, Tone, chip, detail_panel, empty_state, key_value, link, primary_button,
+    secondary_button, segment, segments, small,
 };
 use labtether_ui_state::{
-    DeviceStatus, HubAction, ListFilter, NodeRecord, NodeSummary, Page, PowerAction, Target,
-    platform_label, title_case,
+    DeviceStatus, HubAction, ListFilter, NodeRecord, Page, PowerAction, Target, platform_label,
+    title_case,
 };
 
 use super::alerts::alert_text;
 use super::connected_devices::{guest_button, guest_items, is_connected, storage_of, type_words};
-use super::device_lists::{self, Column};
+use super::device_rows::{Columns, device_row, value_line};
+use super::frame::PANEL_WIDTH;
 use super::long_list::{Row, equal_rows};
-use super::measured::{Measure, breach_tone, breach_words, latest};
+use super::measured::{Measure, breach_tone, breach_words};
 use super::parts::{
     ActionMenu, close_panel, device_link, device_state, device_tone, health_tone, hub_button,
-    link_list, moment, no_rows, on_click, row_dot, row_end, silence_item, silenced, state_word,
+    link_list, moment, no_rows, on_click, row_dot, silence_item, silenced, state_word,
 };
 use super::{PageView, Ui, agent_updates, device_view, remote_view};
 use crate::DesktopShell;
 use crate::terminal::offers_terminal;
-
-/// Wide enough for "Not measured".
-const VALUE_WIDTH: f32 = 84.0;
-const SEEN_WIDTH: f32 = 124.0;
 
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     let state = ui.state;
@@ -46,17 +43,14 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
         }
     };
     let row: Row = |ui, index, cx| {
-        let node = ui.state.nodes.shown_at(index)?;
+        let (place, node) = ui.state.device_at(index)?;
         let selected = ui.state.selected_asset_id.as_ref() == Some(&node.asset_id);
-        Some(device_row(ui, "device", node, selected, cx).into_any_element())
+        let row = device_row(ui, "device", node, place, columns(ui), selected, cx);
+        Some(row.into_any_element())
     };
     let page = match state.nodes.shown_count() {
         0 => PageView::new(no_rows(ui, empty, cx)),
-        // Beside a panel there is no room for the columns, and the panel has the values.
-        count => {
-            let headings = state.selected_node().is_none().then(headings);
-            equal_rows("devices", count, headings, row, cx)
-        }
+        count => equal_rows("devices", count, columns(ui).headings(), row, cx),
     };
     let page = if state.has_synced() && state.can("credentials:write") {
         page.action(
@@ -72,6 +66,15 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
         chosen.unwrap_or_default().to_owned(),
         state.selected_node().map(|node| details(ui, node, cx)),
     )
+}
+
+/// What fits beside the details of a device, or without them.
+fn columns(ui: &Ui) -> Columns {
+    let panel = match ui.state.selected_node() {
+        Some(_) => PANEL_WIDTH,
+        None => 0.0,
+    };
+    Columns::for_width(ui.page_width - panel)
 }
 
 fn toolbar(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
@@ -101,97 +104,6 @@ fn toolbar(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
                     ListFilter::Narrow,
                 )),
         )
-}
-
-fn headings() -> Div {
-    let columns = Measure::MAIN
-        .map(|measure| Column::Number(measure.label(), VALUE_WIDTH))
-        .into_iter()
-        .chain([Column::Number("Last seen", SEEN_WIDTH)])
-        .collect::<Vec<_>>();
-    // The dot of a row comes before its name.
-    device_lists::headings("Name", &columns, 0.0).pl(px(32.0))
-}
-
-/// "3 min ago", under a heading that says of what.
-fn last_seen(ui: &Ui, node: &NodeSummary) -> String {
-    if node.last_seen_unix > 0 {
-        moment(ui, node.last_seen_unix)
-    } else {
-        seen(ui, node)
-    }
-}
-
-/// "Seen 3 min ago", "Stopped" for a guest that is turned off, or that a device never checked in.
-pub(super) fn seen(ui: &Ui, node: &NodeSummary) -> String {
-    let status = DeviceStatus::parse(&node.status);
-    if status == DeviceStatus::Stopped || (status == DeviceStatus::Unknown && is_connected(node)) {
-        device_state(ui.clock, node)
-    } else if node.last_seen_unix > 0 {
-        format!("Seen {}", moment(ui, node.last_seen_unix))
-    } else {
-        "No check-in yet".to_owned()
-    }
-}
-
-/// A device with its state below the name. `list` keeps the ids of two lists apart.
-pub(super) fn device_row(
-    ui: &Ui,
-    list: &str,
-    node: &NodeRecord,
-    selected: bool,
-    cx: &Context<DesktopShell>,
-) -> Stateful<Div> {
-    let status = DeviceStatus::parse(&node.status);
-    let tone = node_tone(node);
-    let detail = if status.is_problem() || !node.breaches.is_empty() {
-        div()
-            .text_color(solid(tone.word()))
-            .truncate()
-            .child(device_words(ui, node))
-    } else {
-        div().child(platform_label(&node.platform))
-    };
-    let has_columns = list == "device" && ui.state.selected_node().is_none();
-    let asset_id = node.asset_id.clone();
-    clickable(tall_row(format!("{list}-row-{asset_id}")), selected)
-        .child(row_dot(tone))
-        .child(two_lines(
-            SharedString::from(ui.state.device_name(&node.asset_id).to_owned()),
-            detail,
-        ))
-        .when(has_columns, |row| {
-            row.children(Measure::MAIN.map(|measure| value_cell(node, measure)))
-        })
-        // An offline device already says since when.
-        .when(status != DeviceStatus::Offline, |row| {
-            row.child(if has_columns {
-                row_end(last_seen(ui, node)).w(px(SEEN_WIDTH)).text_right()
-            } else {
-                row_end(seen(ui, node))
-            })
-        })
-        .when(status == DeviceStatus::Offline && has_columns, |row| {
-            row.child(div().flex_none().w(px(SEEN_WIDTH)))
-        })
-        .on_click(on_click(cx, move |shell, _, cx| {
-            shell.open_device(&asset_id, cx);
-        }))
-}
-
-/// The latest value, in the colour of the alert rule it breaks.
-fn value_cell(node: &NodeRecord, measure: Measure) -> Div {
-    let value = latest(node, measure).unwrap_or_default();
-    let is_number = value.ends_with('%');
-    let color = match measure.breach(node) {
-        Some(breach) => breach_tone(breach).word(),
-        None if is_number => theme().text,
-        None => theme().text3,
-    };
-    row_end(value)
-        .w(px(VALUE_WIDTH))
-        .text_right()
-        .text_color(solid(color))
 }
 
 /// The state of a device, or that of the worst alert rule it breaks.
@@ -281,8 +193,7 @@ fn details(ui: &Ui, node: &NodeRecord, cx: &Context<DesktopShell>) -> Div {
                     rows.child(key_value("Last seen", moment(ui, node.last_seen_unix)))
                 })
                 .children(Measure::MAIN.into_iter().filter_map(|measure| {
-                    let value = latest(node, measure)?;
-                    Some(key_value(measure.label(), value))
+                    Some(key_value(measure.label(), value_line(node, measure)?))
                 }))
                 .when(!node.platform.trim().is_empty(), |rows| {
                     rows.child(key_value("Platform", platform_label(&node.platform)))

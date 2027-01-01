@@ -7,15 +7,16 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, uniform_list,
 };
 use labtether_ui_kit::{
-    ButtonKind, TextStyles, Tone, clickable, detail_panel, empty_state, list_row, note,
-    primary_button, secondary_button, small, solid, tall_row, theme, two_lines,
+    ButtonKind, Icon, TextStyles, Tone, clickable, detail_panel, empty_state, icon_tile, list_row,
+    note, primary_button, secondary_button, small, solid, tall_row, theme, two_lines,
 };
 use labtether_ui_state::forms::{Form, GroupForm, SILENCE_HOURS, SilenceSubject};
 use labtether_ui_state::{DeviceStatus, GroupItem, GroupWindowKind, HubAction, Target};
 
+use super::device_rows::device_icon;
 use super::parts::{
     ActionMenu, DOT, close_panel, device_state, device_tone, form_button, hub_button, list_sheet,
-    on_click, row_dot, row_end, state_word,
+    on_click, row_end, state_word,
 };
 use super::{PageView, Ui};
 use crate::DesktopShell;
@@ -107,12 +108,6 @@ const MEMBERS_VIRTUALIZE_AT: usize = 20;
 
 fn details(ui: &Ui, group: &GroupItem, cx: &Context<DesktopShell>) -> Div {
     let open = window_words(ui, group);
-    let has_problem = |id: &String| {
-        let node = ui.state.node(id);
-        node.is_some_and(|node| DeviceStatus::parse(&node.status).is_problem())
-    };
-    // Room for a dot in every row, so that the names line up, or in none.
-    let dots = group.member_ids.iter().any(has_problem);
     let member_list: AnyElement = if group.member_ids.is_empty() {
         note("No devices in this group")
             .px(px(0.0))
@@ -122,7 +117,7 @@ fn details(ui: &Ui, group: &GroupItem, cx: &Context<DesktopShell>) -> Div {
             .flex()
             .flex_col()
             .gap(px(2.0))
-            .children(group.member_ids.iter().map(|id| member(ui, id, dots, cx)))
+            .children(group.member_ids.iter().map(|id| member(ui, id, cx)))
             .into_any_element()
     } else {
         let count = group.member_ids.len();
@@ -140,7 +135,7 @@ fn details(ui: &Ui, group: &GroupItem, cx: &Context<DesktopShell>) -> Div {
                     .unwrap_or_default();
                 range
                     .map(|idx| {
-                        let row = members.get(idx).map(|id| member(&ui, id, dots, cx));
+                        let row = members.get(idx).map(|id| member(&ui, id, cx));
                         div().w_full().children(row)
                     })
                     .collect::<Vec<_>>()
@@ -210,7 +205,7 @@ fn controls(ui: &Ui, group: &GroupItem, cx: &Context<DesktopShell>) -> Div {
         .children(menu.build())
 }
 
-fn member(ui: &Ui, id: &str, dots: bool, cx: &Context<DesktopShell>) -> AnyElement {
+fn member(ui: &Ui, id: &str, cx: &Context<DesktopShell>) -> AnyElement {
     let name = SharedString::from(ui.state.device_name(id).to_owned());
     let label = div()
         .flex_1()
@@ -224,8 +219,8 @@ fn member(ui: &Ui, id: &str, dots: bool, cx: &Context<DesktopShell>) -> AnyEleme
             .flex_row()
             .items_center()
             .gap(px(12.0))
-            .py(px(8.0))
-            .when(dots, |row| row.child(row_dot(Tone::Neutral)))
+            .h(px(36.0))
+            .child(icon_tile(Icon::Devices, 28.0, Tone::Neutral))
             .child(label)
             .into_any_element();
     };
@@ -234,7 +229,7 @@ fn member(ui: &Ui, id: &str, dots: bool, cx: &Context<DesktopShell>) -> AnyEleme
     let opened = id.to_owned();
     clickable(list_row(format!("group-member-{id}")), false)
         .mx(px(-12.0))
-        .when(dots, |row| row.child(row_dot(tone)))
+        .child(icon_tile(device_icon(node), 28.0, tone))
         .child(label)
         .when(status.is_problem(), |row| {
             row.child(state_word(tone, device_state(ui.clock, node)))

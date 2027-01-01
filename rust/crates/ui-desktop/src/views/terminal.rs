@@ -8,12 +8,14 @@ use gpui::{
     uniform_list,
 };
 use labtether_ui_kit::{
-    Icon, TextStyles, Tone, clickable, empty_state, icon_button, primary_button, secondary_button,
-    section, section_title, sheet, small, solid, status_dot, tall_row, theme, two_lines,
+    Icon, TextStyles, Tone, clickable, empty_state, icon_button, icon_tile, primary_button,
+    secondary_button, section, section_title, sheet, small, solid, status_dot, tall_row, theme,
+    two_lines,
 };
 use labtether_ui_state::{Target, platform_label};
 
 use super::consoles::console_summary;
+use super::device_rows::device_choice;
 use super::long_list::equal_rows;
 use super::parts::{no_rows, on_click};
 use super::{PageView, Ui};
@@ -155,6 +157,7 @@ fn console_row(ui: &Ui, index: usize, cx: &Context<DesktopShell>) -> Option<AnyE
     let detail = console_summary(ui, console);
     Some(
         clickable(tall_row(format!("console-open-{}", console.id)), false)
+            .child(icon_tile(Icon::Terminal, 32.0, Tone::Neutral))
             .child(two_lines(console.name.clone(), detail))
             .on_click(on_click(cx, move |shell, window, cx| {
                 shell.open_console(target.clone(), window, cx)
@@ -166,17 +169,19 @@ fn console_row(ui: &Ui, index: usize, cx: &Context<DesktopShell>) -> Option<AnyE
 fn device_row(ui: &Ui, node_idx: usize, cx: &Context<DesktopShell>) -> Option<AnyElement> {
     let node = ui.state.nodes.get(node_idx)?;
     let name = ui.state.device_name(&node.asset_id).to_owned();
-    let device = Target::new(node.asset_id.as_str(), name.clone());
+    let device = Target::new(node.asset_id.as_str(), name);
     Some(
-        clickable(tall_row(format!("terminal-on-{}", device.id)), false)
-            .child(two_lines(
-                SharedString::from(name),
-                platform_label(&node.platform),
-            ))
-            .on_click(on_click(cx, move |shell, window, cx| {
-                shell.open_terminal(device.clone(), window, cx)
-            }))
-            .into_any_element(),
+        device_choice(
+            ui,
+            format!("terminal-on-{}", device.id),
+            node,
+            platform_label(&node.platform),
+            false,
+        )
+        .on_click(on_click(cx, move |shell, window, cx| {
+            shell.open_terminal(device.clone(), window, cx)
+        }))
+        .into_any_element(),
     )
 }
 

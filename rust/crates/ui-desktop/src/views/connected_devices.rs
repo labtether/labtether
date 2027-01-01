@@ -2,7 +2,7 @@
 //! and its storage.
 
 use gpui::{Div, IntoElement, ParentElement, Styled, div, px};
-use labtether_ui_kit::{TextStyles, Tone};
+use labtether_ui_kit::{TextStyles, Tone, meter};
 use labtether_ui_state::{
     ConnectionKind, DeviceStatus, GuestAction, HubAction, NodeRecord, NodeSummary, StorageVolume,
     Target, format_byte_size,
@@ -97,19 +97,31 @@ fn volume_row(volume: &StorageVolume) -> impl IntoElement {
                 )
                 .child(div().flex_none().text_meta().child(volume.kind.clone())),
         )
+        .children(percent_used(volume).map(|percent| {
+            // The words below say when the storage has a problem.
+            let tone = match problem {
+                Some(_) => Tone::Warn,
+                None => Tone::Neutral,
+            };
+            meter(percent, tone).my(px(5.0))
+        }))
         .children(usage_words(volume).map(|words| div().text_meta().child(words)))
         .children(problem.map(|words| state_word(Tone::Warn, words)))
+}
+
+fn percent_used(volume: &StorageVolume) -> Option<f64> {
+    let total = volume.total_bytes.filter(|&total| total > 0)?;
+    Some(100.0 * volume.used_bytes? as f64 / total as f64)
 }
 
 /// "1.2 TiB of 4.0 TiB used, 30%".
 fn usage_words(volume: &StorageVolume) -> Option<String> {
     let used = volume.used_bytes?;
     let shown = format_byte_size(used);
-    Some(match volume.total_bytes.filter(|&total| total > 0) {
-        Some(total) => {
-            let percent = 100.0 * used as f64 / total as f64;
+    Some(match (volume.total_bytes, percent_used(volume)) {
+        (Some(total), Some(percent)) => {
             format!("{shown} of {} used, {percent:.0}%", format_byte_size(total))
         }
-        None => format!("{shown} used"),
+        _ => format!("{shown} used"),
     })
 }
