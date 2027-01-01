@@ -112,6 +112,11 @@ impl Layout {
         self.folder.join(NEW_HELPER)
     }
 
+    /// The copy of `previous` that goes back, where `previous` itself has to stay.
+    pub fn back(&self) -> PathBuf {
+        self.folder.join("back.exe")
+    }
+
     /// A download that is not complete, or a copy that is not.
     pub fn part(&self) -> PathBuf {
         self.folder.join("part")

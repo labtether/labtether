@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::swap::{Installed, Swap};
-use crate::{Layout, Outcome, Record, disk, guard, record};
+use crate::{Layout, Outcome, Record, disk, guard, record, start};
 
 /// Where this program stands when it starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,9 +80,25 @@ pub fn confirm(layout: &Layout, record: &Record) -> Outcome {
     if let Err(err) = record.write(layout) {
         // Without `previous` the guard no longer runs, and `look` reads this as confirmed.
         log::warn!("{}", disk::explain(&err, &layout.record()));
+        if start::is_from(&layout.previous()) {
+            // There it still runs, and needs the files to go back.
+            return outcome;
+        }
     }
     record::clean(layout);
     outcome
+}
+
+/// Ends an update before anything was replaced.
+pub fn cancel(layout: &Layout, problem: &str) {
+    if let Some(mut record) = Record::read(layout) {
+        record.end(Some(problem.to_owned()));
+        if let Err(err) = record.write(layout) {
+            log::warn!("{}", disk::explain(&err, &layout.record()));
+            let _ = disk::remove(&layout.record());
+        }
+        record::clean(layout);
+    }
 }
 
 /// The new program did not get through. The guard goes back at the next start.

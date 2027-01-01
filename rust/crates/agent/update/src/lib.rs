@@ -7,7 +7,8 @@
 //!    keys, and keeps itself there as `previous`. Then it exits.
 //! 2. [`guard`]: before each start the service runs `previous start-guard`. The earlier program
 //!    is known to work, so it is the one that swaps in the new program, counts its starts and
-//!    puts itself back when the new one does not get through.
+//!    puts itself back when the new one does not get through. Windows has no such step, so there
+//!    the service itself starts from `previous` until the update ended ([`start`]).
 //! 3. [`trial`]: the new program connects to the Hub in time and ends the update, or it writes
 //!    down why it could not and exits, so that step 2 goes back.
 //!
@@ -27,6 +28,7 @@ mod policy;
 mod record;
 mod service;
 mod stage;
+pub mod start;
 mod swap;
 pub mod trial;
 

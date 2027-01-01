@@ -288,9 +288,11 @@ The device's own setting wins over the Hub. Restart the agent after a change.
 
 On the device itself, `sudo labtether-agent-rs update` does the same. With `--allow-older` it also goes back to an older version. The Hub can never do that.
 
-The agent accepts only programs that [LabTether signed](../../docs/agent-release-signing.md). It downloads them from its Hub, so a device needs no internet access. It keeps the earlier program until the new one is connected to the Hub. When that takes longer than 120 seconds (`LABTETHER_UPDATE_WAIT_SECS`), or the new program stops three times, the earlier program comes back and the Hub shows why.
+The agent accepts only programs that [LabTether signed](../../docs/agent-release-signing.md). It downloads them from its Hub, so a device needs no internet access. It keeps the earlier program until the new one is connected to the Hub. When that takes longer than 120 seconds (`LABTETHER_UPDATE_WAIT_SECS`), or the new program stops three times, the earlier program comes back and the Hub shows why. That also works when the service or the computer stops in the middle of an update.
 
 On a device with Remote View the update also replaces `labtether-screen-helper`, and both programs go back together. The helper starts again within seconds, or when an open screen closes. A device without Remote View does not get the helper.
+
+On Windows the service `LabTetherAgent` starts from `.labtether-update\previous.exe` in the program's folder while an update is open.
 
 Before the agent restarts, it lets the device finish its work:
 

@@ -180,6 +180,7 @@ impl Device {
             layout.previous(),
             layout.new_helper(),
             layout.previous_helper(),
+            layout.back(),
         ];
         paths.into_iter().filter(|path| path.exists()).collect()
     }

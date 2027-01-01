@@ -90,14 +90,15 @@ impl Record {
 /// Removes everything of an update but the record of how it ended.
 pub fn clean(layout: &Layout) {
     // The earlier agent goes first: without it nothing goes back any more.
-    let paths = [
-        layout.previous(),
+    let previous = Some(layout.previous()).filter(|path| !crate::start::is_from(path));
+    let others = [
         layout.previous_helper(),
         layout.new_program(),
         layout.new_helper(),
+        layout.back(),
         layout.part(),
     ];
-    for path in paths {
+    for path in previous.into_iter().chain(others) {
         if let Err(err) = disk::remove(&path)
             && err.kind() != ErrorKind::NotADirectory
         {
