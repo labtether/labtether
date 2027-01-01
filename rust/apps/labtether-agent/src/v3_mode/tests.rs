@@ -217,7 +217,7 @@ fn the_settings_of_the_device_decide_what_the_hub_may_run() {
     }
     let reply = exec.execute(cmd("uptime"));
     assert_eq!(reply.status, "rejected");
-    assert!(reply.output.contains("/srv/labtether/agent.env"));
+    assert!(reply.output.contains(&file.display().to_string()));
     #[cfg(unix)]
     assert_eq!(exec.execute(cmd("cat /nowhere")).exit_code, Some(1));
 }
