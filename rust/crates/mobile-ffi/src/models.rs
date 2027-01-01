@@ -158,6 +158,8 @@ pub struct MobileAuditEvent {
     pub actor_id: Option<String>,
     pub target: Option<String>,
     pub decision: Option<String>,
+    /// The name of the target, what was asked, or why it failed.
+    pub summary: Option<String>,
     pub timestamp_unix: i64,
 }
 
@@ -169,6 +171,7 @@ impl From<AuditEventSummary> for MobileAuditEvent {
             actor_id: value.actor_id,
             target: value.target,
             decision: value.decision,
+            summary: value.summary,
             timestamp_unix: value.timestamp_unix,
         }
     }

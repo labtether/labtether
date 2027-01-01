@@ -298,6 +298,9 @@ fn network_payload(p: &NodeProfile) -> Value {
             "ips": [p.ip],
             "rx_bytes": 48_920_114_688_u64,
             "tx_bytes": 31_408_221_184_u64,
+            "rx_packets": 41_806_210_u64,
+            "tx_packets": 29_377_904_u64,
+            "mtu": 1_500,
         }),
         json!({
             "name": "lo",
@@ -306,6 +309,9 @@ fn network_payload(p: &NodeProfile) -> Value {
             "ips": ["127.0.0.1/8", "::1/128"],
             "rx_bytes": 1_284_912_000_u64,
             "tx_bytes": 1_284_912_000_u64,
+            "rx_packets": 2_140_518_u64,
+            "tx_packets": 2_140_518_u64,
+            "mtu": 65_536,
         }),
     ];
     json!({ "interfaces": interfaces, "total": interfaces.len() })
@@ -337,6 +343,7 @@ fn services_payload(p: &NodeProfile) -> Value {
             "active_state": "active",
             "sub_state": "running",
             "enabled": "enabled",
+            "load_state": "loaded",
         }),
         json!({
             "name": p.secondary_service.0,
@@ -344,6 +351,7 @@ fn services_payload(p: &NodeProfile) -> Value {
             "active_state": "active",
             "sub_state": "running",
             "enabled": "enabled",
+            "load_state": "loaded",
         }),
         json!({
             "name": "labtether-agent.service",
@@ -351,6 +359,7 @@ fn services_payload(p: &NodeProfile) -> Value {
             "active_state": "active",
             "sub_state": "running",
             "enabled": "enabled",
+            "load_state": "loaded",
         }),
         json!({
             "name": "ssh.service",
@@ -358,6 +367,7 @@ fn services_payload(p: &NodeProfile) -> Value {
             "active_state": "active",
             "sub_state": "running",
             "enabled": "enabled",
+            "load_state": "loaded",
         }),
     ];
     json!({ "services": services, "total": services.len() })
@@ -365,15 +375,15 @@ fn services_payload(p: &NodeProfile) -> Value {
 
 fn packages_payload(upgradable_only: bool) -> Value {
     let mut pkgs = vec![
-        json!({ "name": "openssl", "version": "3.4.0-1", "available_version": "3.4.1-1" }),
-        json!({ "name": "curl", "version": "8.11.0-1", "available_version": "8.12.0-1" }),
-        json!({ "name": "ca-certificates", "version": "20241223", "available_version": "20250419" }),
+        json!({ "name": "openssl", "version": "3.4.0-1", "available_version": "3.4.1-1", "status": "upgradable" }),
+        json!({ "name": "curl", "version": "8.11.0-1", "available_version": "8.12.0-1", "status": "upgradable" }),
+        json!({ "name": "ca-certificates", "version": "20241223", "available_version": "20250419", "status": "upgradable" }),
     ];
     if !upgradable_only {
         pkgs.extend([
-            json!({ "name": "systemd", "version": "257.2-1", "available_version": "" }),
-            json!({ "name": "openssh-server", "version": "9.9p1-3", "available_version": "" }),
-            json!({ "name": "zfsutils-linux", "version": "2.3.0-1", "available_version": "" }),
+            json!({ "name": "systemd", "version": "257.2-1", "available_version": "", "status": "installed" }),
+            json!({ "name": "openssh-server", "version": "9.9p1-3", "available_version": "", "status": "installed" }),
+            json!({ "name": "zfsutils-linux", "version": "2.3.0-1", "available_version": "", "status": "installed" }),
         ]);
     }
     json!({ "packages": pkgs, "total": pkgs.len() })
