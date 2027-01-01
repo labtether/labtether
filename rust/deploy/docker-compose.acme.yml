@@ -1,0 +1,10 @@
+# Lets Let's Encrypt reach the Hub on port 80 to check the public name:
+#
+#   docker compose -f compose.yml -f docker-compose.acme.yml up -d
+#
+# Also set LABTETHER_TLS_MODE=acme and LABTETHER_EXTERNAL_URL=https:// with the public name in .env.
+
+services:
+  labtether-hub-rs:
+    ports:
+      - "80:80"

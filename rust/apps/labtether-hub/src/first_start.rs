@@ -133,6 +133,26 @@ mod tests {
         assert_eq!(lines[0], "Hub address: https://localhost:8443");
     }
 
+    /// Risk: a setting that the guide names for `.env` never reaches the
+    /// container, so the Hub asks the wrong server for its certificate.
+    #[test]
+    fn compose_files_pass_on_the_certificate_settings_of_the_guide() {
+        let guide = include_str!("../../../docs/v3-cutover-guide.md");
+        let from = guide.find("### Certificates").expect("its section");
+        let to = guide.find("### Updating from").expect("the next one");
+        let compose = [
+            include_str!("../../../deploy/docker-compose.v3.yml"),
+            include_str!("../../../deploy/docker-compose.tailscale.yml"),
+        ]
+        .concat();
+        let names = guide[from..to]
+            .split(|c: char| !(c.is_ascii_uppercase() || c == '_'))
+            .filter(|word| word.starts_with("LABTETHER_"));
+        for name in names {
+            assert!(compose.contains(&format!("{name}:")), "{name} is missing");
+        }
+    }
+
     /// Risk: a version bump that forgets one of these leaves new people with
     /// an old Hub image, or an agent that does not match it.
     #[test]
