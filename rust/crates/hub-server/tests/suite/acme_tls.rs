@@ -207,7 +207,14 @@ async fn acme_authz(State(state): State<Arc<MockAcmeState>>, Path(id): Path<usiz
     with_nonce(
         Json(json!({
             "status": status,
+            // Risk: one type that the Hub does not know, here without a token,
+            // makes the whole answer unreadable and no certificate ever comes.
             "challenges": [{
+                "type": "dns-persist-01",
+                "url": format!("{}/challenge/other", state.base_url),
+                "issuer-domain-names": ["ca.example.test"],
+                "status": status,
+            }, {
                 "type": "http-01",
                 "url": format!("{}/challenge/{id}", state.base_url),
                 "token": state.challenge_token,

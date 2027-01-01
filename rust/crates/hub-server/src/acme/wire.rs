@@ -37,6 +37,8 @@ pub(super) struct ChallengeItem {
     #[serde(rename = "type")]
     pub kind: String,
     pub url: String,
+    /// Not every type has one: `dns-persist-01` does not.
+    #[serde(default)]
     pub token: String,
     #[serde(default)]
     pub status: String,
