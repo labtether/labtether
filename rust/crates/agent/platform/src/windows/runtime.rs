@@ -206,7 +206,7 @@ impl Sampler {
                 net,
                 now,
             );
-            return (s, None);
+            (s, None)
         }
         #[cfg(not(target_os = "windows"))]
         {
@@ -245,9 +245,9 @@ pub fn host_name() -> String {
         {
             return name;
         }
-        return std::env::var("COMPUTERNAME")
+        std::env::var("COMPUTERNAME")
             .map(|s| s.trim().into())
-            .unwrap_or_default();
+            .unwrap_or_default()
     }
     #[cfg(not(target_os = "windows"))]
     String::new()
