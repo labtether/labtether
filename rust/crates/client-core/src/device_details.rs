@@ -190,6 +190,11 @@ fn service_address(asset_id: &str, service: &str, part: &str) -> Result<String, 
 }
 
 impl HubClient {
+    /// Removes a device that is gone, with its access and everything that is only about it.
+    pub async fn remove_device(&self, asset_id: &str) -> Result<(), ClientError> {
+        self.remove("assets", asset_id).await
+    }
+
     /// `window` is `1h`, `6h` or `24h`.
     pub async fn device_metrics(
         &self,

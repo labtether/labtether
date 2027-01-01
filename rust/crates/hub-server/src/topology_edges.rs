@@ -201,6 +201,12 @@ impl TopologyEdges {
         Ok(removed)
     }
 
+    /// Drops the links of a device that was removed. The caller deletes them in the database.
+    pub(crate) fn forget_device(&self, device: &str) {
+        let mut edges = self.edges.write().unwrap_or_else(PoisonError::into_inner);
+        edges.retain(|edge| edge.source_asset_id != device && edge.target_asset_id != device);
+    }
+
     pub async fn hydrate_from_pg(&self) -> Result<(), String> {
         let Some(pg) = &self.pg else {
             return Ok(());

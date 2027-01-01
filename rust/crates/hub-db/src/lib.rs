@@ -14,6 +14,7 @@ pub mod pg_connections;
 pub mod pg_consoles;
 pub mod pg_container_swaps;
 pub mod pg_device_credentials;
+pub mod pg_device_removal;
 pub mod pg_docker_hosts;
 pub mod pg_docker_registries;
 pub mod pg_groups;

@@ -262,13 +262,24 @@ pub(super) async fn list_devices(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     require_admin(&state, &headers)?;
-    let devices = {
+    let mut devices = {
         let guard = state
             .enrollment
             .read()
             .map_err(|_| auth_err(ApiError::internal("enrollment state unavailable")))?;
         guard.list_devices()
     };
+    // What shuts a removed device out stays, but the device is in no list any more.
+    let store = state.account_cleanup.as_ref().map(|hub| hub.fleet.store());
+    if let Some(store) = store.flatten() {
+        let known = store.list_assets().await.map_err(|err| {
+            eprintln!("labtether-hub: devices not read: {err}");
+            auth_err(ApiError::internal("The Hub could not read its database."))
+        })?;
+        devices.retain(|device| {
+            !device.revoked || known.iter().any(|asset| asset.asset_id == device.asset_id)
+        });
+    }
     Ok(no_store_json(StatusCode::OK, devices))
 }
 

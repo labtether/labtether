@@ -13,11 +13,20 @@ mod trust;
 mod unraid;
 
 pub(crate) use access::Access;
-pub(crate) use discover::{Discovery, asset_prefix, discover, is_asked_itself};
+pub(crate) use discover::{Discovery, discover, is_asked_itself, is_behind};
 pub(crate) use inventory::Inventory;
 pub(crate) use moved::check_moved;
 pub use routes::connections_router;
 pub use store::Connections;
+
+impl Connections {
+    /// The product and the name of the connection that reports this device.
+    pub(crate) fn origin_of(&self, asset_id: &str) -> Option<(&'static str, String)> {
+        let mut saved = self.list().into_iter();
+        let owner = saved.find(|item| is_behind(asset_id, item.kind, &item.id))?;
+        Some((owner.kind.label(), owner.name))
+    }
+}
 
 /// Why the Hub cannot use a connection, for the person who sets it up.
 #[derive(Debug, Clone, PartialEq, Eq)]

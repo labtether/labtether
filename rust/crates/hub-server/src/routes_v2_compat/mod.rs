@@ -28,7 +28,7 @@ use labtether_hub_core::TokenRegistry;
 use labtether_hub_core::device_alerts::AlertSuppression;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::{Mutex as AsyncMutex, MutexGuard};
 
 use crate::audit_log::AuditLog;
 use crate::devices::Devices;
@@ -261,6 +261,24 @@ impl V2CompatState {
 
     pub fn web_services(&self) -> Vec<ServiceSummary> {
         self.read_records(|r| r.web_services.clone())
+    }
+
+    /// Held while a device is removed, so that no service is saved for it in between.
+    pub(crate) async fn hold_changes(&self) -> MutexGuard<'_, ()> {
+        self.changes.lock().await
+    }
+
+    /// Drops the services on a removed device from memory and returns their ids. The caller
+    /// has changed the database.
+    pub(crate) fn forget_device(&self, device: &str) -> Vec<String> {
+        self.write_records(|records| {
+            records
+                .containers
+                .retain(|item| item.host_asset_id != device);
+            let on_it = |service: &mut ServiceSummary| service.host_asset_id == device;
+            let services = records.web_services.extract_if(.., on_it);
+            services.map(|service| service.id).collect()
+        })
     }
 
     pub fn containers(&self) -> Vec<ContainerSummary> {

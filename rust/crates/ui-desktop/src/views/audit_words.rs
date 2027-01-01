@@ -216,6 +216,7 @@ fn words(entry: &AuditLogItem) -> Option<Words> {
             "revoke the access of {}",
             "a device",
         ),
+        "device.remove" => say("removed {}", "remove {}", "a device"),
         event if event.starts_with("incident.") => return incident_words::of_audit(event),
         "backup.restore" => say("restored a backup", "restore a backup", ""),
         "setting.update" => say("changed the setting {}", "change the setting {}", ""),

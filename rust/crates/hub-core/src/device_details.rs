@@ -81,6 +81,12 @@ impl DeviceDetailsRegistry {
             .insert(asset_id.to_owned(), details);
     }
 
+    /// Drops what a device said, for one that was removed.
+    pub fn forget(&self, asset_id: &str) {
+        let mut inner = self.inner.write().unwrap_or_else(|err| err.into_inner());
+        inner.remove(asset_id);
+    }
+
     /// What the devices measured at `since` or later.
     pub fn metrics_since(&self, since: i64) -> Vec<(String, DeviceMetrics)> {
         let inner = self.inner.read().unwrap_or_else(|err| err.into_inner());

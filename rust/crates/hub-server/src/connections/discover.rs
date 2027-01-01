@@ -47,6 +47,12 @@ pub(crate) fn asset_prefix(kind: ConnectionKind, connection_id: &str) -> String 
     format!("{}:{connection_id}", kind.slug())
 }
 
+/// Whether the connection reports the device with this ID.
+pub(crate) fn is_behind(asset_id: &str, kind: ConnectionKind, connection_id: &str) -> bool {
+    let rest = asset_id.strip_prefix(&asset_prefix(kind, connection_id));
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
+}
+
 pub(crate) async fn discover(
     access: &Access,
     connection_id: &str,

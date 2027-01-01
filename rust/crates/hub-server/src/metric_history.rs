@@ -59,6 +59,7 @@ pub(crate) fn spawn(state: AppState, mut shutdown: watch::Receiver<bool>) -> Joi
 
 /// Saves the latest measurement of each device that sent one at `since` or later.
 async fn write_once(state: &AppState, since: i64) -> Result<(), String> {
+    let _not_removed_meanwhile = state.engine().recording().await;
     let mut points = Vec::new();
     for (asset_id, metrics) in state.engine().details().metrics_since(since) {
         for (metric, value) in metrics.values() {

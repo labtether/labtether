@@ -216,6 +216,17 @@ impl ParityApiState {
         self.push_relay.as_ref()
     }
 
+    /// Drops what belongs to a removed device. `services` are the web services that ran on it.
+    pub(crate) fn forget_device(&self, device: &str, services: &[String]) {
+        self.package_changes.forget(device);
+        self.write_records(|records| {
+            records.pending_agents.remove(device);
+            records.web_overrides.retain(|(host, _), _| host != device);
+            let urls = &mut records.web_alt_urls;
+            urls.retain(|_, url| !services.contains(&url.web_service_id));
+        });
+    }
+
     pub fn register_pending_agent(&self, agent: PendingAgentRecord) {
         let key = canonical_enrollment_asset_id(&agent.asset_id);
         if key.is_empty() {

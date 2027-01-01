@@ -103,6 +103,8 @@ pub enum HubAction {
     RevokeApiKey(Target),
     RevokeEnrollmentToken(Target),
     RevokeDeviceAccess(Target),
+    /// One that is gone for good.
+    RemoveDevice(Target),
     TestDockerHost(Target),
     RemoveDockerHost(Target),
     TestConnection(Target),
@@ -183,6 +185,7 @@ impl HubAction {
             Self::SetUserEnabled(_, false) => "Disable",
             Self::RevokeApiKey(_) | Self::RevokeEnrollmentToken(_) => "Revoke",
             Self::RevokeDeviceAccess(_) => "Revoke access",
+            Self::RemoveDevice(_) => "Remove device",
             Self::TestDockerHost(_) | Self::TestConnection(_) | Self::TestConsole(_) => "Test",
             Self::RemoveDockerHost(_) | Self::RemoveConnection(_) | Self::RemoveConsole(_) => {
                 "Remove"
@@ -214,9 +217,10 @@ impl HubAction {
             },
             Self::RunAction(_) | Self::RunSchedule(_) => "Running",
             Self::TestDockerHost(_) | Self::TestConnection(_) | Self::TestConsole(_) => "Testing",
-            Self::RemoveDockerHost(_) | Self::RemoveConnection(_) | Self::RemoveConsole(_) => {
-                "Removing"
-            }
+            Self::RemoveDevice(_)
+            | Self::RemoveDockerHost(_)
+            | Self::RemoveConnection(_)
+            | Self::RemoveConsole(_) => "Removing",
             Self::DeleteGroup(_)
             | Self::DeleteLink(_)
             | Self::DeleteAction(_)
@@ -255,6 +259,7 @@ impl HubAction {
                 | Self::RevokeApiKey(_)
                 | Self::RevokeEnrollmentToken(_)
                 | Self::RevokeDeviceAccess(_)
+                | Self::RemoveDevice(_)
                 | Self::RemoveDockerHost(_)
                 | Self::RemoveConnection(_)
                 | Self::RemoveConsole(_)
@@ -320,9 +325,10 @@ impl HubAction {
             Self::TestDockerHost(_) | Self::TestConnection(_) | Self::TestConsole(_) => {
                 format!("{target} answered.")
             }
-            Self::RemoveDockerHost(_) | Self::RemoveConnection(_) | Self::RemoveConsole(_) => {
-                format!("Removed {target}.")
-            }
+            Self::RemoveDevice(_)
+            | Self::RemoveDockerHost(_)
+            | Self::RemoveConnection(_)
+            | Self::RemoveConsole(_) => format!("Removed {target}."),
             Self::DeleteGroup(_)
             | Self::DeleteLink(_)
             | Self::DeleteAction(_)
@@ -355,6 +361,7 @@ impl HubAction {
             Self::Power(_, PowerAction::Wake) => format!("Could not wake {target}."),
             Self::TestWebhook(_) | Self::TestChannel(_) => format!("The test to {target} failed."),
             Self::RevokeDeviceAccess(_) => format!("Could not revoke access of {target}."),
+            Self::RemoveDevice(_) => format!("Could not remove {target}."),
             Self::EndSilence { .. }
             | Self::EndGroupWindow {
                 kind: GroupWindowKind::Silence,
@@ -394,6 +401,7 @@ impl HubAction {
             | Self::RevokeApiKey(target)
             | Self::RevokeEnrollmentToken(target)
             | Self::RevokeDeviceAccess(target)
+            | Self::RemoveDevice(target)
             | Self::TestDockerHost(target)
             | Self::RemoveDockerHost(target)
             | Self::TestConnection(target)

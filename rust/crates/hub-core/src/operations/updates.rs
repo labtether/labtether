@@ -162,7 +162,7 @@ impl UpdatePlan {
 /// Manages staged rollout plans and halts automatically on failure thresholds.
 #[derive(Debug, Default)]
 pub struct UpdatePlanner {
-    plans: BTreeMap<String, UpdatePlan>,
+    pub(super) plans: BTreeMap<String, UpdatePlan>,
 }
 
 impl UpdatePlanner {

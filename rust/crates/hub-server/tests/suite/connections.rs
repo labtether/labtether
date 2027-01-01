@@ -53,7 +53,8 @@ async fn guest(hub: &TestHub, name: &str, action: &str) -> (StatusCode, Value) {
 }
 
 /// Risk: a failed start looks like success, a guest that was stopped raises an alert or is
-/// called offline, or devices stay behind when their connection is gone.
+/// called offline, one is removed by hand and is back a minute later, or devices stay behind when
+/// their connection is gone.
 #[tokio::test]
 async fn guests_of_a_connection_are_listed_and_controlled() {
     let pve = FakeServer::proxmox().await;
@@ -95,6 +96,14 @@ async fn guests_of_a_connection_are_listed_and_controlled() {
     assert_eq!(tested["ok"], false, "{tested}");
     assert_eq!(device(&hub, "web01").await["status"], "unknown");
     assert_eq!(get(&hub, CONNECTIONS).await[0]["reachable"], false);
+
+    let gone = device(&hub, "web01").await["asset_id"].clone();
+    let gone = format!("/api/v2/assets/{}", gone.as_str().expect("guest"));
+    let (status, refused) = call(&hub, HUB_TOKEN, Method::DELETE, &gone, None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let words = refused["error"].as_str().expect("words");
+    let from = "web01 comes from the Proxmox VE connection Rack.";
+    assert!(words.starts_with(from), "{words}");
 
     let (status, _) = call(&hub, HUB_TOKEN, Method::DELETE, &path, None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
