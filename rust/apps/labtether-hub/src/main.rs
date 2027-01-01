@@ -345,6 +345,12 @@ async fn main() {
     });
 
     let shutdown_state = state.clone();
+    let agents = Arc::clone(state.ws().agents());
+    let stop_signal = async move {
+        shutdown_signal().await;
+        // Saves how far each run came, before the system ends the Hub for taking too long.
+        agents.give_up_commands();
+    };
     let app = web::PAGES.in_front_of(router(state.clone()));
     let app = known_as(app, external_url.as_deref());
     let server_result = if let Some(tls) = tls_material {
@@ -364,7 +370,7 @@ async fn main() {
                         app,
                         acme_handle.resolver(),
                         tls.strict_pq,
-                        shutdown_signal(),
+                        stop_signal,
                     )
                     .await
                     .map_err(|err| format!("hub ACME TLS server exited with error: {err}"))
@@ -396,7 +402,7 @@ async fn main() {
                         app,
                         ts_handle.resolver(),
                         tls.strict_pq,
-                        shutdown_signal(),
+                        stop_signal,
                     )
                     .await
                     .map_err(|err| format!("hub Tailscale TLS server exited with error: {err}"))
@@ -417,7 +423,7 @@ async fn main() {
                 tls.certs,
                 tls.key,
                 tls.strict_pq,
-                shutdown_signal(),
+                stop_signal,
             )
             .await
             .map_err(|err| format!("hub TLS server exited with error: {err}"))
@@ -430,7 +436,7 @@ async fn main() {
         // The limit on wrong passwords and tokens counts per client address.
         let app = app.into_make_service_with_connect_info::<SocketAddr>();
         axum::serve(listener, app)
-            .with_graceful_shutdown(shutdown_signal())
+            .with_graceful_shutdown(stop_signal)
             .await
             .map_err(|err| format!("hub server exited with error: {err}"))
     };

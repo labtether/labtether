@@ -199,6 +199,12 @@ impl AgentBroker {
         }
     }
 
+    /// Stops waiting for every command that has no answer yet. For a Hub that stops: a device
+    /// ends its commands when the connection closes.
+    pub fn give_up_commands(&self) {
+        self.lock_inner().pending.clear();
+    }
+
     /// Returns metadata for all currently connected agents, ordered by canonical asset ID.
     pub fn list_connected_agents(&self) -> Vec<AgentSessionInfo> {
         let guard = self.lock_inner();
