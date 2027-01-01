@@ -5,11 +5,10 @@ use std::ops::Range;
 use gpui::{
     Context, Div, FocusHandle, InteractiveElement, ListHorizontalSizingBehavior,
     ListSizingBehavior, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window,
-    div, prelude::FluentBuilder, px, uniform_list,
+    div, px, uniform_list,
 };
 use labtether_ui_kit::{
-    ButtonKind, TextStyles, button, dialog, dialog_footer, field_label, note, quiet_button, solid,
-    theme,
+    ButtonKind, TextStyles, button, dialog, dialog_footer, field_label, quiet_button, solid, theme,
 };
 use labtether_ui_state::files::{
     FileDialog, FileQuestion, Preview, PreviewText, file_name, size_words,
@@ -85,8 +84,8 @@ fn ask(
         FileQuestion::Delete {
             path,
             is_folder: true,
-        } => format!("{path} on {device}, with everything in it."),
-        FileQuestion::Delete { path, .. } => format!("{path} on {device}."),
+        } => format!("Everything in {path} on {device} is lost."),
+        FileQuestion::Delete { path, .. } => format!("{path} on {device} is lost."),
         FileQuestion::NewFolder(folder) => format!("In {folder} on {device}."),
         _ => format!("On {device}."),
     };
@@ -102,6 +101,13 @@ fn ask(
             .on_click(on_click(cx, |shell, _, cx| shell.send_file_change(cx)))
     };
     let field = question.field().zip(ui.inputs.file_name.clone());
+    let error = error.map(|error| {
+        div()
+            .debug_selector(|| "file-error".to_owned())
+            .text_meta()
+            .text_color(solid(theme().bad_text))
+            .child(SharedString::from(error.to_owned()))
+    });
     dialog(question.title())
         .debug_selector(|| "file-dialog".to_owned())
         .key_context(FORM_CONTEXT)
@@ -111,16 +117,15 @@ fn ask(
                 .text_color(solid(theme().text2))
                 .child(about),
         )
-        .children(field.map(|((label, _), input)| field_label(label, input)))
-        .when_some(error, |panel, error| {
-            panel.child(
-                div()
-                    .debug_selector(|| "file-error".to_owned())
-                    .text_meta()
-                    .text_color(solid(theme().bad_text))
-                    .child(SharedString::from(error.to_owned())),
-            )
-        })
+        // What is wrong with a name stands right below it.
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .children(field.map(|((label, _), input)| field_label(label, input)))
+                .children(error),
+        )
         .child(
             dialog_footer()
                 // The change goes on without the dialog.
@@ -135,9 +140,9 @@ fn ask(
 
 fn preview(open: &Preview, cancel_focus: &FocusHandle, cx: &Context<DesktopShell>) -> Div {
     let body = match &open.answer {
-        None => note("Loading"),
-        Some(Err(reason)) => note(reason.clone()),
-        Some(Ok(text)) if text.lines.is_empty() => note("This file is empty."),
+        None => instead("Loading"),
+        Some(Err(reason)) => instead(reason.clone()),
+        Some(Ok(text)) if text.lines.is_empty() => instead("This file is empty."),
         Some(Ok(text)) => lines(text, cx),
     };
     let cut_at = match &open.answer {
@@ -154,6 +159,14 @@ fn preview(open: &Preview, cancel_focus: &FocusHandle, cx: &Context<DesktopShell
                 .child(format!("The first {}", size_words(bytes)))
         }))
         .child(dialog_footer().child(close("Close", cancel_focus, cx)))
+}
+
+/// What stands in place of the lines, under the title.
+fn instead(words: impl Into<SharedString>) -> Div {
+    div()
+        .text_body()
+        .text_color(solid(theme().text2))
+        .child(words.into())
 }
 
 /// Only the lines in view are built.

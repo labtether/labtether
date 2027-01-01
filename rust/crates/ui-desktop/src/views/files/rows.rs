@@ -1,11 +1,11 @@
 //! The list of files: what its columns are called and sorted by, and a row for each file.
 
 use gpui::{
-    Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    Context, Div, InteractiveElement, IntoElement, ParentElement, Role, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, transparent_black,
 };
 use labtether_client_core::files::{DeviceFile, DeviceFileKind};
-use labtether_ui_kit::{Icon, TextStyles, clickable, icon, list_row, solid, theme};
+use labtether_ui_kit::{Icon, TextStyles, clickable, focus_ring, icon, list_row, solid, theme};
 use labtether_ui_state::files::{FileColumn, FilesState, kind_word, parent, size_words};
 
 use super::super::Ui;
@@ -14,17 +14,28 @@ use super::may;
 use super::one_file::file_menu;
 use crate::DesktopShell;
 
-const SIZE_WIDTH: f32 = 84.0;
+const SIZE_WIDTH: f32 = 72.0;
 const TIME_WIDTH: f32 = 96.0;
 /// The menu at the end of a row.
 const MENU_WIDTH: f32 = 28.0;
+
+/// The name has the whole room, unless something stands beside it.
+fn file_name(name: &str, detail: String) -> Div {
+    let name = SharedString::from(name.to_owned());
+    if detail.is_empty() {
+        let name = div().text_name().truncate().child(name);
+        div().flex_1().min_w(px(0.0)).child(name)
+    } else {
+        one_line(name, detail)
+    }
+}
 
 /// The panel takes the room of the time, and shows it.
 fn shows_time(files: &FilesState) -> bool {
     files.chosen_path().is_none()
 }
 
-pub(super) fn headings(_: &Ui, files: &FilesState, cx: &Context<DesktopShell>) -> Div {
+pub(super) fn headings(files: &FilesState, cx: &Context<DesktopShell>) -> Div {
     let heading = |id: &'static str, label: &'static str, column: FileColumn| {
         let sort = files.sort();
         let order = (sort.by == column).then(|| {
@@ -35,14 +46,26 @@ pub(super) fn headings(_: &Ui, files: &FilesState, cx: &Context<DesktopShell>) -
             };
             icon(way, 12.0, solid(theme().text3))
         });
+        let order_words = match (sort.by == column, sort.descending) {
+            (false, _) => "",
+            (true, false) => ", ascending",
+            (true, true) => ", descending",
+        };
         div()
             .id(id)
             .debug_selector(move || id.to_owned())
+            .role(Role::Button)
+            .aria_label(format!("Sort by {label}{order_words}"))
+            .tab_index(0)
             .flex()
             .flex_row()
             .items_center()
             .gap(px(4.0))
+            .rounded(px(4.0))
+            .border_1()
+            .border_color(transparent_black())
             .cursor_pointer()
+            .focus_visible(focus_ring)
             .hover(|style| style.text_color(solid(theme().text)))
             .child(label)
             .children(order)
@@ -57,8 +80,11 @@ pub(super) fn headings(_: &Ui, files: &FilesState, cx: &Context<DesktopShell>) -
         .flex_row()
         .items_center()
         .gap(px(12.0))
-        .h(px(32.0))
+        .h(px(34.0))
+        .mb(px(4.0))
         .px(px(12.0))
+        .border_b_1()
+        .border_color(solid(theme().divider))
         .text_micro()
         .child(
             div()
@@ -107,7 +133,7 @@ pub(super) fn file_row(
     let clicked = path.clone();
     clickable(list_row(format!("file-row-{path}")), selected)
         .child(file_icon(file))
-        .child(one_line(SharedString::from(file.name.clone()), detail))
+        .child(file_name(&file.name, detail))
         .child(row_end(file_size(file)).w(px(SIZE_WIDTH)).text_right())
         .when(shows_time(files), |row| {
             let time = row_end(ui.clock.short(file.modified));

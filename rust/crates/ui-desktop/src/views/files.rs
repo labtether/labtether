@@ -1,28 +1,30 @@
 //! Files: choose a device, walk through its folders, and look at one file or folder.
 
 mod dialog;
+mod heading;
 mod one_file;
 mod rows;
 mod transfers;
 
 use gpui::{
-    Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use labtether_ui_kit::{
-    ButtonKind, Icon, TextStyles, Tone, button, empty_state, icon_button, link, note,
-    primary_button, secondary_button, sheet, small, solid, theme,
+    Icon, TextStyles, Tone, empty_state, icon_button, icon_tile, note, primary_button, quiet_link,
+    secondary_button, sheet, small, solid, theme,
 };
 use labtether_ui_state::files::{FILES_FEATURE, FileQuestion, FilesState};
 use labtether_ui_state::{NodeRecord, Target, platform_label};
 
 pub(super) use dialog::{render as dialog, width};
+pub(super) use heading::heading;
 use one_file::details;
 use rows::{file_row, headings};
 
-use super::device_rows::device_choice;
+use super::device_rows::{device_choice, device_icon};
 use super::long_list::{Row, equal_rows};
-use super::parts::{no_rows, on_click, row_end, state_word};
+use super::parts::{no_rows, on_click, row_end};
 use super::{PageView, Ui};
 use crate::DesktopShell;
 
@@ -138,7 +140,7 @@ fn folder(ui: &Ui, files: &FilesState, device: &Target, cx: &Context<DesktopShel
                 .child(reason),
         )
     } else if count > 0 {
-        let page = equal_rows("files", count, Some(headings(ui, files, cx)), row, cx);
+        let page = equal_rows("files", count, Some(headings(files, cx)), row, cx);
         in_folder(files, page)
     } else if files.path().is_empty() {
         PageView::new(sheet().child(note("Loading")))
@@ -151,7 +153,7 @@ fn folder(ui: &Ui, files: &FilesState, device: &Target, cx: &Context<DesktopShel
         PageView::new(sheet().child(empty_state(words, "")))
     };
     let can_add = may.change && files.failure().is_none() && files.found().is_none();
-    let page = if can_add && !files.path().is_empty() {
+    let mut page = if can_add && !files.path().is_empty() {
         let new = secondary_button("files-new-folder", "New folder");
         let upload = primary_button("files-upload", "Upload");
         page.action(new.on_click(on_click(cx, |shell, window, cx| {
@@ -162,9 +164,10 @@ fn folder(ui: &Ui, files: &FilesState, device: &Target, cx: &Context<DesktopShel
     } else {
         page
     };
+    page.heading = Some(title(ui, device, may, cx));
     let chosen = files.chosen_path().unwrap_or_default().to_owned();
     let panel = files.chosen_file();
-    page.toolbar(toolbar(ui, files, device, may, cx))
+    page.toolbar(toolbar(ui, files, cx))
         .panel(chosen, panel.map(|file| details(ui, files, file, may, cx)))
 }
 
@@ -184,126 +187,124 @@ fn in_folder(files: &FilesState, mut page: PageView) -> PageView {
     page
 }
 
-fn toolbar(
-    ui: &Ui,
-    files: &FilesState,
-    device: &Target,
-    may: May,
-    cx: &Context<DesktopShell>,
-) -> Div {
+/// "Files > nas01".
+fn title(ui: &Ui, device: &Target, may: May, cx: &Context<DesktopShell>) -> Div {
+    let back = quiet_link("files-all-devices", "Files")
+        .on_click(on_click(cx, |shell, _, cx| shell.leave_device_files(cx)));
+    let (tone, state) = if may.read {
+        (Tone::Neutral, None)
+    } else {
+        (Tone::Bad, Some((Tone::Bad, "Not connected".to_owned())))
+    };
+    let node = ui.state.node(&device.id);
+    let picture = node.map(|node| icon_tile(device_icon(node), 32.0, tone));
+    heading(back, picture, device.name.clone(), state)
+}
+
+/// The files on their way, and below them where the list is and what it leaves out. The path
+/// has a line of its own when there is no room for both.
+fn toolbar(ui: &Ui, files: &FilesState, cx: &Context<DesktopShell>) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap(px(12.0))
+        .gap(px(16.0))
         .children(transfers::render(ui, cx))
-        .child(breadcrumbs(files, device, may, cx))
-        .child(filters(ui, files, cx))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(12.0))
+                .child(path(files, cx))
+                .child(filters(ui, files, cx)),
+        )
 }
 
-/// "All devices / nas01 / /srv / media".
-fn breadcrumbs(files: &FilesState, device: &Target, may: May, cx: &Context<DesktopShell>) -> Div {
-    let slash = || div().flex_none().text_meta().child("/");
+/// "/ srv / media". Each folder above the last one opens.
+fn path(files: &FilesState, cx: &Context<DesktopShell>) -> Div {
+    let slash = || {
+        div()
+            .flex_none()
+            .text_color(solid(theme().text3))
+            .child("/")
+    };
+    let crumbs = files.breadcrumbs();
+    let last = crumbs.len().saturating_sub(1);
     let mut row = div()
         .debug_selector(|| "files-path".to_owned())
         .flex()
         .flex_row()
         .flex_wrap()
+        .min_w(px(0.0))
         .items_center()
         .gap(px(6.0))
-        .text_body()
-        .child(
-            link("files-all-devices", "All devices")
-                .on_click(on_click(cx, |shell, _, cx| shell.leave_device_files(cx))),
-        )
-        .child(slash());
-    // The first folder is what the name of the device opens.
-    let crumbs: Vec<_> = files
-        .breadcrumbs()
-        .into_iter()
-        .filter(|crumb| crumb.path != "/")
-        .collect();
-    let here = |label: String| div().min_w(px(0.0)).text_name().truncate().child(label);
-    row = if crumbs.is_empty() {
-        row.child(here(device.name.clone()))
-    } else {
-        row.child(
-            link("files-first-folder", device.name.clone())
-                .on_click(on_click(cx, |shell, _, cx| {
-                    shell.open_folder(String::new(), cx)
-                })),
-        )
-    };
-    let last = crumbs.len().saturating_sub(1);
+        .text_mono();
+    let mut after_slash = true;
     for (index, crumb) in crumbs.into_iter().enumerate() {
-        row = row.child(slash()).child(if index == last {
-            here(crumb.label).into_any_element()
+        let ends_in_slash = crumb.path == "/";
+        if !after_slash {
+            row = row.child(slash());
+        }
+        after_slash = ends_in_slash;
+        row = row.child(if index == last {
+            div()
+                .min_w(px(0.0))
+                .truncate()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(crumb.label)
+                .into_any_element()
         } else {
             let path = crumb.path;
-            link(format!("files-crumb-{index}"), crumb.label)
+            quiet_link(format!("files-crumb-{index}"), crumb.label)
+                .text_color(solid(theme().text2))
                 .on_click(on_click(cx, move |shell, _, cx| {
                     shell.open_folder(path.clone(), cx);
                 }))
                 .into_any_element()
         });
     }
-    let words = if !may.read {
-        Some(state_word(Tone::Bad, "Not connected"))
-    } else if files.is_loading() {
-        Some(row_end("Loading"))
+    let words = if files.is_loading() && !files.path().is_empty() {
+        Some("Loading".to_owned())
+    } else if files.truncated() {
+        Some(format!("First {} files", files.files().len()))
     } else {
         None
     };
-    row.child(div().flex_1()).children(words)
+    div()
+        .flex()
+        .flex_row()
+        .flex_1()
+        .min_w(px(260.0))
+        .items_center()
+        .gap(px(12.0))
+        .child(row)
+        .children(words.map(row_end))
 }
 
 fn filters(ui: &Ui, files: &FilesState, cx: &Context<DesktopShell>) -> Div {
     let hidden = if files.show_hidden() {
-        "Leave out hidden files"
+        "Hide hidden files"
     } else {
         "Show hidden files"
     };
     let can_search = !files.name_filter().is_empty() && files.found().is_none();
     div()
         .flex()
+        .flex_none()
         .flex_row()
-        .flex_wrap()
         .items_center()
-        .gap(px(12.0))
-        .child(div().w(px(260.0)).child(ui.inputs.files_filter.clone()))
+        .gap(px(8.0))
+        .children(files.found().map(|text| found(text, cx)))
         .when(can_search, |row| {
             row.child(
                 secondary_button("files-search", "Search subfolders")
                     .on_click(on_click(cx, |shell, _, cx| shell.search_files_below(cx))),
             )
         })
-        .children(files.found().map(|text| {
-            let clear = icon_button("files-end-search", Icon::Close, "End search");
-            let clear = clear.on_click(on_click(cx, |shell, _, cx| {
-                let path = shell.state.access.files.path().to_owned();
-                shell.open_folder(path, cx);
-            }));
-            div()
-                .debug_selector(|| "files-found".to_owned())
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(4.0))
-                .h(px(32.0))
-                .pl(px(11.0))
-                .pr(px(2.0))
-                .rounded(px(8.0))
-                .bg(solid(theme().selected))
-                .text_body()
-                .child(SharedString::from(text.to_owned()))
-                .child(clear)
-        }))
-        .children(files.truncated().then(|| {
-            let shown = files.files().len();
-            row_end(format!("The first {shown} files"))
-        }))
-        .child(div().flex_1())
+        .child(div().w(px(220.0)).child(ui.inputs.files_filter.clone()))
         .child(
-            button("files-hidden", hidden, ButtonKind::Secondary)
+            secondary_button("files-hidden", hidden)
                 .on_click(on_click(cx, |shell, _, cx| shell.toggle_hidden_files(cx))),
         )
         .child(
@@ -315,4 +316,33 @@ fn filters(ui: &Ui, files: &FilesState, cx: &Context<DesktopShell>) -> Div {
                 },
             )),
         )
+}
+
+/// What the list was searched for, until a person ends the search.
+fn found(text: &str, cx: &Context<DesktopShell>) -> Div {
+    let clear = icon_button("files-end-search", Icon::Close, "End search");
+    let clear = clear.on_click(on_click(cx, |shell, _, cx| {
+        let path = shell.state.access.files.path().to_owned();
+        shell.open_folder(path, cx);
+    }));
+    div()
+        .debug_selector(|| "files-found".to_owned())
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(4.0))
+        .h(px(32.0))
+        .max_w(px(220.0))
+        .pl(px(11.0))
+        .pr(px(2.0))
+        .rounded(px(8.0))
+        .bg(solid(theme().selected))
+        .text_body()
+        .child(
+            div()
+                .min_w(px(0.0))
+                .truncate()
+                .child(SharedString::from(text.to_owned())),
+        )
+        .child(clear)
 }

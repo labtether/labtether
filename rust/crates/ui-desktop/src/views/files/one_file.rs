@@ -80,7 +80,7 @@ pub(super) fn details(
     let (download, preview, open) = (path.clone(), path.clone(), path.clone());
     let menu = file_menu(ui, "file-actions", file, path.clone(), may, cx);
     let can_preview = is_file && may.read && (1..=PREVIEW_UP_TO).contains(&file.size);
-    let has_actions = menu.is_some() || may.read || file.kind.opens_as_folder();
+    let has_actions = menu.is_some() || (is_file && may.read) || file.kind.opens_as_folder();
     detail_panel(file.name.clone(), close_panel(cx))
         .debug_selector(|| "file-detail".to_owned())
         .when(has_actions, |panel| {
