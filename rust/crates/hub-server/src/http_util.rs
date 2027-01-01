@@ -201,8 +201,16 @@ impl IntoResponse for ApiError {
 pub async fn finish_or_continue<T: Send + 'static>(
     work: impl Future<Output = T> + Send + 'static,
 ) -> Result<Option<T>, ApiError> {
+    finish_within(ANSWER_WITHIN, work).await
+}
+
+/// Like [`finish_or_continue`], with another `limit`.
+pub async fn finish_within<T: Send + 'static>(
+    limit: Duration,
+    work: impl Future<Output = T> + Send + 'static,
+) -> Result<Option<T>, ApiError> {
     let mut task = tokio::spawn(work);
-    match tokio::time::timeout(ANSWER_WITHIN, &mut task).await {
+    match tokio::time::timeout(limit, &mut task).await {
         Ok(Ok(done)) => Ok(Some(done)),
         Ok(Err(_)) => Err(ApiError::internal("The Hub could not finish this.")),
         Err(_) => Ok(None),

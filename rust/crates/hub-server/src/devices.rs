@@ -15,6 +15,8 @@ use crate::demo::device_data::DemoDeviceData;
 use crate::http_util::ApiError;
 use crate::ws_broker::{AgentBroker, BrokerError, CommandReply};
 
+pub(crate) mod commands;
+
 const REPLY_OK: &str = "ok";
 const REPLY_REJECTED: &str = "rejected";
 /// How an agent ends its answer when the settings of the device forbid a program.
@@ -34,6 +36,8 @@ pub enum DeviceError {
     NotConnected(String),
     /// The agent refused, so nothing changed.
     Refused(String),
+    /// The same for a command that a person wrote, with what the device says about it.
+    NotAllowed(String, String),
     /// The device tried and could not.
     Failed(String),
     /// The command was sent, but its result is not known.
@@ -45,7 +49,7 @@ impl DeviceError {
     pub fn nothing_happened(&self) -> bool {
         matches!(
             self,
-            Self::Unknown(_) | Self::NotConnected(_) | Self::Refused(_)
+            Self::Unknown(_) | Self::NotConnected(_) | Self::Refused(_) | Self::NotAllowed(..)
         )
     }
 }
@@ -59,6 +63,9 @@ impl fmt::Display for DeviceError {
             ),
             Self::NotConnected(name) => write!(f, "{name} is not connected."),
             Self::Refused(name) => write!(f, "{name} does not allow this command."),
+            Self::NotAllowed(name, why) => {
+                write!(f, "{name} does not allow this command. {why}")
+            }
             Self::Failed(message) => f.write_str(message),
             Self::NoAnswer(name) => write!(f, "No answer from {name}."),
         }
@@ -69,9 +76,10 @@ impl From<DeviceError> for ApiError {
     fn from(err: DeviceError) -> Self {
         let message = err.to_string();
         match err {
-            DeviceError::Unknown(_) | DeviceError::NotConnected(_) | DeviceError::Refused(_) => {
-                Self::conflict(message)
-            }
+            DeviceError::Unknown(_)
+            | DeviceError::NotConnected(_)
+            | DeviceError::Refused(_)
+            | DeviceError::NotAllowed(..) => Self::conflict(message),
             DeviceError::Failed(_) => Self::bad_gateway(message),
             DeviceError::NoAnswer(_) => Self::gateway_timeout(message),
         }
@@ -182,6 +190,30 @@ impl Devices {
         command: &str,
         limit: Duration,
     ) -> Result<CommandReply, DeviceError> {
+        let (name, reply) = self.send(target, command, limit, Duration::ZERO).await?;
+        match reply.status.as_str() {
+            REPLY_OK => Ok(reply),
+            REPLY_REJECTED => Err(DeviceError::Refused(name)),
+            _ => {
+                let reason = reason(&reply.output);
+                Err(if REFUSALS.iter().any(|end| reason.ends_with(end)) {
+                    DeviceError::Refused(name)
+                } else {
+                    DeviceError::Failed(failure(&name, doing, &reason))
+                })
+            }
+        }
+    }
+
+    /// Gives a device `limit` for `command`, waits `margin` longer, and returns the name of the
+    /// device with its answer.
+    async fn send(
+        &self,
+        target: &str,
+        command: &str,
+        limit: Duration,
+        margin: Duration,
+    ) -> Result<(String, CommandReply), DeviceError> {
         if let Some(name) = target.strip_suffix(UNKNOWN_DEVICE) {
             return Err(DeviceError::Unknown(name.to_owned()));
         }
@@ -197,7 +229,7 @@ impl Devices {
         };
         let reply = self
             .agents
-            .dispatch_command(&asset_id, request, limit)
+            .dispatch_command(&asset_id, request, limit + margin)
             .await
             .map_err(|err| match err {
                 BrokerError::AgentNotConnected(_) | BrokerError::InvalidAsset => {
@@ -205,18 +237,7 @@ impl Devices {
                 }
                 _ => DeviceError::NoAnswer(name.clone()),
             })?;
-        match reply.status.as_str() {
-            REPLY_OK => Ok(reply),
-            REPLY_REJECTED => Err(DeviceError::Refused(name)),
-            _ => {
-                let reason = reason(&reply.output);
-                Err(if REFUSALS.iter().any(|end| reason.ends_with(end)) {
-                    DeviceError::Refused(name)
-                } else {
-                    DeviceError::Failed(failure(&name, doing, &reason))
-                })
-            }
-        }
+        Ok((name, reply))
     }
 
     /// Runs a command that answers with JSON.
@@ -275,13 +296,18 @@ fn reason(output: &str) -> String {
         (None, Some(_)) => "",
         (None, None) => output,
     };
+    last_line(text, MAX_REASON_CHARS)
+}
+
+/// The last line with text in it, without its final full stop.
+fn last_line(text: &str, max_chars: usize) -> String {
     let last_line = text.lines().map(str::trim).rfind(|line| !line.is_empty());
     last_line
         .unwrap_or_default()
         .trim_end_matches('.')
         .chars()
         .filter(|c| !c.is_control())
-        .take(MAX_REASON_CHARS)
+        .take(max_chars)
         .collect()
 }
 

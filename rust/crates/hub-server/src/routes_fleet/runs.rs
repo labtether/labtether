@@ -1,8 +1,9 @@
 //! Runs commands on devices, step by step, for saved actions and schedules.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use labtether_client_core::endpoints::ActionStepResult;
@@ -11,7 +12,7 @@ use labtether_hub_db::pg_automation_runs::PgActionLastRun;
 use labtether_hub_db::unix_now;
 
 use crate::access;
-use crate::http_util::finish_or_continue;
+use crate::http_util::finish_within;
 
 use super::models::{ActionRunRecord, ActionStep, SavedActionRecord};
 use super::{ApiError, FleetApiState, require_bearer};
@@ -20,12 +21,16 @@ pub(super) const SUCCEEDED: &str = "succeeded";
 pub(super) const FAILED: &str = "failed";
 pub(super) const RUNNING: &str = "running";
 const SKIPPED: &str = "skipped";
+/// Longer than one command may take, and shorter than the desktop app waits.
+pub(super) const RUN_ANSWER_WITHIN: Duration = Duration::from_secs(32);
 
 /// What came of running a list of steps.
 pub(super) struct StepsDone {
     pub steps: Vec<RunStep>,
     /// Why the run stopped, when it did not finish.
     pub error: Option<ApiError>,
+    /// The same for the audit log, without what a command printed.
+    pub brief: String,
     /// Whether no step reached a device.
     pub nothing_sent: bool,
 }
@@ -74,6 +79,7 @@ impl FleetApiState {
         let mut done = StepsDone {
             steps: Vec::with_capacity(steps.len()),
             error: None,
+            brief: String::new(),
             nothing_sent: true,
         };
         for step in steps {
@@ -88,32 +94,28 @@ impl FleetApiState {
             let mut output = String::new();
             if done.error.is_none() {
                 let started = Instant::now();
-                let doing = format!("run {}", result.name);
-                let answer = self
-                    .devices
-                    .run(&result.target, &doing, &step.command)
+                let devices = &self.devices;
+                let ran = devices
+                    .run_step(&result.target, &result.name, &step.command)
                     .await;
-                let took = i64::try_from(started.elapsed().as_millis());
-                match answer {
-                    Ok(reply) => {
-                        done.nothing_sent = false;
-                        result.status = Some(SUCCEEDED.to_owned());
-                        result.exit_code = reply
-                            .exit_code
-                            .map_or(Some(0), |code| i32::try_from(code).ok());
-                        result.duration_ms = took.ok();
-                        output = reply.output;
-                    }
-                    Err(err) => {
-                        if !err.nothing_happened() {
-                            done.nothing_sent = false;
-                            result.duration_ms = took.ok();
-                        }
-                        result.status = Some(FAILED.to_owned());
-                        result.error = Some(err.to_string());
-                        done.error = Some(err.into());
-                    }
+                let nothing_happened =
+                    (ran.failure.as_ref()).is_some_and(|failure| failure.error.nothing_happened());
+                if !nothing_happened {
+                    done.nothing_sent = false;
+                    result.duration_ms = i64::try_from(started.elapsed().as_millis()).ok();
                 }
+                result.exit_code = ran.exit_code.and_then(|code| i32::try_from(code).ok());
+                output = ran.output;
+                let status = match ran.failure {
+                    None => SUCCEEDED,
+                    Some(failure) => {
+                        result.error = Some(failure.error.to_string());
+                        done.error = Some(failure.error.into());
+                        done.brief = failure.brief;
+                        FAILED
+                    }
+                };
+                result.status = Some(status.to_owned());
             }
             done.steps.push(RunStep { result, output });
         }
@@ -173,10 +175,9 @@ impl FleetApiState {
                 .await
                 .map_err(|err| ApiError::internal(format!("persist action run: {err}")))?;
         }
-        let detail = error.unwrap_or_default();
         let audit = &self.audit;
         audit
-            .record_for(actor, "action.run", action_id, &run.status, &detail)
+            .record_for(actor, "action.run", action_id, &run.status, &done.brief)
             .await;
         Ok((run, done))
     }
@@ -193,6 +194,8 @@ pub(super) async fn run_action(
     State(state): State<FleetApiState>,
     Path(action_id): Path<String>,
     headers: HeaderMap,
+    // Read to its end. Otherwise the connection can close in the middle of a long answer.
+    _body: Bytes,
 ) -> Result<Json<ActionRunRecord>, ApiError> {
     require_bearer(&state, &headers)?;
     let steps = state.action_steps(&action_id).await?;
@@ -209,7 +212,7 @@ pub(super) async fn run_action(
     };
     let actor = access::actor();
     let work = async move { state.run_saved_action(&action_id, steps, &actor).await };
-    let Some(result) = finish_or_continue(work).await? else {
+    let Some(result) = finish_within(RUN_ANSWER_WITHIN, work).await? else {
         return Ok(Json(still_running));
     };
     let (run, done) = result?;
