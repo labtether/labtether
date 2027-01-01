@@ -10,8 +10,7 @@ use gpui::{
 };
 use labtether_rfb::{PointerKind, Rect};
 use labtether_ui_kit::{
-    TextStyles, Tone, quiet_button, secondary_button, segment, segments, small, solid, status,
-    theme,
+    TextStyles, Tone, quiet_button, secondary_button, segment, segments, solid, status, theme,
 };
 
 use super::connection::Command;
@@ -81,9 +80,11 @@ impl RemoteScreen {
             .justify_end()
             .items_center()
             .gap(px(8.0))
+            // At the right on a line of their own too.
+            .ml_auto()
             .when(has_text, |bar| {
                 bar.child(
-                    small(secondary_button("screen-copy-clipboard", "Get clipboard")).on_click(
+                    secondary_button("screen-copy-clipboard", "Get clipboard").on_click(
                         cx.listener(|screen, _, window, cx| {
                             screen.copy_from_device(cx);
                             screen.take_keyboard(window, cx);
@@ -99,18 +100,18 @@ impl RemoteScreen {
             )
             .when(controls, |bar| {
                 bar.child(
-                    small(secondary_button("screen-ctrl-alt-del", "Ctrl+Alt+Del")).on_click(
-                        cx.listener(|screen, _, window, cx| {
+                    secondary_button("screen-ctrl-alt-del", "Ctrl+Alt+Del").on_click(cx.listener(
+                        |screen, _, window, cx| {
                             if let Some(live) = screen.controlled() {
                                 let presses = live.keyboard.ctrl_alt_del();
                                 live.send_keys(presses);
                             }
                             screen.take_keyboard(window, cx);
-                        }),
-                    ),
+                        },
+                    )),
                 )
                 .child(
-                    small(secondary_button("screen-send-clipboard", "Send clipboard")).on_click(
+                    secondary_button("screen-send-clipboard", "Send clipboard").on_click(
                         cx.listener(|screen, _, window, cx| {
                             screen.send_clipboard(cx);
                             screen.take_keyboard(window, cx);
@@ -119,7 +120,7 @@ impl RemoteScreen {
                 )
             })
             .child(
-                small(secondary_button("screen-full-screen", full_screen)).on_click(cx.listener(
+                secondary_button("screen-full-screen", full_screen).on_click(cx.listener(
                     |screen, _, window, cx| {
                         screen.toggle_full_screen(window, cx);
                         screen.take_keyboard(window, cx);
@@ -127,7 +128,7 @@ impl RemoteScreen {
                 )),
             )
             .child(
-                small(quiet_button("screen-disconnect", "Disconnect"))
+                quiet_button("screen-disconnect", "Disconnect")
                     .on_click(cx.listener(|screen, _, window, cx| screen.disconnect(window, cx))),
             );
         div()
@@ -141,29 +142,25 @@ impl RemoteScreen {
             .when(self.is_full_screen, |bar| bar.px(px(12.0)).pt(px(12.0)))
             .child(
                 div()
+                    .flex()
+                    .flex_row()
                     .flex_1()
+                    .items_center()
+                    .gap(px(12.0))
                     // Room for the whole hint. The buttons take their own line when it does not fit.
-                    .min_w(px(230.0))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(10.0))
-                            .child(
-                                div()
-                                    .text_name()
-                                    .truncate()
-                                    .child(self.device_name().to_owned()),
-                            )
-                            .when(self.is_recorded(), |name| {
-                                name.child(
-                                    status(Tone::Bad, "Recorded")
-                                        .debug_selector(|| "screen-recorded".to_owned()),
-                                )
-                            }),
-                    )
-                    .child(div().text_meta().truncate().child(hint)),
+                    .min_w(px(260.0))
+                    // Without the full screen the title of the page has the name.
+                    .when(self.is_full_screen, |line| {
+                        let name = self.device_name().to_owned();
+                        line.child(div().min_w(px(0.0)).text_name().truncate().child(name))
+                    })
+                    .when(self.is_recorded(), |line| {
+                        line.child(
+                            status(Tone::Bad, "Recorded")
+                                .debug_selector(|| "screen-recorded".to_owned()),
+                        )
+                    })
+                    .child(div().min_w(px(0.0)).text_meta().truncate().child(hint)),
             )
             .child(buttons)
     }
