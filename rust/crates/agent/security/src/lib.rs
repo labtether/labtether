@@ -31,6 +31,7 @@ mod readonly;
 mod run;
 #[cfg(target_os = "linux")]
 pub mod screen_stream;
+mod stop;
 #[cfg(unix)]
 mod stream;
 
@@ -47,5 +48,6 @@ pub use piped::{PipedChild, PipedKiller};
 pub use policy::CommandPolicy;
 pub use pty::{PtyKiller, PtyMasterHandle, PtyParts, PtySession};
 pub use run::{Capture, DEFAULT_WAIT_DELAY, Finished, RunError, RunRequest};
+pub use stop::CommandStop;
 #[cfg(unix)]
 pub use stream::{Stopper, Streaming};

@@ -16,6 +16,7 @@ use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 use super::*;
 
 mod credential;
+mod stop;
 
 const TEST_TOKEN: &str = "tok-example-v3-loop";
 

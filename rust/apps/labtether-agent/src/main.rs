@@ -281,7 +281,7 @@ where
         hostname: host_name.to_owned(),
         version: VERSION.to_owned(),
     };
-    let settings = match labtether_agent_config::load(env, &host) {
+    let mut settings = match labtether_agent_config::load(env, &host) {
         Ok(loaded) => loaded.settings,
         Err(error) => {
             log::error!("{error}");
@@ -289,12 +289,12 @@ where
             return V3StopReason::Failed;
         }
     };
+    v3_setup::protect_own_files(&mut settings, env);
     let transport = &cfg.transport;
-    let actions = v3_actions::HubActions::new(
-        &settings,
-        &commands(&settings, env),
-        transport.asset_id.clone(),
-    );
+    let rules = commands(&settings, env);
+    let settings_file = v3_setup::settings_file(env).display().to_string();
+    let written = labtether_agent_capabilities::DeviceCommands::new(&rules, settings_file);
+    let actions = v3_actions::HubActions::new(&settings, &rules, transport.asset_id.clone());
     let status =
         v3_status::StatusFile::new(v3_status::path(env), &transport.asset_id, &transport.url);
     let runtime = match build_runtime() {
@@ -308,6 +308,7 @@ where
     runtime.block_on(run_v3_daemon_with_stop(
         cfg,
         actions,
+        written,
         status,
         updates,
         stop_future,
@@ -317,6 +318,7 @@ where
 async fn run_v3_daemon_with_stop<F>(
     cfg: v3_mode::V3RuntimeConfig,
     actions: v3_actions::HubActions,
+    written: labtether_agent_capabilities::DeviceCommands,
     status: v3_status::StatusFile,
     updates: v3_update::AgentUpdates,
     stop_future: F,
@@ -328,6 +330,7 @@ where
     let mut task = tokio::spawn(v3_mode::run_v3(
         cfg,
         actions,
+        written,
         status,
         updates.clone(),
         receiver,

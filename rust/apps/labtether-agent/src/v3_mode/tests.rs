@@ -2,7 +2,6 @@
 
 use labtether_agent_core::Features;
 use labtether_agent_core::v3_loop::V3CommandExecutor;
-use labtether_agent_core::ws_transport::AgentCommandReply;
 use labtether_protocol::CommandRequestData;
 
 use super::*;
@@ -178,65 +177,47 @@ fn heartbeat_provider_populates_host_metadata() {
     );
 }
 
-/// Risk: command executor could allow arbitrary shell commands or injection
-/// payloads instead of enforcing the read-only diagnostic allowlist.
+/// Risk: the Hub runs what the settings of this device do not allow, or reads the access of
+/// the device with a command that is allowed.
 #[test]
-fn command_executor_allows_safe_diagnostics_and_rejects_injection() {
+fn the_settings_of_the_device_decide_what_the_hub_may_run() {
+    let env = env_from(&[
+        ("PATH", "/usr/bin:/bin"),
+        ("LABTETHER_AGENT_CONFIG_DIR", "/srv/labtether"),
+        ("LABTETHER_AGENT_TOKEN_FILE", "/srv/secrets/join"),
+        ("LABTETHER_DEVICE_CREDENTIAL_FILE", "/srv/own/key.json"),
+        ("LABTETHER_SHELL_COMMAND_ALLOWLIST_PREFIXES", "cat"),
+    ]);
+    let host = labtether_agent_config::HostFacts {
+        hostname: "nas01".to_owned(),
+        version: "3.0.0-test".to_owned(),
+    };
+    let mut settings = labtether_agent_config::load(&env, &host).unwrap().settings;
+    crate::v3_setup::protect_own_files(&mut settings, &env);
+    let rules = crate::commands(&settings, &env);
+    let file = crate::v3_setup::settings_file(&env);
     let exec = HostCommandExecutor::new(
-        "nas01".to_owned(),
-        "3.0.0-test".to_owned(),
+        DeviceCommands::new(&rules, file.display().to_string()),
         HubActions::with_features(Features::new(), "nas01".to_owned()),
         None,
     );
-    assert_eq!(
-        exec.execute(cmd("version")),
-        AgentCommandReply {
-            status: "ok".to_owned(),
-            output: "labtether-agent-rs 3.0.0-test".to_owned(),
-            exit_code: Some(0),
-        }
-    );
-    assert_eq!(
-        exec.execute(cmd("hostname")),
-        AgentCommandReply {
-            status: "ok".to_owned(),
-            output: "nas01".to_owned(),
-            exit_code: Some(0),
-        }
-    );
-    assert_eq!(
-        exec.execute(cmd("echo ok")),
-        AgentCommandReply {
-            status: "ok".to_owned(),
-            output: "ok".to_owned(),
-            exit_code: Some(0),
-        }
-    );
-    let rejected = AgentCommandReply {
-        status: "rejected".to_owned(),
-        output: "command not permitted by agent policy".to_owned(),
-        exit_code: Some(126),
-    };
-    for bad in [
-        "",
-        "   ",
-        "rm -rf /",
-        "echo ok; id",
-        "echo ok && id",
-        "echo ok | cat /etc/passwd",
-        "echo $(id)",
-        "echo `id`",
-        "echo ok\nid",
-        "sh -c whoami",
-        "cmd /c whoami",
-        "hostname evil.example",
-        "version --extra",
-        "uname --bad",
+    for secret in [
+        "/srv/labtether/agent.env",
+        "/srv/labtether/agent-token",
+        "/srv/labtether-2.0/agent.env",
+        "/srv/labtether-v3/agent.env",
+        "/srv/secrets/join",
+        "/srv/own/key.json",
+        "/srv/own/key.json.old",
     ] {
-        assert_eq!(
-            exec.execute(cmd(bad)),
-            rejected,
-            "expected policy rejection for {bad:?}"
-        );
+        let reply = exec.execute(cmd(&format!("cat {secret}")));
+        assert_eq!(reply.status, "rejected", "{secret}");
+        let want = format!("Reading {secret} is not allowed here.");
+        assert_eq!(reply.output, want);
     }
+    let reply = exec.execute(cmd("uptime"));
+    assert_eq!(reply.status, "rejected");
+    assert!(reply.output.contains("/srv/labtether/agent.env"));
+    #[cfg(unix)]
+    assert_eq!(exec.execute(cmd("cat /nowhere")).exit_code, Some(1));
 }

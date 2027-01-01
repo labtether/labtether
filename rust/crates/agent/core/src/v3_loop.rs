@@ -9,6 +9,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use labtether_agent_security::CommandStop;
 use labtether_protocol::{CommandRequestData, HeartbeatData};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
@@ -37,7 +38,7 @@ const REFUSED_WAIT: Duration = Duration::from_secs(60);
 const MIN_HEARTBEAT_INTERVAL: Duration = Duration::from_millis(50);
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 /// Commands carried out at the same time; more are refused.
-const MAX_RUNNING_COMMANDS: usize = 4;
+const MAX_RUNNING_COMMANDS: usize = 8;
 
 /// A change in the connection to the Hub, for whoever reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,6 +100,13 @@ pub struct V3LoopStats {
 pub trait V3CommandExecutor: Send + Sync + 'static {
     fn execute(&self, command: CommandRequestData) -> AgentCommandReply;
 
+    /// The same, for a device that can end a command: `stop` is used when the connection to the
+    /// Hub ends or the agent stops.
+    fn execute_until(&self, command: CommandRequestData, stop: &CommandStop) -> AgentCommandReply {
+        let _ = stop;
+        self.execute(command)
+    }
+
     /// The shells of this device, when it offers a terminal.
     fn terminals(&self) -> Option<Arc<dyn V3Terminals>> {
         None
@@ -158,12 +166,24 @@ async fn close_session(session: &mut AgentWsSession) {
 
 type Finished = (String, AgentCommandReply);
 
+/// Ends the commands of a connection together with it, however it ends.
+#[derive(Default)]
+struct StopWithSession(CommandStop);
+
+impl Drop for StopWithSession {
+    fn drop(&mut self) {
+        self.0.stop();
+    }
+}
+
 fn start_command(
     running: &mut JoinSet<Finished>,
     executor: &Arc<dyn V3CommandExecutor>,
     request_id: String,
     command: CommandRequestData,
+    stop: &CommandStop,
 ) {
+    let stop = stop.clone();
     let exec = Arc::clone(executor);
     let busy = running.len() >= MAX_RUNNING_COMMANDS;
     running.spawn(async move {
@@ -171,7 +191,8 @@ fn start_command(
             let reply = error_reply("The device is busy with other commands.");
             return (request_id, reply);
         }
-        let reply = match tokio::task::spawn_blocking(move || exec.execute(command)).await {
+        let work = move || exec.execute_until(command, &stop);
+        let reply = match tokio::task::spawn_blocking(work).await {
             Ok(reply) => reply,
             Err(err) => {
                 log::error!("v3 command execution task failed: {err}");
@@ -252,6 +273,7 @@ async fn run_session(
     let mut ticker = tokio::time::interval_at(Instant::now() + interval, interval);
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut running: JoinSet<Finished> = JoinSet::new();
+    let stop = StopWithSession::default();
     let mut shells = Shells::connect(executor);
     let (files, mut file_answers) = FileSession::new(executor.files());
     let (stacks, mut stack_answers) = StackSession::new(executor.stacks());
@@ -261,6 +283,7 @@ async fn run_session(
             biased;
             () = wait_for_shutdown(shutdown) => {
                 shells.end();
+                stop.0.stop();
                 finish_commands(&mut session, &mut running, stats).await;
                 close_session(&mut session).await;
                 return SessionOutcome::Shutdown;
@@ -279,7 +302,7 @@ async fn run_session(
             }
             frame = session.recv_frame() => match frame {
                 Ok(Some(AgentWsFrame::Command { request_id, command })) => {
-                    start_command(&mut running, executor, request_id, command);
+                    start_command(&mut running, executor, request_id, command, &stop.0);
                 }
                 Ok(Some(AgentWsFrame::FileRequest { request_id, request })) => {
                     files.handle(request_id, request);

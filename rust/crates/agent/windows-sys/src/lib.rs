@@ -12,6 +12,7 @@
 #[cfg(feature = "capture")]
 pub mod duplication;
 pub mod input;
+mod jobs;
 mod network;
 mod processes;
 pub mod screen;
@@ -23,6 +24,7 @@ mod system;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 
+pub use jobs::ProcessJob;
 pub use network::{InterfaceInfo, list_interfaces};
 pub use processes::{
     ProcessEntry, WindowsProcessHandle, list_processes, probe_parent_pid, process_name_for_pid,
