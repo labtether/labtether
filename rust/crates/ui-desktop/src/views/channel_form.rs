@@ -3,8 +3,8 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, uniform_list,
+    AnyElement, Context, Div, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
+    Window, div, prelude::FluentBuilder, px, uniform_list,
 };
 use labtether_ui_kit::{field_label, solid, theme};
 use labtether_ui_state::forms::{ChannelForm, Field, Form, OpenForm, SignInWith};

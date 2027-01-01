@@ -6,8 +6,8 @@ use gpui::{
 };
 use labtether_client_core::record_edits::RecordKind as Kind;
 use labtether_ui_kit::{
-    Icon, Tone, clickable, detail_panel, empty_state, key_value, list_row, quiet_button,
-    secondary_button, segment, segments, small, solid,
+    Icon, TextStyles, Tone, clickable, detail_panel, empty_state, key_value, list_row,
+    quiet_button, secondary_button, segment, segments, small, solid,
 };
 use labtether_ui_state::forms::records::{RecordKind, ServiceForm};
 use labtether_ui_state::{HubAction, ListFilter, Page, ServiceItem, Target, title_case};
@@ -23,6 +23,7 @@ use crate::DesktopShell;
 
 const TILE: f32 = 28.0;
 const ADDRESS_WIDTH: f32 = 220.0;
+
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     let infra = &ui.state.infra;
     let empty = || {
