@@ -9,6 +9,7 @@
 //! kept in memory only, like the rest of the Hub.
 
 mod channels;
+mod device_gone;
 mod phones;
 mod routes;
 mod send;

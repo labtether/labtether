@@ -74,7 +74,8 @@ pub struct StackRun {
 #[serde(default)]
 pub struct StackText {
     pub text: String,
-    /// Optional `.env` file written beside `docker-compose.yml` on the agent.
+    /// The `.env` file beside `docker-compose.yml` on the agent. A change without it keeps the
+    /// saved one; empty text removes it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub env: Option<String>,
     /// The stack may take the place of one with the same name.

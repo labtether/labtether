@@ -205,6 +205,12 @@ fn has_power(node: &NodeRecord) -> bool {
     node.connected && node.capabilities.iter().any(|name| name == "power")
 }
 
+/// The Hub refuses the others: a device whose agent is connected, and one that comes from a
+/// connection or a Docker host, which would be back with the next answer of its server.
+fn can_be_removed(node: &NodeRecord) -> bool {
+    !node.connected && !is_connected(node) && node.platform != "docker"
+}
+
 /// Restart for a device that is there, Wake for one that is not, with the id of its button.
 fn power_action(node: &NodeRecord, target: &Target) -> Option<(&'static str, HubAction)> {
     if let Some(action) = guest_button(node, target) {
@@ -244,6 +250,9 @@ fn with_rare_items<'a>(
         })
         .when(has_access, |menu| {
             menu.hub(HubAction::RevokeDeviceAccess(target.clone()))
+        })
+        .when(can_be_removed(node), |menu| {
+            menu.hub(HubAction::RemoveDevice(target.clone()))
         })
 }
 

@@ -19,6 +19,7 @@ use std::sync::Arc;
 use labtether_hub_db::{HubStore, MemoryStore, StoreError, StoredAlert, StoredAsset, unix_now};
 use labtether_protocol::{HeartbeatData, canonical_enrollment_asset_id};
 use thiserror::Error;
+use tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use device_alerts::{AlertSuppression, apply_device_status, status_summary};
 use device_details::{DeviceDetailsRegistry, reported_label};
@@ -60,6 +61,8 @@ pub struct HubEngine {
     store: Arc<dyn HubStore>,
     suppression: AlertSuppression,
     details: DeviceDetailsRegistry,
+    /// Read while something is written about devices, and written while one is removed.
+    device_list: RwLock<()>,
 }
 
 impl Default for HubEngine {
@@ -92,6 +95,7 @@ impl HubEngine {
             store,
             suppression: AlertSuppression::default(),
             details: DeviceDetailsRegistry::default(),
+            device_list: RwLock::default(),
         }
     }
 
@@ -111,6 +115,17 @@ impl HubEngine {
 
     pub fn store(&self) -> &Arc<dyn HubStore> {
         &self.store
+    }
+
+    /// Hold this while you write about devices, so that none is removed in between and then
+    /// comes back with what you write. Do not take it twice.
+    pub async fn recording(&self) -> RwLockReadGuard<'_, ()> {
+        self.device_list.read().await
+    }
+
+    /// Hold this while you remove a device. It waits for everything that is being recorded.
+    pub async fn removing(&self) -> RwLockWriteGuard<'_, ()> {
+        self.device_list.write().await
     }
 
     pub async fn ingest_heartbeat(

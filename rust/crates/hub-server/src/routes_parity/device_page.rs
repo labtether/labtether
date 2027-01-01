@@ -85,6 +85,10 @@ impl PackageChanges {
         Ok(())
     }
 
+    pub(super) fn forget(&self, asset_id: &str) {
+        self.lock().remove(asset_id);
+    }
+
     pub(super) fn finish(&self, asset_id: &str, result: &Result<CommandReply, DeviceError>) {
         let mut changes = self.lock();
         let Some(change) = changes.get_mut(asset_id) else {

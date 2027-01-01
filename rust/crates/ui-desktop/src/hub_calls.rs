@@ -106,6 +106,7 @@ pub(crate) async fn send(
             client.revoke_enrollment_token(id).await.map(drop)?;
         }
         HubAction::RevokeDeviceAccess(_) => client.revoke_device_credential(id).await.map(drop)?,
+        HubAction::RemoveDevice(_) => client.remove_device(id).await?,
         HubAction::TestDockerHost(_) => {
             return client
                 .test_saved_docker_host(id)

@@ -159,7 +159,8 @@ impl Rights {
             HubAction::RevokeEnrollmentToken(_) | HubAction::RevokeDeviceAccess(_) => {
                 self.can("credentials:write")
             }
-            HubAction::SetUserEnabled(..)
+            HubAction::RemoveDevice(_)
+            | HubAction::SetUserEnabled(..)
             | HubAction::RevokeApiKey(_)
             | HubAction::TestDockerHost(_)
             | HubAction::RemoveDockerHost(_)

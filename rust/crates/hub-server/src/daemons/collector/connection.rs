@@ -10,7 +10,7 @@ use tokio::task::JoinSet;
 
 use super::{CollectorSupervisor, ConnectorPollStatus, poll, read_lock, write_lock};
 use crate::connections::{
-    Access, Discovery, Inventory, Problem, asset_prefix, discover, is_asked_itself,
+    Access, Discovery, Inventory, Problem, discover, is_asked_itself, is_behind,
 };
 
 /// Status of a device that the Hub cannot ask about now.
@@ -138,12 +138,8 @@ impl CollectorSupervisor {
 
     /// Every device that is saved for a connection.
     async fn behind(&self, id: &str, kind: ConnectionKind) -> Result<Vec<StoredAsset>, StoreError> {
-        let prefix = asset_prefix(kind, id);
         let mut assets = self.store.list_assets().await?;
-        assets.retain(|asset| {
-            let rest = asset.asset_id.strip_prefix(&prefix);
-            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
-        });
+        assets.retain(|asset| is_behind(&asset.asset_id, kind, id));
         Ok(assets)
     }
 

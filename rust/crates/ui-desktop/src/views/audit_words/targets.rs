@@ -9,7 +9,11 @@ use crate::views::{
 /// Empty when only an ID is left of it.
 pub(super) fn target(state: &DesktopState, entry: &AuditLogItem) -> String {
     let id = entry.target.as_str();
-    let device = || state.device_name(id).to_owned();
+    let device = || match state.node(id) {
+        Some(_) => state.device_name(id).to_owned(),
+        // A removed device keeps its name in the entry about that.
+        None => named_elsewhere(state, id).unwrap_or_else(|| id.to_owned()),
+    };
     if let Some(target) = recording_words::audit_target(state, entry) {
         return target;
     }
@@ -94,6 +98,7 @@ fn names_its_target(event: &str) -> bool {
         event,
         "alert.rule.created"
             | "alert.rule.deleted"
+            | "device.remove"
             | "group.create"
             | "group.delete"
             | "action.create"

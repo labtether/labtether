@@ -2,8 +2,8 @@
 //! on whom.
 
 use crate::{
-    DesktopState, DeviceStatus, FleetCounts, FleetMap, ListFilter, NodeRecord, RowFilter, Topology,
-    TreeRow, logs, places, sort_devices,
+    DesktopState, DeviceStatus, DeviceView, FleetCounts, FleetMap, ListFilter, NodeRecord,
+    RowFilter, Topology, TreeRow, logs, places, sort_devices,
 };
 
 /// Which devices the Devices page shows.
@@ -42,6 +42,10 @@ impl DesktopState {
             {
                 *slot = None;
             }
+        }
+        let gone = |view: &DeviceView| !self.device_places.contains_key(&view.asset_id);
+        if self.device_view.as_ref().is_some_and(gone) {
+            self.device_view = None;
         }
         self.counts = FleetCounts {
             total: nodes.len(),

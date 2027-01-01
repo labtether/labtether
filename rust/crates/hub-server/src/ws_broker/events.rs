@@ -21,6 +21,10 @@ pub enum HubEvent {
     AgentDisconnected {
         asset_id: String,
     },
+    /// An admin removed the device from the Hub.
+    DeviceRemoved {
+        asset_id: String,
+    },
     HeartbeatReceived {
         asset_id: String,
         heartbeat: HeartbeatData,

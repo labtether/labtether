@@ -116,6 +116,10 @@ impl AlertEvaluatorDaemon {
         if self.config.heartbeat_timeout_secs < 0 {
             return Err("heartbeat_timeout_secs must be non-negative".to_owned());
         }
+        let _not_removed_meanwhile = match &self.measured_by {
+            Some(engine) => Some(engine.recording().await),
+            None => None,
+        };
         let assets = self
             .store
             .list_assets()

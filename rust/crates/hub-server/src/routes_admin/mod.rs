@@ -1,6 +1,7 @@
 //! Admin, identity, alert policy, log, audit, and health routes for the Rust Hub.
 
 mod accounts;
+mod device_gone;
 mod handlers;
 mod logs;
 mod models;

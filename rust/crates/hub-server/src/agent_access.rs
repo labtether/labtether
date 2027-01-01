@@ -11,7 +11,7 @@ use labtether_hub_core::secrets::{
 use labtether_hub_db::pg_device_credentials::PgDeviceCredentialRow;
 use labtether_hub_db::{HubStore, unix_now};
 use labtether_protocol::canonical_enrollment_asset_id;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, MutexGuard};
 
 use crate::audit_log::AuditLog;
 use crate::http_util::ApiError;
@@ -247,6 +247,35 @@ impl AgentAccess {
         refusal.map_or(Ok(()), |refusal| Err(refusal.into_error()))
     }
 
+    /// Held while a device is removed, so that it does not join in between.
+    pub(crate) async fn hold_changes(&self) -> MutexGuard<'_, ()> {
+        self.changes.lock().await
+    }
+
+    /// What keeps out a device that never had a key of its own. `None` for one that had.
+    pub(crate) fn shut_out(
+        &self,
+        device: &str,
+        now: i64,
+    ) -> Result<Option<DeviceCredentialRecord>, SecretsError> {
+        self.with_enrollment(|manager| manager.shut_out(device, now))
+    }
+
+    /// Takes the access of a removed device away. The caller saves the same.
+    pub(crate) fn take_away(
+        &self,
+        device: &str,
+        shut_out: Option<DeviceCredentialRecord>,
+        now: i64,
+    ) -> Result<(), SecretsError> {
+        self.with_enrollment(|manager| {
+            // Not found means that there is nothing to revoke.
+            let _ = manager.revoke_device(device, now);
+            let _ = manager.revoke_agent_cert(device, now);
+            shut_out.map_or(Ok(()), |record| manager.import_credential(record))
+        })
+    }
+
     fn with_enrollment<T>(&self, look: impl FnOnce(&EnrollmentManager) -> T) -> T {
         let guard = self.enrollment.read();
         look(&guard.unwrap_or_else(PoisonError::into_inner))
@@ -330,7 +359,7 @@ fn is_credential(secret: &str) -> bool {
     secret.starts_with(EnrollmentManager::CREDENTIAL_PREFIX)
 }
 
-fn row(record: &DeviceCredentialRecord) -> PgDeviceCredentialRow {
+pub(crate) fn row(record: &DeviceCredentialRecord) -> PgDeviceCredentialRow {
     PgDeviceCredentialRow {
         id: record.id.clone(),
         credential_hash: record.credential_hash.clone(),

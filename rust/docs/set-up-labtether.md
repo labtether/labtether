@@ -177,6 +177,28 @@ LABTETHER_REMOTE_VIEW_VNC=127.0.0.1:5900
 
 The address must be on the device itself. The app asks for the VNC password each time and does not save it. With both settings, the VNC server is used while nobody is signed in.
 
+## Remove a device
+
+For a device that is gone for good. Only an admin can do this.
+
+1. On the device, run the installer with `--uninstall` (`-Uninstall` on Windows). Skip this if the device no longer exists.
+2. In the app, open the device's menu (the button with three dots) and choose Remove device. The item is there once the agent is no longer connected.
+
+| What | After the removal |
+| --- | --- |
+| The device, its alert, its access, services, links, serial consoles, alert rules and silences, measurements and log lines | Deleted |
+| Groups and rollouts | Go on with the other devices |
+| Schedules, update plans and notification channels | Go on with the other devices. One that was only for this device shows its name with "(unknown device)", and does nothing until you choose another. |
+| Actions | Keep the step. A run stops there and says why. |
+| IPMI consoles | Stay, without the device |
+| The audit log, incidents, recordings and finished update plans | Stay |
+
+An agent that still runs there cannot come back with its old key. To add the device again, run the installer with a new token.
+
+A device that comes from a connection, such as a Proxmox VM, goes away with the connection, or when its server no longer reports it. A Docker host goes away when you remove it under Containers.
+
+Over the API it is `DELETE /api/v2/assets/<device ID>`.
+
 ## When it does not connect
 
 The installer and `labtether-agent-rs status` print the last error. The agent keeps trying, so a fixed setting is enough.
@@ -186,8 +208,9 @@ The installer and `labtether-agent-rs status` print the last error. The agent ke
 | No answer from … | Check the address, the firewall and that the Hub is running: `docker compose ps`. |
 | The Hub's certificate is not trusted. | Run the installer again with `--ca-fingerprint` from the Hub's log. |
 | The Hub's certificate does not name … | Set `LABTETHER_EXTERNAL_URL` in `.env` to this address and run `docker compose up -d`. |
-| The Hub rejected this device's token. | Run the installer again with the right token. |
+| The Hub rejected this device's token. | The token is wrong, or an admin revoked the device's access or removed it. Run the installer again with a new token. |
 | A group is called … | A device cannot have the name of a group. Change the host name of the device, then run the installer again. |
+| Access for … was revoked. | An admin revoked its access or removed it. Run the installer again with a new token. |
 | … is already connected to this hub. | Revoke the device's access on the Hub, then run the installer again. |
 
 The agent's log:
@@ -204,5 +227,5 @@ The agent's log:
 - [Use your own certificates, a proxy or the CLI, back up, and update](v3-cutover-guide.md)
 - [Choose what actions and schedules may run on a device](commands-on-devices.md)
 - [Update agents](v3-cutover-guide.md#updates)
-- Remove an agent: run the installer with `--uninstall` (`-Uninstall` on Windows).
+- [Remove a device](#remove-a-device)
 - Stop the Hub: `docker compose down`. With `-v` this also deletes the database, the certificates and the encryption key.

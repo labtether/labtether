@@ -178,6 +178,8 @@ fn a_stack_that_changed_meanwhile_is_replaced_only_on_purpose(cx: &mut TestAppCo
         };
         let refused = Err(HubFailure::RecordChanged);
         say(&answers, DockerUpdate::Submitted(id, refused), cx);
+        // Left out, the Hub would keep a file that was cleared here.
+        assert_eq!(text.env.as_deref(), Some(""));
         (text.text, text.version)
     };
     let typed = |text: &str, version: Option<&str>| (text.to_owned(), version.map(str::to_owned));

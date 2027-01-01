@@ -52,7 +52,7 @@ impl DeviceCredentialRecord {
         self.first_used_unix.is_some() || self.revoked
     }
 
-    fn revoke(&mut self, now: i64) {
+    pub(super) fn revoke(&mut self, now: i64) {
         if !self.revoked {
             self.revoked = true;
             self.revoked_unix = Some(now);

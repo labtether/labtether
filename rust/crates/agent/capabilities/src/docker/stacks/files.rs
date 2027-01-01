@@ -51,11 +51,6 @@ pub(super) fn env_file_in(folder: &Path) -> PathBuf {
     folder.join(COMPOSE_ENV_FILE_NAME)
 }
 
-pub(super) fn non_empty_env(env: Option<&ComposeText>) -> Option<&str> {
-    env.map(|text| text.0.as_str())
-        .filter(|text| !text.trim().is_empty())
-}
-
 /// Version hash covering `docker-compose.yml` and optional `.env`.
 /// When `.env` is absent, stays identical to `sha256(compose)` for compatibility.
 pub(super) fn version_of(compose: &str, env: Option<&str>) -> String {

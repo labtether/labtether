@@ -54,7 +54,8 @@ async fn asked(
 }
 
 /// Risk: the text of a stack, which can hold passwords, stays in the Hub or its audit log; a
-/// failure of Compose counts as success; or a stack is replaced that nobody meant.
+/// failure of Compose counts as success; a stack is replaced that nobody meant; or the agent
+/// cannot tell a `.env` that was not sent from one that was emptied.
 #[tokio::test]
 async fn the_agent_runs_compose_and_the_hub_keeps_no_text() {
     let hub = TestHub::start(HUB_TOKEN, SHARED).await;
@@ -83,11 +84,12 @@ async fn the_agent_runs_compose_and_the_hub_keeps_no_text() {
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(refused["code"], "stack_exists");
 
-    let change = json!({"text": text, "replace": true, "version": "v1"});
+    let change = json!({"text": text, "replace": true, "version": "v1", "env": ""});
     let changed = json!({"answer": "refused", "code": "changed",
         "message": "The Compose file of web has changed since you opened it."});
     let (status, refused, request) = asked(&hub, &mut agent, put(&change), changed).await;
     assert_eq!(request["version"], "v1", "the agent compares it");
+    assert_eq!(request["env"], "", "the agent empties it");
     assert_eq!(
         (status, &refused["code"]),
         (StatusCode::CONFLICT, &json!("changed"))

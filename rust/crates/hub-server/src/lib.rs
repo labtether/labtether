@@ -14,6 +14,7 @@ pub mod daemons;
 pub mod data_key;
 pub mod demo;
 mod device_logs;
+mod device_removal;
 pub mod device_token;
 pub mod devices;
 mod edits;
@@ -54,7 +55,7 @@ pub mod ws_broker;
 use std::collections::BTreeMap;
 
 use axum::Router;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use labtether_hub_db::{MIGRATIONS, MigrationError, plan_migrations};
 
 use access::AccessGate;
@@ -150,6 +151,7 @@ pub fn router(state: AppState) -> Router {
         .route("/healthz", get(routes_core::healthz))
         .route("/metrics", get(routes_metrics::prometheus_metrics))
         .route("/api/v2/nodes", get(routes_core::list_nodes))
+        .route("/api/v2/assets/{id}", delete(device_removal::remove_device))
         .route(
             "/api/v2/assets/{id}/metrics",
             get(metric_history::device_metrics),

@@ -31,6 +31,7 @@ use crate::http_util::{ApiError, read_json_body, require_bearer};
 use crate::notifications::Notifications;
 use crate::pg_backing::PgHubRepos;
 use crate::routes_connectors::ConnectorsApiState;
+use crate::routes_fleet::FleetApiState;
 use crate::routes_v2_compat::V2CompatState;
 use crate::ws_broker::AgentBroker;
 
@@ -128,6 +129,8 @@ pub struct ParityApiState {
     package_changes: device_page::PackageChanges,
     push_relay: Option<Arc<PushRelayForwarder>>,
     notifications: Option<Notifications>,
+    /// Knows the maintenance windows that block updates.
+    fleet: FleetApiState,
     inner: Arc<RwLock<ParityRecords>>,
 }
 
@@ -158,6 +161,7 @@ impl ParityApiState {
             v2_compat,
             push_relay,
             notifications: None,
+            fleet: FleetApiState::default(),
             inner: Arc::new(RwLock::new(records)),
         }
     }
@@ -177,6 +181,12 @@ impl ParityApiState {
     /// Writes device commands to the Hub's shared audit log.
     pub fn with_audit(mut self, audit: AuditLog) -> Self {
         self.audit = audit;
+        self
+    }
+
+    /// Keeps packages as they are while a maintenance window blocks updates.
+    pub fn with_fleet(mut self, fleet: FleetApiState) -> Self {
+        self.fleet = fleet;
         self
     }
 
@@ -204,6 +214,17 @@ impl ParityApiState {
 
     pub fn push_relay(&self) -> Option<&Arc<PushRelayForwarder>> {
         self.push_relay.as_ref()
+    }
+
+    /// Drops what belongs to a removed device. `services` are the web services that ran on it.
+    pub(crate) fn forget_device(&self, device: &str, services: &[String]) {
+        self.package_changes.forget(device);
+        self.write_records(|records| {
+            records.pending_agents.remove(device);
+            records.web_overrides.retain(|(host, _), _| host != device);
+            let urls = &mut records.web_alt_urls;
+            urls.retain(|_, url| !services.contains(&url.web_service_id));
+        });
     }
 
     pub fn register_pending_agent(&self, agent: PendingAgentRecord) {
