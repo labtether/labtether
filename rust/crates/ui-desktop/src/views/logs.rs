@@ -15,6 +15,9 @@ use super::parts::{device_link_in_row, no_rows, on_click, row_dot};
 use super::{PageView, Ui};
 use crate::DesktopShell;
 
+/// On a page that is narrower than this, the message stands below its time, device and source.
+const COLUMNS: f32 = 740.0;
+
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     let logs = &ui.state.access.logs;
     let empty = || {
@@ -67,13 +70,21 @@ fn toolbar(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
         ))
     };
     let pause = if logs.is_paused() { "Resume" } else { "Pause" };
-    div()
+    let search_width = if ui.page_width >= COLUMNS {
+        300.0
+    } else {
+        240.0
+    };
+    let search = div()
         .flex()
         .flex_row()
-        .flex_wrap()
         .items_center()
         .gap(px(12.0))
-        .child(div().w(px(300.0)).child(ui.inputs.logs_filter.clone()))
+        .child(
+            div()
+                .w(px(search_width))
+                .child(ui.inputs.logs_filter.clone()),
+        )
         .children(logs.rows().filter().device.as_ref().map(|device| {
             let clear = icon_button("logs-all-devices", Icon::Close, "Show all devices").on_click(
                 on_click(cx, |shell, _, cx| {
@@ -95,8 +106,12 @@ fn toolbar(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
                 .text_body()
                 .child(device.name.clone())
                 .child(clear)
-        }))
-        .child(div().flex_1())
+        }));
+    let show = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(12.0))
         .child(
             segments()
                 .child(choice("logs-filter-all", LogLevelFilter::All))
@@ -113,7 +128,27 @@ fn toolbar(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
                 }
                 cx.notify();
             })),
-        )
+        );
+    // Without the room for one line, the filter and the button move below the search together.
+    div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap(px(12.0))
+        .child(search)
+        .child(show)
+}
+
+/// Wide enough for the time of the oldest line, so that the lines stand in columns.
+fn time_width(ui: &Ui) -> f32 {
+    let rows = ui.state.access.logs.rows();
+    let oldest = rows.shown_count().checked_sub(1);
+    let oldest = oldest.and_then(|index| rows.shown_at(index));
+    // "21:12:03", or with its day before that.
+    let is_today = oldest.is_none_or(|row| ui.clock.log(row.recorded_unix).len() <= 8);
+    if is_today { 60.0 } else { 108.0 }
 }
 
 fn row(ui: &Ui, entry: &LogRow, cx: &Context<DesktopShell>) -> impl IntoElement {
@@ -122,50 +157,58 @@ fn row(ui: &Ui, entry: &LogRow, cx: &Context<DesktopShell>) -> impl IntoElement 
         () if LogLevelFilter::Warn.matches(&entry.level) => Tone::Warn,
         () => Tone::Ok,
     };
+    let id = &entry.id;
+    let time = div()
+        .flex_none()
+        .text_mono()
+        .text_color(solid(theme().text3))
+        .child(ui.clock.log(entry.recorded_unix));
+    let device = div()
+        .text_meta()
+        .text_color(solid(theme().text))
+        .child(device_link_in_row(
+            ui,
+            format!("log-device-{id}"),
+            &entry.asset_id,
+            &entry.asset_name,
+            cx,
+        ));
+    let source = div().text_meta().truncate().child(entry.source.clone());
     let message = div()
-        .flex_1()
         .min_w(px(0.0))
         .text_mono()
         .child(SharedString::from(entry.message.clone()));
-    let id = &entry.id;
+    let message = match tone {
+        Tone::Warn | Tone::Bad => message.text_color(solid(tone.word())),
+        Tone::Ok | Tone::Neutral => message,
+    };
     // Long messages wrap. Cutting them off would hide the part that matters.
-    list_row(format!("log-row-{id}"))
+    let row = list_row(format!("log-row-{id}"))
         .items_start()
         .min_h(px(31.0))
         .py(px(5.0))
-        .child(div().pt(px(5.0)).child(row_dot(tone)))
-        .child(
-            div()
-                .flex_none()
-                .w(px(108.0))
-                .text_mono()
-                .text_color(solid(theme().text3))
-                .child(ui.clock.log(entry.recorded_unix)),
-        )
-        .child(
-            div()
-                .flex_none()
-                .w(px(96.0))
-                .text_meta()
-                .text_color(solid(theme().text))
-                .child(device_link_in_row(
-                    ui,
-                    format!("log-device-{id}"),
-                    &entry.asset_id,
-                    &entry.asset_name,
-                    cx,
-                )),
-        )
-        .child(
-            div()
-                .flex_none()
-                .w(px(76.0))
-                .text_meta()
-                .truncate()
-                .child(entry.source.clone()),
-        )
-        .child(match tone {
-            Tone::Warn | Tone::Bad => message.text_color(solid(tone.word())),
-            Tone::Ok | Tone::Neutral => message,
-        })
+        .child(div().pt(px(5.0)).child(row_dot(tone)));
+    if ui.page_width >= COLUMNS {
+        return row
+            .child(time.w(px(time_width(ui))))
+            .child(device.flex_none().w(px(112.0)))
+            .child(source.flex_none().w(px(96.0)))
+            .child(message.flex_1());
+    }
+    let about = div()
+        .flex()
+        .flex_row()
+        .gap(px(12.0))
+        .child(time)
+        .child(device.min_w(px(0.0)))
+        .child(source.min_w(px(0.0)));
+    row.child(
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.0))
+            .child(about)
+            .child(message),
+    )
 }
