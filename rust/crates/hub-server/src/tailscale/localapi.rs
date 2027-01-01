@@ -156,16 +156,9 @@ impl LocalApiClient {
             LocalEndpoint::Unix(sock_path) => {
                 #[cfg(unix)]
                 {
-                    let stream =
-                        tokio::net::UnixStream::connect(sock_path)
-                            .await
-                            .map_err(|err| {
-                                TailscaleError::Unavailable(format!(
-                                    "Could not connect to Tailscale socket '{}': {err}. \
-                                     Mount /var/run/tailscale/tailscaled.sock or run tailscaled on this host.",
-                                    sock_path.display()
-                                ))
-                            })?;
+                    let stream = tokio::net::UnixStream::connect(sock_path)
+                        .await
+                        .map_err(|err| no_socket(sock_path, &err))?;
                     exchange_http1(stream, method, path, body).await
                 }
                 #[cfg(not(unix))]
@@ -179,6 +172,18 @@ impl LocalApiClient {
             }
         }
     }
+}
+
+/// Why the socket does not answer. That there is none is the normal case of a Hub without Tailscale,
+/// so that case gets a plain sentence.
+#[cfg(unix)]
+fn no_socket(path: &std::path::Path, error: &std::io::Error) -> TailscaleError {
+    let path = path.display();
+    TailscaleError::Unavailable(if error.kind() == std::io::ErrorKind::NotFound {
+        format!("This Hub has no Tailscale. To use it, give the Hub Tailscale's socket, {path}.")
+    } else {
+        format!("The Hub cannot open Tailscale's socket, {path}: {error}.")
+    })
 }
 
 async fn exchange_http1<S>(
