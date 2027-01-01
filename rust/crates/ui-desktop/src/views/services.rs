@@ -96,8 +96,8 @@ fn row(ui: &Ui, service: &ServiceItem, cx: &Context<DesktopShell>) -> impl IntoE
     let tone = health_tone(service.status);
     let detail = match state(service) {
         // Beside the details there is room for one of the two, and the host is in the details.
-        Some(state) if is_narrow(ui) && has_panel => problem_words(tone).truncate().child(state),
-        state => place_and_state(service.host_name.clone(), tone, state),
+        Some(state) if is_narrow(ui) && has_panel => state_word(tone, state).truncate(),
+        state => place_and_state(service.host_name.clone(), tone, state).text_meta(),
     };
     clickable(list_row(format!("service-row-{id}")), selected)
         .aria_label(format!("{}, {}", service.name, service.status.label()))
@@ -111,7 +111,7 @@ fn row(ui: &Ui, service: &ServiceItem, cx: &Context<DesktopShell>) -> impl IntoE
                 .min_w(px(0.0))
                 .gap(px(10.0))
                 .child(div().text_name().truncate().child(service.name.clone()))
-                .child(detail.flex_1().min_w(px(0.0)).text_meta()),
+                .child(detail.flex_1().min_w(px(0.0))),
         )
         .when(has_room, |row| {
             row.child(

@@ -10,8 +10,8 @@ use labtether_ui_kit::{
 };
 use labtether_ui_state::Target;
 use labtether_ui_state::docker::{
-    ContainerForm, DockerField, DockerForm, OpenDockerForm, RegistryForm, RemoveRegistryForm,
-    RemoveStackForm, StackForm,
+    ContainerForm, DockerField, DockerForm, OpenDockerForm, RemoveRegistryForm, RemoveStackForm,
+    StackForm,
 };
 
 use super::container::policy_words;
@@ -44,7 +44,7 @@ pub(in crate::views) fn render(ui: &Ui, open: &OpenDockerForm, cx: &Context<Desk
         DockerForm::Container(form) => container(ui, open, form, cx),
         DockerForm::Stack(form) => stack(ui, open, form, cx),
         DockerForm::RemoveStack(form) => remove_stack(ui, form, cx),
-        DockerForm::Registry(form) => registry(ui, open, form),
+        DockerForm::Registry(_) => registry(ui, open),
         DockerForm::RemoveRegistry(form) => remove_registry(form),
     };
     let whole_form = open.error.as_ref().filter(|error| error.field.is_none());
@@ -286,17 +286,12 @@ fn stack(ui: &Ui, open: &OpenDockerForm, form: &StackForm, cx: &Context<DesktopS
         )
 }
 
-fn registry(ui: &Ui, open: &OpenDockerForm, form: &RegistryForm) -> Div {
-    let hint = form
-        .editing
-        .is_some()
-        .then(|| meaning("Leave the password empty to keep the saved one."));
+fn registry(ui: &Ui, open: &OpenDockerForm) -> Div {
     column()
         .child(field(ui, open, DockerField::RegistryName))
         .child(field(ui, open, DockerField::RegistryServer))
         .child(field(ui, open, DockerField::RegistryUsername))
         .child(field(ui, open, DockerField::RegistryPassword))
-        .children(hint)
 }
 
 fn remove_registry(form: &RemoveRegistryForm) -> Div {

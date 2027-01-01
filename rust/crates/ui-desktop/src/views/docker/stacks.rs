@@ -134,13 +134,11 @@ fn row(ui: &Ui, stack: &StackRecord, cx: &Context<DesktopShell>) -> impl IntoEle
         format!("{count}{DOT}Made elsewhere")
     };
     let label = format!("{}, {state}", stack.name);
-    // What is wrong takes the place of the rest, and a stack that runs needs no word.
-    let (detail, word) = match tone {
-        Tone::Warn | Tone::Bad => (state, None),
-        Tone::Ok => (about, None),
-        // The row says already that it has none.
-        Tone::Neutral if stack.containers.is_empty() && state == NO_CONTAINERS => (about, None),
-        Tone::Neutral => (about, Some(state)),
+    // A stack that runs needs no word. Any other state takes the place of the rest.
+    let detail = match tone {
+        Tone::Ok => about,
+        _ if stack.containers.is_empty() && state == NO_CONTAINERS => about,
+        _ => state,
     };
     let place = place_and_state(stack.host_name.clone(), tone, Some(detail));
     let id = format!("stack-row-{}-{}", key.place, key.name);
@@ -154,7 +152,6 @@ fn row(ui: &Ui, stack: &StackRecord, cx: &Context<DesktopShell>) -> impl IntoEle
         .aria_label(label)
         .child(logo_tile([&*stack.name], Icon::Containers, 32.0, tone))
         .child(two_lines(stack.name.clone(), place))
-        .children(word.map(|word| state_word(tone, word)))
         .child(div().flex_none().w(px(28.0)).children(menu))
         .on_click(on_click(cx, move |shell, _, cx| {
             let docker = &mut shell.state.infra.docker;

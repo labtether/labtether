@@ -130,7 +130,17 @@ pub(super) fn state_of(container: &ContainerItem) -> (Tone, String) {
     } else {
         container_tone(container.status)
     };
-    (tone, words.to_owned())
+    (tone, problem_first(words))
+}
+
+/// "Unhealthy, up 3 weeks" for "Up 3 weeks (unhealthy)": a small window cuts off the end.
+fn problem_first(words: &str) -> String {
+    for (mark, problem) in [("(unhealthy)", "Unhealthy"), ("(Paused)", "Paused")] {
+        if let Some(rest) = words.strip_suffix(mark) {
+            return format!("{problem}, {}", rest.trim_end().to_lowercase());
+        }
+    }
+    words.to_owned()
 }
 
 /// A health check that passes needs no word.
