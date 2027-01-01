@@ -23,7 +23,7 @@ use super::models::{
     ActionStep, GroupRecord, MaintenanceWindowRecord, SavedActionRecord, ScheduleRecord,
     ServiceRecord, UpdatePlanRecord,
 };
-use super::{FleetData, pg_webhooks};
+use super::{FleetData, group_edit::not_saved, pg_webhooks};
 
 pub(super) async fn hydrate_fleet_data(
     pg: &PgHubRepos,
@@ -315,7 +315,7 @@ pub(super) async fn persist_group(pg: &PgHubRepos, record: &GroupRecord) -> Resu
     pg.groups
         .upsert_group(group_row(record))
         .await
-        .map_err(|e| ApiError::internal(format!("persist group: {e}")))?;
+        .map_err(|e| not_saved(format!("group: {e}")))?;
     for asset_id in &record.asset_ids {
         let _ = pg.groups.add_member(&record.id, asset_id).await;
     }
@@ -340,7 +340,7 @@ pub(super) async fn persist_maintenance(
             cancelled: false,
         })
         .await
-        .map_err(|e| ApiError::internal(format!("persist maintenance window: {e}")))
+        .map_err(|e| not_saved(format!("maintenance window: {e}")))
 }
 
 pub(super) async fn persist_service(
@@ -369,7 +369,7 @@ pub(super) async fn persist_service(
             updated_unix: record.created_unix,
         })
         .await
-        .map_err(|e| ApiError::internal(format!("persist service: {e}")))
+        .map_err(|e| not_saved(format!("service: {e}")))
 }
 
 pub(super) async fn persist_action(
@@ -447,7 +447,7 @@ pub(super) async fn persist_update_plan(
             completed_unix: None,
         })
         .await
-        .map_err(|e| ApiError::internal(format!("persist update plan: {e}")))?;
+        .map_err(|e| not_saved(format!("update plan: {e}")))?;
     pg.telemetry_ops
         .set_update_plan_progress(&PgUpdatePlanProgress {
             plan_id: record.id.clone(),
@@ -457,7 +457,7 @@ pub(super) async fn persist_update_plan(
         })
         .await
         .map(|_| ())
-        .map_err(|e| ApiError::internal(format!("persist update plan results: {e}")))
+        .map_err(|e| not_saved(format!("update plan results: {e}")))
 }
 
 fn state_to_pg_health(state: &str) -> &'static str {
