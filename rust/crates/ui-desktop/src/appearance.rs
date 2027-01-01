@@ -53,6 +53,15 @@ impl Appearance {
         }
     }
 
+    /// What macOS draws the title bar with. The other systems take no notice.
+    const fn title_bar(self) -> Option<WindowAppearance> {
+        match self {
+            Self::System => None,
+            Self::Light => Some(WindowAppearance::Light),
+            Self::Dark => Some(WindowAppearance::Dark),
+        }
+    }
+
     fn is_light(self, window: &Window) -> bool {
         match self {
             Self::Light => true,
@@ -87,6 +96,7 @@ impl DesktopShell {
         cx: &mut Context<Self>,
     ) {
         self.appearance = appearance;
+        cx.set_window_appearance(appearance.title_bar());
         self.follow_appearance(window);
         cx.notify();
     }
