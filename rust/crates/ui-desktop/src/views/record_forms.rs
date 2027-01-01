@@ -57,7 +57,7 @@ pub(super) fn scrolling(content: Div) -> Stateful<Div> {
     div()
         .id("form-scroll")
         .min_h(px(0.0))
-        .mx(px(-RING))
+        .m(px(-RING))
         .p(px(RING))
         .overflow_y_scroll()
         .child(content)
@@ -161,12 +161,15 @@ impl View<'_, '_> {
                 .border_t_1()
                 .border_color(solid(theme().field_line))
                 .child(head)
-                .child(self.list(
-                    Slot::Step(key),
-                    "Device or group",
-                    "Choose a device or group",
-                ))
-                .child(self.text(Field::StepCommand(key)))
+                .child(
+                    column()
+                        .child(self.list(
+                            Slot::Step(key),
+                            "Device or group",
+                            "Choose a device or group",
+                        ))
+                        .child(self.text(Field::StepCommand(key))),
+                )
         });
         let add = small(secondary_button("add-step", "Add step"))
             .on_click(on_click(self.cx, |shell, _, cx| {
