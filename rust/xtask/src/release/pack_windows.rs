@@ -14,6 +14,9 @@ const PE_MACHINE_AMD64: u16 = 0x8664;
 const PE_MACHINE_ARM64: u16 = 0xAA64;
 pub const DEFAULT_MAX_SIGNS_PER_RUN: usize = 4;
 
+/// The Visual C++ runtime. A new Windows does not have it, and we do not install it.
+const NOT_ON_A_NEW_WINDOWS: &[u8] = b"vcruntime140";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NsisManifestSpec {
     pub app_name: String,
@@ -111,6 +114,7 @@ pub fn generate_nsis_script(spec: &NsisManifestSpec) -> String {
          !define APP_VERSION \"{}\"\n\
          !define APP_PUBLISHER \"{}\"\n\
          !define APP_EXE \"{}\"\n\
+         !define APP_KEY \"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${{APP_NAME}}\"\n\
          Name \"${{APP_NAME}} ${{APP_VERSION}}\"\n\
          OutFile \"{}\"\n\
          InstallDir \"$LOCALAPPDATA\\Programs\\LabTether\"\n\
@@ -122,15 +126,40 @@ pub fn generate_nsis_script(spec: &NsisManifestSpec) -> String {
            File \"${{APP_EXE}}\"\n\
            WriteUninstaller \"$INSTDIR\\Uninstall.exe\"\n\
            CreateShortcut \"$SMPROGRAMS\\LabTether.lnk\" \"$INSTDIR\\${{APP_EXE}}\"\n\
+           WriteRegStr HKCU \"${{APP_KEY}}\" \"DisplayName\" \"${{APP_NAME}}\"\n\
+           WriteRegStr HKCU \"${{APP_KEY}}\" \"DisplayVersion\" \"${{APP_VERSION}}\"\n\
+           WriteRegStr HKCU \"${{APP_KEY}}\" \"Publisher\" \"${{APP_PUBLISHER}}\"\n\
+           WriteRegStr HKCU \"${{APP_KEY}}\" \"DisplayIcon\" \"$INSTDIR\\${{APP_EXE}}\"\n\
+           WriteRegStr HKCU \"${{APP_KEY}}\" \"InstallLocation\" \"$INSTDIR\"\n\
+           WriteRegStr HKCU \"${{APP_KEY}}\" \"UninstallString\" '\"$INSTDIR\\Uninstall.exe\"'\n\
+           WriteRegStr HKCU \"${{APP_KEY}}\" \"QuietUninstallString\" '\"$INSTDIR\\Uninstall.exe\" /S'\n\
+           WriteRegDWORD HKCU \"${{APP_KEY}}\" \"NoModify\" 1\n\
+           WriteRegDWORD HKCU \"${{APP_KEY}}\" \"NoRepair\" 1\n\
          SectionEnd\n\n\
          Section \"Uninstall\"\n\
            Delete \"$SMPROGRAMS\\LabTether.lnk\"\n\
            Delete \"$INSTDIR\\${{APP_EXE}}\"\n\
            Delete \"$INSTDIR\\Uninstall.exe\"\n\
            RMDir \"$INSTDIR\"\n\
+           DeleteRegKey HKCU \"${{APP_KEY}}\"\n\
          SectionEnd\n",
         spec.app_name, spec.version, spec.publisher, spec.executable, spec.out_installer
     )
+}
+
+/// Refuses a program that only starts where the Visual C++ runtime is installed.
+pub fn verify_starts_on_a_new_windows(path: &Path) -> Result<(), String> {
+    let bytes = fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let needs_runtime = bytes
+        .windows(NOT_ON_A_NEW_WINDOWS.len())
+        .any(|part| part.eq_ignore_ascii_case(NOT_ON_A_NEW_WINDOWS));
+    if needs_runtime {
+        return Err(format!(
+            "{} needs VCRUNTIME140.dll; build it with target-feature=+crt-static",
+            path.display()
+        ));
+    }
+    Ok(())
 }
 
 /// Computes a deduplicated signing plan against an existing ledger so CI retries
@@ -148,6 +177,7 @@ pub fn windows_signing_plan(
 
     for (rel, full) in candidates {
         verify_pe_magic(full)?;
+        verify_starts_on_a_new_windows(full)?;
         let (sha256, _) = sha256_file(full)?;
         let already_signed = existing_ledger
             .and_then(|l| l.entries.get(rel))
@@ -322,6 +352,15 @@ mod tests {
                 && !nsis.to_ascii_lowercase().contains("webview2")
         );
 
+        // Risk: the app is missing under "Installed apps", so nobody can remove it there.
+        for entry in [
+            "\"DisplayName\"",
+            "\"UninstallString\"",
+            "DeleteRegKey HKCU",
+        ] {
+            assert!(nsis.contains(entry), "{entry}");
+        }
+
         let (sha1, _) = sha256_file(&exe1).unwrap();
         let mut entries = BTreeMap::new();
         entries.insert(
@@ -356,5 +395,21 @@ mod tests {
                 .unwrap_err()
                 .contains("budget exceeded")
         );
+    }
+    /// Risk: a program that needs the Visual C++ runtime is released and does not start on a
+    /// new Windows, where that runtime is missing.
+    #[test]
+    fn a_program_that_needs_the_visual_c_runtime_is_not_packed() {
+        let root = std::env::temp_dir().join(format!("lt-pack-crt-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let _guard = TempDir(root.clone());
+        let exe = root.join("labtether-desktop.exe");
+        let candidates = vec![("labtether-desktop.exe".to_owned(), exe.clone())];
+
+        fs::write(&exe, minimal_pe(PE_MACHINE_AMD64, b"KERNEL32.dll")).unwrap();
+        assert!(windows_signing_plan("v3.0.0", &candidates, None, 1).is_ok());
+        fs::write(&exe, minimal_pe(PE_MACHINE_AMD64, b"VCRUNTIME140.dll")).unwrap();
+        let refused = windows_signing_plan("v3.0.0", &candidates, None, 1).unwrap_err();
+        assert!(refused.contains("VCRUNTIME140.dll"), "{refused}");
     }
 }
