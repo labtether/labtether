@@ -62,6 +62,12 @@ case "${1:-}" in
     if [[ -n "${RUSTC_WRAPPER:-}" ]]; then
       "${RUSTC_WRAPPER}" --show-stats || true
     fi
+    for program in labtether-agent-rs labtether-screen-helper labtether-cli-rs; do
+      if grep -qai 'vcruntime140' "target/x86_64-pc-windows-msvc/release/${program}.exe"; then
+        echo "${program}.exe needs VCRUNTIME140.dll, which a new Windows does not have" >&2
+        exit 1
+      fi
+    done
     out="../dist/windows-xwin-amd64"
     mkdir -p "${out}"
     cp target/x86_64-pc-windows-msvc/release/labtether-agent-rs.exe \
