@@ -136,9 +136,6 @@ fn tokens_sheet(ui: &Ui, count: usize, cx: &Context<DesktopShell>) -> Div {
 
 fn api_key(ui: &Ui, key: &ApiKeyItem, cx: &Context<DesktopShell>) -> impl IntoElement {
     let mut detail = vec![title_case(&key.role)];
-    if !key.scopes.iter().any(|scope| scope == "*") {
-        detail.push(key.scopes.join(", "));
-    }
     detail.extend(
         key.created_unix
             .map(|unix| format!("Created {}", ui.clock.short(unix))),
@@ -147,6 +144,10 @@ fn api_key(ui: &Ui, key: &ApiKeyItem, cx: &Context<DesktopShell>) -> impl IntoEl
         Some(unix) => format!("Last used {}", ui.clock.short(unix)),
         None => "Never used".to_owned(),
     });
+    // Last, because a row can be too narrow for all of them.
+    if !key.scopes.iter().any(|scope| scope == "*") {
+        detail.push(key.scopes.join(", "));
+    }
     detail.retain(|words| !words.is_empty());
     let id = &key.id;
     let expired = key
@@ -189,14 +190,18 @@ fn enrollment_token(
         (Some(device), Some(unix)) => format!("Used by {device} {}", short(unix)),
         (Some(device), None) => format!("Used by {device}"),
         (None, Some(unix)) => format!("Used {}", short(unix)),
-        (None, None) if token.revoked => "Never used".to_owned(),
-        (None, None) if token.is_open(ui.clock.now_unix()) => {
-            format!("Expires {}", short(token.expires_unix))
-        }
-        (None, None) => format!("Expired {}", short(token.expires_unix)),
+        (None, None) => "Never used".to_owned(),
     };
-    let revoke = token
-        .is_open(ui.clock.now_unix())
+    let is_open = token.is_open(ui.clock.now_unix());
+    let was_used = token.used_by.is_some() || token.used_unix.is_some();
+    let state = match (token.revoked, was_used) {
+        (true, _) => Some("Revoked".to_owned()),
+        // A token works once, so its time does not matter any more.
+        (false, true) => None,
+        (false, false) if is_open => Some(format!("Expires {}", short(token.expires_unix))),
+        (false, false) => Some(format!("Expired {}", short(token.expires_unix))),
+    };
+    let revoke = is_open
         .then(|| {
             hub_button(
                 ui,
@@ -209,7 +214,7 @@ fn enrollment_token(
         .flatten();
     tall_row(format!("enrollment-token-row-{id}"))
         .child(two_lines(SharedString::from(token.label.clone()), detail))
-        .children(token.revoked.then(|| row_end("Revoked")))
+        .children(state.map(row_end))
         .children(revoke)
 }
 
