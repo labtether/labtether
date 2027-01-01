@@ -60,7 +60,7 @@ fn is_unclear_on_windows(path: &str) -> bool {
         .and_then(|rest| rest.split('/').next());
     let is_on_drive = |path: &str| path.get(1..3) == Some(":/");
     path.starts_with("//")
-        || first.is_some_and(|name| name.len() == 1 || name == "proc")
+        || first.is_some_and(|name| name.len() == 1 || matches!(name, "proc" | "cygdrive"))
         || (path.get(1..2) == Some(":") && !is_on_drive(path))
         || (path.split('/').any(|part| part == "..") && !is_on_drive(&clean))
         || path.contains("::$")
@@ -262,7 +262,15 @@ fn read_path_protected(candidate: &str, protected: &[String]) -> bool {
             return true;
         }
     }
-    targets.iter().any(|target| secret_path_by_name(target))
+    targets
+        .iter()
+        .any(|target| secret_path_by_name(target) || is_raw_device(target))
+}
+
+/// A whole disk, or the memory of the computer. Every private file is in there, and the agent may
+/// read it as root. Git's tools have `/dev/sda` on Windows too.
+fn is_raw_device(path: &str) -> bool {
+    path == "/proc/kcore" || (path != "/dev/null" && path_within(path, "/dev"))
 }
 
 /// Go's `secretPathByName`: SSH private keys, host keys, and any process's
@@ -359,6 +367,7 @@ mod tests {
             "C:/../c/ProgramData/LabTether/agent.env",
             "../../../c/ProgramData/LabTether/agent.env",
             "/proc/cygdrive/c/ProgramData/LabTether/agent.env",
+            "/cygdrive/c/ProgramData/LabTether/agent.env",
             r"\\localhost\C$\ProgramData\LabTether\agent.env",
             r"\\.\C:\ProgramData\LabTether\agent.env",
             r"\\?\UNC\localhost\C$\ProgramData\LabTether\agent.env",
@@ -389,6 +398,22 @@ mod tests {
             (r#"a\""#, r#""a\\\"""#),
         ] {
             assert_eq!(in_double_quotes(arg), quoted);
+        }
+    }
+
+    /// Risk: whoever may run `grep` searches the whole disk, and so reads the agent's credential
+    /// and every private key without naming their files.
+    #[test]
+    fn a_whole_disk_is_not_read() {
+        let refused = |path: &str| {
+            let command = ["grep".to_owned(), "-a".to_owned(), path.to_owned()];
+            validate_read_only_command(&command, &[]).is_err()
+        };
+        for path in ["/dev/sda", "/dev/../dev/nvme0n1", "/dev/mem", "/proc/kcore"] {
+            assert!(refused(path), "{path}");
+        }
+        for path in ["/dev/null", "/development/notes.txt"] {
+            assert!(!refused(path), "{path}");
         }
     }
 }
