@@ -170,6 +170,23 @@ async fn stale_heartbeat_marks_offline_opens_alert_and_broadcasts() {
     assert_eq!(r2.marked_offline, 0);
 }
 
+/// Risk: after the Hub was off for a while, its first sweep reports every device as offline,
+/// before the agents could connect again.
+#[tokio::test]
+async fn a_hub_that_was_off_gives_the_agents_time_to_come_back() {
+    let mut env = setup(90);
+    seed(&env.store, "node-01", "nas01", "online", 100).await;
+    env.daemon.listening_since_unix = 1_000;
+
+    let first = env.daemon.evaluate_once(&[], 1_000).await.unwrap();
+    assert_eq!(first.marked_offline, 0);
+    assert!(matches!(env.rx.try_recv(), Err(TryRecvError::Empty)));
+
+    let later = env.daemon.evaluate_once(&[], 1_091).await.unwrap();
+    assert_eq!(later.marked_offline, 1);
+    check_alert(&mut env.rx, "node-01", true, false, "Offline, no heartbeat");
+}
+
 /// Risk: a device that was never online gets an alert with an invented duration.
 #[tokio::test]
 async fn a_device_that_was_never_online_gets_no_duration() {
@@ -324,7 +341,8 @@ async fn sustained_metric_rule_fires_once_and_broadcasts_resolution() {
 #[tokio::test]
 async fn spawn_runs_periodic_sweep_and_exits_on_shutdown() {
     let mut env = setup(30);
-    seed(&env.store, "node-01", "nas01", "online", 1).await;
+    // Already offline, because a sweep waits before it calls a silent device offline.
+    seed(&env.store, "node-01", "nas01", "offline", 1).await;
 
     let (tx, shutdown) = watch::channel(false);
     let handle = env.daemon.spawn(shutdown);
