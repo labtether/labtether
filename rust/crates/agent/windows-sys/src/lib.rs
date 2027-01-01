@@ -29,7 +29,7 @@ pub use processes::{
 };
 pub use services::{
     ServiceEntry, ServiceState, list_services, query_service_bin_path, query_service_state,
-    restart_service, start_service, stop_service,
+    restart_service, start_service, stop_service, wait_for_service_start, wait_for_service_stop,
 };
 pub use system::{
     CpuTimes, LocalDateTime, LogicalDriveInfo, MemoryInfo, OsVersionInfo, computer_name,

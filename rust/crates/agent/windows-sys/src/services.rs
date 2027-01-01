@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
     ERROR_INSUFFICIENT_BUFFER, ERROR_MORE_DATA, ERROR_SERVICE_CANNOT_ACCEPT_CTRL,
-    ERROR_SERVICE_NOT_ACTIVE, GetLastError,
+    ERROR_SERVICE_NOT_ACTIVE, ERROR_SERVICE_SPECIFIC_ERROR, GetLastError,
 };
 use windows_sys::Win32::System::Services::{
     CloseServiceHandle, ControlService, ENUM_SERVICE_STATUS_PROCESSW, EnumServicesStatusExW,
@@ -19,6 +19,9 @@ use windows_sys::Win32::System::Services::{
 };
 
 use crate::to_wide;
+
+/// How long a service may take to start or stop before that counts as failed.
+const SETTLE_TIME: Duration = Duration::from_secs(20);
 
 /// Normalized Windows service runtime state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +104,55 @@ fn wide_ptr_to_string(ptr: *const u16) -> String {
 
 /// Queries the current runtime state of one Windows service by name.
 pub fn query_service_state(name: &str) -> io::Result<ServiceState> {
+    Ok(map_state(query_service_status(name)?.dwCurrentState))
+}
+
+/// Waits until a service runs, so that a start is only called done when it worked.
+pub fn wait_for_service_start(name: &str) -> io::Result<()> {
+    let deadline = Instant::now() + SETTLE_TIME;
+    loop {
+        let now = query_service_status(name)?;
+        match map_state(now.dwCurrentState) {
+            ServiceState::Running => return Ok(()),
+            // A service without an error may end when its work is done.
+            ServiceState::Stopped if now.dwWin32ExitCode == 0 => return Ok(()),
+            ServiceState::Stopped => return Err(stopped_again(&now)),
+            _ => wait_a_moment(deadline, "start")?,
+        }
+    }
+}
+
+/// Waits until a service has stopped.
+pub fn wait_for_service_stop(name: &str) -> io::Result<()> {
+    let deadline = Instant::now() + SETTLE_TIME;
+    while query_service_state(name)? != ServiceState::Stopped {
+        wait_a_moment(deadline, "stop")?;
+    }
+    Ok(())
+}
+
+fn wait_a_moment(deadline: Instant, doing: &str) -> io::Result<()> {
+    if Instant::now() >= deadline {
+        let seconds = SETTLE_TIME.as_secs();
+        let message = format!("The service did not {doing} within {seconds} seconds.");
+        return Err(io::Error::new(io::ErrorKind::TimedOut, message));
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    Ok(())
+}
+
+fn stopped_again(status: &SERVICE_STATUS_PROCESS) -> io::Error {
+    if status.dwWin32ExitCode == ERROR_SERVICE_SPECIFIC_ERROR {
+        let code = status.dwServiceSpecificExitCode;
+        return io::Error::other(format!(
+            "The service stopped again with its own error {code}."
+        ));
+    }
+    let reason = io::Error::from_raw_os_error(status.dwWin32ExitCode as i32);
+    io::Error::other(format!("The service stopped again. {reason}"))
+}
+
+fn query_service_status(name: &str) -> io::Result<SERVICE_STATUS_PROCESS> {
     let scm = open_scm(SC_MANAGER_CONNECT)?;
     let svc = open_service(&scm, name, SERVICE_QUERY_STATUS)?;
     let mut info = SERVICE_STATUS_PROCESS {
@@ -129,7 +181,7 @@ pub fn query_service_state(name: &str) -> io::Result<ServiceState> {
     if ok == 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(map_state(info.dwCurrentState))
+    Ok(info)
 }
 
 /// Queries the configured `lpBinaryPathName` of one Windows service via `QueryServiceConfigW`.
@@ -321,16 +373,7 @@ pub fn restart_service(name: &str) -> io::Result<()> {
             return Err(err);
         }
     }
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while query_service_state(name)? != ServiceState::Stopped {
-        if Instant::now() >= deadline {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "service did not stop within 20 seconds",
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
+    wait_for_service_stop(name)?;
     // SAFETY: `svc.0` is open for `SERVICE_START`; passing 0/null starts with no args.
     if unsafe { StartServiceW(svc.0, 0, null()) } == 0 {
         return Err(io::Error::last_os_error());

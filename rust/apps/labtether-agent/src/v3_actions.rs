@@ -84,7 +84,7 @@ fn parse(command: &str) -> Option<Request> {
             Request::action(MSG_POWER_ACTION, json!({ "action": "shutdown" }))
         }
         ("sysop.service.start" | "sysop.service.stop" | "sysop.service.restart", Some(service))
-            if is_name(service) =>
+            if is_service_name(service, cfg!(windows)) =>
         {
             Request::action(
                 MSG_SERVICE_ACTION,
@@ -118,6 +118,16 @@ fn is_name(name: &str) -> bool {
             b.is_ascii_alphanumeric()
                 || matches!(b, b'-' | b'_' | b'.' | b'@' | b':' | b'+' | b'~' | b'\\')
         })
+}
+
+/// A service. Windows has names like `Bonjour Service` and `MSSQL$SQLEXPRESS`, and takes the name
+/// as it is, without a command line.
+fn is_service_name(name: &str, windows: bool) -> bool {
+    if windows {
+        labtether_agent_platform::windows::validate_existing_service_name(name).is_ok()
+    } else {
+        is_name(name)
+    }
 }
 
 /// The device commands this build and this machine can carry out.
@@ -429,9 +439,6 @@ mod tests {
             "sysop.service.restart",
             "sysop.service.restart:",
             "sysop.service.enable:nginx.service",
-            "sysop.service.restart:--help",
-            "sysop.service.restart:nginx ssh",
-            "sysop.service.restart:nginx;id",
             "sysop.service.restart:nginx\nid",
             "sysop.packages.install:",
             "sysop.packages.install:-o=x",
@@ -439,6 +446,16 @@ mod tests {
             "sysop.packages.install:nginx,$(id)",
         ] {
             assert_eq!(parse(bad), None, "{bad:?}");
+        }
+        for bad in ["--help", "nginx ssh", "nginx;id", "MSSQL$X"] {
+            assert!(!is_service_name(bad, false), "{bad:?}");
+        }
+        // Risk: services that Windows itself lists cannot be started or stopped.
+        for good in ["W32Time", "Bonjour Service", "MSSQL$SQLEXPRESS"] {
+            assert!(is_service_name(good, true), "{good:?}");
+        }
+        for bad in ["", "a/b", "a\\b", "a\nb"] {
+            assert!(!is_service_name(bad, true), "{bad:?}");
         }
         let update = parse("sysop.packages.update:openssl,libstdc++6").unwrap();
         assert_eq!(update.payload["packages"], json!(["openssl", "libstdc++6"]));
