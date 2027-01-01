@@ -9,8 +9,8 @@ use gpui::{
     uniform_list,
 };
 use labtether_ui_kit::{
-    Icon, TextStyles, clickable, dialog, dialog_footer, field_label, icon, list_row, note,
-    primary_button, quiet_button, secondary_button, segment, segments, solid, theme,
+    TextStyles, dialog, dialog_footer, field_label, note, primary_button, quiet_button,
+    secondary_button, segment, segments, solid, theme,
 };
 use labtether_ui_state::forms::sign_in::SignInForm;
 use labtether_ui_state::forms::{
@@ -20,15 +20,16 @@ use labtether_ui_state::forms::{
 use super::incident_words::device_names;
 use super::parts::on_click;
 use super::{
-    Ui, add_device, channel_form, connections, consoles, dialogs, record_forms, recordings,
-    sign_in_forms, tailscale,
+    Ui, add_device, channel_form, connections, consoles, dialogs, form_lists, record_forms,
+    recordings, sign_in_forms, tailscale,
 };
 use crate::DesktopShell;
 use crate::answers::host_test_words;
 use crate::keybindings::FORM_CONTEXT;
 
 pub(super) const WIDE: f32 = 580.0;
-const MEMBERS_HEIGHT: f32 = 216.0;
+/// Half a row shows that there are more.
+const MEMBERS_HEIGHT: f32 = 234.0;
 
 /// Commands and keys are long.
 pub(super) const fn width(form: &Form) -> f32 {
@@ -106,10 +107,11 @@ pub(super) fn render(ui: &Ui, open: &OpenForm, cx: &Context<DesktopShell>) -> Di
 
 fn footer(ui: &Ui, open: &OpenForm, cx: &Context<DesktopShell>) -> Div {
     let label = open.form.submit_label();
-    let close = quiet_button(
-        "dialog-cancel",
-        if label.is_some() { "Cancel" } else { "Done" },
-    )
+    let close = match label {
+        Some(_) => quiet_button("dialog-cancel", "Cancel"),
+        // The only button, with nothing left to send.
+        None => secondary_button("dialog-cancel", "Done"),
+    }
     .on_click(on_click(cx, |shell, window, cx| {
         shell.close_dialog(window, cx);
     }));
@@ -218,9 +220,7 @@ fn roles(chosen: Role, cx: &Context<DesktopShell>) -> Div {
         };
         (id, role.label(), role == chosen, choose)
     });
-    choices("Role", options, cx)
-        .gap(px(8.0))
-        .child(meaning(chosen.meaning()))
+    choices("Role", options, cx).child(meaning(chosen.meaning()))
 }
 
 fn durations(chosen: i64, cx: &Context<DesktopShell>) -> Div {
@@ -256,9 +256,7 @@ fn docker_security(certificates: bool, cx: &Context<DesktopShell>) -> Div {
     ];
     let warning = "An open port 2375 gives full control of the machine to everybody who \
                    can reach it. Use certificates outside a trusted network.";
-    choices("Protection", options, cx)
-        .gap(px(8.0))
-        .when(!certificates, |block| block.child(meaning(warning)))
+    choices("Protection", options, cx).when(!certificates, |block| block.child(meaning(warning)))
 }
 
 fn api_key(ui: &Ui, open: &OpenForm, form: &KeyForm, cx: &Context<DesktopShell>) -> Div {
@@ -286,11 +284,7 @@ fn api_key(ui: &Ui, open: &OpenForm, form: &KeyForm, cx: &Context<DesktopShell>)
         (id, life.label(), form.life == life, choose)
     });
     fields(ui, open)
-        .child(
-            choices("What it may do", access, cx)
-                .gap(px(8.0))
-                .child(meaning(form.access.meaning())),
-        )
+        .child(choices("What it may do", access, cx).child(meaning(form.access.meaning())))
         .child(choices("Expires", life, cx))
 }
 
@@ -340,12 +334,15 @@ fn members(ui: &Ui, form: &GroupForm, cx: &Context<DesktopShell>) -> Div {
     if count == 0 {
         return field_label(label, note("No devices yet").px(px(0.0)));
     }
-    let build = |shell: &mut DesktopShell,
-                 range: Range<usize>,
-                 _: &mut Window,
-                 cx: &mut Context<DesktopShell>| {
+    // The Devices page puts problems first. Here a person looks for a name.
+    let mut order: Vec<usize> = (0..count).collect();
+    order.sort_by_key(|&index| ui.state.device_name(&ui.state.nodes[index].asset_id));
+    let build = move |shell: &mut DesktopShell,
+                      range: Range<usize>,
+                      _: &mut Window,
+                      cx: &mut Context<DesktopShell>| {
         range
-            .filter_map(|index| member(shell, index, cx))
+            .filter_map(|place| member(shell, *order.get(place)?, cx))
             .collect::<Vec<_>>()
     };
     let rows = uniform_list("group-members", count, cx.processor(build))
@@ -392,24 +389,8 @@ fn member(shell: &DesktopShell, index: usize, cx: &Context<DesktopShell>) -> Opt
 
 /// A name with a tick when it is chosen.
 pub(super) fn tick_row(id: String, name: String, chosen: bool) -> Stateful<Div> {
-    let mark = div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(16.0))
-        .rounded(px(4.0))
-        .border_1()
-        .border_color(solid(theme().field_line))
-        .when(chosen, |mark| {
-            mark.border_color(solid(theme().accent))
-                .bg(solid(theme().accent))
-                .child(icon(Icon::Check, 12.0, solid(theme().on_accent)))
-        });
-    clickable(list_row(id), false)
-        .role(gpui::Role::CheckBox)
-        .aria_selected(chosen)
-        .child(mark)
+    form_lists::tick_row(id, chosen)
+        .aria_label(name.clone())
         .child(
             div()
                 .flex_1()

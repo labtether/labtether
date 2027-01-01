@@ -5,7 +5,9 @@ use gpui::{
     Styled, div, prelude::FluentBuilder, px,
 };
 use labtether_client_core::record_edits::RecordKind as Kind;
-use labtether_ui_kit::{TextStyles, detail_panel, empty_state, key_value, secondary_button, small};
+use labtether_ui_kit::{
+    TextStyles, detail_panel, empty_state, key_value, primary_button, secondary_button, small,
+};
 use labtether_ui_state::forms::records::{LinkForm, RecordKind};
 use labtether_ui_state::{DeviceStatus, HubAction, NodeSummary, Target};
 
@@ -21,6 +23,17 @@ use crate::DesktopShell;
 
 /// How much of the map the first frame draws.
 const FIRST_HEIGHT: f32 = 2_000.0;
+/// The order of the links in the details.
+const WORDS: [&str; 8] = [
+    "Runs on",
+    "Hosts",
+    "Depends on",
+    "Needed by",
+    "Connected to",
+    "Replicates to",
+    "Replica of",
+    "Linked to",
+];
 
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
     let state = ui.state;
@@ -43,7 +56,17 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
         0.0 => FIRST_HEIGHT,
         height => height,
     };
-    PageView::filling(
+    let linked = chosen.map(|node| node.asset_id.clone());
+    let new_link = move || {
+        let mut link = LinkForm::of(linked.as_deref().unwrap_or_default());
+        link.source = linked.clone();
+        RecordKind::Link(link)
+    };
+    let new_link = ui.state.may_save(Kind::Link).then(|| {
+        let button = primary_button("new-link", "New link");
+        opens_new(button, new_link, cx)
+    });
+    let page = PageView::filling(
         div()
             .id("topology-map")
             .size_full()
@@ -51,8 +74,12 @@ pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
             .restrict_scroll_to_axis()
             .track_scroll(ui.map_scroll)
             .child(fleet_map::draw(ui, map, width, Some(top..top + height), cx)),
-    )
-    .panel(
+    );
+    let page = match new_link {
+        Some(button) => page.action(button),
+        None => page,
+    };
+    page.panel(
         chosen.map_or_else(String::new, |node| node.asset_id.clone()),
         chosen.map(|node| details(ui, node, cx)),
     )
@@ -71,24 +98,17 @@ fn details(ui: &Ui, node: &NodeSummary, cx: &Context<DesktopShell>) -> Div {
         .into_iter()
         .map(|other| device_link(ui, format!("affected-{other}"), other, "", cx))
         .collect();
-    let (opened, linked) = (node.asset_id.clone(), node.asset_id.clone());
+    let opened = node.asset_id.clone();
     detail_panel(name.clone(), close_panel(cx))
         .debug_selector(|| "topology-detail".to_owned())
         .child(state_word(tone, device_state(ui.clock, node)))
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .gap(px(8.0))
-                .child(
-                    small(secondary_button("topology-open-device", "Open device")).on_click(
-                        on_click(cx, move |shell, _, cx| shell.open_device(&opened, cx)),
-                    ),
-                )
-                .children(ui.state.may_save(Kind::Link).then(|| {
-                    let form = move || RecordKind::Link(LinkForm::of(&linked));
-                    opens_new(small(secondary_button("new-link", "New link")), form, cx)
-                })),
+            div().flex().child(
+                small(secondary_button("topology-open-device", "Open device"))
+                    .on_click(on_click(cx, move |shell, _, cx| {
+                        shell.open_device(&opened, cx)
+                    })),
+            ),
         )
         .child(if relations.is_empty() {
             div().text_meta().child("Not linked to another device")
@@ -113,8 +133,16 @@ fn details(ui: &Ui, node: &NodeSummary, cx: &Context<DesktopShell>) -> Div {
 
 /// "Runs on pve01": one line for each link, with a menu to change or delete the link.
 fn relations(ui: &Ui, id: &str, cx: &Context<DesktopShell>) -> Vec<Div> {
-    let links = ui.state.infra.topology.links_of(id);
+    let mut links = ui.state.infra.topology.links_of(id);
+    links.sort_by_cached_key(|link| {
+        let place = WORDS.iter().position(|word| *word == link.word);
+        (place, ui.state.device_name(link.other_id).to_owned())
+    });
+    let mut above = "";
     let line = |link: labtether_ui_state::Link| {
+        // Said once for the links of one kind.
+        let word = if above == link.word { "" } else { link.word };
+        above = link.word;
         let name = ui.state.device_name(link.other_id);
         let what = format!("the link to {name}");
         let menu = ActionMenu::new(ui, format!("link-menu-{}", link.edge_id), &what, cx);
@@ -133,7 +161,7 @@ fn relations(ui: &Ui, id: &str, cx: &Context<DesktopShell>) -> Vec<Div> {
             cx,
         );
         key_value(
-            link.word,
+            word,
             div()
                 .flex()
                 .flex_row()
