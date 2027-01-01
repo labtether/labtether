@@ -2,7 +2,7 @@
 
 use gpui::{
     AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Stateful,
-    StatefulInteractiveElement, div, prelude::FluentBuilder, px,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use labtether_ui_kit::{
     ButtonKind, TextStyles, Tone, detail_panel, key_value, link, secondary_button, section,

@@ -6,8 +6,8 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, px,
 };
 use labtether_ui_kit::{
-    Tone, empty_state, icon_tile, note, quiet_button, quiet_link, secondary_button, section,
-    section_title, segment, segments, sheet, small, status_dot, tab, tabs,
+    TextStyles, Tone, empty_state, icon_tile, note, quiet_button, quiet_link, secondary_button,
+    section, section_title, segment, segments, sheet, small, status_dot, tab, tabs,
 };
 use labtether_ui_state::{
     DevicePart, DeviceView, HistoryWindow, NodeRecord, PartContent, ProcessSort,
