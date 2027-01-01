@@ -164,7 +164,8 @@ fn bar(percent: f64) -> Div {
         .child(meter(percent, Tone::Neutral).flex_1())
         .child(
             div()
-                .min_w(px(34.0))
+                .flex_none()
+                .min_w(px(40.0))
                 .text_right()
                 .child(format!("{percent:.0}%")),
         )
