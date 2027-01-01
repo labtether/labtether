@@ -6,23 +6,22 @@ use gpui::{
 };
 use labtether_client_core::record_edits::RecordKind as Kind;
 use labtether_ui_kit::{
-    Icon, TextStyles, Tone, clickable, detail_panel, empty_state, icon, key_value, list_row,
-    primary_button, quiet_button, segment, segments, service_logo, small, solid, status,
-    status_dot, theme,
+    Icon, TextStyles, Tone, clickable, detail_panel, empty_state, icon_tile, key_value, list_row,
+    quiet_button, secondary_button, segment, segments, service_logo, small, solid, tile,
 };
 use labtether_ui_state::forms::records::{RecordKind, ServiceForm};
 use labtether_ui_state::{HubAction, ListFilter, Page, ServiceItem, Target, title_case};
 
+use super::device_rows::problem_words;
 use super::long_list::{Row, equal_rows};
 use super::parts::{
-    ActionMenu, close_panel, device_link, health_tone, moment, no_rows, on_click, one_line,
-    state_word,
+    ActionMenu, DOT, close_panel, device_link, health_tone, moment, no_rows, on_click, state_word,
 };
 use super::record_buttons::{edit_item, with_new_button};
 use super::{PageView, Ui};
 use crate::DesktopShell;
 
-const LOGO: f32 = 20.0;
+const TILE: f32 = 28.0;
 const ADDRESS_WIDTH: f32 = 220.0;
 
 pub(super) fn render(ui: &Ui, cx: &Context<DesktopShell>) -> PageView {
@@ -88,12 +87,27 @@ fn row(ui: &Ui, service: &ServiceItem, cx: &Context<DesktopShell>) -> impl IntoE
     let selected = ui.state.infra.selected_service_id.as_deref() == Some(id.as_str());
     let has_room = ui.page_width >= 760.0 && ui.state.infra.selected_service_id.is_none();
     clickable(list_row(format!("service-row-{id}")), selected)
+        .aria_label(format!("{}, {}", service.name, service.status.label()))
         .child(picture(service))
-        .child(one_line(
-            SharedString::from(service.name.clone()),
-            service.host_name.clone(),
-        ))
-        .children(state(service))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_baseline()
+                .flex_1()
+                .min_w(px(0.0))
+                .gap(px(10.0))
+                .child(div().text_name().truncate().child(service.name.clone()))
+                .child(
+                    place_and_state(
+                        service.host_name.clone(),
+                        health_tone(service.status),
+                        state(service),
+                    )
+                    .flex_1()
+                    .text_meta(),
+                ),
+        )
         .when(has_room, |row| {
             row.child(
                 div()
@@ -121,21 +135,50 @@ fn row(ui: &Ui, service: &ServiceItem, cx: &Context<DesktopShell>) -> impl IntoE
 }
 
 /// The logo of the service, or a globe for one that the app does not know.
-fn picture(service: &ServiceItem) -> AnyElement {
-    match service_logo(&service.name, LOGO) {
-        Some(logo) => logo.into_any_element(),
-        None => icon(Icon::Services, LOGO, solid(theme().text3)).into_any_element(),
+fn picture(service: &ServiceItem) -> Div {
+    let tone = health_tone(service.status);
+    logo_tile([&*service.name], Icon::Services, TILE, tone)
+}
+
+/// A tile with the logo that the first of `names` leads to, or with a line icon.
+pub(super) fn logo_tile<'a>(
+    names: impl IntoIterator<Item = &'a str>,
+    other: Icon,
+    size: f32,
+    tone: Tone,
+) -> Div {
+    let logo_size = (size * 0.58).round();
+    let mut names = names.into_iter();
+    match names.find_map(|name| service_logo(name, logo_size)) {
+        Some(logo) => tile(size, tone, logo),
+        None => icon_tile(other, size, tone),
+    }
+}
+
+/// The quiet line of a row: where something is, and behind it its state, which has a colour only
+/// when it needs a person.
+pub(super) fn place_and_state(
+    place: impl IntoElement,
+    tone: Tone,
+    state: Option<impl Into<SharedString>>,
+) -> Div {
+    let line = div().flex().flex_row().min_w(px(0.0));
+    let line = line.child(div().min_w(px(0.0)).truncate().child(place));
+    match state {
+        Some(state) => line.child(div().flex_none().child(DOT)).child(
+            problem_words(tone)
+                .flex_1()
+                .min_w(px(0.0))
+                .truncate()
+                .child(state.into()),
+        ),
+        None => line,
     }
 }
 
 /// A service that is up needs no word.
-fn state(service: &ServiceItem) -> Option<Div> {
-    let word = service.status.label();
-    match health_tone(service.status) {
-        Tone::Ok => None,
-        Tone::Neutral => Some(state_word(Tone::Neutral, word)),
-        tone => Some(status(tone, word)),
-    }
+fn state(service: &ServiceItem) -> Option<&'static str> {
+    (health_tone(service.status) != Tone::Ok).then(|| service.status.label())
 }
 
 /// "192.0.2.30:3000" for "http://192.0.2.30:3000/".
@@ -161,7 +204,6 @@ pub(super) fn launcher(service: &ServiceItem, cx: &Context<DesktopShell>) -> Sta
                 .when(is_problem, |name| name.text_color(solid(tone.word())))
                 .child(service.name.clone()),
         )
-        .when(is_problem, |cell| cell.child(status_dot(tone)))
         .aria_label(format!("{}, {}", service.name, service.status.label()))
         .on_click(on_click(cx, move |shell, _, cx| match &url {
             Some(url) => cx.open_url(url),
@@ -189,7 +231,7 @@ fn details(ui: &Ui, service: &ServiceItem, cx: &Context<DesktopShell>) -> Div {
         )))
         .build();
     let open = web_address(service).map(|url| {
-        small(primary_button("service-open", "Open"))
+        small(secondary_button("service-open", "Open"))
             .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
     });
     detail_panel(service.name.clone(), close_panel(cx))
