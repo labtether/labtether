@@ -1,16 +1,18 @@
 //! The page in a browser before a person has signed in.
 
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Role,
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Role, Stateful,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use labtether_ui_kit::{
-    TextStyles, field_label, primary_button, quiet_button, secondary_button, sheet, solid, theme,
+    TextStyles, field_label, primary_button, quiet_button, secondary_button, service_logo, sheet,
+    solid, theme,
 };
 use labtether_ui_state::{ConnectField, hub_name};
 
 use super::Ui;
-use super::connect_form::{field, hint};
+use super::connect_form::{AUTH_CODE, field, hint};
+use super::frame::scroll_area;
 use super::parts::on_click;
 use crate::DesktopShell;
 use crate::clock::Clock;
@@ -34,67 +36,85 @@ impl DesktopShell {
         let hub = hub_name(&self.state.settings.hub_url).to_owned();
         let panel = match self.web.gate {
             Gate::Open => return None,
-            Gate::Asking { no_answer: false } => {
-                div().text_meta().child(format!("Connecting to {hub}"))
-            }
-            Gate::Asking { no_answer: true } => div()
-                .text_body()
-                .child(format!("No answer from {hub}. Trying again.")),
+            Gate::Asking { .. } => None,
             Gate::SignIn { ended } => {
                 let lead = if ended { "Your session ended." } else { "" };
-                let form = form(
+                let other = self.single_sign_on_button(&ui, cx);
+                Some(form(
                     &ui,
-                    "Sign in",
-                    lead,
+                    ("Sign in", lead),
                     fields(&ui),
-                    "Sign in",
-                    "Signing in",
+                    SIGN_IN,
+                    other,
                     cx,
-                );
-                form.children(self.single_sign_on_button(&ui, cx))
+                ))
             }
             Gate::Code => {
-                let label = "Code from your authenticator app, or a recovery code";
-                let code = field_label(label, ui.inputs.code.clone());
+                let code = field_label(AUTH_CODE, ui.inputs.code.clone());
                 let code = vec![field(&ui, ConnectField::Code, code)];
                 let back = quiet_button("sign-in-back", "Back")
                     .on_click(on_click(cx, |shell, window, cx| {
                         shell.back_to_password(window, cx)
                     }));
-                form(&ui, "Sign in", "", code, "Sign in", "Signing in", cx).child(back)
+                let back = div().flex().flex_col().child(back);
+                Some(form(&ui, ("Sign in", ""), code, SIGN_IN, Some(back), cx))
             }
-            Gate::Setup => form(
+            Gate::Setup => Some(form(
                 &ui,
-                "Create the first account",
-                "This Hub has no account yet.",
+                ("Create the first account", "This Hub has no account yet."),
                 self.setup_fields(&ui),
-                "Create account",
-                "Creating account",
+                ("Create account", "Creating account"),
+                None,
                 cx,
-            ),
+            )),
         };
+        // The page that loads this one has the same mark and line, so nothing jumps.
+        let line = match self.web.gate {
+            Gate::Asking { no_answer: false } => format!("Connecting to {hub}"),
+            Gate::Asking { no_answer: true } => format!("No answer from {hub}. Trying again."),
+            _ => hub,
+        };
+        let brand = div()
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .text_title()
+            .children(service_logo("LabTether", 28.0))
+            .child("LabTether");
+        let content = div()
+            .min_h_full()
+            .flex()
+            .flex_none()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(20.0))
+            .p(px(16.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(brand)
+                    .child(div().text_meta().text_center().child(line)),
+            )
+            .children(panel);
         let page = div()
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
             .size_full()
             .flex()
             .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(20.0))
-            .p(px(16.0))
             .bg(solid(theme().canvas))
             .font_family(self.font.clone())
             .text_body()
+            // A phone on its side is lower than the form.
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .child(div().text_title().child("LabTether"))
-                    .child(div().text_meta().child(hub)),
+                scroll_area("sign-in-page".to_owned())
+                    .pb(px(0.0))
+                    .child(content),
             )
-            .child(panel)
             .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &FocusPrevious, window, cx| window.focus_prev(cx)))
             .on_action(cx.listener(|shell, _: &SubmitConnection, window, cx| {
@@ -152,15 +172,18 @@ fn fields(ui: &Ui) -> Vec<Div> {
     ]
 }
 
+/// The words of the button, and the words while it works.
+const SIGN_IN: (&str, &str) = ("Sign in", "Signing in");
+
+/// `other` is a second way to go on, under the button.
 fn form(
     ui: &Ui,
-    title: &'static str,
-    lead: &'static str,
+    (title, lead): (&'static str, &'static str),
     fields: Vec<Div>,
-    send: &'static str,
-    sending: &'static str,
+    (send, sending): (&'static str, &'static str),
+    other: Option<Div>,
     cx: &Context<DesktopShell>,
-) -> Div {
+) -> Stateful<Div> {
     let button = if ui.state.connect_form.connecting {
         primary_button("sign-in", sending).opacity(0.6)
     } else {
@@ -168,12 +191,20 @@ fn form(
             shell.submit_sign_in(window, cx);
         }))
     };
-    let form = sheet()
+    let buttons = div()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .pt(px(4.0))
+        .child(button)
+        .children(other);
+    sheet()
         .key_context(CONNECT_CONTEXT)
         .id("sign-in-form")
         .role(Role::Form)
         .aria_label(title)
         .w_full()
+        .max_w(px(380.0))
         .p(px(24.0))
         .gap(px(16.0))
         .child(
@@ -187,12 +218,5 @@ fn form(
                 }),
         )
         .children(fields)
-        .child(div().flex().flex_col().pt(px(4.0)).child(button));
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(12.0))
-        .w_full()
-        .max_w(px(380.0))
-        .child(form)
+        .child(buttons)
 }

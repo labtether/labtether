@@ -232,7 +232,7 @@ fn appearance_button(is_light: bool, cx: &Context<DesktopShell>) -> Stateful<Div
         }))
 }
 
-fn scroll_area(id: String) -> Stateful<Div> {
+pub(super) fn scroll_area(id: String) -> Stateful<Div> {
     div()
         .id(gpui::SharedString::from(id))
         .flex()
