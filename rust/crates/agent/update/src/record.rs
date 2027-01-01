@@ -23,7 +23,15 @@ pub struct Outcome {
     pub at_unix: i64,
 }
 
-/// An update from the moment the new program is ready until it ended.
+/// The helper for Remote View, on a device that has it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HelperFiles {
+    pub old_sha256: String,
+    pub new_sha256: String,
+}
+
+/// An update from the moment the new program is ready until it ended. The earlier and the new
+/// agent both read it, so a later version may only add fields that can be missing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
     pub attempt: String,
@@ -33,6 +41,8 @@ pub struct Record {
     pub to: String,
     pub old_sha256: String,
     pub new_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub helper: Option<HelperFiles>,
     /// How often the new program was started.
     pub starts: u32,
     /// Why the new program gave up, written by itself.
@@ -79,7 +89,15 @@ impl Record {
 
 /// Removes everything of an update but the record of how it ended.
 pub fn clean(layout: &Layout) {
-    for path in [layout.part(), layout.new_program(), layout.previous()] {
+    // The earlier agent goes first: without it nothing goes back any more.
+    let paths = [
+        layout.previous(),
+        layout.previous_helper(),
+        layout.new_program(),
+        layout.new_helper(),
+        layout.part(),
+    ];
+    for path in paths {
         if let Err(err) = disk::remove(&path)
             && err.kind() != ErrorKind::NotADirectory
         {

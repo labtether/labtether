@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use crate::release_files::{check_folder, make_manifest, program_name, sign_folder};
 use crate::signing::ReleaseKey;
 use crate::{
-    AgentFile, AgentManifest, MANIFEST_NAME, SIGNATURE_NAME, SignatureFile, System, TrustError,
-    TrustedKeys, is_newer, verify,
+    AgentFile, AgentManifest, Kind, MANIFEST_NAME, SIGNATURE_NAME, SignatureFile, System,
+    TrustError, TrustedKeys, is_newer, verify,
 };
 
 fn trust(keys: &[&ReleaseKey]) -> TrustedKeys {
@@ -15,9 +15,10 @@ fn trust(keys: &[&ReleaseKey]) -> TrustedKeys {
 
 fn manifest(version: &str) -> Vec<u8> {
     let file = AgentFile {
+        kind: Kind::Agent,
         system: System::Linux,
         arch: "amd64".to_owned(),
-        name: program_name(version, System::Linux, "amd64"),
+        name: program_name(Kind::Agent, version, System::Linux, "amd64"),
         size: 5,
         sha256: "a".repeat(64),
     };
@@ -33,7 +34,9 @@ fn signed(manifest: &[u8], keys: &[&ReleaseKey]) -> Vec<u8> {
 /// in scripts/ci/test_release_names.py.
 #[test]
 fn programs_have_the_names_of_the_release() {
-    let name = |system, arch| program_name("v3.0.1", system, arch);
+    let name = |system, arch| program_name(Kind::Agent, "v3.0.1", system, arch);
+    let helper = program_name(Kind::ScreenHelper, "v3.0.1", System::Windows, "amd64");
+    assert_eq!(helper, "labtether-screen-helper-3.0.1-windows-amd64.exe");
     assert_eq!(
         [
             name(System::Linux, "amd64"),
@@ -158,9 +161,53 @@ fn a_list_with_wrong_entries_is_refused() {
     assert!(with(&|file| file.size = u64::MAX).is_err());
     assert!(with(&|file| file.sha256 = "A".repeat(64)).is_err());
     assert!(AgentManifest::new("3.0.1", vec![file.clone(), file]).is_err());
-    assert!(good.file_for(System::Linux, "x86_64").is_ok());
-    assert!(good.file_for(System::Linux, "aarch64").is_err());
-    assert!(good.file_for(System::Windows, "x86_64").is_err());
+    assert!(good.agent_for(System::Linux, "x86_64").is_ok());
+    assert!(good.agent_for(System::Linux, "aarch64").is_err());
+    assert!(good.agent_for(System::Windows, "x86_64").is_err());
+}
+
+/// Risk: LabTether adds a program, a system or a field to its releases one day, and every agent
+/// that is installed by then refuses them for ever.
+#[test]
+fn an_agent_leaves_out_what_it_does_not_know_yet() {
+    let mut list: serde_json::Value = serde_json::from_slice(&manifest("3.0.1")).unwrap();
+    let read = |list: &serde_json::Value| AgentManifest::from_json(list.to_string().as_bytes());
+    let known = read(&list).unwrap();
+
+    let entry = list["files"][0].clone();
+    let with = |changes: &[(&str, serde_json::Value)]| {
+        let mut entry = entry.clone();
+        entry["name"] = "another-name".into();
+        for (key, value) in changes {
+            entry[*key] = value.clone();
+        }
+        let mut list = list.clone();
+        list["files"].as_array_mut().unwrap().push(entry);
+        list
+    };
+    let later = [
+        with(&[("kind", "tray".into()), ("size", "many".into())]),
+        with(&[("system", "haiku".into())]),
+        with(&[("arch", "riscv64".into())]),
+    ];
+    for list in later {
+        assert_eq!(read(&list).as_ref(), Ok(&known), "{list}");
+    }
+    // What it knows has to be right, and an entry without a kind says nothing.
+    assert!(
+        read(&with(&[
+            ("kind", "screen-helper".into()),
+            ("size", "many".into())
+        ]))
+        .is_err()
+    );
+    assert!(read(&with(&[("kind", 7.into()), ("arch", "arm64".into())])).is_err());
+
+    list["files"][0]["compressed"] = true.into();
+    list["notes"] = "new".into();
+    assert_eq!(read(&list), Ok(known));
+    list["schema"] = 2.into();
+    assert!(read(&list).is_err());
 }
 
 struct Folder(PathBuf);
@@ -187,15 +234,21 @@ fn signs_only_programs_that_match_the_list_and_carry_the_key() {
     let folder = Folder::new("sign");
     let key = ReleaseKey::generate().unwrap();
     let trusted = trust(&[&key]);
-    let program = folder
-        .0
-        .join(program_name("v3.0.1", System::Windows, "amd64"));
+    let program = folder.0.join(program_name(
+        Kind::Agent,
+        "v3.0.1",
+        System::Windows,
+        "amd64",
+    ));
     let content = format!("program {} end", key.public().line());
     fs::write(&program, &content).unwrap();
+    // It checks nothing, so it has no key.
+    let helper = program_name(Kind::ScreenHelper, "v3.0.1", System::Windows, "amd64");
+    fs::write(folder.0.join(&helper), "helper").unwrap();
     fs::write(folder.0.join("other.txt"), "left alone").unwrap();
     let write_list = || {
         let list = make_manifest(&folder.0, "v3.0.1").unwrap();
-        assert_eq!(list.files().len(), 1);
+        assert_eq!(list.files().len(), 2);
         fs::write(folder.0.join(MANIFEST_NAME), list.to_json()).unwrap();
     };
     write_list();
@@ -205,6 +258,10 @@ fn signs_only_programs_that_match_the_list_and_carry_the_key() {
     let json = serde_json::to_vec(&file).unwrap();
     fs::write(folder.0.join(SIGNATURE_NAME), json).unwrap();
     assert!(check_folder(&folder.0, "v3.0.1", &trusted).is_ok());
+
+    fs::write(folder.0.join(&helper), "another").unwrap();
+    assert!(check_folder(&folder.0, "v3.0.1", &trusted).is_err());
+    fs::write(folder.0.join(&helper), "helper").unwrap();
 
     let stranger = trust(&[&ReleaseKey::generate().unwrap()]);
     assert!(sign_folder(&folder.0, "v3.0.1", &keys, &stranger).is_err());

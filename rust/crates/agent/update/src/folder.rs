@@ -47,7 +47,9 @@ mod system {
 
     pub fn check(layout: &Layout) -> Result<(), String> {
         let account = rustix::process::geteuid().as_raw();
-        for path in layout.program().ancestors() {
+        let helper = layout.has_helper().then(|| layout.helper());
+        let helper = helper.iter().map(std::path::PathBuf::as_path);
+        for path in layout.program().ancestors().chain(helper) {
             let meta = fs::metadata(path)
                 .map_err(|_| format!("The agent cannot read {}.", path.display()))?;
             if !is_closed(&meta, account) {

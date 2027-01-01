@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use data_encoding::HEXLOWER;
 use labtether_release_trust::signing::ReleaseKey;
 use labtether_release_trust::{
-    AgentFile, AgentManifest, SignatureFile, System, TrustError, TrustedKeys, this_arch,
+    AgentFile, AgentManifest, Kind, SignatureFile, System, TrustError, TrustedKeys, this_arch,
 };
 use sha2::{Digest, Sha256};
 
@@ -12,6 +12,8 @@ use crate::guard::{Decision, MAX_STARTS, decide};
 use crate::stage::make_ready;
 use crate::trial::{Start, confirm, give_up, look};
 use crate::*;
+
+mod both_programs;
 
 const OLD: &str = "3.0.0";
 const NEW: &str = "3.0.1";
@@ -130,8 +132,8 @@ impl Device {
         offer: &Offer,
         parts: Vec<Result<Vec<u8>, String>>,
     ) -> Result<(), String> {
-        let mut parts = Parts(parts.into_iter());
-        make_ready(&self.layout, offer, OLD, "a1", &mut parts).await
+        let mut release = Served(vec![parts]);
+        make_ready(&self.layout, offer, OLD, "a1", &mut release).await
     }
 
     /// With the new program ready, as the agent leaves it when it stops.
@@ -145,11 +147,7 @@ impl Device {
 
     /// The version that the service would start now.
     fn runs(&self) -> &'static str {
-        let installed = fs::read(self.layout.program()).expect("the device has no agent");
-        [OLD, NEW]
-            .into_iter()
-            .find(|version| installed == program(version))
-            .expect("the agent is damaged")
+        version_at(self.layout.program()).expect("the device has no agent")
     }
 
     /// What the service does before each start.
@@ -176,12 +174,37 @@ impl Device {
 
     fn leftovers(&self) -> Vec<PathBuf> {
         let layout = &self.layout;
-        let paths = [layout.part(), layout.new_program(), layout.previous()];
+        let paths = [
+            layout.part(),
+            layout.new_program(),
+            layout.previous(),
+            layout.new_helper(),
+            layout.previous_helper(),
+        ];
         paths.into_iter().filter(|path| path.exists()).collect()
     }
 }
 
-struct Parts(std::vec::IntoIter<Result<Vec<u8>, String>>);
+fn version_at(path: &std::path::Path) -> Option<&'static str> {
+    let installed = fs::read(path).ok()?;
+    let version = [OLD, NEW].into_iter().find(|v| installed == program(v));
+    Some(version.expect("the program is damaged"))
+}
+
+type Part = Result<Vec<u8>, String>;
+
+/// The downloads in the order in which the agent asks for them.
+struct Served(Vec<Vec<Part>>);
+
+impl Release for Served {
+    type Download = Parts;
+
+    async fn open(&mut self, _file: &AgentFile) -> Result<Parts, String> {
+        Ok(Parts(self.0.remove(0).into_iter()))
+    }
+}
+
+struct Parts(std::vec::IntoIter<Part>);
 
 impl Chunks for Parts {
     async fn next(&mut self) -> Result<Option<impl AsRef<[u8]>>, String> {
@@ -189,16 +212,22 @@ impl Chunks for Parts {
     }
 }
 
+fn file(kind: Kind, content: &[u8]) -> AgentFile {
+    AgentFile {
+        kind,
+        system: System::this().unwrap(),
+        arch: this_arch().to_owned(),
+        name: format!("{kind:?}"),
+        size: content.len() as u64,
+        sha256: HEXLOWER.encode(&Sha256::digest(content)),
+    }
+}
+
 fn offer(content: &[u8]) -> Offer {
     Offer {
         version: NEW.to_owned(),
-        file: AgentFile {
-            system: System::this().unwrap(),
-            arch: this_arch().to_owned(),
-            name: PROGRAM_NAME.to_owned(),
-            size: content.len() as u64,
-            sha256: HEXLOWER.encode(&Sha256::digest(content)),
-        },
+        file: file(Kind::Agent, content),
+        helper: None,
     }
 }
 
@@ -399,6 +428,8 @@ async fn a_service_without_the_update_step_is_reported() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_folder_that_others_can_change_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+
     use crate::folder::is_closed_for;
     const ROOT: u32 = 0;
     assert!(is_closed_for((ROOT, ROOT, 0o755), ROOT));
@@ -410,9 +441,9 @@ async fn a_folder_that_others_can_change_is_refused() {
     assert!(!is_closed_for((ROOT, ROOT, 0o1777), ROOT), "/tmp");
     assert!(!is_closed_for((1000, ROOT, 0o755), ROOT), "another owner");
 
-    // The temporary folder of this test is such a folder.
     let device = Device::new("open");
-    let mut parts = Parts(vec![Ok(program(NEW))].into_iter());
+    fs::set_permissions(&device.root, fs::Permissions::from_mode(0o777)).unwrap();
+    let mut parts = Served(vec![vec![Ok(program(NEW))]]);
     let wanted = offer(&program(NEW));
     let err = stage(&device.layout, &wanted, OLD, "a1", &mut parts)
         .await

@@ -367,17 +367,13 @@ cmd_seal_archives() {
     name="$(basename "${dir}")"
     tar -C "${dir}" -czf "sealed-candidate/${name}-${VERSION}.tar.gz" .
   done
-  # What agents download when they update themselves, with its signature.
-  cp dist/agent/labtether-agent-rs-* dist/agent/agent-manifest.json sealed-candidate/
+  # What agents download when they update themselves, with its signature. The installers take
+  # the same files.
+  cp dist/agent/labtether-agent-rs-* dist/agent/labtether-screen-helper-* \
+    dist/agent/agent-manifest.json sealed-candidate/
   if [[ "${SIGN:-false}" == "true" ]]; then
     cp dist/agent/agent-manifest.json.sig sealed-candidate/
   fi
-  # Optional Remote View helper binaries for desktop/GUI installs.
-  local helper_prefix="sealed-candidate/labtether-screen-helper-${VERSION#v}"
-  cp dist/rust-linux-amd64/labtether-screen-helper "${helper_prefix}-linux-amd64"
-  cp dist/rust-linux-arm64/labtether-screen-helper "${helper_prefix}-linux-arm64"
-  cp dist/rust-darwin-universal/labtether-screen-helper "${helper_prefix}-macos-universal"
-  cp dist/rust-windows-amd64/labtether-screen-helper.exe "${helper_prefix}-windows-amd64.exe"
   "${SCRIPT_DIR}/seal-v3-compose.sh"
   repo="$(echo "${REPO_LOWER}" | tr '[:upper:]' '[:lower:]')"
   LABTETHER_RUST_ROOT="${PWD}/rust" xtask seal-candidate \

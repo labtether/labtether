@@ -11,9 +11,9 @@ use labtether_hub_core::operations::{
     UpdatePlanner,
 };
 use labtether_protocol::{AGENT_STAYED_BUSY, HeartbeatData};
-use labtether_release_trust::System;
 use labtether_release_trust::release_files::{make_manifest, program_name, sign_folder};
 use labtether_release_trust::signing::ReleaseKey;
+use labtether_release_trust::{Kind, System};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tokio::time::{sleep, timeout};
@@ -44,7 +44,7 @@ impl Folder {
 
     fn program(&self) -> PathBuf {
         self.release()
-            .join(program_name(NEW, System::Linux, "amd64"))
+            .join(program_name(Kind::Agent, NEW, System::Linux, "amd64"))
     }
 }
 
@@ -68,6 +68,8 @@ impl Hub {
         let key = ReleaseKey::generate().unwrap();
         let program = format!("a program with {}", key.public().line());
         std::fs::write(folder.program(), program).unwrap();
+        let helper = program_name(Kind::ScreenHelper, NEW, System::Linux, "amd64");
+        std::fs::write(folder.release().join(helper), "the helper").unwrap();
         let own = TrustedKeys::parse(&key.public().line()).unwrap();
         let manifest = make_manifest(&folder.release(), NEW).unwrap();
         std::fs::write(
@@ -302,6 +304,14 @@ async fn only_the_signed_release_is_handed_out() {
     let refused = hub.update(&["nas01"]).await.unwrap_err();
     assert_eq!(refused, "The release has no signature of LabTether.");
     assert!(!hub.updates.releases().describe().ready);
+
+    let hub = Hub::new(None).await;
+    hub.device("nas01", "on", true).await;
+    let helper = program_name(Kind::ScreenHelper, NEW, System::Linux, "amd64");
+    let served = hub.updates.releases().clone();
+    served.prepare(System::Linux).await.unwrap();
+    let (path, _) = served.program_named(&helper).await.unwrap().unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), b"the helper");
 
     let hub = Hub::new(None).await;
     hub.device("nas01", "on", true).await;
