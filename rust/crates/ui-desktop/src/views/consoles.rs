@@ -1,11 +1,12 @@
 //! Saved IPMI 2.0 Serial over LAN (SOL) BMCs and Agent local hardware serial consoles:
 //! their list in Settings, and their record form.
 
-use gpui::{Context, Div, InteractiveElement, IntoElement, ParentElement, Styled, div, px};
-use labtether_client_core::consoles::{ConsoleKind, ConsoleRecord};
+use gpui::{Context, Div, InteractiveElement, IntoElement, ParentElement, Styled, px};
+use labtether_client_core::consoles::{ConsoleKind, ConsoleRecord, DEFAULT_IPMI_PORT};
 use labtether_client_core::record_edits::RecordKind as Kind;
 use labtether_ui_kit::{
-    empty_state, note, secondary_button, section, section_title, sheet, small, tall_row, two_lines,
+    Icon, Tone, empty_state, icon_tile, note, secondary_button, section, section_title, sheet,
+    small, tall_row, two_lines,
 };
 use labtether_ui_state::forms::records::{
     BAUD_RATES, CIPHER_SUITES, ConsoleForm, RecordKind, Slot,
@@ -36,7 +37,7 @@ pub(super) fn list(ui: &Ui, cx: &Context<DesktopShell>) -> Option<Div> {
     } else if state.has_loaded(Page::Settings) {
         sheet().child(empty_state(
             "No consoles yet",
-            "IPMI 2.0 Serial over LAN BMCs and Agent hardware serial ports",
+            "IPMI Serial over LAN, and serial ports of devices",
         ))
     } else {
         sheet().child(note("Loading"))
@@ -62,32 +63,26 @@ fn row(ui: &Ui, console: &ConsoleRecord, cx: &Context<DesktopShell>) -> impl Int
         .build();
     tall_row(format!("console-row-{id}"))
         .py(px(6.0))
+        .child(icon_tile(Icon::Terminal, 32.0, Tone::Neutral))
         .child(two_lines(console.name.clone(), detail))
-        .child(div().flex_1())
         .children(menu)
 }
 
+/// "IPMI SOL", and where it is: "192.0.2.50", or "/dev/ttyUSB0 on pve02".
 pub(super) fn console_summary(ui: &Ui, console: &ConsoleRecord) -> String {
+    let kind = console.kind.label();
     match console.kind {
-        ConsoleKind::IpmiSol => format!(
-            "{}{DOT}{}:{} ({})",
-            console.kind.label(),
-            console.host,
-            console.port,
-            console.username
-        ),
+        ConsoleKind::IpmiSol if console.port == DEFAULT_IPMI_PORT => {
+            format!("{kind}{DOT}{}", console.host)
+        }
+        ConsoleKind::IpmiSol => format!("{kind}{DOT}{}:{}", console.host, console.port),
         ConsoleKind::Serial => {
             let device = console
                 .asset_id
                 .as_deref()
-                .map(|id| ui.state.device_name(id))
-                .unwrap_or("Unknown device");
-            format!(
-                "{}{DOT}{} @ {} baud ({device})",
-                console.kind.label(),
-                console.device_path,
-                console.baud_rate
-            )
+                .map_or("an unknown device", |id| ui.state.device_name(id));
+            let (path, baud) = (&console.device_path, console.baud_rate);
+            format!("{kind}{DOT}{path} on {device}{DOT}{baud} baud")
         }
     }
 }
@@ -123,11 +118,7 @@ impl View<'_, '_> {
                     .child(self.text(Field::Address))
                     .child(self.text(Field::Port))
                     .child(self.text(Field::Username))
-                    .child(
-                        self.text(Field::Password).child(meaning(
-                            "Stored encrypted with the Hub key. RMCP+ uses Suite 17 (SHA-256) with fallback to Suite 3.",
-                        )),
-                    )
+                    .child(self.text(Field::Password))
                     .child(suite)
                     .child(self.list(Slot::Device, "Linked device (optional)", "None"))
             }
@@ -144,9 +135,10 @@ impl View<'_, '_> {
                     .children(kind)
                     .child(self.text(Field::Name))
                     .child(self.list(Slot::Device, "Device", "Choose a device"))
-                    .child(self.text(Field::DevicePath).child(meaning(
-                        "Hardware serial port on the agent host, such as /dev/ttyUSB0, /dev/ttyS0, /dev/cu.*, or COM3.",
-                    )))
+                    .child(
+                        self.text(Field::DevicePath)
+                            .child(meaning("Such as /dev/ttyUSB0, /dev/cu.usbserial or COM3.")),
+                    )
                     .child(baud)
             }
         }
