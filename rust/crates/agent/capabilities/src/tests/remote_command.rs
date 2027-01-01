@@ -11,10 +11,11 @@ use labtether_protocol::Message;
 use serde_json::{Value, json};
 
 use super::fakebin::{FakeBin, serial};
-use crate::remote_command::{
-    DEFAULT_COMMAND_TIMEOUT, MAX_COMMAND_OUTPUT_BYTES, MAX_REMOTE_COMMAND_TIMEOUT, handle,
+use crate::device_command::{
+    DEFAULT_COMMAND_TIMEOUT, MAX_COMMAND_OUTPUT_BYTES, MAX_REMOTE_COMMAND_TIMEOUT,
     remote_command_timeout,
 };
+use crate::remote_command::handle;
 
 fn ctx(token: Option<&str>) -> RequestContext {
     RequestContext {

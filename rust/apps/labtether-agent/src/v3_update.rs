@@ -12,6 +12,7 @@ use labtether_agent_core::v3_loop::{
     V3Terminals,
 };
 use labtether_agent_core::ws_transport::{AgentCommandReply, WsTransportConfig};
+use labtether_agent_security::CommandStop;
 use labtether_agent_update::trial::{self, Start, Watch};
 use labtether_agent_update::{
     Layout, Mode, Outcome, SERVICE_VARIABLE, Service, Standing, Wanted, abandon, fetch,
@@ -349,13 +350,17 @@ struct Commands<E> {
 
 impl<E: V3CommandExecutor> V3CommandExecutor for Commands<E> {
     fn execute(&self, command: CommandRequestData) -> AgentCommandReply {
+        self.execute_until(command, &CommandStop::default())
+    }
+
+    fn execute_until(&self, command: CommandRequestData, stop: &CommandStop) -> AgentCommandReply {
         let argument = command
             .command
             .strip_prefix(COMMAND)
             .and_then(|rest| rest.strip_prefix(':'));
         let Some(argument) = argument else {
             return match self.shared.begin_work() {
-                Some(_until_answered) => self.inner.execute(command),
+                Some(_until_answered) => self.inner.execute_until(command, stop),
                 None => failed(RESTARTS),
             };
         };

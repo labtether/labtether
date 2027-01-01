@@ -17,6 +17,7 @@ use super::*;
 
 mod credential;
 mod logs;
+mod stop;
 
 const TEST_TOKEN: &str = "tok-example-v3-loop";
 

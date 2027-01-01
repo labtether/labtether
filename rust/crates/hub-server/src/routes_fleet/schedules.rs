@@ -3,6 +3,7 @@
 use std::sync::PoisonError;
 
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use labtether_client_core::hub_records::ScheduleRun;
@@ -11,11 +12,11 @@ use labtether_hub_db::unix_now;
 
 use crate::access;
 use crate::edits::Versioned;
-use crate::http_util::finish_or_continue;
+use crate::http_util::finish_within;
 
 use super::models::{ActionStep, ScheduleRecord};
 use super::ownership::caller_ownership;
-use super::runs::{FAILED, RUNNING, SUCCEEDED, StepsDone};
+use super::runs::{FAILED, RUN_ANSWER_WITHIN, RUNNING, SUCCEEDED, StepsDone};
 use super::schedule_edit::with_next_run;
 use super::{ApiError, FleetApiState, pg_sync, require_bearer};
 
@@ -88,6 +89,8 @@ pub(super) async fn run_schedule_now(
     State(state): State<FleetApiState>,
     Path(id): Path<String>,
     headers: HeaderMap,
+    // Read to its end. Otherwise the connection can close in the middle of a long answer.
+    _body: Bytes,
 ) -> Result<Json<ScheduleRun>, ApiError> {
     require_bearer(&state, &headers)?;
     let still_running = ScheduleRun {
@@ -97,7 +100,7 @@ pub(super) async fn run_schedule_now(
     };
     let actor = access::actor();
     let work = async move { state.run_schedule(&id, &actor).await };
-    let Some(result) = finish_or_continue(work).await? else {
+    let Some(result) = finish_within(RUN_ANSWER_WITHIN, work).await? else {
         return Ok(Json(still_running));
     };
     result.map(Json)
@@ -196,10 +199,13 @@ impl FleetApiState {
             );
         }
         drop(groups_stay);
-        let detail = error.unwrap_or_default();
+        let detail = match &result {
+            Ok(done) => &done.brief,
+            Err(err) => err.message(),
+        };
         let audit = &self.audit;
         audit
-            .record_for(actor, "schedule.run", id, status, &detail)
+            .record_for(actor, "schedule.run", id, status, detail)
             .await;
         let done = result?;
         match done.error {

@@ -4,6 +4,7 @@
 |---|---|
 | [Set up LabTether](../rust/docs/set-up-labtether.md) | From an empty folder to the first device |
 | [v3 deployment and operations](../rust/docs/v3-cutover-guide.md) | Certificates, backup and restore, the encryption key, notifications, agents, updates, CLI |
+| [Commands on devices](../rust/docs/commands-on-devices.md) | What actions and schedules may run on a device, and how to allow more |
 | [Move from LabTether 2.0](../rust/docs/move-from-2.0.md) | Bring the data of a 2.0 Hub to v3, and go back |
 | [Sign-in](../rust/docs/sign-in.md) | Two-factor sign-in, single sign-on, sign-in calls for client apps |
 | [Device logs](../rust/docs/device-logs.md) | What the Logs page collects, what stays private, how to turn it off |

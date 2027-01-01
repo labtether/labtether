@@ -11,6 +11,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use labtether_agent_capabilities::DeviceCommands;
 use labtether_agent_config::files::{
     MAX_CA_FILE_BYTES, MAX_SECRET_FILE_BYTES, read_bounded, read_trimmed,
 };
@@ -291,11 +292,12 @@ impl V3HeartbeatProvider for HostHeartbeatProvider {
 }
 
 /// Runs the v3 post-quantum WebSocket agent loop until `shutdown` signals true.
-/// `actions` carries out the device commands, `status` keeps the file
+/// `actions` carries out the fixed requests of the Hub, `commands` what people write, and `status` keeps the file
 /// `labtether-agent-rs status` reads.
 pub async fn run_v3(
     mut cfg: V3RuntimeConfig,
     actions: HubActions,
+    commands: DeviceCommands,
     status: StatusFile,
     updates: AgentUpdates,
     shutdown: watch::Receiver<bool>,
@@ -316,12 +318,8 @@ pub async fn run_v3(
         .with_stacks(stacks.clone());
     let heartbeat = Arc::new(updates.heartbeat(heartbeat));
     let looking_for_stacks = stacks.map(|stacks| tokio::spawn(watch_stacks(stacks)));
-    let executor = Arc::new(updates.commands(HostCommandExecutor::new(
-        cfg.transport.hostname.clone(),
-        cfg.version.clone(),
-        actions,
-        screen.clone(),
-    )));
+    let executor =
+        Arc::new(updates.commands(HostCommandExecutor::new(commands, actions, screen.clone())));
     let looking = screen.map(|screen| tokio::spawn(screen.watch()));
     let (link, events) = mpsc::unbounded_channel();
     let writer = tokio::spawn(status.follow(updates.follow(events)));

@@ -3902,6 +3902,7 @@ version = "3.0.0-rc.1"
 dependencies = [
  "labtether-agent-config",
  "labtether-agent-platform",
+ "labtether-agent-windows-sys",
  "portable-pty",
  "serde",
  "serde_json",

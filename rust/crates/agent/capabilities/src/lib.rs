@@ -17,6 +17,7 @@ mod commands;
 mod connectors;
 #[cfg(target_os = "linux")]
 mod cron;
+mod device_command;
 mod disks;
 mod docker;
 mod files;
@@ -55,6 +56,7 @@ use labtether_agent_core::Features;
 use labtether_agent_core::v3_loop::{V3FileService, V3LogReader, V3StackService, V3Terminals};
 
 pub use commands::Commands;
+pub use device_command::DeviceCommands;
 pub use docker::test_endpoint as test_docker_endpoint;
 
 /// One registration function per page that needs no command rules.

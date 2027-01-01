@@ -95,7 +95,12 @@ impl DesktopShell {
                             }
                         };
                         let reports = &mut self.state.automation.reports;
-                        reports.insert(target.id.clone(), report);
+                        if matches!(report.status, RunStatus::Queued | RunStatus::Running) {
+                            // The Hub does not send the end of this run later.
+                            reports.remove(&target.id);
+                        } else {
+                            reports.insert(target.id.clone(), report);
+                        }
                         news
                     }
                 }

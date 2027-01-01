@@ -185,6 +185,17 @@ $installer = Invoke-RestMethod https://raw.githubusercontent.com/labtether/labte
 & ([scriptblock]::Create($installer)) -HubUrl https://192.0.2.10:8444 -CaFingerprint "2cf2 4dba ... 938b 9824"
 ```
 
+### Commands that you allowed
+
+Actions and schedules move, but what a device may run is set on the device. Without a setting the v3 agent allows the same commands as the 2.0 agent did. If you had your own lists, copy their lines into the new `agent.env` and restart the agent. On Linux:
+
+```bash
+sudo grep -E '^LABTETHER_(SHELL_COMMAND|EXEC)_' /etc/labtether-2.0/agent.env | sudo tee -a /etc/labtether/agent.env
+sudo systemctl restart labtether-agent-rs
+```
+
+The lists and their limits are in [Commands on devices](commands-on-devices.md).
+
 ### Check it
 
 The device is listed once on the Devices page, with its old name and the status Online. If it is there twice, the new agent has another ID: put the right one in `LABTETHER_ASSET_ID` in `agent.env`, and run the installer again with a new token.
