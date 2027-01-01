@@ -264,6 +264,8 @@ pub(super) async fn asset_package_action(
     } else {
         names.join(", ")
     };
+    let device = std::slice::from_ref(&asset.asset_id);
+    state.fleet.check_updates_allowed(device)?;
     let changes = state.package_changes.clone();
     changes.begin(&asset, &act, &names)?;
     let change = DeviceChange {

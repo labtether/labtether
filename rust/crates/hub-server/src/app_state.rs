@@ -310,7 +310,8 @@ impl AppState {
         )
         .with_pg(pg.clone())
         .with_devices(devices.clone())
-        .with_audit(audit.clone());
+        .with_audit(audit.clone())
+        .with_fleet(fleet.clone());
         let notifications = Notifications::new(NotificationParts {
             pg: pg.clone(),
             key: key.clone(),
