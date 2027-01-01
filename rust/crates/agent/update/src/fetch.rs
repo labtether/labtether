@@ -4,9 +4,9 @@ use std::time::Duration;
 
 use labtether_agent_core::ws_transport::WsTransportConfig;
 use labtether_agent_core::ws_transport::download::{Bytes, Download};
-use labtether_release_trust::{MAX_MANIFEST_BYTES, MAX_SIGNATURE_BYTES, TrustedKeys};
+use labtether_release_trust::{AgentFile, MAX_MANIFEST_BYTES, MAX_SIGNATURE_BYTES, TrustedKeys};
 
-use crate::stage::Chunks;
+use crate::stage::{Chunks, Release};
 use crate::{Layout, Offer, Wanted, accept_offer, stage};
 
 const FOLDER: &str = "update";
@@ -14,9 +14,20 @@ const FOLDER: &str = "update";
 const STALL: Duration = Duration::from_secs(30);
 const WHOLE_LIMIT: Duration = Duration::from_secs(20 * 60);
 
-struct FromHub(Download);
+struct FromHub<'a>(&'a WsTransportConfig);
 
-impl Chunks for FromHub {
+impl Release for FromHub<'_> {
+    type Download = Part;
+
+    async fn open(&mut self, file: &AgentFile) -> Result<Part, String> {
+        let path = format!("{FOLDER}/files/{}", file.name);
+        Download::open(self.0, &path).await.map(Part)
+    }
+}
+
+struct Part(Download);
+
+impl Chunks for Part {
     async fn next(&mut self) -> Result<Option<impl AsRef<[u8]>>, String> {
         let next: Option<Bytes> = self.0.next(STALL).await?;
         Ok(next)
@@ -35,7 +46,7 @@ pub async fn offer(
     accept_offer(&manifest, &signature, keys, running, wanted)
 }
 
-/// Downloads the program of an accepted release and makes the update ready.
+/// Downloads the programs of an accepted release and makes the update ready.
 pub async fn download_and_stage(
     hub: &WsTransportConfig,
     layout: &Layout,
@@ -43,11 +54,8 @@ pub async fn download_and_stage(
     running: &str,
     attempt: &str,
 ) -> Result<(), String> {
-    let work = async {
-        let path = format!("{FOLDER}/files/{}", offer.file.name);
-        let mut download = FromHub(Download::open(hub, &path).await?);
-        stage(layout, offer, running, attempt, &mut download).await
-    };
+    let mut release = FromHub(hub);
+    let work = stage(layout, offer, running, attempt, &mut release);
     tokio::time::timeout(WHOLE_LIMIT, work)
         .await
         .unwrap_or_else(|_| {

@@ -11,7 +11,7 @@ const UNIT: &str = "labtether-agent-rs.service";
 const UNIT_FILE: &str = "/etc/systemd/system/labtether-agent-rs.service";
 const PLIST_FILE: &str = "/Library/LaunchDaemons/com.labtether.agent.plist";
 const LAUNCHD_LABEL: &str = "system/com.labtether.agent";
-const WINDOWS_SERVICE: &str = "LabTetherAgent";
+pub(crate) const WINDOWS_SERVICE: &str = "LabTetherAgent";
 /// The word in a legacy service/task that has the update step.
 const STEP: &str = "start-guard";
 
@@ -99,18 +99,7 @@ fn restart_windows_service() -> Result<(), String> {
 /// in its trailing arguments (after the executable path).
 #[cfg_attr(not(any(test, target_os = "windows")), allow(dead_code))]
 pub(crate) fn is_windows_service_bin_path(bin_path: &str) -> bool {
-    let trimmed = bin_path.trim_start();
-    let rest = if let Some(after_open) = trimmed.strip_prefix('"') {
-        let Some((_, tail)) = after_open.split_once('"') else {
-            return false;
-        };
-        tail
-    } else {
-        match trimmed.split_once(char::is_whitespace) {
-            Some((_, tail)) => tail,
-            None => return false,
-        }
-    };
+    let (_, rest) = crate::start::split(bin_path);
     let args: Vec<&str> = rest.split_whitespace().collect();
     args.windows(2)
         .any(|pair| pair[0].eq_ignore_ascii_case("service") && pair[1].eq_ignore_ascii_case("run"))

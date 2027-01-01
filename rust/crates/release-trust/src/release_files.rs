@@ -9,30 +9,38 @@ use sha2::{Digest, Sha256};
 
 use crate::signing::ReleaseKey;
 use crate::{
-    AgentFile, AgentManifest, MANIFEST_NAME, MAX_MANIFEST_BYTES, SIGNATURE_NAME, SignatureFile,
-    System, TrustedKeys, plain_version, verify,
+    AgentFile, AgentManifest, Kind, MANIFEST_NAME, MAX_MANIFEST_BYTES, SIGNATURE_NAME,
+    SignatureFile, System, TrustedKeys, plain_version, verify,
 };
 
-const NAME_PREFIX: &str = "labtether-agent-rs";
+const KINDS: [Kind; 2] = [Kind::Agent, Kind::ScreenHelper];
+
+fn prefix(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Agent => "labtether-agent-rs",
+        Kind::ScreenHelper => "labtether-screen-helper",
+    }
+}
 
 /// `labtether-agent-rs-3.0.1-linux-amd64`, with `.exe` for Windows.
-pub fn program_name(version: &str, system: System, arch: &str) -> String {
+pub fn program_name(kind: Kind, version: &str, system: System, arch: &str) -> String {
     let version = plain_version(version);
     let (system, end) = match system {
         System::Linux => ("linux", ""),
         System::MacOs => ("macos", ""),
         System::Windows => ("windows", ".exe"),
     };
-    format!("{NAME_PREFIX}-{version}-{system}-{arch}{end}")
+    format!("{}-{version}-{system}-{arch}{end}", prefix(kind))
 }
 
-fn system_and_arch(name: &str, version: &str) -> Option<(System, String)> {
-    let start = format!("{NAME_PREFIX}-{}-", plain_version(version));
+fn what_it_is(name: &str, version: &str) -> Option<(Kind, System, String)> {
+    let kind = KINDS.into_iter().find(|k| name.starts_with(prefix(*k)))?;
+    let start = format!("{}-{}-", prefix(kind), plain_version(version));
     let rest = name.strip_prefix(&start)?;
     let rest = rest.strip_suffix(".exe").unwrap_or(rest);
     let (system, arch) = rest.split_once('-')?;
     let system = System::parse(system)?;
-    (program_name(version, system, arch) == name).then(|| (system, arch.to_owned()))
+    (program_name(kind, version, system, arch) == name).then(|| (kind, system, arch.to_owned()))
 }
 
 /// Lists the agent programs of `version` in `folder`. Other files are not touched.
@@ -43,9 +51,10 @@ pub fn make_manifest(folder: &Path, version: &str) -> Result<AgentManifest, Stri
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
-        if let Some((system, arch)) = system_and_arch(&name, version) {
+        if let Some((kind, system, arch)) = what_it_is(&name, version) {
             let (size, sha256) = measure(&entry.path())?;
             files.push(AgentFile {
+                kind,
                 system,
                 arch,
                 name,
@@ -78,7 +87,7 @@ fn measure(path: &Path) -> Result<(u64, String), String> {
 }
 
 /// Signs the manifest in `folder` with each of `keys`, after checking that it describes the
-/// programs beside it, that agents trust the keys, and that every program trusts them too.
+/// programs beside it, that agents trust the keys, and that every agent in it trusts them too.
 pub fn sign_folder(
     folder: &Path,
     version: &str,
@@ -96,7 +105,9 @@ pub fn sign_folder(
         if !trusted.iter().any(|known| known == key.public()) {
             return Err(format!("Key {id} is not in trusted-keys.txt."));
         }
-        for program in programs.files() {
+        // Only the agent checks signatures, also for its helper.
+        let agents = programs.files().iter();
+        for program in agents.filter(|file| file.kind == Kind::Agent) {
             let content = fs::read(folder.join(&program.name)).map_err(|err| at(folder, &err))?;
             if !contains(&content, key.public().line().as_bytes()) {
                 return Err(format!("{} was built without key {id}.", program.name));

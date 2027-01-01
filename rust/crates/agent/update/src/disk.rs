@@ -7,6 +7,17 @@ use std::path::{Path, PathBuf};
 use data_encoding::HEXLOWER;
 use sha2::{Digest, Sha256};
 
+/// Every change on the disk passes here first. A test lets the power fail at any of them.
+#[cfg(not(test))]
+fn step() -> io::Result<()> {
+    Ok(())
+}
+
+#[cfg(test)]
+pub mod power;
+#[cfg(test)]
+use power::step;
+
 pub fn sha256_of(path: &Path) -> io::Result<String> {
     let mut file = File::open(path)?;
     let mut hash = Sha256::new();
@@ -22,6 +33,7 @@ pub fn sha256_of(path: &Path) -> io::Result<String> {
 /// A new file that only this account can read, write and run. A file of that name is replaced.
 pub fn create_private(path: &Path) -> io::Result<File> {
     remove(path)?;
+    step()?;
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -31,20 +43,23 @@ pub fn create_private(path: &Path) -> io::Result<File> {
 
 /// Renames `from` over `to`, and makes sure the rename itself is on the disk.
 pub fn put_in_place(from: &Path, to: &Path) -> io::Result<()> {
+    step()?;
     fs::rename(from, to)?;
     flush_folder(to)
 }
 
-/// Puts the program `from` in the place of `program`, which the helper for Remote View may still
-/// run. Windows then does not let anybody replace the file, but it can move to `folder`.
+/// Puts the program `from` in the place of `program`, which may still run. Windows then does not
+/// let anybody replace the file, but it can move to `folder`.
 pub fn swap_program(from: &Path, program: &Path, folder: &Path) -> io::Result<()> {
     match put_in_place(from, program) {
         Err(_) if cfg!(windows) => {}
         done => return done,
     }
     let aside = free_name(folder)?;
+    step()?;
     fs::rename(program, &aside)?;
     // After a power loss here there is no program, and the guard puts the earlier one back.
+    step()?;
     fs::rename(from, program).inspect_err(|_| {
         let _ = fs::rename(&aside, program);
     })
@@ -81,9 +96,17 @@ pub fn write_whole(path: &Path, part: &Path, bytes: &[u8]) -> io::Result<()> {
 /// Copies a program and flushes the copy. The copy keeps the original's permissions.
 pub fn copy_program(from: &Path, to: &Path) -> io::Result<()> {
     remove(to)?;
+    step()?;
     fs::copy(from, to)?;
     // Windows flushes only files that are open for writing.
     OpenOptions::new().append(true).open(to)?.sync_all()
+}
+
+/// Another name for the same file. It needs no space.
+pub fn link_program(from: &Path, to: &Path) -> io::Result<()> {
+    remove(to)?;
+    step()?;
+    fs::hard_link(from, to)
 }
 
 #[cfg(unix)]
@@ -101,6 +124,9 @@ pub fn flush_folder(_file: &Path) -> io::Result<()> {
 }
 
 pub fn remove(path: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(path).is_ok() {
+        step()?;
+    }
     match fs::remove_file(path) {
         Err(err) if err.kind() != ErrorKind::NotFound => Err(err),
         _ => Ok(()),

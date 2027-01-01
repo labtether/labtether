@@ -11,6 +11,22 @@ const PREVIOUS: &str = if cfg!(windows) {
     "previous"
 };
 const NEW: &str = if cfg!(windows) { "new.exe" } else { "new" };
+/// The program for Remote View. It is beside the agent only where somebody wanted it.
+const HELPER: &str = if cfg!(windows) {
+    "labtether-screen-helper.exe"
+} else {
+    "labtether-screen-helper"
+};
+const PREVIOUS_HELPER: &str = if cfg!(windows) {
+    "previous-helper.exe"
+} else {
+    "previous-helper"
+};
+const NEW_HELPER: &str = if cfg!(windows) {
+    "new-helper.exe"
+} else {
+    "new-helper"
+};
 
 /// The paths of one installed agent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +93,28 @@ impl Layout {
 
     pub fn new_program(&self) -> PathBuf {
         self.folder.join(NEW)
+    }
+
+    /// Where the helper is, or would be.
+    pub fn helper(&self) -> PathBuf {
+        self.program.with_file_name(HELPER)
+    }
+
+    pub fn has_helper(&self) -> bool {
+        self.helper().is_file()
+    }
+
+    pub fn previous_helper(&self) -> PathBuf {
+        self.folder.join(PREVIOUS_HELPER)
+    }
+
+    pub fn new_helper(&self) -> PathBuf {
+        self.folder.join(NEW_HELPER)
+    }
+
+    /// The copy of `previous` that goes back, where `previous` itself has to stay.
+    pub fn back(&self) -> PathBuf {
+        self.folder.join("back.exe")
     }
 
     /// A download that is not complete, or a copy that is not.

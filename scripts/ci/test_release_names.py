@@ -6,6 +6,7 @@ programs that are not the signed ones.
 """
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -30,7 +31,8 @@ HELPER_PROGRAMS = {
 KEY_TOOL = r'''#!/usr/bin/env python3
 import json, os, sys
 folder = sys.argv[sys.argv.index("--folder") + 1]
-files = [{"name": name} for name in sorted(os.listdir(folder))]
+kind = lambda name: "agent" if name.startswith("labtether-agent-rs-") else "screen-helper"
+files = [{"kind": kind(name), "name": name} for name in sorted(os.listdir(folder))]
 json.dump({"files": files}, open(os.path.join(folder, "agent-manifest.json"), "w"))
 '''
 XTASK = '#!/bin/sh\n: > sealed-candidate/SHA256SUMS\n'
@@ -143,6 +145,9 @@ class ReleaseNames(unittest.TestCase):
             for name in ("linux-amd64", "linux-arm64", "darwin-universal", "windows-amd64")
         })
         self.assertLessEqual(PROGRAMS | HELPER_PROGRAMS, {path.name for path in sealed.iterdir()})
+        # Risk: an update cannot renew a helper that the signed list does not have.
+        listed = json.loads((sealed / "agent-manifest.json").read_text())["files"]
+        self.assertEqual({file["name"] for file in listed}, PROGRAMS | HELPER_PROGRAMS)
         for system, program in (
             ("darwin-universal", AGENT),
             ("darwin-universal", HELPER),

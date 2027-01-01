@@ -477,6 +477,8 @@ stop_screen_helper
 if [ "${REMOTE_VIEW}" -eq 1 ]; then
   mv -f "${HELPER_DEST}.new" "${HELPER_DEST}"
   install_screen_helper
+else
+  rm -f "${HELPER_DEST}" "${SCREEN_AUTOSTART}" "${SCREEN_PLIST}"
 fi
 STOPPED=0
 start_service || die "The agent is installed but its service did not start. Log: ${LOG_COMMAND}"
