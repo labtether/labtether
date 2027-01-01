@@ -85,7 +85,8 @@ async fn lines_belong_to_the_device_that_signed_in() {
     let (status, _) = post(&hub, HUB_TOKEN, "/api/v2/users", viewer).await;
     assert_eq!(status, StatusCode::CREATED);
     let viewer = sign_in(&hub, "vera").await;
-    assert_eq!(lines(&hub, &viewer, "").await.len(), 2);
+    let (status, _) = call(&hub, &viewer, Method::GET, LOGS, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _) = post(&hub, &viewer, LOGS, kept[0].clone()).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     for stranger in ["", AGENT_TOKEN] {

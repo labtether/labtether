@@ -24,7 +24,7 @@ The agent replaces these with `[hidden]` before a line leaves the device:
 
 A program can write a secret in another form, and then it is not found. Turn the lines off for a device where that matters.
 
-Everyone who signs in to the Hub can read the lines, viewers too. An API key needs the scope `logs:read`.
+Operators and admins can read the lines, viewers cannot: a line can hold a password in a form that the agent does not know. An API key needs the scope `logs:read` and the role operator or admin.
 
 ## Turn it off
 

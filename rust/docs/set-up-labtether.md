@@ -158,7 +158,7 @@ With `ask`, the person at the device allows it each time. With `on`, the screen 
 
 The device then has a Remote View button, for the roles operator and admin.
 
-A viewer sees how devices are doing, but not their screens, files, terminals, processes, cron jobs or service logs. They do see the warnings and errors on the [Logs page](device-logs.md).
+A viewer sees how devices are doing, but not their screens, files, terminals, processes, cron jobs, service logs or the [Logs page](device-logs.md).
 
 The agent shows the screen of the person who is signed in at the device. The login screen and a locked screen are not shown.
 

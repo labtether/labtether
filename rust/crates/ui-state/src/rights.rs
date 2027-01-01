@@ -107,7 +107,7 @@ impl Rights {
             Page::Terminal => self.can("terminal:write"),
             Page::Files => self.can("files:read"),
             Page::RemoteView => self.can("remote-view:read"),
-            Page::Logs => self.can("logs:read"),
+            Page::Logs => self.can_look_inside("logs:read"),
             Page::Alerts => self.can("alerts:read") || self.can("incidents:read"),
             Page::Actions => self.can("actions:read"),
             Page::Webhooks => self.can("webhooks:read"),
@@ -222,6 +222,7 @@ mod tests {
 
         state.rights = Some(rights(SignInKind::Person, "viewer", &["*"]));
         assert!(state.open_pages_of(Page::Terminal.section()).is_empty());
+        assert!(!state.open_pages().contains(&Page::Logs));
         assert_eq!(
             state.open_pages_of(Page::Settings.section()),
             [Page::Settings, Page::Groups, Page::Security, Page::Health]
