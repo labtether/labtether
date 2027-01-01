@@ -101,3 +101,26 @@ fn disk_cache_reuses_value_within_interval_and_refreshes_after() {
     });
     assert_eq!((first, cached, refreshed, calls), (42.0, 42.0, 55.0, 2));
 }
+
+/// Risk: `notes.txt` could not become `Notes.txt`, or a rename could replace another file.
+#[cfg(target_os = "windows")]
+#[test]
+fn rename_changes_only_the_case_and_never_replaces() {
+    let dir = std::env::temp_dir().join(format!("labtether-rename-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("folder");
+    std::fs::write(dir.join("notes.txt"), "one").expect("first file");
+    std::fs::write(dir.join("other.txt"), "two").expect("second file");
+    let root = crate::windows::scoped_fs::ScopedRoot::open(&dir).expect("root");
+    let case = root.rename_new("notes.txt", "Notes.txt");
+    let taken = root.rename_new("Notes.txt", "other.txt");
+    let names: Vec<_> = std::fs::read_dir(&dir)
+        .expect("list")
+        .map(|entry| entry.expect("entry").file_name())
+        .collect();
+    let other = std::fs::read_to_string(dir.join("other.txt")).expect("read");
+    std::fs::remove_dir_all(&dir).expect("remove");
+    assert!(case.is_ok(), "{case:?}");
+    assert_eq!(taken.unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+    assert!(names.contains(&"Notes.txt".into()), "{names:?}");
+    assert_eq!(other, "two");
+}

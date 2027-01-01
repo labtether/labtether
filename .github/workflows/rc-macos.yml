@@ -58,6 +58,7 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           LABTETHER_AGENT_VERSION: ${{ inputs.version }}
+          LABTETHER_CLI_VERSION: ${{ inputs.version }}
           LABTETHER_DESKTOP_VERSION: ${{ inputs.version }}
         run: ../scripts/ci/rc-release.sh build-macos-arch
       # Not named rust-*, because the sealed release takes every artifact with that name.

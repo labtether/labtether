@@ -126,6 +126,15 @@ class ReleaseNames(unittest.TestCase):
         published = {path.name for path in self.release(sign=False).iterdir()}
         self.assertLessEqual(asked | asked_helpers, published)
 
+    def test_the_cli_gets_the_version_wherever_the_agent_does(self):
+        # Risk: a released CLI calls itself "version dev", so nobody can tell which one they have.
+        places = [REPO / "scripts/ci/rc-release.sh", *(REPO / ".github/workflows").glob("rc*.yml")]
+        texts = {path.name: path.read_text(encoding="utf-8") for path in places}
+        agent = {name for name, text in texts.items() if "LABTETHER_AGENT_VERSION" in text}
+        cli = {name for name, text in texts.items() if "LABTETHER_CLI_VERSION" in text}
+        self.assertEqual(agent, {"rc-release.sh", "rc-macos.yml", "rc-windows-agent.yml"})
+        self.assertEqual(cli, agent)
+
     def test_a_signed_release_has_the_same_names_and_the_signed_programs(self):
         sealed = self.release(sign=True)
         archives = {path.name for path in sealed.glob("*.tar.gz")}
