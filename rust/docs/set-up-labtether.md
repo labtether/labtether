@@ -158,7 +158,7 @@ With `ask`, the person at the device allows it each time. With `on`, the screen 
 
 The device then has a Remote View button, for the roles operator and admin.
 
-A viewer sees how devices are doing, but not their screens, files, terminals, processes, cron jobs or service logs.
+A viewer sees how devices are doing, but not their screens, files, terminals, processes, cron jobs or service logs. They do see the warnings and errors on the [Logs page](device-logs.md).
 
 The agent shows the screen of the person who is signed in at the device. The login screen and a locked screen are not shown.
 
@@ -199,6 +199,7 @@ The agent's log:
 ## Next
 
 - [Two-factor sign-in and single sign-on](sign-in.md)
+- [What the Logs page collects, and how to turn it off](device-logs.md)
 - [Get alerts by email, ntfy, Gotify, Slack or on an iPhone](v3-cutover-guide.md#notifications)
 - [Use your own certificates, a proxy or the CLI, back up, and update](v3-cutover-guide.md)
 - [Update agents](v3-cutover-guide.md#updates)

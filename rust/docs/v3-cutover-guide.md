@@ -248,6 +248,7 @@ The agent reads `/etc/labtether/agent.env` (`C:\ProgramData\LabTether\agent.env`
 | `LABTETHER_HUB_URL` | The Hub's address |
 | `LABTETHER_AGENT_TOKEN_FILE` | File with the token (`LABTETHER_AGENT_TOKEN` holds the token itself) |
 | `LABTETHER_TLS_CA_FILE` | The Hub's CA certificate |
+| `LABTETHER_LOG_STREAM_ENABLED` | `false` keeps the system log on the device; see [Device logs](device-logs.md) |
 | `LABTETHER_UPDATES` | `on` (default), `manual` or `off`; see [Updates](#updates) |
 
 A device joins with an enrollment token, made for one device, or with the Hub's `LABTETHER_AGENT_TOKEN`. After an enrollment token the Hub gives the device its own credential. The agent saves it as `/var/lib/labtether/device-credential.json` (`C:\ProgramData\LabTether\device-credential.json` on Windows), connects with it and then deletes the token file. Keep that file: without it the device needs a new token. When the Hub says the device is already connected, revoke its access there first, then run the installer again.
