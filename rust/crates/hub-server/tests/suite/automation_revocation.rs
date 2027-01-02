@@ -19,7 +19,7 @@ use crate::http_calls::call;
 const HUB_TOKEN: &str = "hub-api-token";
 const PASSWORD: &str = "correct horse 42";
 
-async fn receiver() -> (String, mpsc::UnboundedReceiver<Value>) {
+pub async fn receiver() -> (String, mpsc::UnboundedReceiver<Value>) {
     async fn capture(State(tx): State<mpsc::UnboundedSender<Value>>, Json(body): Json<Value>) {
         let _ = tx.send(body);
     }
@@ -31,7 +31,7 @@ async fn receiver() -> (String, mpsc::UnboundedReceiver<Value>) {
     (url, rx)
 }
 
-async fn seed_device(hub: &TestHub) {
+pub async fn seed_device(hub: &TestHub) {
     hub.state
         .store()
         .upsert_asset(StoredAsset {
@@ -60,7 +60,7 @@ async fn create_operator_session(hub: &TestHub, username: &str) -> (String, Stri
     (id, token)
 }
 
-async fn add_schedule(hub: &TestHub, token: &str, name: &str) -> String {
+pub async fn add_schedule(hub: &TestHub, token: &str, name: &str) -> String {
     let body = json!({
         "name": name,
         "cron_expr": "0 * * * *",
@@ -73,7 +73,7 @@ async fn add_schedule(hub: &TestHub, token: &str, name: &str) -> String {
     created["id"].as_str().expect("schedule id").to_owned()
 }
 
-async fn add_webhook(hub: &TestHub, token: &str, name: &str, url: &str) -> String {
+pub async fn add_webhook(hub: &TestHub, token: &str, name: &str, url: &str) -> String {
     let body = json!({
         "name": name,
         "url": url,
@@ -85,7 +85,7 @@ async fn add_webhook(hub: &TestHub, token: &str, name: &str, url: &str) -> Strin
     created["id"].as_str().expect("webhook id").to_owned()
 }
 
-async fn schedule_enabled(hub: &TestHub, id: &str) -> bool {
+pub async fn schedule_enabled(hub: &TestHub, id: &str) -> bool {
     let (status, list) = call(hub, HUB_TOKEN, Method::GET, "/api/v2/schedules", None).await;
     assert_eq!(status, StatusCode::OK, "{list}");
     list.as_array()
@@ -97,7 +97,7 @@ async fn schedule_enabled(hub: &TestHub, id: &str) -> bool {
         .expect("bool")
 }
 
-async fn webhook_enabled(hub: &TestHub, id: &str) -> bool {
+pub async fn webhook_enabled(hub: &TestHub, id: &str) -> bool {
     let (status, list) = call(hub, HUB_TOKEN, Method::GET, "/api/v2/webhooks", None).await;
     assert_eq!(status, StatusCode::OK, "{list}");
     list.as_array()

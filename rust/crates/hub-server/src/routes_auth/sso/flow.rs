@@ -104,7 +104,10 @@ pub(super) async fn finish(
     let finish: SsoFinish = read_json_body(body, MAX_REQUEST_BYTES).await?;
     let pending = take_pending(&state, &finish).map_err(ApiError::with_no_store)?;
     let result = match sign_in(&state, &finish, &pending).await {
-        Ok(user_id) => start_session(&state, &user_id, "With single sign-on.").await,
+        Ok(user_id) => {
+            let _changes = state.accounts.hold_changes().await;
+            start_session(&state, &user_id, "With single sign-on.").await
+        }
         Err(refused) => {
             let detail = format!("Single sign-on from {client}. {}", refused.message());
             let audit = state.accounts.audit();

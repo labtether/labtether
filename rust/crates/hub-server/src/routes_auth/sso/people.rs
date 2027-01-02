@@ -52,24 +52,11 @@ async fn follow_role(
     if user.role == who.role {
         return Ok(user);
     }
-    if let Some(pg) = &state.pg {
-        let role = who.role.as_str();
-        let saved = pg.auth.set_user_role(&user.id, role, unix_now()).await;
-        saved.map_err(|err| not_saved(&err))?;
+    let changed = state.accounts.follow_provider_role(&user, who.role).await;
+    let changed = changed?;
+    if let Some(cleanup) = &state.account_cleanup {
+        cleanup.fleet.follow_role(&changed, &user.username).await;
     }
-    let changed = state.accounts.service().set_user_role(&user.id, who.role);
-    let changed = changed.map_err(unavailable)?;
-    let detail = format!("{} is now {}, as at the provider.", user.username, who.role);
-    let audit = state.accounts.audit();
-    audit
-        .record_for(
-            &user.username,
-            "auth.user.role_changed",
-            &user.id,
-            "applied",
-            &detail,
-        )
-        .await;
     Ok(changed)
 }
 

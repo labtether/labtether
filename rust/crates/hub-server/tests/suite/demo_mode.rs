@@ -229,6 +229,21 @@ async fn demo_mode_blocks_all_mutations_and_interactive_sessions_with_403() {
         ),
         (
             Method::POST,
+            "/api/v2/auth/password",
+            Some(json!({"current_password": "custom-demo-pass", "new_password": "another pass"})),
+        ),
+        (
+            Method::PUT,
+            "/api/v2/users/usr_1/password",
+            Some(json!({"password": "another pass"})),
+        ),
+        (
+            Method::PUT,
+            "/api/v2/users/usr_1/role",
+            Some(json!({"role": "admin"})),
+        ),
+        (
+            Method::POST,
             "/api/v1/devices/register",
             Some(json!({"device_id": "ios-1", "relay_registration_id": "a"})),
         ),

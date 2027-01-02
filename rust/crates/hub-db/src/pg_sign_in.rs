@@ -183,6 +183,40 @@ impl PgAuthRepo {
         Ok(())
     }
 
+    /// Saves another password hash and ends the sessions of the user, except the one with the
+    /// hash `keep`, or does neither.
+    pub async fn set_password(
+        &self,
+        user_id: &str,
+        password_hash: &str,
+        keep: Option<&str>,
+        updated_unix: i64,
+    ) -> Result<(), StoreError> {
+        crate::dispatch_tx!(self.pool(), |tx| {
+            let changed =
+                sqlx::query("UPDATE users SET password_hash = $2, updated_unix = $3 WHERE id = $1")
+                    .bind(user_id)
+                    .bind(password_hash)
+                    .bind(updated_unix)
+                    .execute(&mut *tx)
+                    .await?
+                    .rows_affected();
+            if changed == 0 {
+                return Err(sqlx::Error::RowNotFound.into());
+            }
+            sqlx::query(
+                "UPDATE sessions SET revoked = TRUE \
+                 WHERE user_id = $1 AND NOT revoked AND token_hash <> COALESCE($2, '')",
+            )
+            .bind(user_id)
+            .bind(keep)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            Ok(())
+        })
+    }
+
     pub async fn set_user_role(
         &self,
         user_id: &str,

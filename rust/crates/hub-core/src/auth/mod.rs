@@ -17,9 +17,11 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use password::{
-    DERIVED_KEY_LEN, PBKDF2_ITERATIONS, PasswordHash, SALT_LEN, verify_dummy_password,
+    DERIVED_KEY_LEN, PBKDF2_ITERATIONS, PasswordHash, SALT_LEN, check_new_password,
+    hash_new_password, verify_dummy_password,
 };
 pub use service::{AuthService, extract_api_key_prefix, is_api_key_format};
+pub use sign_in::Verified;
 
 /// Default session lifetime in seconds (24 hours).
 pub const DEFAULT_SESSION_TTL_SECS: i64 = 24 * 60 * 60;
@@ -31,7 +33,7 @@ pub const API_KEY_PREFIX_TAG: &str = "lt_";
 ///
 /// It is never stored as an account in [`AuthService`], so nobody can sign in as it.
 pub const HUB_KEY_OWNER_ID: &str = "usr-system-admin";
-/// Shortest password accepted for a new account.
+/// Shortest password that a person can choose.
 pub const MIN_PASSWORD_CHARS: usize = 8;
 
 const ADMIN_ONLY_CATEGORIES: &[&str] = &[

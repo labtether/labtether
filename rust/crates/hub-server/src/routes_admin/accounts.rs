@@ -7,11 +7,14 @@ use axum::response::{IntoResponse, Response};
 use labtether_hub_core::auth::{self, HUB_KEY_OWNER_ID, Role};
 
 use super::models::{
-    ApiKeyRecord, CreateApiKeyRequest, CreateUserRequest, CreatedApiKey, UserRecord, WhoamiResponse,
+    ApiKeyRecord, ChangeRoleRequest, CreateApiKeyRequest, CreateUserRequest, CreatedApiKey,
+    UserRecord, WhoamiResponse,
 };
 use super::{AdminApiState, err};
 use crate::access;
 use crate::accounts::{AccountError, Accounts, NewAccount, NewKey};
+use crate::edits::finish;
+use crate::http_util::ApiError;
 use crate::routes_auth::AuthKind;
 
 pub(super) async fn whoami(State(s): State<AdminApiState>, h: HeaderMap) -> Response {
@@ -114,6 +117,29 @@ async fn set_disabled(s: &AdminApiState, id: &str, h: &HeaderMap, disabled: bool
         }
         Err(failure) => refused(failure),
     }
+}
+
+/// `PUT /api/v2/users/{id}/role`
+pub(super) async fn change_role(
+    State(s): State<AdminApiState>,
+    Path(id): Path<String>,
+    h: HeaderMap,
+    Json(req): Json<ChangeRoleRequest>,
+) -> Result<Json<UserRecord>, ApiError> {
+    if !s.auth(&h) {
+        return Err(ApiError::unauthorized());
+    }
+    // Not `parse_role`: a missing role must not turn somebody into a viewer.
+    let role = Role::parse(&req.role).ok_or_else(unknown_role)?;
+    let actor = access::actor();
+    finish(async move {
+        let user = s.accounts.change_role(&id, role, &actor).await?;
+        if let Some(fleet) = &s.fleet {
+            fleet.follow_role(&user, &actor).await;
+        }
+        Ok(Json(user_record(&s.accounts, user)))
+    })
+    .await
 }
 
 pub(super) async fn list_keys(State(s): State<AdminApiState>, h: HeaderMap) -> Response {
@@ -228,8 +254,11 @@ fn parse_role(raw: &str) -> Result<Role, AccountError> {
     if raw.trim().is_empty() {
         return Ok(Role::Viewer);
     }
-    Role::parse(raw)
-        .ok_or_else(|| AccountError::bad_request("The role is viewer, operator or admin."))
+    Role::parse(raw).ok_or_else(unknown_role)
+}
+
+fn unknown_role() -> AccountError {
+    AccountError::bad_request("The role is viewer, operator or admin.")
 }
 
 fn unauthorized() -> Response {

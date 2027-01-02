@@ -12,7 +12,7 @@ use crate::http_util::{ApiError, no_store_json, read_optional_json_body};
 use crate::sign_in_limit::Client;
 
 use super::sessions::{Person, person};
-use super::{AuthApiState, MAX_REQUEST_BYTES, auth_err, two_factor};
+use super::{AuthApiState, MAX_REQUEST_BYTES, two_factor};
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -42,7 +42,7 @@ pub(super) async fn delete_own(
         .accounts
         .delete_own_account(&user.id)
         .await
-        .map_err(|err| auth_err(ApiError::new(err.status, err.message)))?;
+        .map_err(ApiError::from)?;
 
     if let Some(cleanup) = &state.account_cleanup {
         if let Err(err) = cleanup

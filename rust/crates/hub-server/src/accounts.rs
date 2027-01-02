@@ -1,5 +1,7 @@
 //! Accounts and API keys: rules in [`AuthService`], rows in PostgreSQL, one audit log.
 
+mod password_and_role;
+
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
 
 use axum::http::StatusCode;
@@ -8,9 +10,11 @@ use labtether_hub_core::auth::{
 };
 use labtether_hub_db::pg_auth::{PgApiKeyRow, PgUserRow};
 use labtether_hub_db::unix_now;
+use tokio::sync::{RwLock as AsyncRwLock, RwLockReadGuard as AsyncRwLockReadGuard};
 
 use crate::access;
 use crate::audit_log::AuditLog;
+use crate::http_util::ApiError;
 use crate::pg_backing::PgHubRepos;
 use crate::routes_auth::AuthKind;
 
@@ -41,6 +45,12 @@ impl AccountError {
             StatusCode::CONFLICT => "conflict",
             _ => "storage_error",
         }
+    }
+}
+
+impl From<AccountError> for ApiError {
+    fn from(refused: AccountError) -> Self {
+        Self::new(refused.status, refused.message).with_no_store()
     }
 }
 
@@ -114,6 +124,9 @@ pub struct Accounts {
     auth: Arc<RwLock<AuthService>>,
     pg: Option<Arc<PgHubRepos>>,
     audit: AuditLog,
+    /// One change at a time, so that two admins cannot demote each other. A sign-in shares it,
+    /// so that none with the old password is saved after the new one ended them all.
+    changes: Arc<AsyncRwLock<()>>,
 }
 
 impl Accounts {
@@ -122,7 +135,12 @@ impl Accounts {
         pg: Option<Arc<PgHubRepos>>,
         audit: AuditLog,
     ) -> Self {
-        Self { auth, pg, audit }
+        Self {
+            auth,
+            pg,
+            audit,
+            changes: Arc::default(),
+        }
     }
 
     pub fn audit(&self) -> &AuditLog {
@@ -131,6 +149,11 @@ impl Accounts {
 
     pub fn service(&self) -> RwLockReadGuard<'_, AuthService> {
         self.auth.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// No password, role or account changes while the answer is held. Do not take it twice.
+    pub(crate) async fn hold_changes(&self) -> AsyncRwLockReadGuard<'_, ()> {
+        self.changes.read().await
     }
 
     /// Creates the first admin, only while nobody can sign in.
@@ -170,6 +193,7 @@ impl Accounts {
         user_id: &str,
         disabled: bool,
     ) -> Result<UserRecord, AccountError> {
+        let _alone = self.changes.write().await;
         let user = self.service().set_user_disabled(user_id, disabled)?;
         if let Some(pg) = &self.pg
             && let Err(err) = pg
@@ -200,6 +224,7 @@ impl Accounts {
         &self,
         user_id: &str,
     ) -> Result<(UserRecord, Vec<String>), AccountError> {
+        let _alone = self.changes.write().await;
         let (user, key_ids) = {
             let service = self.service();
             service.ensure_not_last_admin(user_id)?;

@@ -127,8 +127,8 @@ impl TwoFactor {
         }
     }
 
-    /// Forgets what a user has begun, because their two-factor sign-in changed.
-    fn forget(&self, user_id: &str) {
+    /// Forgets what a user has begun, because their password or two-factor sign-in changed.
+    pub(super) fn forget(&self, user_id: &str) {
         locked(&self.challenges).retain(|_, c| c.user_id != user_id);
         locked(&self.setups).remove(user_id);
     }

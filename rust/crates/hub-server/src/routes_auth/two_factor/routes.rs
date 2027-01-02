@@ -8,7 +8,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use labtether_client_core::two_factor::{RecoveryCodes, TwoFactorSetup, TwoFactorStatus};
-use labtether_hub_core::auth::{UserRecord, totp};
+use labtether_hub_core::auth::{UserRecord, Verified, totp};
 use labtether_hub_db::unix_now;
 use serde::Deserialize;
 use serde_json::json;
@@ -51,6 +51,10 @@ pub(in crate::routes_auth) async fn end_sign_in(
     let user = user.map_err(unavailable)?;
     match check_code(&state, client, &user, &step.code).await {
         Ok(used) => {
+            let _changes = state.accounts.hold_changes().await;
+            // Gone when somebody changed the password while the code was checked.
+            desk.challenged(&step.challenge_token)
+                .ok_or_else(start_again)?;
             desk.end_challenge(&step.challenge_token);
             let detail = match used {
                 CodeUsed::App => "With a two-factor code.".to_owned(),
@@ -99,17 +103,17 @@ pub(in crate::routes_auth) async fn check_password(
     client: Client,
     user: &UserRecord,
     password: String,
-) -> Result<(), ApiError> {
+) -> Result<Verified, ApiError> {
     let tried = state.limit.password(client, &user.username)?;
     let auth = Arc::clone(&state.auth);
     let username = user.username.clone();
     let right = tokio::task::spawn_blocking(move || {
-        auth.read()
-            .is_ok_and(|auth| auth.verify_password(&username, &password).is_ok())
+        let auth = auth.read().ok()?;
+        auth.verify_password(&username, &password).ok()
     });
-    if right.await.unwrap_or(false) {
+    if let Ok(Some(known)) = right.await {
         tried.right();
-        return Ok(());
+        return Ok(known);
     }
     state.limit.wrong_password(tried, &user.username).await;
     Err(ApiError::forbidden("This password is wrong.").with_code("wrong_password"))
@@ -128,6 +132,7 @@ pub(in crate::routes_auth) async fn state_of_mine(
         enabled_unix: row.as_ref().map(|row| row.enabled_unix),
         recovery_codes_left: row.as_ref().map_or(0, unused),
         single_sign_on: auth.uses_sso(&user.id),
+        has_password: auth.has_password(&user.id),
     };
     Ok(no_store_json(StatusCode::OK, answer))
 }

@@ -117,6 +117,12 @@ mod device_logs;
 #[path = "suite/people.rs"]
 mod people;
 
+#[path = "suite/passwords.rs"]
+mod passwords;
+
+#[path = "suite/roles.rs"]
+mod roles;
+
 #[path = "suite/two_factor.rs"]
 mod two_factor;
 

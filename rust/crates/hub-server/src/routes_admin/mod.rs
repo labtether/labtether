@@ -16,7 +16,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, patch, post};
+use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use labtether_hub_core::TokenRegistry;
 use labtether_hub_core::alerting::AlertingEngine;
@@ -224,6 +224,7 @@ pub fn admin_router(state: AdminApiState) -> Router {
         )
         .route("/api/v2/users/{id}/disable", post(accounts::disable_user))
         .route("/api/v2/users/{id}/enable", post(accounts::enable_user))
+        .route("/api/v2/users/{id}/role", put(accounts::change_role))
         .route(
             "/api/v2/api-keys",
             get(accounts::list_keys).post(accounts::create_key),
