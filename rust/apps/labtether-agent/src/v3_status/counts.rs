@@ -17,8 +17,7 @@ pub struct Counts {
     pub containers_running: Option<u32>,
 }
 
-/// How often the agent looks for the app where there is none.
-const LOOK_FOR_APP: Duration = Duration::from_secs(5 * 60);
+/// The agent also looks this often for the app, which an installer can bring after the agent.
 const CONTAINERS_EVERY: Duration = Duration::from_secs(30);
 /// A device has enough to do when it starts.
 const FIRST_PACKAGES: Duration = Duration::from_secs(2 * 60);
@@ -96,12 +95,7 @@ fn keep(
             *counts = next;
             is_new
         });
-        let pause = if is_read {
-            CONTAINERS_EVERY
-        } else {
-            LOOK_FOR_APP
-        };
-        match asked.recv_timeout(pause) {
+        match asked.recv_timeout(CONTAINERS_EVERY) {
             Ok(()) => packages_at = Instant::now(),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,

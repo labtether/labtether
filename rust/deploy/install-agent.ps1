@@ -416,13 +416,13 @@ function Remove-IfThere([string[]]$Paths) {
 # Brings one file of the release to the temporary folder and checks it there.
 function Get-ReleaseFile([string]$Name) {
     $path = "$tmpDir\$Name"
+    if ($Name -ne "SHA256SUMS") { $expected = Get-ExpectedHash "$tmpDir\SHA256SUMS" $Name }
     if ($From) {
         Copy-Item -LiteralPath (Join-Path $From $Name) -Destination $path
     } else {
         Invoke-WebRequest -Uri "$DownloadUrl/$Name" -OutFile $path -UseBasicParsing
     }
-    if ($Name -ne "SHA256SUMS" -and
-        (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne (Get-ExpectedHash "$tmpDir\SHA256SUMS" $Name)) {
+    if ($Name -ne "SHA256SUMS" -and (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $expected) {
         throw "The checksum of $Name does not match. Nothing was installed."
     }
     return $path

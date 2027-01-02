@@ -20,6 +20,14 @@ const SETTINGS: [(&str, &[&str]); 2] = [
     ("LABTETHER_REMOTE_VIEW", &["off", "ask", "on"]),
     ("LABTETHER_UPDATES", &["on", "manual"]),
 ];
+/// On Windows `PRIVATE` adds the account that runs this, whose programs could then change the file
+/// without administrator rights. There the file gets the rights of its folder, as from
+/// install-agent.ps1: only administrators and the system.
+const MODE: u32 = if cfg!(windows) {
+    fsutil::PUBLIC
+} else {
+    fsutil::PRIVATE
+};
 const START_LIMIT: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(250);
 
@@ -54,7 +62,7 @@ fn change(args: &[String], env: &Environment) -> Result<(), String> {
         .map_err(|_| format!("{} is not a text file in UTF-8.", path.display()))?;
     let new = with_line(&old, key, value);
     if new != old {
-        fsutil::write_atomic(&path, new.as_bytes(), fsutil::PRIVATE)
+        fsutil::write_atomic(&path, new.as_bytes(), MODE)
             .map_err(|error| format!("Cannot write {}: {error}", path.display()))?;
     }
     start_again(service, env)

@@ -51,7 +51,7 @@ The app and `labtether-agent-rs status` read a file that the running agent keeps
 
 Every account on the device can read it, and only an administrator can change it. It has the name of the device, the address of the Hub, the connection, the last error, Remote View and the two counts. It has no token and no key.
 
-The agent counts packages and containers only on a device with the app: containers every 30 seconds, packages two minutes after the start, every 6 hours, and after the Hub installed some.
+The agent counts packages and containers only on a device with the app: containers every 30 seconds, packages two minutes after the start, then every 6 hours, and after the Hub installed some.
 
 An agent without root, for example in a container, cannot make that folder. It keeps the file in `/var/lib/labtether`, or where `LABTETHER_AGENT_STATUS_FILE` says.
 
