@@ -205,7 +205,7 @@ impl Access {
             },
             Failure::NoSuchApi if self.kind == ConnectionKind::Truenas => Problem::at(
                 "address",
-                format!("{host} has no TrueNAS REST API 2.0, which LabTether needs."),
+                format!("{host} has no TrueNAS API. Check the address and the port."),
             ),
             Failure::NoSuchApi if self.kind == ConnectionKind::Unraid => Problem::at(
                 "address",
