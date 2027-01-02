@@ -15,6 +15,9 @@ mod rollout_tests;
 mod test_support;
 #[cfg(test)]
 mod tests;
+mod wake;
+#[cfg(test)]
+mod wake_tests;
 
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
@@ -69,6 +72,8 @@ pub struct OpsControlState {
     /// Encrypts recordings, so without it nothing can be recorded.
     key: KeySlot,
     pg: Option<Arc<PgHubRepos>>,
+    /// Whether a wake-up packet of the Hub itself reaches the network around it.
+    hub_can_wake: bool,
 }
 
 impl Default for OpsControlState {
@@ -106,6 +111,7 @@ impl OpsControlState {
             fleet: FleetApiState::default(),
             key: KeySlot::default(),
             pg: None,
+            hub_can_wake: wake::hub_can_send(),
         }
     }
 
@@ -113,6 +119,12 @@ impl OpsControlState {
     pub fn with_devices_and_audit(mut self, devices: Devices, audit: AuditLog) -> Self {
         self.devices = devices;
         self.audit = audit;
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_hub_that_can_wake(mut self, can: bool) -> Self {
+        self.hub_can_wake = can;
         self
     }
 

@@ -33,6 +33,7 @@ struct AssetRow {
     last_seen_unix: i64,
     device_type: Option<String>,
     source: Option<String>,
+    mac_address: Option<String>,
 }
 
 impl From<AssetRow> for StoredAsset {
@@ -46,6 +47,7 @@ impl From<AssetRow> for StoredAsset {
             last_seen_unix: row.last_seen_unix,
             device_type: row.device_type,
             source: row.source,
+            mac_address: row.mac_address,
         }
     }
 }
@@ -182,8 +184,8 @@ impl HubStore for PostgresStore {
         Box::pin(async move {
             sqlx::query::<Postgres>(
                 "INSERT INTO assets (asset_id, name, status, platform, capabilities, last_seen_unix, \
-                     device_type, source) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
+                     device_type, source, mac_address) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
                  ON CONFLICT (asset_id) DO UPDATE SET \
                      name = COALESCE(assets.kept_name, EXCLUDED.name), \
                      status = EXCLUDED.status, \
@@ -191,7 +193,8 @@ impl HubStore for PostgresStore {
                      capabilities = EXCLUDED.capabilities, \
                      last_seen_unix = EXCLUDED.last_seen_unix, \
                      device_type = EXCLUDED.device_type, \
-                     source = EXCLUDED.source",
+                     source = EXCLUDED.source, \
+                     mac_address = COALESCE(EXCLUDED.mac_address, assets.mac_address)",
             )
             .bind(asset.asset_id)
             .bind(asset.name)
@@ -201,6 +204,7 @@ impl HubStore for PostgresStore {
             .bind(asset.last_seen_unix)
             .bind(asset.device_type)
             .bind(asset.source)
+            .bind(asset.mac_address)
             .execute(&self.pool)
             .await?;
             Ok(())
@@ -212,7 +216,7 @@ impl HubStore for PostgresStore {
         Box::pin(async move {
             let row = sqlx::query_as::<Postgres, AssetRow>(
                 "SELECT asset_id, name, status, platform, capabilities, last_seen_unix, \
-                     device_type, source \
+                     device_type, source, mac_address \
                  FROM assets \
                  WHERE asset_id = $1",
             )
@@ -227,7 +231,7 @@ impl HubStore for PostgresStore {
         Box::pin(async move {
             let rows = sqlx::query_as::<Postgres, AssetRow>(
                 "SELECT asset_id, name, status, platform, capabilities, last_seen_unix, \
-                     device_type, source \
+                     device_type, source, mac_address \
                  FROM assets \
                  ORDER BY asset_id ASC",
             )

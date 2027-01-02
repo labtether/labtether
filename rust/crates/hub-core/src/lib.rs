@@ -184,6 +184,8 @@ impl HubEngine {
         let now = asset.last_seen_unix;
         asset.device_type = reported_label(&heartbeat.r#type);
         asset.source = reported_label(&heartbeat.source);
+        let mac = heartbeat.metadata.get("mac_address");
+        asset.mac_address = mac.and_then(|mac| operations::wakeable_mac(mac));
         self.store.upsert_asset(asset.clone()).await?;
         self.details.record(&asset.asset_id, heartbeat, now);
         let suppressed = self.suppression.is_suppressed(&asset.asset_id, now);
@@ -235,6 +237,30 @@ mod tests {
             platform: "linux".to_owned(),
             capabilities: vec!["terminal".to_owned(), "files".to_owned()],
             ..HeartbeatData::default()
+        }
+    }
+
+    /// Risk: a device cannot be woken, because its MAC address is lost when its agent stops, or
+    /// because an address that wakes nothing was kept.
+    #[tokio::test]
+    async fn the_last_real_mac_address_of_a_device_is_kept() {
+        let engine = HubEngine::in_memory();
+        for (reported, kept) in [
+            (Some("02-00-5E-00-53-01"), Some("02:00:5e:00:53:01")),
+            (None, Some("02:00:5e:00:53:01")),
+            (Some("00:00:00:00:00:00"), Some("02:00:5e:00:53:01")),
+            (Some("ff:ff:ff:ff:ff:ff"), Some("02:00:5e:00:53:01")),
+            (Some("02:00:5e:00:53:02"), Some("02:00:5e:00:53:02")),
+        ] {
+            let mut beat = sample_heartbeat("nas01", "online");
+            if let Some(mac) = reported {
+                beat.metadata
+                    .insert("mac_address".to_owned(), mac.to_owned());
+            }
+            engine.accept_heartbeat(&beat).await.expect("heartbeat");
+            let stored = engine.store().get_asset("nas01").await.expect("read");
+            let mac = stored.expect("device").mac_address;
+            assert_eq!(mac.as_deref(), kept, "after {reported:?}");
         }
     }
 

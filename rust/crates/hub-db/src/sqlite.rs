@@ -30,6 +30,7 @@ struct AssetRow {
     last_seen_unix: i64,
     device_type: Option<String>,
     source: Option<String>,
+    mac_address: Option<String>,
 }
 
 impl From<AssetRow> for StoredAsset {
@@ -43,6 +44,7 @@ impl From<AssetRow> for StoredAsset {
             last_seen_unix: row.last_seen_unix,
             device_type: row.device_type,
             source: row.source,
+            mac_address: row.mac_address,
         }
     }
 }
@@ -209,8 +211,8 @@ impl HubStore for SqliteStore {
         Box::pin(async move {
             sqlx::query::<Sqlite>(
                 "INSERT INTO assets (asset_id, name, status, platform, capabilities, last_seen_unix, \
-                     device_type, source) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
+                     device_type, source, mac_address) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
                  ON CONFLICT (asset_id) DO UPDATE SET \
                      name = COALESCE(assets.kept_name, excluded.name), \
                      status = excluded.status, \
@@ -218,7 +220,8 @@ impl HubStore for SqliteStore {
                      capabilities = excluded.capabilities, \
                      last_seen_unix = excluded.last_seen_unix, \
                      device_type = excluded.device_type, \
-                     source = excluded.source",
+                     source = excluded.source, \
+                     mac_address = COALESCE(excluded.mac_address, assets.mac_address)",
             )
             .bind(asset.asset_id)
             .bind(asset.name)
@@ -228,6 +231,7 @@ impl HubStore for SqliteStore {
             .bind(asset.last_seen_unix)
             .bind(asset.device_type)
             .bind(asset.source)
+            .bind(asset.mac_address)
             .execute(&self.pool)
             .await?;
             Ok(())
@@ -239,7 +243,7 @@ impl HubStore for SqliteStore {
         Box::pin(async move {
             let row = sqlx::query_as::<Sqlite, AssetRow>(
                 "SELECT asset_id, name, status, platform, capabilities, last_seen_unix, \
-                     device_type, source \
+                     device_type, source, mac_address \
                  FROM assets \
                  WHERE asset_id = $1",
             )
@@ -254,7 +258,7 @@ impl HubStore for SqliteStore {
         Box::pin(async move {
             let rows = sqlx::query_as::<Sqlite, AssetRow>(
                 "SELECT asset_id, name, status, platform, capabilities, last_seen_unix, \
-                     device_type, source \
+                     device_type, source, mac_address \
                  FROM assets \
                  ORDER BY asset_id ASC",
             )
@@ -426,8 +430,15 @@ mod tests {
             last_seen_unix: 1_700_000_000,
             device_type: Some("host".to_owned()),
             source: Some("agent".to_owned()),
+            mac_address: Some("02:00:5e:00:53:01".to_owned()),
         };
         store.upsert_asset(asset.clone()).await.unwrap();
+        // A write without a MAC address keeps the known one, which is needed to wake the device.
+        let without_mac = StoredAsset {
+            mac_address: None,
+            ..asset.clone()
+        };
+        store.upsert_asset(without_mac).await.unwrap();
         assert_eq!(store.get_asset("node-1").await.unwrap(), Some(asset));
 
         let alert = StoredAlert {
@@ -453,7 +464,10 @@ mod tests {
         );
         let target = SqliteStore::in_memory().await.unwrap();
         target.restore_snapshot(snapshot).await.unwrap();
-        assert_eq!(target.list_assets().await.unwrap().len(), 1);
+        assert_eq!(
+            target.list_assets().await.unwrap(),
+            store.list_assets().await.unwrap()
+        );
         assert!(
             target
                 .get_alert("node-1")

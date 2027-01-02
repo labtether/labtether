@@ -276,6 +276,11 @@ impl V3HeartbeatProvider for HostHeartbeatProvider {
         metadata.insert("agent_version".to_owned(), self.version.clone());
         metadata.insert("arch".to_owned(), std::env::consts::ARCH.to_owned());
         metadata.insert("protocol".to_owned(), "v3".to_owned());
+        // The Hub keeps it, to wake this device when it is off.
+        let mac = labtether_agent_platform::primary_mac();
+        if !mac.is_empty() {
+            metadata.insert("mac_address".to_owned(), mac);
+        }
         self.measurements.add_to(&mut metadata, Instant::now());
 
         HeartbeatData {

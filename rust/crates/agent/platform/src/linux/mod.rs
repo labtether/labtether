@@ -23,7 +23,7 @@ pub mod temperature;
 pub mod who;
 
 pub use lookpath::{LookPathError, command_exists, look_path};
-pub use metadata::{heartbeat_disk_available, host_metadata};
+pub use metadata::{heartbeat_disk_available, host_metadata, primary_mac};
 pub use sampler::{Sample, Sampler, SysPaths};
 
 use std::fs::File;

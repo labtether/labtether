@@ -236,6 +236,7 @@ async fn seed_nodes_and_metrics(state: &AppState, now: i64) -> Result<(), String
             last_seen_unix: now - 15,
             device_type: Some(spec.device_type.to_owned()),
             source: Some(spec.source.to_owned()),
+            mac_address: None,
         };
         state
             .store()
@@ -349,6 +350,7 @@ pub(crate) async fn refresh_demo_pulse(state: &AppState, now: i64) {
             last_seen_unix: now,
             device_type: Some(spec.device_type.to_owned()),
             source: Some(spec.source.to_owned()),
+            mac_address: None,
         };
         let _ = state.store().upsert_asset(asset).await;
         record_snapshot(state, spec, now, idx);

@@ -41,7 +41,6 @@ mod remote_command;
 mod services;
 #[cfg(target_os = "linux")]
 mod tailscale;
-#[cfg(target_os = "linux")]
 mod wol;
 
 /// The command rules over the test machine's usual `PATH`.

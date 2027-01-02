@@ -12,7 +12,7 @@ use thiserror::Error;
 
 pub use power::{
     POWER_CAPABILITY, PowerAction, PowerController, PowerRequest, PowerRequestStatus, PowerTarget,
-    WOL_MAGIC_PACKET_LEN, build_magic_packet, format_mac_address, parse_mac_address,
+    WOL_MAGIC_PACKET_LEN, build_magic_packet, format_mac_address, parse_mac_address, wakeable_mac,
 };
 pub use services::{
     ServiceCatalog, ServiceEntry, ServiceFilter, ServiceHealth, ServiceHealthSummary,

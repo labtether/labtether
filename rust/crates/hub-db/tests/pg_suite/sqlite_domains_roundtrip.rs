@@ -28,6 +28,7 @@ async fn seed_asset(store: &SqliteStore, id: &str, name: &str, now: i64) {
             last_seen_unix: now,
             device_type: Some("server".to_owned()),
             source: Some("agent".to_owned()),
+            mac_address: None,
         })
         .await
         .expect("seed asset");
