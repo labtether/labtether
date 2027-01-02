@@ -246,12 +246,13 @@ jobs:
     secrets: inherit
 
   build-windows-desktop:
-    name: Build Windows desktop (amd64)
+    name: Build Windows desktop and agent app (amd64)
     needs: preflight
     runs-on: windows-2025
     timeout-minutes: 30
     outputs:
       desktop_sha256: ${{ steps.win_build.outputs.desktop_sha256 }}
+      agent_app_sha256: ${{ steps.win_build.outputs.agent_app_sha256 }}
       installer_sha256: ${{ steps.win_build.outputs.installer_sha256 }}
     defaults:
       run:
@@ -281,11 +282,12 @@ jobs:
           r2_bucket: ${{ vars.LABTETHER_SCCACHE_R2_BUCKET }}
           r2_access_key_id: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
           r2_secret_access_key: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
-      - name: Build Windows desktop, NSIS installer, and signing ledger
+      - name: Build Windows desktop, agent app, NSIS installer, and signing ledger
         id: win_build
         env:
           VERSION: ${{ needs.preflight.outputs.version }}
           LABTETHER_DESKTOP_VERSION: ${{ needs.preflight.outputs.version }}
+          LABTETHER_AGENT_VERSION: ${{ needs.preflight.outputs.version }}
         run: ../scripts/ci/rc-release.sh build-windows-desktop
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -294,6 +296,15 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 2
+
+  # The signing job packs it with the signed programs.
+  pack-windows-agent-app:
+    name: Pack the Windows agent app
+    needs: [preflight, build-windows-desktop, build-windows-xwin]
+    if: inputs.sign != true
+    uses: ./.github/workflows/rc-windows-agent-app.yml
+    with:
+      version: ${{ needs.preflight.outputs.version }}
 
   sign:
     name: Sign and notarize release artifacts
@@ -306,7 +317,9 @@ jobs:
       mac_screen_helper_sha256: ${{ needs.build-macos.outputs.screen_helper_sha256 }}
       mac_cli_sha256: ${{ needs.build-macos.outputs.cli_sha256 }}
       mac_desktop_sha256: ${{ needs.build-macos.outputs.desktop_sha256 }}
+      mac_agent_app_sha256: ${{ needs.build-macos.outputs.agent_app_sha256 }}
       win_desktop_sha256: ${{ needs.build-windows-desktop.outputs.desktop_sha256 }}
+      win_agent_app_sha256: ${{ needs.build-windows-desktop.outputs.agent_app_sha256 }}
       win_agent_sha256: ${{ needs.build-windows-xwin.outputs.agent_sha256 }}
       win_screen_helper_sha256: ${{ needs.build-windows-xwin.outputs.screen_helper_sha256 }}
       win_cli_sha256: ${{ needs.build-windows-xwin.outputs.cli_sha256 }}
@@ -404,8 +417,8 @@ jobs:
 
   smoke-desktop:
     name: Smoke-test desktop artifacts
-    needs: [preflight, verify-policy, build-linux, build-windows-xwin, build-macos, build-ios-xcframework, build-windows-desktop, sign]
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.verify-policy.result == 'success' && needs.build-linux.result == 'success' && needs.build-windows-xwin.result == 'success' && needs.build-macos.result == 'success' && needs.build-ios-xcframework.result == 'success' && needs.build-windows-desktop.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped') }}
+    needs: [preflight, verify-policy, build-linux, build-windows-xwin, build-macos, build-ios-xcframework, build-windows-desktop, pack-windows-agent-app, sign]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.verify-policy.result == 'success' && needs.build-linux.result == 'success' && needs.build-windows-xwin.result == 'success' && needs.build-macos.result == 'success' && needs.build-ios-xcframework.result == 'success' && needs.build-windows-desktop.result == 'success' && (needs.pack-windows-agent-app.result == 'success' || needs.sign.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -419,7 +432,7 @@ jobs:
         with:
           pattern: rust-*
           path: dist
-      - name: Verify desktop, Windows agent/CLI, and iOS XCFramework artifacts
+      - name: Verify desktop, agent app, Windows agent/CLI, and iOS XCFramework artifacts
         env:
           VERSION: ${{ needs.preflight.outputs.version }}
         run: ./scripts/ci/rc-release.sh smoke-desktop

@@ -18,6 +18,7 @@ REPO = Path(__file__).resolve().parents[2]
 VERSION = "v3.0.1"
 AGENT = "labtether-agent-rs"
 HELPER = "labtether-screen-helper"
+APP = "labtether-agent-app"
 # The same names are in crates/release-trust/src/tests.rs, for the agents that update themselves.
 PROGRAMS = {
     f"{AGENT}-3.0.1-{end}"
@@ -27,11 +28,22 @@ HELPER_PROGRAMS = {
     f"{HELPER}-3.0.1-{end}"
     for end in ("linux-amd64", "linux-arm64", "macos-universal", "windows-amd64.exe")
 }
+APP_PROGRAMS = {
+    f"{APP}-3.0.1-{end}"
+    for end in ("linux-amd64", "linux-arm64", "macos-universal.tar.gz", "windows-amd64.exe")
+}
+# For the first start on a computer, each with its own download.
+APP_PACKAGES = {
+    f"{APP}_3.0.1_amd64.deb", f"{APP}_3.0.1_arm64.deb",
+    f"{APP}-3.0.1-1.x86_64.rpm", f"{APP}-3.0.1-1.aarch64.rpm",
+    "LabTether-Agent-3.0.1-darwin-universal.dmg", "LabTether-Agent-3.0.1-windows-x64-setup.exe",
+}
 
 KEY_TOOL = r'''#!/usr/bin/env python3
 import json, os, sys
 folder = sys.argv[sys.argv.index("--folder") + 1]
-kind = lambda name: "agent" if name.startswith("labtether-agent-rs-") else "screen-helper"
+kinds = {"labtether-agent-rs-": "agent", "labtether-screen-helper-": "screen-helper", "labtether-agent-app-": "app"}
+kind = lambda name: next(kind for start, kind in kinds.items() if name.startswith(start))
 files = [{"kind": kind(name), "name": name} for name in sorted(os.listdir(folder))]
 json.dump({"files": files}, open(os.path.join(folder, "agent-manifest.json"), "w"))
 '''
@@ -64,16 +76,23 @@ class ReleaseNames(unittest.TestCase):
 
     def release(self, sign):
         """Makes a release from build results that say where they come from."""
+        dmg = "LabTether-Agent-3.0.1-darwin-universal.dmg"
+        setup = "LabTether-Agent-3.0.1-windows-x64-setup.exe"
         built = {
-            "rust-linux-amd64": [AGENT, HELPER],
-            "rust-linux-arm64": [AGENT, HELPER],
-            "rust-darwin-universal": [AGENT, HELPER],
+            "rust-linux-amd64": [
+                AGENT, HELPER, APP, f"{APP}_3.0.1_amd64.deb", f"{APP}-3.0.1-1.x86_64.rpm"],
+            "rust-linux-arm64": [
+                AGENT, HELPER, APP, f"{APP}_3.0.1_arm64.deb", f"{APP}-3.0.1-1.aarch64.rpm"],
+            "rust-darwin-universal": [AGENT, HELPER, f"{APP}.tar.gz", dmg],
             "rust-windows-xwin-amd64": [f"{AGENT}.exe", f"{HELPER}.exe"],
-            "rust-windows-desktop": ["labtether-desktop.exe"],
+            "rust-windows-desktop": ["labtether-desktop.exe", f"{APP}.exe"],
         }
         if sign:
-            built["rust-darwin-universal-signed"] = [AGENT, HELPER]
-            built["rust-windows-signed"] = [f"{AGENT}.exe", f"{HELPER}.exe", "labtether-desktop.exe"]
+            built["rust-darwin-universal-signed"] = [AGENT, HELPER, f"{APP}.tar.gz", dmg]
+            built["rust-windows-signed"] = [
+                f"{AGENT}.exe", f"{HELPER}.exe", f"{APP}.exe", "labtether-desktop.exe", setup]
+        else:
+            built["rust-windows-agent-app"] = [setup]
         for folder, files in built.items():
             (self.root / "dist" / folder).mkdir(parents=True)
             for name in files:
@@ -127,6 +146,8 @@ class ReleaseNames(unittest.TestCase):
 
         published = {path.name for path in self.release(sign=False).iterdir()}
         self.assertLessEqual(asked | asked_helpers, published)
+        # Risk: a device with the app finds no new one, or nobody finds the app for the first start.
+        self.assertLessEqual(APP_PROGRAMS | APP_PACKAGES, published)
 
     def test_the_cli_gets_the_version_wherever_the_agent_does(self):
         # Risk: a released CLI calls itself "version dev", so nobody can tell which one they have.
@@ -134,20 +155,22 @@ class ReleaseNames(unittest.TestCase):
         texts = {path.name: path.read_text(encoding="utf-8") for path in places}
         agent = {name for name, text in texts.items() if "LABTETHER_AGENT_VERSION" in text}
         cli = {name for name, text in texts.items() if "LABTETHER_CLI_VERSION" in text}
-        self.assertEqual(agent, {"rc-release.sh", "rc-macos.yml", "rc-windows-agent.yml"})
-        self.assertEqual(cli, agent)
+        self.assertEqual(agent, {"rc-release.sh", "rc.yml", "rc-macos.yml", "rc-windows-agent.yml"})
+        # rc.yml builds only the app of the agent with it.
+        self.assertEqual(cli, agent - {"rc.yml"})
 
     def test_a_signed_release_has_the_same_names_and_the_signed_programs(self):
         sealed = self.release(sign=True)
-        archives = {path.name for path in sealed.glob("*.tar.gz")}
+        archives = {path.name for path in sealed.glob("rust-*.tar.gz")}
         self.assertEqual(archives, {
             f"rust-{name}-{VERSION}.tar.gz"
             for name in ("linux-amd64", "linux-arm64", "darwin-universal", "windows-amd64")
         })
-        self.assertLessEqual(PROGRAMS | HELPER_PROGRAMS, {path.name for path in sealed.iterdir()})
-        # Risk: an update cannot renew a helper that the signed list does not have.
+        programs = PROGRAMS | HELPER_PROGRAMS | APP_PROGRAMS
+        self.assertLessEqual(programs | APP_PACKAGES, {path.name for path in sealed.iterdir()})
+        # Risk: an update cannot renew a helper or an app that the signed list does not have.
         listed = json.loads((sealed / "agent-manifest.json").read_text())["files"]
-        self.assertEqual({file["name"] for file in listed}, PROGRAMS | HELPER_PROGRAMS)
+        self.assertEqual({file["name"] for file in listed}, programs)
         for system, program in (
             ("darwin-universal", AGENT),
             ("darwin-universal", HELPER),
@@ -157,6 +180,9 @@ class ReleaseNames(unittest.TestCase):
             with tarfile.open(sealed / f"rust-{system}-{VERSION}.tar.gz") as archive:
                 inside = archive.extractfile(f"./{program}").read().decode()
             self.assertTrue(inside.endswith("-signed"), inside)
+        for name in APP_PROGRAMS | APP_PACKAGES:
+            if "linux" not in name and not name.endswith((".deb", ".rpm")):
+                self.assertTrue((sealed / name).read_text().endswith("-signed"), name)
         for end in ("macos-universal", "windows-amd64.exe"):
             self.assertTrue((sealed / f"{AGENT}-3.0.1-{end}").read_text().endswith("-signed"))
             self.assertTrue((sealed / f"{HELPER}-3.0.1-{end}").read_text().endswith("-signed"))
