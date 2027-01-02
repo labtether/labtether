@@ -10,7 +10,6 @@ mod form;
 mod model;
 mod panel;
 mod replaced;
-#[allow(dead_code)]
 mod system;
 mod window;
 

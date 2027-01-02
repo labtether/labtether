@@ -42,7 +42,7 @@ pub fn run(program: &Path, args: &[String]) -> Result<String, AdminError> {
 }
 
 /// The last 500 lines. Only an administrator may read them.
-pub fn log() -> Result<Option<String>, AdminError> {
+pub fn log() -> Result<String, AdminError> {
     let why = "LabTether wants to read the log of the agent.";
     let args = ["-c", READ_LOG].map(str::to_owned);
     let lines = ask(ADMIN, why, Path::new("/bin/sh"), &args);
@@ -51,7 +51,7 @@ pub fn log() -> Result<Option<String>, AdminError> {
     if lines.trim().is_empty() {
         return Err(AdminError::Failed("The log is empty.".to_owned()));
     }
-    Ok(Some(lines))
+    Ok(lines)
 }
 
 fn ask(admin: &str, why: &str, program: &Path, args: &[String]) -> Result<String, AdminError> {

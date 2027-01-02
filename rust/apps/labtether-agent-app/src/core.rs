@@ -82,7 +82,12 @@ impl Core {
         let agent = match own_status::read(&self.file) {
             Ok(Some((status, liveness))) => Agent::Known(Box::new(status), liveness),
             Ok(None) => Agent::Missing,
-            Err(error) => Agent::Unreadable(error.to_string()),
+            Err(error) => {
+                if self.agent != Agent::Unreadable {
+                    eprintln!("cannot read {}: {error}", self.file.display());
+                }
+                Agent::Unreadable
+            }
         };
         let mut is_new = agent != self.agent;
         self.agent = agent;

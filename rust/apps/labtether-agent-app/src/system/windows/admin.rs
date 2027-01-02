@@ -1,10 +1,11 @@
 //! What needs an administrator. Windows asks the person, and hides from this app what the
 //! program says then. So the app starts itself with those rights: that second part, [`errand`],
 //! runs the program without a window, listens to it, and passes the last words on through a
-//! [`Mailbox`]. It runs nothing but the installed agent and the installer that came with it.
+//! [`Mailbox`]. It runs nothing but the installed agent and the installer that came with it, and
+//! it reads the log.
 
-use std::fs::OpenOptions;
-use std::io::Write;
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -21,6 +22,8 @@ use crate::system::AdminError;
 /// The first argument of the part with the rights of an administrator. Then come the name of the
 /// mailbox, the program and its arguments.
 const ERRAND: &str = "--as-administrator";
+/// In place of a program: the end of the log of the agent.
+const READ_LOG: &str = "read-log";
 /// What the agent does for the app.
 const AGENT_WORDS: [&str; 2] = ["configure", "restart"];
 const INSTALLER_ANSWERS: [&str; 3] = ["-HubUrl", "-TokenFile", "-CaFingerprint"];
@@ -31,12 +34,15 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const SECURITY_ANONYMOUS: u32 = 0;
 
 pub fn run(program: &Path, args: &[String]) -> Result<String, AdminError> {
+    send(text(program).map_err(AdminError::Failed)?, args)
+}
+
+fn send(task: String, args: &[String]) -> Result<String, AdminError> {
     let app = std::env::current_exe().map_err(|error| failed(&error))?;
     let mailbox = Mailbox::open(NAME).map_err(|error| failed(&error))?;
-    let program = text(program).map_err(AdminError::Failed)?;
-    let mut all = vec![ERRAND.to_owned(), mailbox.name().to_owned(), program];
+    let mut all = vec![ERRAND.to_owned(), mailbox.name().to_owned(), task];
     all.extend_from_slice(args);
-    let code = Elevated::start(&app, &all, false)
+    let code = Elevated::start(&app, &all)
         .and_then(|started| started.wait())
         .map_err(|error| failed(&error))?;
     let words = mailbox.read();
@@ -49,18 +55,38 @@ pub fn run(program: &Path, args: &[String]) -> Result<String, AdminError> {
     }
 }
 
-/// Opens the log in Notepad. Only an administrator may read it.
-pub fn log() -> Result<Option<String>, AdminError> {
-    let data = std::env::var("ProgramData").ok();
-    let log = windows_default_config_dir(data.as_deref()).join("agent.log");
+/// The end of the log. Only an administrator may read it. A program like Notepad would keep those
+/// rights for as long as it is open, also when somebody else typed the password.
+pub fn log() -> Result<String, AdminError> {
     // Without the rights to look into the folder Windows gives another answer than "not there".
-    if matches!(log.try_exists(), Ok(false)) {
+    if matches!(log_file().try_exists(), Ok(false)) {
         return Err(AdminError::Failed("There is no log yet.".to_owned()));
     }
-    let notepad = windows_program("notepad.exe").map_err(AdminError::Failed)?;
-    let log = text(&log).map_err(AdminError::Failed)?;
-    Elevated::start(&notepad, &[log], true).map_err(|error| failed(&error))?;
-    Ok(None)
+    let log = send(READ_LOG.to_owned(), &[])?;
+    if log.is_empty() {
+        return Ok("The agent has written nothing yet.".to_owned());
+    }
+    Ok(log)
+}
+
+fn log_file() -> PathBuf {
+    let data = std::env::var("ProgramData").ok();
+    windows_default_config_dir(data.as_deref()).join("agent.log")
+}
+
+/// The last whole lines that fit into a letter.
+fn end_of(log: &Path) -> std::io::Result<String> {
+    let mut log = File::open(log)?;
+    let start = log.metadata()?.len().saturating_sub(LETTER_BYTES as u64);
+    log.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    log.take(LETTER_BYTES as u64).read_to_end(&mut bytes)?;
+    let end = String::from_utf8_lossy(&bytes);
+    let lines = match end.split_once('\n') {
+        Some((_, whole)) if start > 0 => whole,
+        _ => &end,
+    };
+    Ok(lines.trim_end().to_owned())
 }
 
 fn failed(error: &std::io::Error) -> AdminError {
@@ -89,7 +115,12 @@ pub fn errand() -> Option<i32> {
     let Some([mailbox, program, args @ ..]) = args.as_deref() else {
         return Some(2);
     };
-    let (code, words) = if is_ours(Path::new(program), args) {
+    let (code, words) = if program == READ_LOG && args.is_empty() {
+        match end_of(&log_file()) {
+            Ok(log) => (0, log),
+            Err(error) => (1, plain(&error)),
+        }
+    } else if is_ours(Path::new(program), args) {
         listen(Path::new(program), args)
     } else {
         (1, "This is not a program of LabTether.".to_owned())
@@ -219,6 +250,21 @@ mod tests {
             Some("The service did not start.")
         );
         assert_eq!(last_words(" \r\n"), None);
+    }
+
+    /// Risk: a long log shows its oldest lines, begins in the middle of one, or is too large for
+    /// the letter.
+    #[test]
+    fn a_long_log_shows_its_last_whole_lines() {
+        let log = std::env::temp_dir().join(format!("lt-log-{}", std::process::id()));
+        std::fs::write(&log, "first\nlast\n").unwrap();
+        assert_eq!(end_of(&log).unwrap(), "first\nlast");
+        let lines: Vec<String> = (0..9000).map(|at| format!("line {at}")).collect();
+        std::fs::write(&log, lines.join("\n")).unwrap();
+        let end = end_of(&log).unwrap();
+        std::fs::remove_file(&log).unwrap();
+        assert!(end.len() <= LETTER_BYTES);
+        assert!(end.starts_with("line ") && end.ends_with("\nline 8999"));
     }
 
     /// Risk: another program uses this one to get a question of Windows with the name of

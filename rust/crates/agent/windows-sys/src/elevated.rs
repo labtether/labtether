@@ -30,7 +30,7 @@ use windows_sys::Win32::UI::Shell::{
     SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
     ShellExecuteExW,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
+use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
 use crate::to_wide;
 use crate::tray::own_front_window;
@@ -43,8 +43,8 @@ pub const REFUSED: i32 = ERROR_CANCELLED as i32;
 pub struct Elevated(OwnedHandle);
 
 impl Elevated {
-    /// Asks the person, and returns when the program runs or the person said no.
-    pub fn start(program: &Path, args: &[String], is_visible: bool) -> io::Result<Self> {
+    /// Asks the person, and returns when the program runs, without a window, or the person said no.
+    pub fn start(program: &Path, args: &[String]) -> io::Result<Self> {
         let file = program
             .to_str()
             .ok_or_else(|| io::Error::other("the path of the program has unknown letters"))?;
@@ -53,7 +53,7 @@ impl Elevated {
         // The shell wants a thread that is set up for it, and the one of the caller is not ours.
         std::thread::scope(|scope| {
             scope
-                .spawn(|| ask(file, &line, owner, is_visible))
+                .spawn(|| ask(file, &line, owner))
                 .join()
                 .unwrap_or_else(|_| Err(io::Error::other("the question ended too early")))
         })
@@ -75,7 +75,7 @@ impl Elevated {
     }
 }
 
-fn ask(file: &str, line: &str, owner: isize, is_visible: bool) -> io::Result<Elevated> {
+fn ask(file: &str, line: &str, owner: isize) -> io::Result<Elevated> {
     let (verb, file, line) = (to_wide("runas"), to_wide(file), to_wide(line));
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -84,7 +84,7 @@ fn ask(file: &str, line: &str, owner: isize, is_visible: bool) -> io::Result<Ele
         lpVerb: verb.as_ptr(),
         lpFile: file.as_ptr(),
         lpParameters: line.as_ptr(),
-        nShow: if is_visible { SW_SHOWNORMAL } else { SW_HIDE },
+        nShow: SW_HIDE,
         ..SHELLEXECUTEINFOW::default()
     };
     let kind = (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32;
@@ -149,7 +149,7 @@ pub struct Mailbox {
 
 const PIPES: &str = r"\\.\pipe\";
 /// A letter of this size fits without a reader.
-pub const LETTER_BYTES: usize = 12 * 1024;
+pub const LETTER_BYTES: usize = 48 * 1024;
 
 impl Mailbox {
     /// `name` is the beginning of its name.

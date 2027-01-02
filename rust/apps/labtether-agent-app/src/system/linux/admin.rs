@@ -44,7 +44,7 @@ pub fn run(program: &Path, args: &[String]) -> Result<String, AdminError> {
 
 /// The log of the service. Members of some groups may read it; the others are asked for the
 /// password of an administrator.
-pub fn log() -> Result<Option<String>, AdminError> {
+pub fn log() -> Result<String, AdminError> {
     let own = Command::new("journalctl")
         .args(LOG)
         .stdin(Stdio::null())
@@ -53,14 +53,14 @@ pub fn log() -> Result<Option<String>, AdminError> {
         && own.status.success()
         && !own.stdout.is_empty()
     {
-        return Ok(Some(text(&own.stdout)));
+        return Ok(text(&own.stdout));
     }
     let args = LOG.map(str::to_owned);
     let log = run(Path::new("/usr/bin/journalctl"), &args)?;
     if log.is_empty() {
-        return Ok(Some("The agent has written nothing yet.".to_owned()));
+        return Ok("The agent has written nothing yet.".to_owned());
     }
-    Ok(Some(log))
+    Ok(log)
 }
 
 fn text(bytes: &[u8]) -> String {

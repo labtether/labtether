@@ -4,7 +4,7 @@
 //!   its look and the words that appear under the pointer.
 //! - `admin::run(program, args)` asks the person for the rights of an administrator, runs the
 //!   program and returns what it printed.
-//! - `admin::log()` shows the log of the agent, or returns its last lines for the app to show.
+//! - `admin::log()` returns the last lines of the log of the agent.
 //! - `agent_program()` is the agent that is installed here.
 //! - `place(anchor, size, cx)` is where the panel opens.
 //! - `setup_command(setup)` is the installer that came with the app.

@@ -13,7 +13,7 @@ pub enum Agent {
     /// No agent has run here yet: the app asks for the Hub.
     Missing,
     /// The file is there but cannot be read.
-    Unreadable(String),
+    Unreadable,
     Known(Box<OwnStatus>, Liveness),
 }
 
@@ -77,8 +77,9 @@ impl Agent {
     pub fn headline(&self, now: i64, zone: &TimeZone) -> Headline {
         let status = match self {
             Self::Missing => return headline(Mood::Plain, "Not set up", None),
-            Self::Unreadable(error) => {
-                return headline(Mood::Problem, "No status", Some(error.clone()));
+            Self::Unreadable => {
+                let why = "The status of the agent cannot be read. Restart the agent.".to_owned();
+                return headline(Mood::Problem, "No status", Some(why));
             }
             Self::Known(status, _) => status,
         };

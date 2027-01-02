@@ -216,8 +216,8 @@ impl MainWindow {
     }
 
     fn load_log(&mut self, cx: &mut Context<Self>) {
-        let done = |view: &mut Self, log: Option<String>, _: &mut Context<Self>| {
-            view.log = log;
+        let done = |view: &mut Self, log: String, _: &mut Context<Self>| {
+            view.log = Some(log);
             // The newest lines are the last ones.
             view.log_scroll.scroll_to_bottom();
         };
