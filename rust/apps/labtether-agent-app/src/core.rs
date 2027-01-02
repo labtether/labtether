@@ -181,6 +181,14 @@ pub fn toggle_panel(anchor: Option<Anchor>, cx: &mut App) {
             });
             cx.background_executor().timer(FIRST_SAMPLE_TIME).await;
             core.update(cx, Core::look);
+            // Once, with two displays, the panel seemed to open without the keyboard.
+            if cfg!(target_os = "macos") {
+                let _ = handle.update(cx, |_, window, _| {
+                    if !window.is_window_active() {
+                        window.activate_window();
+                    }
+                });
+            }
         }
         Err(error) => eprintln!("cannot open the panel: {error}"),
     })
