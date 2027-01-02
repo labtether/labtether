@@ -16,8 +16,8 @@ use crate::window::{self, MainWindow, Page};
 /// How often the file of the agent is read. The app is there for days, so it does little.
 const LOOK_TIME: Duration = Duration::from_secs(2);
 /// A click on the icon takes the keyboard away from the panel and closes it, and must not open
-/// it again.
-const CLOSED_JUST_NOW: Duration = Duration::from_millis(300);
+/// it again. The click counts when the button comes up, which a slow hand does late.
+const CLOSED_JUST_NOW: Duration = Duration::from_millis(500);
 
 pub struct Core {
     file: PathBuf,
@@ -192,6 +192,8 @@ pub fn open_window(page: Page, cx: &mut App) {
         }
     }
     let opening = cx.open_window(window::options(cx), move |window, cx| {
+        // Windows leaves it behind the others when it was asked for in the menu of the icon.
+        window.activate_window();
         cx.new(|cx| MainWindow::new(page, window, cx))
     });
     cx.spawn(async move |cx| match opening.await {
