@@ -203,6 +203,8 @@ mod installer {
         }
     }
 
+    /// Only fixed programs of the system, started by root.
+    #[allow(clippy::disallowed_methods)]
     fn quiet(program: &str, args: &[&str]) -> bool {
         let mut command = Command::new(program);
         command.args(args).stdin(Stdio::null());
