@@ -199,8 +199,8 @@ pub fn hold(panel: Window) -> Outcome<()> {
         return Ok(());
     };
     let now = active_window(&connection, root)?;
-    // Without a click Xfce gives the keyboard to the desktop. Others who took it keep it.
-    let is_left_over = now == NONE || !is_click && is_desktop(&connection, now)?;
+    // Without a click Xfce gives the keyboard to one of its bars. Others who took it keep it.
+    let is_left_over = now == NONE || !is_click && is_furniture(&connection, now)?;
     if !is_left_over && now != before.active {
         return Ok(());
     }
@@ -223,21 +223,22 @@ pub fn hold(panel: Window) -> Outcome<()> {
     Ok(())
 }
 
-/// Whether this is the window with the background of the screen.
-fn is_desktop(connection: &RustConnection, window: Window) -> Outcome<bool> {
+/// Whether this window is a bar of the desktop or its background.
+fn is_furniture(connection: &RustConnection, window: Window) -> Outcome<bool> {
     let atom = |name| -> Outcome<u32> { Ok(connection.intern_atom(false, name)?.reply()?.atom) };
-    let (kind, desktop) = (
-        atom(b"_NET_WM_WINDOW_TYPE")?,
+    let kinds = [
+        atom(b"_NET_WM_WINDOW_TYPE_DOCK")?,
         atom(b"_NET_WM_WINDOW_TYPE_DESKTOP")?,
-    );
+    ];
+    let name = atom(b"_NET_WM_WINDOW_TYPE")?;
     let found = connection
-        .get_property(false, window, kind, AtomEnum::ATOM, 0, 8)?
+        .get_property(false, window, name, AtomEnum::ATOM, 0, 8)?
         .reply()?;
     Ok(found
         .value32()
         .into_iter()
         .flatten()
-        .any(|it| it == desktop))
+        .any(|it| kinds.contains(&it)))
 }
 
 /// The window that the window manager calls the active one.
