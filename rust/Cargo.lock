@@ -3763,6 +3763,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "jiff",
+ "labtether-agent-macos-sys",
  "labtether-agent-platform",
  "labtether-ui-kit",
  "tokio",

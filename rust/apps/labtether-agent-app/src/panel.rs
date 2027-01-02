@@ -2,7 +2,7 @@
 
 use gpui::{
     App, ClickEvent, Context, Div, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Render, Stateful, StatefulInteractiveElement, Styled,
+    KeyDownEvent, ParentElement, Render, Role, Stateful, StatefulInteractiveElement, Styled,
     Subscription, Window, WindowBackgroundAppearance, WindowKind, WindowOptions, div,
     prelude::FluentBuilder, px, size,
 };
@@ -162,6 +162,22 @@ pub fn row(row: &Row) -> Div {
         )
 }
 
+/// The page of System Settings where the person allows what macOS refuses.
+fn settings_page(row: &Row) -> Option<&'static str> {
+    if !cfg!(target_os = "macos") || row.mood != Mood::Warning {
+        return None;
+    }
+    match row.label.as_str() {
+        "Screen Recording" => {
+            Some("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+        }
+        "Accessibility" => {
+            Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+        }
+        _ => None,
+    }
+}
+
 fn line() -> Div {
     div().h(px(1.0)).my(px(10.0)).bg(solid(theme().divider))
 }
@@ -220,7 +236,18 @@ impl Render for Panel {
                     .child(usage("Memory", share(|it| it.memory_percent)))
                     .child(usage("Disk", share(|it| it.disk_percent)))
                     .when(!rows.is_empty(), |it| it.child(line()))
-                    .children(rows.iter().map(row)),
+                    .children(rows.iter().map(|it| {
+                        match settings_page(it) {
+                            Some(page) => row(it)
+                                .id(it.label.clone())
+                                .role(Role::Button)
+                                .aria_label(format!("{}: {}", it.label, it.value))
+                                .cursor_pointer()
+                                .on_click(Self::act(move |cx| cx.open_url(page)))
+                                .into_any_element(),
+                            None => row(it).into_any_element(),
+                        }
+                    })),
             )
             .child(
                 div()
