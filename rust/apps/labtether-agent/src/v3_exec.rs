@@ -15,15 +15,19 @@ use labtether_agent_security::CommandStop;
 use labtether_protocol::CommandRequestData;
 
 use crate::v3_actions::HubActions;
+use crate::v3_status::Recount;
 
 /// Followed by a secret that the Hub takes once, and by who wants to see the screen.
 const OPEN_SCREEN: &str = "sysop.remote_view.open:";
+/// Afterwards fewer programs wait for an update.
+const CHANGES_PACKAGES: [&str; 2] = ["sysop.packages.install", "sysop.packages.update"];
 
 /// Gives each request of the Hub to what answers it.
 pub struct HostCommandExecutor {
     commands: DeviceCommands,
     actions: HubActions,
     screen: Option<Arc<RemoteView>>,
+    recount: Option<Recount>,
 }
 
 impl HostCommandExecutor {
@@ -36,7 +40,13 @@ impl HostCommandExecutor {
             commands,
             actions,
             screen,
+            recount: None,
         }
+    }
+
+    pub fn with_recount(mut self, recount: Option<Recount>) -> Self {
+        self.recount = recount;
+        self
     }
 
     /// Commands run on a thread of their own, so this one may wait.
@@ -71,6 +81,11 @@ impl V3CommandExecutor for HostCommandExecutor {
             return self.open_screen(request);
         }
         if let Some(reply) = self.actions.run(raw) {
+            if let Some(recount) = &self.recount
+                && CHANGES_PACKAGES.iter().any(|it| raw.starts_with(it))
+            {
+                recount.packages();
+            }
             return reply;
         }
         self.commands.run(raw, command.timeout, stop)

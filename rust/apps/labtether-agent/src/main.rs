@@ -10,6 +10,7 @@ mod healthcheck;
 mod logger;
 mod parent;
 mod v3_actions;
+mod v3_configure;
 mod v3_exec;
 mod v3_metrics;
 mod v3_mode;
@@ -157,11 +158,13 @@ fn main() -> ExitCode {
     }
     let hub_env = v3_setup::load_environment(!cli_args.is_empty());
     match cli_args.first().map(String::as_str) {
-        Some("status") => return v3_status::run(&cli_args[1..], &v3_status::path(&hub_env)),
+        Some("status") => return v3_status::run(&cli_args[1..], &hub_env),
         Some("trust-hub") => {
             let strict_pq = !matches!(hub_env.get("LABTETHER_TLS_STRICT_PQ"), Some("false" | "0"));
             return v3_setup::run_trust_hub(&cli_args[1..], strict_pq);
         }
+        Some("configure") => return v3_configure::configure(&cli_args[1..], &hub_env),
+        Some("restart") => return v3_configure::restart(&cli_args[1..], &hub_env),
         Some("update") => return v3_update::run_by_hand(&cli_args[1..]),
         _ => {}
     }
@@ -295,8 +298,11 @@ where
     let settings_file = v3_setup::settings_file(env).display().to_string();
     let written = labtether_agent_capabilities::DeviceCommands::new(&rules, settings_file);
     let actions = v3_actions::HubActions::new(&settings, &rules, transport.asset_id.clone());
-    let status =
-        v3_status::StatusFile::new(v3_status::path(env), &transport.asset_id, &transport.url);
+    let counts = labtether_agent_capabilities::OwnCounts::new(&settings, &rules);
+    let file = v3_status::to_write(env);
+    let status = v3_status::StatusFile::new(file, &transport.asset_id, &transport.url, VERSION)
+        .updates_itself(updates.updates_itself())
+        .with_counts(v3_status::Counted::start(counts));
     let runtime = match build_runtime() {
         Ok(rt) => rt,
         Err(error) => {

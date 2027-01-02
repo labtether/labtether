@@ -39,6 +39,29 @@ Settings in agent.env:
   LABTETHER_UPDATES=off      No updates
 ";
 
+const CONFIGURE_HELP: &str = "\
+Change a setting of this agent and start it again. Needs administrator rights.
+What the Hub does on this device at that moment ends.
+
+Usage:
+  labtether-agent-rs configure LABTETHER_REMOTE_VIEW=off|ask|on
+      Who may see the screen of this device: nobody, people you allow each
+      time, or everybody with access to this device on the Hub
+  labtether-agent-rs configure LABTETHER_UPDATES=on|manual
+      Install updates of LabTether by themselves, or only when a person asks
+
+It ends when the agent runs again. Exits 1 when something went wrong.
+Other settings are in agent.env.
+";
+
+const RESTART_HELP: &str = "\
+Stop the agent and start it again. Needs administrator rights.
+What the Hub does on this device at that moment ends.
+
+Usage:
+  labtether-agent-rs restart
+";
+
 const HEALTHCHECK_HELP: &str = "\
 Exit 0 when the agent is healthy, 1 when not. Used by the container image.
 With a v3 Hub it checks the connection, otherwise the local /healthz address.
@@ -95,6 +118,11 @@ pub(crate) fn print_top_level_help<W: Write>(settings: &Settings, out: &mut W) {
     );
     let _ = writeln!(
         out,
+        "  configure   Change who may see the screen, or how updates are installed"
+    );
+    let _ = writeln!(out, "  restart     Stop the agent and start it again");
+    let _ = writeln!(
+        out,
         "  trust-hub   Save the Hub's CA after checking its fingerprint"
     );
     let _ = writeln!(
@@ -139,6 +167,14 @@ pub(crate) fn print_subcommand_help<W: Write>(
             let _ = out.write_all(STATUS_HELP.as_bytes());
             0
         }
+        "configure" => {
+            let _ = out.write_all(CONFIGURE_HELP.as_bytes());
+            0
+        }
+        "restart" => {
+            let _ = out.write_all(RESTART_HELP.as_bytes());
+            0
+        }
         "trust-hub" => {
             let _ = out.write_all(TRUST_HUB_HELP.as_bytes());
             0
@@ -160,7 +196,7 @@ pub(crate) fn print_subcommand_help<W: Write>(
             let _ = writeln!(out);
             let _ = writeln!(
                 out,
-                "Available commands: settings, identity, status, trust-hub, screen, update, healthcheck"
+                "Available commands: settings, identity, status, configure, restart, trust-hub, screen, update, healthcheck"
             );
             1
         }
