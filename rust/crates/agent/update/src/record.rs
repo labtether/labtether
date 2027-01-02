@@ -23,9 +23,10 @@ pub struct Outcome {
     pub at_unix: i64,
 }
 
-/// The helper for Remote View, on a device that has it.
+/// A program beside the agent, on a device that has it. For the app of macOS these are the
+/// checksums of the program inside it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HelperFiles {
+pub struct Checksums {
     pub old_sha256: String,
     pub new_sha256: String,
 }
@@ -42,7 +43,9 @@ pub struct Record {
     pub old_sha256: String,
     pub new_sha256: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub helper: Option<HelperFiles>,
+    pub helper: Option<Checksums>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<Checksums>,
     /// How often the new program was started.
     pub starts: u32,
     /// Why the new program gave up, written by itself.
@@ -95,11 +98,14 @@ pub fn clean(layout: &Layout) {
         layout.previous_helper(),
         layout.new_program(),
         layout.new_helper(),
+        layout.previous_app(),
+        layout.new_app(),
+        layout.other_app(),
         layout.back(),
         layout.part(),
     ];
     for path in previous.into_iter().chain(others) {
-        if let Err(err) = disk::remove(&path)
+        if let Err(err) = disk::remove_all(&path)
             && err.kind() != ErrorKind::NotADirectory
         {
             log::warn!("cannot remove {}: {err}", path.display());

@@ -18,6 +18,12 @@ on:
       mac_desktop_sha256:
         required: true
         type: string
+      mac_agent_app_sha256:
+        required: true
+        type: string
+      win_agent_app_sha256:
+        required: true
+        type: string
       win_desktop_sha256:
         required: true
         type: string
@@ -53,14 +59,20 @@ jobs:
   sign-macos:
     name: Sign and notarize macOS release
     runs-on: macos-26
-    timeout-minutes: 15
+    # Apple looks at four files, one after the other.
+    timeout-minutes: 30
     # OWNER: create this environment in GitHub Settings, limited to main, and store APPLE_* secrets there.
     environment: macos-release-signing
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: .github/actions/sign-macos-release
+          # The second script packs the app of the agent around the signed programs.
+          sparse-checkout: |
+            .github/actions/sign-macos-release
+            scripts/ci/agent-app-release.sh
+            rust/apps/labtether-agent-app/packaging
+            rust/deploy/install-agent.sh
           sparse-checkout-cone-mode: false
       - uses: ./.github/actions/sign-macos-release
         with:
@@ -69,6 +81,7 @@ jobs:
           screen_helper_sha256: ${{ inputs.mac_screen_helper_sha256 }}
           cli_sha256: ${{ inputs.mac_cli_sha256 }}
           desktop_sha256: ${{ inputs.mac_desktop_sha256 }}
+          agent_app_sha256: ${{ inputs.mac_agent_app_sha256 }}
           apple_certificate: ${{ secrets.APPLE_CERTIFICATE }}
           apple_certificate_password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           apple_api_private_key: ${{ secrets.APPLE_API_PRIVATE_KEY }}
@@ -126,15 +139,24 @@ jobs:
     # OWNER: create this environment in GitHub Settings, limited to main, and store CERTUM_* secrets there.
     environment: windows-release-signing
     steps:
+      - name: Keep the line endings of the scripts
+        shell: bash
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: .github/actions/sign-windows-release
+          sparse-checkout: |
+            .github/actions/sign-windows-release
+            scripts/ci/agent-app-release.sh
+            rust/apps/labtether-agent-app/packaging
+            rust/apps/labtether-desktop/windows/labtether.ico
+            rust/deploy/install-agent.ps1
           sparse-checkout-cone-mode: false
       - uses: ./.github/actions/sign-windows-release
         with:
           version: ${{ inputs.version }}
           desktop_sha256: ${{ inputs.win_desktop_sha256 }}
+          agent_app_sha256: ${{ inputs.win_agent_app_sha256 }}
           agent_sha256: ${{ inputs.win_agent_sha256 }}
           screen_helper_sha256: ${{ inputs.win_screen_helper_sha256 }}
           cli_sha256: ${{ inputs.win_cli_sha256 }}

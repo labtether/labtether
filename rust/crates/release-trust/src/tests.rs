@@ -37,6 +37,19 @@ fn programs_have_the_names_of_the_release() {
     let name = |system, arch| program_name(Kind::Agent, "v3.0.1", system, arch);
     let helper = program_name(Kind::ScreenHelper, "v3.0.1", System::Windows, "amd64");
     assert_eq!(helper, "labtether-screen-helper-3.0.1-windows-amd64.exe");
+    let app = |system, arch| program_name(Kind::App, "v3.0.1", system, arch);
+    assert_eq!(
+        [
+            app(System::Linux, "arm64"),
+            app(System::MacOs, "universal"),
+            app(System::Windows, "amd64"),
+        ],
+        [
+            "labtether-agent-app-3.0.1-linux-arm64",
+            "labtether-agent-app-3.0.1-macos-universal.tar.gz",
+            "labtether-agent-app-3.0.1-windows-amd64.exe",
+        ]
+    );
     assert_eq!(
         [
             name(System::Linux, "amd64"),

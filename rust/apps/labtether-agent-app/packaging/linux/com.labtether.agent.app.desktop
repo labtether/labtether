@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=LabTether Agent
+Comment=Shows how the LabTether agent of this computer is
+Exec=/usr/bin/labtether-agent-app
+Icon=com.labtether.agent.app
+Terminal=false
+Categories=Network;System;Monitor;

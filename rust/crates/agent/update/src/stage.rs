@@ -15,7 +15,7 @@ use labtether_release_trust::{
 };
 use sha2::{Digest, Sha256};
 
-use crate::{HelperFiles, Layout, Record, disk, folder, record};
+use crate::{Checksums, Layout, Record, disk, folder, record};
 
 /// Stays free beside the new program, for the record and for the rest of the system.
 const SPARE_BYTES: u64 = 32 * 1024 * 1024;
@@ -42,6 +42,8 @@ pub struct Offer {
     pub file: AgentFile,
     /// The helper for Remote View, which only some devices have.
     pub helper: Option<AgentFile>,
+    /// The app, which only some devices have.
+    pub app: Option<AgentFile>,
 }
 
 /// Where the files of a release come from.
@@ -94,9 +96,12 @@ pub fn accept_offer(
     Ok(Offer {
         file: file.clone(),
         helper: helper.cloned(),
+        app: manifest.find(Kind::App, system, this_arch()).cloned(),
         version,
     })
 }
+
+mod app;
 
 /// Makes the update ready. Afterwards the agent has to stop, so that its service starts it
 /// again with the update step. After an error nothing is left behind.
@@ -160,7 +165,19 @@ pub(crate) async fn make_ready(
             ));
         }
     };
-    let size = offer.file.size + helper.map_or(0, |file| file.size);
+    let app = match (&offer.app, layout.has_app()) {
+        (_, false) => None,
+        (Some(file), true) => Some(file),
+        (None, true) => {
+            return Err(format!(
+                "Release {} has no LabTether Agent app for this device. Remove the app first.",
+                offer.version
+            ));
+        }
+    };
+    let size = offer.file.size
+        + helper.map_or(0, |file| file.size)
+        + app.map_or(0, |file| app::space(layout, file));
     if let Some(free) = disk::free_bytes(layout.folder())
         && free < size + SPARE_BYTES
     {
@@ -178,14 +195,21 @@ pub(crate) async fn make_ready(
         get(file, &part, &layout.new_helper(), release).await?;
         try_program(&layout.new_helper(), "screen helper", &offer.version)?;
     }
+    if let Some(file) = app {
+        app::get(layout, file, &offer.version, release).await?;
+    }
 
     let old_sha256 = keep(layout.program(), &layout.previous(), &part)?;
     let helper = match helper {
         None => None,
-        Some(file) => Some(HelperFiles {
+        Some(file) => Some(Checksums {
             old_sha256: keep(&layout.helper(), &layout.previous_helper(), &part)?,
             new_sha256: file.sha256.clone(),
         }),
+    };
+    let app = match app {
+        None => None,
+        Some(file) => Some(app::keep(layout, file)?),
     };
     let record = Record {
         attempt: attempt.to_owned(),
@@ -195,6 +219,7 @@ pub(crate) async fn make_ready(
         old_sha256,
         new_sha256: offer.file.sha256.clone(),
         helper,
+        app,
         starts: 0,
         problem: None,
         ended: None,
