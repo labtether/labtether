@@ -108,6 +108,10 @@ impl Core {
         self.agent.headline(now(), &jiff::tz::TimeZone::system())
     }
 
+    pub fn is_in_use(&self) -> bool {
+        self.window.is_some() || self.panel.is_some()
+    }
+
     pub fn has_tray(&self) -> bool {
         self.tray.is_some()
     }

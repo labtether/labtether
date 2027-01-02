@@ -9,12 +9,12 @@ mod core;
 mod form;
 mod model;
 mod panel;
-// Not used yet: `main` calls it when the parts of the app come together.
-#[allow(dead_code)]
 mod replaced;
 #[allow(dead_code)]
 mod system;
 mod window;
+
+use std::time::Duration;
 
 use gpui::{ActivationPolicy, App, QuitMode};
 use labtether_ui_kit::{IconAssets, bind_text_input_keys};
@@ -32,6 +32,8 @@ const VERSION: &str = match option_env!("LABTETHER_AGENT_VERSION") {
 
 /// The app was started with the session of the person, so it opens nothing by itself.
 const IN_BACKGROUND: &str = "--background";
+/// How often the app looks whether an update has put another one in its place.
+const REPLACED_TIME: Duration = Duration::from_secs(3);
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -39,6 +41,7 @@ fn main() {
         println!("labtether-agent-app {VERSION}");
         return;
     }
+    replaced::wait_for_the_earlier_one();
     if !system::only_one() {
         return;
     }
@@ -69,6 +72,7 @@ fn start(is_quiet: bool, cx: &mut App) {
     };
     let has_tray = tray.is_some();
     let core = Core::start(tray, cx);
+    follow_updates(cx);
     cx.spawn(async move |cx| {
         while let Some(event) = events.recv().await {
             cx.update(|cx| follow(event, cx));
@@ -85,6 +89,27 @@ fn start(is_quiet: bool, cx: &mut App) {
         #[cfg(not(target_os = "macos"))]
         core::toggle_panel(None, cx);
     }
+}
+
+/// Goes on as the new app after an update, and ends when the app was removed. Not while the
+/// person has a window open: the installer that connects this computer also brings an app.
+fn follow_updates(cx: &App) {
+    let mut own = match replaced::OwnProgram::running() {
+        Ok(own) => own,
+        Err(error) => return eprintln!("updates of the app are not noticed: {error}"),
+    };
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(REPLACED_TIME).await;
+            if cx.update(|cx| core::core(cx).read(cx).is_in_use()) {
+                continue;
+            }
+            if own.look() == replaced::Next::Quit {
+                return cx.update(|cx| cx.quit());
+            }
+        }
+    })
+    .detach();
 }
 
 fn follow(event: TrayEvent, cx: &mut App) {
