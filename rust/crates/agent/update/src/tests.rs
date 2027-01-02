@@ -13,7 +13,7 @@ use crate::stage::make_ready;
 use crate::trial::{Start, confirm, give_up, look};
 use crate::*;
 
-mod both_programs;
+mod all_programs;
 
 const OLD: &str = "3.0.0";
 const NEW: &str = "3.0.1";
@@ -122,7 +122,9 @@ impl Device {
         let root = std::env::temp_dir().join(format!("lt-update-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join(".labtether-update")).unwrap();
+        // Never the app of the Mac that runs the tests.
         let layout = Layout::of_program(root.join(PROGRAM_NAME)).unwrap();
+        let layout = layout.with_bundle(None);
         fs::write(layout.program(), program(OLD)).unwrap();
         Self { root, layout }
     }
@@ -180,6 +182,9 @@ impl Device {
             layout.previous(),
             layout.new_helper(),
             layout.previous_helper(),
+            layout.new_app(),
+            layout.previous_app(),
+            layout.other_app(),
             layout.back(),
         ];
         paths.into_iter().filter(|path| path.exists()).collect()
@@ -229,6 +234,7 @@ fn offer(content: &[u8]) -> Offer {
         version: NEW.to_owned(),
         file: file(Kind::Agent, content),
         helper: None,
+        app: None,
     }
 }
 

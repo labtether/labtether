@@ -112,14 +112,24 @@ pub fn link_program(from: &Path, to: &Path) -> io::Result<()> {
 #[cfg(unix)]
 pub fn flush_folder(file: &Path) -> io::Result<()> {
     match file.parent() {
-        Some(folder) => File::open(folder)?.sync_all(),
+        Some(folder) => flush(folder),
         None => Ok(()),
     }
+}
+
+#[cfg(unix)]
+pub fn flush(folder: &Path) -> io::Result<()> {
+    File::open(folder)?.sync_all()
 }
 
 /// Windows writes a rename to its journal, and a folder cannot be flushed there.
 #[cfg(not(unix))]
 pub fn flush_folder(_file: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+#[cfg(not(unix))]
+pub fn flush(_folder: &Path) -> io::Result<()> {
     Ok(())
 }
 
@@ -131,6 +141,63 @@ pub fn remove(path: &Path) -> io::Result<()> {
         Err(err) if err.kind() != ErrorKind::NotFound => Err(err),
         _ => Ok(()),
     }
+}
+
+/// Also removes a folder, with everything in it.
+pub fn remove_all(path: &Path) -> io::Result<()> {
+    if !fs::symlink_metadata(path).is_ok_and(|about| about.is_dir()) {
+        return remove(path);
+    }
+    step()?;
+    fs::remove_dir_all(path)
+}
+
+/// A new folder that everybody can open. A missing folder above it is not made.
+pub fn make_folder(path: &Path) -> io::Result<()> {
+    step()?;
+    fs::create_dir(path)?;
+    #[cfg(unix)]
+    set_mode(&File::open(path)?, 0o755)?;
+    Ok(())
+}
+
+#[cfg(unix)]
+pub fn set_mode(file: &File, mode: u32) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    file.set_permissions(fs::Permissions::from_mode(mode))
+}
+
+/// The rights come from the folder above there.
+#[cfg(not(unix))]
+pub fn set_mode(_file: &File, _mode: u32) -> io::Result<()> {
+    Ok(())
+}
+
+/// Lets two folders change places. Each of the two names always leads to a whole one.
+#[cfg(unix)]
+pub fn exchange(one: &Path, other: &Path) -> io::Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    step()?;
+    renameat_with(CWD, one, CWD, other, RenameFlags::EXCHANGE)?;
+    flush_folder(one)?;
+    flush_folder(other)
+}
+
+#[cfg(not(unix))]
+pub fn exchange(_one: &Path, _other: &Path) -> io::Result<()> {
+    Err(ErrorKind::Unsupported.into())
+}
+
+/// Whether a rename can move something from one to the other.
+#[cfg(unix)]
+pub fn is_one_disk(one: &Path, other: &Path) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(fs::metadata(one)?.dev() == fs::metadata(other)?.dev())
+}
+
+#[cfg(not(unix))]
+pub fn is_one_disk(_one: &Path, _other: &Path) -> io::Result<bool> {
+    Ok(true)
 }
 
 /// The free space that programs without special rights may use, when the system says it.

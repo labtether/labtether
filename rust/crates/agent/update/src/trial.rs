@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::swap::{Installed, Swap};
+use crate::swap::{Companion, Installed, Swap};
 use crate::{Layout, Outcome, Record, disk, guard, record, start};
 
 /// Where this program stands when it starts.
@@ -49,26 +49,28 @@ pub fn look(layout: &Layout) -> Start {
             log::warn!("{}", disk::explain(&err, &layout.record()));
         }
     }
-    match match_helper(layout, &record) {
+    match match_others(layout, &record) {
         Ok(()) => record::clean(layout),
         // Its files stay, so that the next start can try again.
-        Err(err) => log::error!("the screen helper has another version than the agent: {err}"),
+        Err(err) => {
+            log::error!("the screen helper or the app has another version than the agent: {err}")
+        }
     }
     Start::Settled(record.ended)
 }
 
-/// The guard leaves both programs with the same version. This is for a disk that failed then.
-fn match_helper(layout: &Layout, record: &Record) -> Result<(), String> {
-    let kept = [layout.previous_helper(), layout.new_helper()];
-    let Some(helper) = Swap::helper(layout, record) else {
-        return Ok(());
-    };
-    if !kept.iter().any(|path| path.exists()) {
+/// The guard leaves all programs with the same version. This is for a disk that failed then.
+fn match_others(layout: &Layout, record: &Record) -> Result<(), String> {
+    let mut others = Companion::all(layout, record);
+    others.retain(Companion::has_files);
+    if others.is_empty() {
         return Ok(());
     }
     match Swap::agent(layout, record).installed() {
-        Installed::New => helper.bring_in(),
-        Installed::Old => helper.prepare_back().and_then(|()| helper.put_back()),
+        Installed::New => others.iter().try_for_each(Companion::bring_in),
+        Installed::Old => others
+            .iter()
+            .try_for_each(|other| other.prepare_back().and_then(|()| other.put_back())),
         Installed::Other | Installed::Missing => Ok(()),
     }
 }

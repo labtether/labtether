@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use crate::swap::{Installed, Swap};
+use crate::swap::{Companion, Installed, Swap};
 use crate::{Layout, Record, disk, record};
 
 /// How often the new program may be started before the earlier one comes back.
@@ -71,13 +71,13 @@ pub fn decide(layout: &Layout, mut record: Record) -> Decision {
         return Decision::Nothing;
     }
     let agent = Swap::agent(layout, &record);
-    let helper = Swap::helper(layout, &record);
+    let others = Companion::all(layout, &record);
     let installed = agent.installed();
     if installed == Installed::Other {
         end(layout, record, "Another agent was installed meanwhile.");
         return Decision::LeftAlone;
     }
-    if let Some(problem) = problem(&record, installed, &agent, helper.as_ref()) {
+    if let Some(problem) = problem(&record, installed, &agent, &others) {
         return go_back(layout, record, problem);
     }
     // Counted first: a program that is in place was counted. Without the count a program that
@@ -87,9 +87,9 @@ pub fn decide(layout: &Layout, mut record: Record) -> Decision {
         let problem = disk::explain(&err, &layout.record());
         return go_back(layout, record, problem);
     }
-    // The agent last: when it is in place, its helper is, too.
-    let helper = helper.as_ref().map_or(Ok(()), Swap::bring_in);
-    match helper.and_then(|()| agent.bring_in()) {
+    // The agent last: when it is in place, its helper and its app are, too.
+    let others = others.iter().try_for_each(Companion::bring_in);
+    match others.and_then(|()| agent.bring_in()) {
         Ok(()) => Decision::StartNew(record.starts),
         Err(problem) => go_back(layout, record, problem),
     }
@@ -100,7 +100,7 @@ fn problem(
     record: &Record,
     installed: Installed,
     agent: &Swap,
-    helper: Option<&Swap>,
+    others: &[Companion],
 ) -> Option<String> {
     if record.problem.is_some() {
         return record.problem.clone();
@@ -112,7 +112,7 @@ fn problem(
         ))
     } else if is_spent || installed == Installed::Missing {
         Some("The new agent did not start.".to_owned())
-    } else if !agent.is_complete() || !helper.is_none_or(Swap::is_complete) {
+    } else if !agent.is_complete() || !others.iter().all(Companion::is_complete) {
         Some("The downloaded program is no longer complete.".to_owned())
     } else {
         None
@@ -123,12 +123,11 @@ fn problem(
 /// space. The agent goes last: after that the guard does not run any more.
 fn go_back(layout: &Layout, mut record: Record, problem: String) -> Decision {
     let agent = Swap::agent(layout, &record);
-    let helper = Swap::helper(layout, &record);
-    let helper = |step: fn(&Swap) -> Result<(), String>| helper.as_ref().map_or(Ok(()), step);
+    let others = Companion::all(layout, &record);
     if let Err(why) = agent
         .prepare_back()
-        .and_then(|()| helper(Swap::prepare_back))
-        .and_then(|()| helper(Swap::put_back))
+        .and_then(|()| others.iter().try_for_each(Companion::prepare_back))
+        .and_then(|()| others.iter().try_for_each(Companion::put_back))
         .and_then(|()| agent.put_back())
     {
         return Decision::Stuck(why);

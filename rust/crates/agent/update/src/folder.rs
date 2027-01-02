@@ -47,9 +47,15 @@ mod system {
 
     pub fn check(layout: &Layout) -> Result<(), String> {
         let account = rustix::process::geteuid().as_raw();
-        let helper = layout.has_helper().then(|| layout.helper());
-        let helper = helper.iter().map(std::path::PathBuf::as_path);
-        for path in layout.program().ancestors().chain(helper) {
+        // The app of macOS is where administrators put their apps. It never runs with the
+        // rights of the agent.
+        let has_app = layout.has_app() && !layout.app_is_bundle();
+        let others = [
+            layout.has_helper().then(|| layout.helper()),
+            has_app.then(|| layout.app()),
+        ];
+        let others = others.iter().flatten().map(std::path::PathBuf::as_path);
+        for path in layout.program().ancestors().chain(others) {
             let meta = fs::metadata(path)
                 .map_err(|_| format!("The agent cannot read {}.", path.display()))?;
             if !is_closed(&meta, account) {

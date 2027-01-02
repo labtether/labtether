@@ -3927,6 +3927,7 @@ name = "labtether-agent-update"
 version = "3.0.0-rc.1"
 dependencies = [
  "data-encoding",
+ "flate2",
  "labtether-agent-core",
  "labtether-agent-windows-sys",
  "labtether-release-trust",

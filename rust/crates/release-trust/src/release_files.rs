@@ -13,22 +13,25 @@ use crate::{
     SignatureFile, System, TrustedKeys, plain_version, verify,
 };
 
-const KINDS: [Kind; 2] = [Kind::Agent, Kind::ScreenHelper];
+const KINDS: [Kind; 3] = [Kind::Agent, Kind::ScreenHelper, Kind::App];
 
 fn prefix(kind: Kind) -> &'static str {
     match kind {
         Kind::Agent => "labtether-agent-rs",
         Kind::ScreenHelper => "labtether-screen-helper",
+        Kind::App => "labtether-agent-app",
     }
 }
 
-/// `labtether-agent-rs-3.0.1-linux-amd64`, with `.exe` for Windows.
+/// `labtether-agent-rs-3.0.1-linux-amd64`, with `.exe` for Windows. The app of macOS is a folder,
+/// so it is packed and ends with `.tar.gz`.
 pub fn program_name(kind: Kind, version: &str, system: System, arch: &str) -> String {
     let version = plain_version(version);
-    let (system, end) = match system {
-        System::Linux => ("linux", ""),
-        System::MacOs => ("macos", ""),
-        System::Windows => ("windows", ".exe"),
+    let (system, end) = match (system, kind) {
+        (System::Linux, _) => ("linux", ""),
+        (System::MacOs, Kind::App) => ("macos", ".tar.gz"),
+        (System::MacOs, _) => ("macos", ""),
+        (System::Windows, _) => ("windows", ".exe"),
     };
     format!("{}-{version}-{system}-{arch}{end}", prefix(kind))
 }
@@ -37,7 +40,8 @@ fn what_it_is(name: &str, version: &str) -> Option<(Kind, System, String)> {
     let kind = KINDS.into_iter().find(|k| name.starts_with(prefix(*k)))?;
     let start = format!("{}-{}-", prefix(kind), plain_version(version));
     let rest = name.strip_prefix(&start)?;
-    let rest = rest.strip_suffix(".exe").unwrap_or(rest);
+    let ends = [".exe", ".tar.gz"].iter();
+    let rest = ends.fold(rest, |rest, end| rest.strip_suffix(end).unwrap_or(rest));
     let (system, arch) = rest.split_once('-')?;
     let system = System::parse(system)?;
     (program_name(kind, version, system, arch) == name).then(|| (kind, system, arch.to_owned()))
@@ -105,7 +109,7 @@ pub fn sign_folder(
         if !trusted.iter().any(|known| known == key.public()) {
             return Err(format!("Key {id} is not in trusted-keys.txt."));
         }
-        // Only the agent checks signatures, also for its helper.
+        // Only the agent checks signatures, also for its helper and its app.
         let agents = programs.files().iter();
         for program in agents.filter(|file| file.kind == Kind::Agent) {
             let content = fs::read(folder.join(&program.name)).map_err(|err| at(folder, &err))?;
