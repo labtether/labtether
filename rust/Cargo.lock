@@ -3760,10 +3760,12 @@ dependencies = [
 name = "labtether-agent-app"
 version = "3.0.0-rc.1"
 dependencies = [
+ "embed-resource",
  "gpui",
  "gpui_platform",
  "jiff",
  "labtether-agent-platform",
+ "labtether-agent-windows-sys",
  "labtether-ui-kit",
  "tokio",
  "url",
