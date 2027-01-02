@@ -43,6 +43,9 @@ fn main() {
     let app = gpui_platform::application()
         .with_assets(IconAssets)
         .with_quit_mode(QuitMode::Explicit);
+    // `start` says the same, but by then the Dock has the app among its recent ones.
+    #[cfg(target_os = "macos")]
+    let app = app.with_windowing(gpui::WindowingRequest::Headless);
     // macOS: a second click on the app in the Finder starts nothing.
     app.on_reopen(|cx| core::toggle_panel(None, cx));
     app.run(move |cx: &mut App| start(is_quiet, cx));
