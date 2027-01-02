@@ -34,6 +34,8 @@ pub mod session;
 pub mod tray;
 #[cfg(feature = "tray")]
 mod tray_icon;
+#[cfg(feature = "tray")]
+mod tray_place;
 
 use std::ffi::{CString, c_int};
 use std::io;
