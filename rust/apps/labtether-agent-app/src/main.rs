@@ -9,6 +9,9 @@ mod core;
 mod form;
 mod model;
 mod panel;
+// Not used yet: `main` calls it when the parts of the app come together.
+#[allow(dead_code)]
+mod replaced;
 #[allow(dead_code)]
 mod system;
 mod window;
