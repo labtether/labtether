@@ -25,12 +25,22 @@ const AGENT: &str = "labtether-agent-rs";
 
 const MENU: [(Entry, TrayEvent); 3] = [
     (entry("Open Hub", ""), TrayEvent::OpenHub),
-    (entry("Settings\u{2026}", ","), TrayEvent::Settings),
+    (
+        Entry {
+            opens_window: true,
+            ..entry("Settings\u{2026}", ",")
+        },
+        TrayEvent::Settings,
+    ),
     (entry("Quit LabTether", "q"), TrayEvent::Quit),
 ];
 
 const fn entry(title: &'static str, key: &'static str) -> Entry {
-    Entry { title, key }
+    Entry {
+        title,
+        key,
+        opens_window: false,
+    }
 }
 
 pub struct Tray(tray::Tray);

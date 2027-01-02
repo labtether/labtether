@@ -3,6 +3,8 @@
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use labtether_agent_macos_sys::tray;
+
 use crate::system::AdminError;
 
 /// AppleScript's number for "the person closed the question".
@@ -23,19 +25,29 @@ end run"#;
 const ADMIN: &str = "with administrator privileges";
 
 pub fn run(program: &Path, args: &[String]) -> Result<String, AdminError> {
-    let why = match args.first().map(String::as_str) {
-        Some("configure") => "LabTether wants to change the settings of the agent.",
-        Some("restart") => "LabTether wants to restart the agent.",
-        _ => "LabTether wants to connect this computer to your Hub.",
+    let (why, is_short) = match args.first().map(String::as_str) {
+        Some("configure") => ("LabTether wants to change the settings of the agent.", true),
+        Some("restart") => ("LabTether wants to restart the agent.", true),
+        _ => (
+            "LabTether wants to connect this computer to your Hub.",
+            false,
+        ),
     };
-    ask(ADMIN, why, program, args)
+    let said = ask(ADMIN, why, program, args);
+    // The installer takes a while, and the person may be in another app by then.
+    if is_short || said == Err(AdminError::Cancelled) {
+        tray::come_back();
+    }
+    said
 }
 
 /// The last 500 lines. Only an administrator may read them.
 pub fn log() -> Result<Option<String>, AdminError> {
     let why = "LabTether wants to read the log of the agent.";
     let args = ["-c", READ_LOG].map(str::to_owned);
-    let lines = ask(ADMIN, why, Path::new("/bin/sh"), &args)?;
+    let lines = ask(ADMIN, why, Path::new("/bin/sh"), &args);
+    tray::come_back();
+    let lines = lines?;
     if lines.trim().is_empty() {
         return Err(AdminError::Failed("The log is empty.".to_owned()));
     }

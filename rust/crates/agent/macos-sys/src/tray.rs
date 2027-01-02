@@ -3,10 +3,11 @@
 //!
 //! Places are in points from the top left corner of the first display, with `y` downwards.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
 
 use block2::RcBlock;
+use dispatch2::DispatchQueue;
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
 use objc2::{
@@ -27,6 +28,10 @@ use crate::tray_icon::picture;
 
 /// How many seconds the menu waits for the end of a Ctrl-click.
 const LONGEST_CLICK: f64 = 1.0;
+/// How many seconds an entry of the menu waits for the app to be in front.
+const LONGEST_WAY_TO_FRONT: f64 = 0.5;
+/// Points between the icon and its menu.
+const MENU_GAP: f64 = 5.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Place {
@@ -67,12 +72,18 @@ pub struct Entry {
     pub title: &'static str,
     /// The key that goes with Cmd while the menu is open. Empty for none.
     pub key: &'static str,
+    /// The app is in front before the entry is told. A window that opens earlier stays without
+    /// the keyboard.
+    pub opens_window: bool,
 }
 
 struct Inside {
     act: Box<dyn Fn(Act)>,
     item: Retained<NSStatusItem>,
     menu: Retained<NSMenu>,
+    open_windows: Vec<bool>,
+    /// An entry that waits for the app to be in front.
+    waiting: Cell<Option<usize>>,
 }
 
 define_class!(
@@ -91,13 +102,19 @@ define_class!(
         #[unsafe(method(chosen:))]
         fn chosen(&self, entry: &NSMenuItem) {
             if let Ok(number) = usize::try_from(entry.tag()) {
-                (self.ivars().act)(Act::Chosen(number));
+                self.entry_was_chosen(number);
             }
+        }
+
+        #[unsafe(method(late))]
+        fn late(&self) {
+            self.tell_waiting();
         }
 
         #[unsafe(method(active:))]
         fn active(&self, _: &NSNotification) {
             give_keyboard_to_window(self.mtm());
+            self.tell_waiting();
         }
 
         #[unsafe(method(called:))]
@@ -108,6 +125,26 @@ define_class!(
 );
 
 impl Target {
+    fn entry_was_chosen(&self, number: usize) {
+        let (inside, app) = (self.ivars(), NSApplication::sharedApplication(self.mtm()));
+        inside.waiting.set(Some(number));
+        if app.isActive() || inside.open_windows.get(number) != Some(&true) {
+            return self.tell_waiting();
+        }
+        to_front(self.mtm());
+        let nothing = None::<&AnyObject>;
+        // SAFETY: `late` is a method above, and the run loop keeps this object until then.
+        unsafe {
+            msg_send![self, performSelector: sel!(late), withObject: nothing, afterDelay: LONGEST_WAY_TO_FRONT]
+        }
+    }
+
+    fn tell_waiting(&self) {
+        if let Some(number) = self.ivars().waiting.take() {
+            (self.ivars().act)(Act::Chosen(number));
+        }
+    }
+
     fn icon_was_pressed(&self) {
         let (inside, mtm) = (self.ivars(), self.mtm());
         let Some(button) = inside.item.button(mtm) else {
@@ -128,6 +165,12 @@ impl Target {
             if kind == Some(NSEventType::LeftMouseDown) {
                 // The end of this click would close the menu that it opens.
                 wait_for_release(mtm);
+                button.highlight(true);
+                let under = NSPoint::new(0.0, button.bounds().size.height + MENU_GAP);
+                let menu = &inside.menu;
+                menu.popUpMenuPositioningItem_atLocation_inView(None, under, Some(&button));
+                button.highlight(false);
+                return;
             }
             // macOS opens the menu of an icon at its place, and only from a click.
             inside.item.setMenu(Some(&inside.menu));
@@ -154,6 +197,20 @@ impl Target {
         };
         (inside.act)(Act::Pressed(place));
     }
+}
+
+#[allow(deprecated)] // The new call leaves it to the other app whether this one comes to the front.
+fn to_front(mtm: MainThreadMarker) {
+    NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
+}
+
+/// For after a question of macOS, which leaves another app in front. From any thread.
+pub fn come_back() {
+    DispatchQueue::main().exec_async(|| {
+        if let Some(mtm) = MainThreadMarker::new() {
+            to_front(mtm);
+        }
+    });
 }
 
 fn wait_for_release(mtm: MainThreadMarker) {
@@ -204,6 +261,8 @@ impl Tray {
             act: Box::new(act),
             item,
             menu: NSMenu::new(mtm),
+            open_windows: entries.iter().map(|entry| entry.opens_window).collect(),
+            waiting: Cell::new(None),
         };
         let target = Target::alloc(mtm).set_ivars(inside);
         // SAFETY: `init` of `NSObject` takes nothing and gives this object back.
