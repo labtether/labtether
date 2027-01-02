@@ -153,7 +153,7 @@ impl Role {
 
     pub const fn meaning(self) -> &'static str {
         match self {
-            Self::Viewer => "Sees devices, alerts and logs. Changes nothing.",
+            Self::Viewer => "Sees devices and alerts. Changes nothing.",
             Self::Operator => "Also restarts devices and runs actions and schedules.",
             Self::Admin => "Also manages users, keys, tokens, Docker hosts and connections.",
         }
