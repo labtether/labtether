@@ -8,7 +8,7 @@ help:
 	@echo "  audit            - Run workspace invariant and v3 cutover audit"
 	@echo "  check            - Run fmt, clippy, tests, audit, line-limit, and privacy check"
 	@echo "  desktop          - Launch GPUI desktop app (labtether-desktop)"
-	@echo "  hub-up           - Build this checkout and start PostgreSQL 19 + the Hub"
+	@echo "  hub-up           - Build this checkout and start the Hub with SQLite"
 	@echo "  hub-down         - Stop v3 Docker Compose stack"
 	@echo "  push-relay-test  - Run Cloudflare Push Relay Worker tests"
 	@echo "  check-docs       - Run markdown lint and local link checks"
