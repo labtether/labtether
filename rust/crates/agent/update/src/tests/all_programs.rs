@@ -1,7 +1,6 @@
 //! Updates of a device that also has the helper for Remote View and the app.
 
 use std::io::Write;
-use std::path::Path;
 
 use super::*;
 use crate::bundle::program_in;
@@ -200,6 +199,7 @@ async fn a_mac_app_that_a_person_changed_is_theirs() {
 #[test]
 fn an_archive_stays_in_its_folder() {
     use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
 
     let device = Device::new("archive");
     let (archive, app) = (device.root.join("archive"), device.root.join("app"));
