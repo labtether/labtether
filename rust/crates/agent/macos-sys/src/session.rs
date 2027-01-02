@@ -21,17 +21,6 @@ pub fn may_control() -> bool {
     CGPreflightPostEventAccess()
 }
 
-#[link(name = "ApplicationServices", kind = "framework")]
-unsafe extern "C" {
-    /// A `Boolean` of C. It takes nothing and only reads.
-    safe fn AXIsProcessTrusted() -> u8;
-}
-
-/// Whether this program is switched on under Accessibility in System Settings.
-pub fn is_in_accessibility() -> bool {
-    AXIsProcessTrusted() != 0
-}
-
 /// macOS asks the person once and lists this program in System Settings.
 pub fn ask_to_control() {
     CGRequestPostEventAccess();

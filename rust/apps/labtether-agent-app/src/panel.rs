@@ -3,7 +3,7 @@
 use gpui::{
     App, ClickEvent, Context, Div, FocusHandle, Focusable, InteractiveElement, IntoElement,
     KeyDownEvent, ParentElement, Render, Role, Stateful, StatefulInteractiveElement, Styled,
-    Subscription, Window, WindowBackgroundAppearance, WindowKind, WindowOptions, div,
+    Subscription, Text, Window, WindowBackgroundAppearance, WindowKind, WindowOptions, div,
     prelude::FluentBuilder, px, size,
 };
 use labtether_ui_kit::{
@@ -17,11 +17,15 @@ use crate::system::{self, Anchor};
 use crate::window::{Page, is_light};
 
 const WIDTH: f32 = 300.0;
-/// The panel without the rows of this system, and each of them.
-const HEIGHT: f32 = 264.0;
+/// The name, the connection in one word, the three meters and the buttons.
+const HEIGHT: f32 = 211.0;
+/// Each line under the connection, and how many letters surely fit in one.
+const DETAIL: f32 = 18.0;
+const DETAIL_LETTERS: usize = 36;
+const DETAIL_LINES: usize = 3;
+/// The line above the rows of this system, and each of them.
+const DIVIDER: f32 = 21.0;
 const ROW: f32 = 24.0;
-/// For the reason why the agent is offline.
-const REASON: f32 = 36.0;
 /// The corners that the panels of each system have.
 const CORNER: f32 = if cfg!(target_os = "windows") {
     8.0
@@ -38,12 +42,23 @@ pub struct Panel {
     _watching: [Subscription; 3],
 }
 
+/// A window has a fixed size, so what the panel will say is counted before it opens.
+fn height(rows: usize, detail: Option<&str>) -> f32 {
+    let lines = detail.map_or(0, |it| {
+        it.chars()
+            .count()
+            .div_ceil(DETAIL_LETTERS)
+            .clamp(1, DETAIL_LINES)
+    });
+    let divider = if rows > 0 { DIVIDER } else { 0.0 };
+    HEIGHT + DETAIL * lines as f32 + divider + ROW * rows as f32
+}
+
 pub fn options(anchor: Option<Anchor>, cx: &App) -> WindowOptions {
     let core = core::core(cx);
     let core = core.read(cx);
-    let rows = core.agent.rows(core::now()).len() as f32;
-    let is_well = core.headline().mood == Mood::Good;
-    let height = HEIGHT + ROW * rows + if is_well { 0.0 } else { REASON };
+    let rows = core.agent.rows(core::now()).len();
+    let height = height(rows, core.headline().detail.as_deref());
     let bounds = system::place(anchor, size(px(WIDTH), px(height)), cx);
     WindowOptions {
         window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
@@ -129,7 +144,7 @@ fn usage(label: &'static str, percent: Option<f64>) -> Div {
         .items_center()
         .gap(px(10.0))
         .h(px(22.0))
-        .child(div().w(px(64.0)).text_meta().child(label))
+        .child(div().w(px(64.0)).text_meta().child(Text::new(label, label)))
         .child(meter(percent, full).flex_1())
         .child(
             div()
@@ -138,7 +153,7 @@ fn usage(label: &'static str, percent: Option<f64>) -> Div {
                 .whitespace_nowrap()
                 .text_color(solid(theme().text))
                 .text_right()
-                .child(value),
+                .child(Text::new((label, 1_usize), value)),
         )
 }
 
@@ -152,13 +167,18 @@ pub fn row(row: &Row) -> Div {
         .justify_between()
         .gap(px(12.0))
         .py(px(3.0))
-        .child(div().flex_none().text_meta().child(row.label.clone()))
+        .child(
+            div()
+                .flex_none()
+                .text_meta()
+                .child(Text::new(format!("{}-label", row.label), row.label.clone())),
+        )
         .child(
             div()
                 .text_meta()
                 .text_color(solid(text))
                 .truncate()
-                .child(row.value.clone()),
+                .child(Text::new(format!("{}-value", row.label), row.value.clone())),
         )
 }
 
@@ -218,7 +238,12 @@ impl Render for Panel {
                     .flex_1()
                     .min_h(px(0.0))
                     .p(px(14.0))
-                    .child(div().text_head().truncate().child(device))
+                    .child(
+                        div()
+                            .text_head()
+                            .truncate()
+                            .child(Text::new("device", device)),
+                    )
                     .child(
                         div()
                             .flex()
@@ -226,10 +251,16 @@ impl Render for Panel {
                             .gap(px(8.0))
                             .mt(px(4.0))
                             .child(status_dot(tone(said.mood)))
-                            .child(div().text_body().child(said.word)),
+                            .child(div().text_body().child(Text::new("connection", said.word))),
                     )
                     .when_some(said.detail, |it, detail| {
-                        it.child(div().ml(px(16.0)).text_meta().line_clamp(3).child(detail))
+                        it.child(
+                            div()
+                                .ml(px(16.0))
+                                .text_meta()
+                                .line_clamp(DETAIL_LINES)
+                                .child(Text::new("detail", detail)),
+                        )
                     })
                     .child(line())
                     .child(usage("CPU", share(|it| it.cpu_percent)))

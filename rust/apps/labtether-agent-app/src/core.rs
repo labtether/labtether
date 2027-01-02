@@ -168,10 +168,16 @@ pub fn toggle_panel(anchor: Option<Anchor>, cx: &mut App) {
     .detach();
 }
 
-/// Brings the window to the front with this page, or opens it.
+/// Brings the window to the front with this page, or opens it. Without an agent there is only
+/// the form.
 pub fn open_window(page: Page, cx: &mut App) {
     cx.activate(true);
     let core = core(cx);
+    let page = if core.read(cx).agent == Agent::Missing {
+        Page::Setup
+    } else {
+        page
+    };
     if let Some(open) = core.read(cx).window {
         let shown = open.update(cx, |view, window, cx| {
             view.turn_to(page, cx);

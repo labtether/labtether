@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use gpui::{
     App, AppContext, Bounds, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement,
-    Render, StatefulInteractiveElement, Styled, Subscription, TitlebarOptions, Window,
+    Render, StatefulInteractiveElement, Styled, Subscription, Text, TitlebarOptions, Window,
     WindowAppearance, WindowBounds, WindowOptions, div, prelude::FluentBuilder, px, size,
 };
 use labtether_agent_platform::own_status::ScreenSetting;
@@ -210,7 +210,11 @@ impl MainWindow {
             .flex()
             .flex_col()
             .gap(px(16.0))
-            .child(div().text_head().child("Connect this computer"))
+            .child(
+                div()
+                    .text_head()
+                    .child(Text::new("title", "Connect this computer")),
+            )
             .child(field_label("Hub address", self.hub.clone()))
             .child(field_label("Token from Add device", self.token.clone()))
             .child(field_label(
@@ -229,7 +233,9 @@ impl MainWindow {
     fn settings_page(&self, cx: &mut Context<Self>) -> Div {
         let core = core::core(cx);
         let Agent::Known(status, _) = core.read(cx).agent.clone() else {
-            return div().text_body().child("No agent is installed here.");
+            return div()
+                .text_body()
+                .child(Text::new("no-agent", "No agent is installed here."));
         };
         let choice =
             |id: &'static str, label, chosen, setting: &'static str, value: &'static str| {
@@ -280,10 +286,13 @@ impl MainWindow {
                 .items_center()
                 .justify_between()
                 .gap(px(12.0))
-                .child(div().text_body().child(label))
+                .child(div().text_body().child(Text::new(label, label)))
                 .child(control)
         };
-        let hub = div().text_meta().truncate().child(status.hub.clone());
+        let hub = div()
+            .text_meta()
+            .truncate()
+            .child(Text::new("hub", status.hub.clone()));
         div()
             .flex()
             .flex_col()
@@ -295,7 +304,7 @@ impl MainWindow {
                 "Version",
                 div()
                     .text_meta()
-                    .child(status.version.clone())
+                    .child(Text::new("version", status.version.clone()))
                     .into_any_element(),
             ))
             .child(
@@ -340,7 +349,11 @@ impl MainWindow {
                         .rounded(px(8.0))
                         .bg(solid(theme().sunk))
                         .text_mono()
-                        .children(log.lines().map(|line| div().child(line.to_owned()))),
+                        .children(
+                            log.lines()
+                                .enumerate()
+                                .map(|(at, line)| div().child(Text::new(at, line.to_owned()))),
+                        ),
                 )
             })
     }
@@ -352,7 +365,12 @@ impl MainWindow {
             Work::Done(what) => ((*what).to_owned(), theme().text2),
             Work::Failed(why) => (why.clone(), theme().bad_text),
         };
-        Some(div().text_meta().text_color(solid(color)).child(text))
+        Some(
+            div()
+                .text_meta()
+                .text_color(solid(color))
+                .child(Text::new("work", text)),
+        )
     }
 }
 
