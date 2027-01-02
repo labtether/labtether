@@ -52,7 +52,8 @@ LABEL org.opencontainers.image.title="labtether-agent-rs" \
 COPY --from=builder /usr/local/bin/labtether-agent-rs /usr/local/bin/labtether-agent-rs
 
 ENV LABTETHER_AGENT_LOCAL_BIND_ADDRESS="127.0.0.1" \
-    AGENT_PORT="8090"
+    AGENT_PORT="8090" \
+    LABTETHER_AGENT_STATUS_FILE="/var/lib/labtether/agent-status.json"
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD ["/usr/local/bin/labtether-agent-rs", "healthcheck", "--timeout-secs", "4"]

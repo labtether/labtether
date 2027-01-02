@@ -1,8 +1,10 @@
 use std::net::Ipv4Addr;
 
+use labtether_agent_platform::screen::{DATA, part_head};
 use tokio::net::TcpListener;
 use tokio_tungstenite::accept_hdr_async;
 use tokio_tungstenite::tungstenite::handshake::server::{Request as Upgrade, Response};
+use tokio_tungstenite::tungstenite::protocol::Role;
 
 use super::server::greets;
 use super::*;
@@ -77,13 +79,15 @@ async fn only_a_vnc_server_counts() {
 }
 
 /// Risk: keys do not reach the VNC server or the picture does not reach the Hub, or the
-/// Hub never hears that the VNC server stopped.
+/// Hub never hears that the VNC server stopped. Or nobody at the device is told that somebody
+/// sees the screen.
 #[tokio::test]
 async fn the_screen_and_the_hub_are_joined_until_one_ends_it() {
     let (server, server_port) = listener().await;
     let (hub, hub_port) = listener().await;
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, server_port));
     let remote = at_server(address, hub_port);
+    let seen = remote.follow();
     let accept = async {
         let (stream, _) = hub.accept().await.expect("accept");
         let check = |request: &Upgrade, answer: Response| {
@@ -100,6 +104,7 @@ async fn the_screen_and_the_hub_are_joined_until_one_ends_it() {
     screen.write_all(b"RFB 003.008\n").await.expect("greet");
     let picture = hub_side.next().await.expect("open").expect("message");
     assert_eq!(picture, Message::binary(b"RFB 003.008\n".to_vec()));
+    assert_eq!(seen.borrow().viewers, 1);
     let key = Message::binary(vec![4, 1, 0, 0, 0, 0, 0, 97]);
     hub_side.send(key).await.expect("send");
     let mut arrived = [0; 8];
@@ -109,6 +114,37 @@ async fn the_screen_and_the_hub_are_joined_until_one_ends_it() {
     drop(screen);
     let end = hub_side.next().await.expect("open").expect("message");
     assert!(matches!(end, Message::Close(_)), "{end:?}");
+    assert_eq!(seen.borrow().viewers, 0);
+}
+
+/// Risk: the people at the device are told that somebody sees the screen while they are still
+/// asked, or are not told once they allowed it.
+#[tokio::test]
+async fn a_viewer_counts_from_the_moment_that_the_screen_is_allowed() {
+    let (hub, port) = listener().await;
+    let stream = TcpStream::connect(("127.0.0.1", port)).await;
+    let stream = HubStream::Plain(stream.expect("connect"));
+    let _hub_side = hub.accept().await.expect("accept");
+    let stream = WebSocketStream::from_raw_socket(stream, Role::Client, None).await;
+    let (mut to_hub, _) = stream.split();
+    let told = Arc::new(watch::Sender::new(Screen::default()));
+    let (mut screen, from) = tokio::io::duplex(64);
+    let pass = helper::pass_to_hub(from, &mut to_hub, &told);
+    let person = async {
+        let mut part = part_head(DATA, 4).to_vec();
+        part.extend(b"RFB ");
+        screen.write_all(&part).await.expect("greeting");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(told.borrow().viewers, 0, "nobody has answered yet");
+        screen.write_all(&part).await.expect("allowed");
+        let mut seen = told.subscribe();
+        let seen = seen.wait_for(|screen| screen.viewers == 1);
+        let seen = timeout(Duration::from_secs(5), seen).await;
+        assert!(seen.is_ok_and(|seen| seen.is_ok()));
+        drop(screen);
+    };
+    let (reason, ()) = tokio::join!(pass, person);
+    assert_eq!((reason, told.borrow().viewers), (None, 0));
 }
 
 /// Risk: a person waits for a screen that cannot come.

@@ -131,7 +131,12 @@ async fn answer(mut stream: Stream, shared: Option<Shared>) {
         (obstacle, _) => obstacle,
     };
     let asks = source::asks_by_itself();
-    if !tell(&mut stream, State { obstacle, asks }).await {
+    let state = State {
+        obstacle,
+        asks,
+        control: source::may_control(),
+    };
+    if !tell(&mut stream, state).await {
         return;
     }
     if let (Ask::Open(order), None, Some(shared)) = (ask, obstacle, shared) {
