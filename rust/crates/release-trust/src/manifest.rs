@@ -79,6 +79,8 @@ pub enum Kind {
     Agent,
     /// Shows the screen for Remote View. It is beside the agent only where somebody wanted it.
     ScreenHelper,
+    /// The app in the menu bar, the tray or the top bar. On macOS it is a packed `.app`.
+    App,
 }
 
 /// One program of a release.

@@ -87,7 +87,7 @@ fn refusal(said: &str) -> String {
     if said.contains("No authentication agent") {
         "This desktop has no window that asks for the password of an administrator. Install a polkit agent."
     } else {
-        "This account got no administrator rights."
+        "No administrator rights were given."
     }
     .to_owned()
 }

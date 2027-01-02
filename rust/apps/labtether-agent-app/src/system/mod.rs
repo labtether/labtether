@@ -23,7 +23,9 @@ pub use linux::{
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-pub use macos::{Tray, admin, agent_program, only_one, place, setup_command};
+pub use macos::{
+    Tray, admin, agent_program, bind_keys, only_one, open_panel, place, setup_command,
+};
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]

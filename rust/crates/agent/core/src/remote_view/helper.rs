@@ -1,17 +1,20 @@
 //! The helper in the session of the person who is signed in, see
 //! [`labtether_agent_platform::screen`].
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::SinkExt;
+use labtether_agent_platform::own_status::Screen;
 use labtether_agent_platform::screen::{
     Ask, DATA, HEAD_BYTES, MAX_LINE_BYTES, Obstacle, Order, State, helper, read_part_head,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::sync::watch;
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
 
-use super::{CHUNK_BYTES, ToHub};
+use super::{CHUNK_BYTES, ToHub, Viewer};
 
 /// The helper only looks at the state of the screen before it answers.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
@@ -21,16 +24,15 @@ pub type Stream = tokio::net::UnixStream;
 #[cfg(windows)]
 pub type Stream = tokio::net::windows::named_pipe::NamedPipeClient;
 
-/// What stops the screen from being shown now, or whether the system itself asks the person at
-/// the device each time.
-pub async fn state() -> Result<bool, Obstacle> {
+/// What the helper says about the screen now. An error is why there is no answer.
+pub async fn state() -> Result<State, Obstacle> {
     let (_, state) = ask(&Ask::State).await?;
-    Ok(state.asks)
+    Ok(state)
 }
 
 pub async fn open(order: Order) -> Result<Stream, Obstacle> {
-    let (stream, _) = ask(&Ask::Open(order)).await?;
-    Ok(stream)
+    let (stream, state) = ask(&Ask::Open(order)).await?;
+    state.obstacle.map_or(Ok(stream), Err)
 }
 
 async fn ask(question: &Ask) -> Result<(Stream, State), Obstacle> {
@@ -41,10 +43,7 @@ async fn ask(question: &Ask) -> Result<(Stream, State), Obstacle> {
         let written = stream.write_all(&line).await;
         written.map_err(|_| Obstacle::NoHelper)?;
         let state = read_state(&mut stream).await.ok_or(Obstacle::NoHelper)?;
-        match state.obstacle {
-            Some(obstacle) => Err(obstacle),
-            None => Ok((stream, state)),
-        }
+        Ok((stream, state))
     };
     let answer = timeout(ANSWER_TIMEOUT, answer).await;
     answer.unwrap_or(Err(Obstacle::NoHelper))
@@ -100,8 +99,17 @@ async fn connect() -> Result<Stream, Obstacle> {
 }
 
 /// Passes on each part until the helper says why the screen closes.
-pub async fn pass_to_hub(mut from: impl AsyncRead + Unpin, to_hub: &mut ToHub) -> Option<String> {
+///
+/// The first part only greets the viewer. The next one comes after the person at the device
+/// allowed it, and from then on somebody sees the screen.
+pub async fn pass_to_hub(
+    mut from: impl AsyncRead + Unpin,
+    to_hub: &mut ToHub,
+    screen: &Arc<watch::Sender<Screen>>,
+) -> Option<String> {
     let mut chunk = vec![0_u8; CHUNK_BYTES];
+    let mut is_greeted = false;
+    let mut viewer = None;
     loop {
         let mut head = [0_u8; HEAD_BYTES];
         from.read_exact(&mut head).await.ok()?;
@@ -111,6 +119,10 @@ pub async fn pass_to_hub(mut from: impl AsyncRead + Unpin, to_hub: &mut ToHub) -
             from.read_exact(&mut reason).await.ok()?;
             return String::from_utf8(reason).ok();
         }
+        if is_greeted {
+            viewer.get_or_insert_with(|| Viewer::of(screen));
+        }
+        is_greeted = true;
         while left > 0 {
             let most = left.min(CHUNK_BYTES);
             let count = from.read(&mut chunk[..most]).await.ok()?;

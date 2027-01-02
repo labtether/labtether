@@ -185,22 +185,23 @@ pub fn hold(panel: Window) -> Outcome<()> {
     connection
         .set_input_focus(InputFocus::PARENT, panel, CURRENT_TIME)?
         .check()?;
-    loop {
+    let is_click = loop {
         match connection.wait_for_event()? {
-            Event::UnmapNotify(event) if event.window == panel => break,
-            Event::DestroyNotify(event) if event.window == panel => break,
-            Event::XinputRawButtonPress(_) if is_beside(&connection, root, panel)? => break,
+            Event::UnmapNotify(event) if event.window == panel => break false,
+            Event::DestroyNotify(event) if event.window == panel => break false,
+            Event::XinputRawButtonPress(_) if is_beside(&connection, root, panel)? => break true,
             _ => {}
         }
-    }
+    };
     // The window manager first moves the keyboard to a place of its own.
     std::thread::sleep(SETTLED);
     let Some(before) = *BEFORE.lock().unwrap_or_else(PoisonError::into_inner) else {
         return Ok(());
     };
     let now = active_window(&connection, root)?;
-    // Whoever took the keyboard meanwhile keeps it.
-    if now != NONE && now != before.active {
+    // Without a click Xfce gives the keyboard to the desktop. Others who took it keep it.
+    let is_left_over = now == NONE || !is_click && is_desktop(&connection, now)?;
+    if !is_left_over && now != before.active {
         return Ok(());
     }
     if before.active == NONE {
@@ -220,6 +221,23 @@ pub fn hold(panel: Window) -> Outcome<()> {
     }
     connection.flush()?;
     Ok(())
+}
+
+/// Whether this is the window with the background of the screen.
+fn is_desktop(connection: &RustConnection, window: Window) -> Outcome<bool> {
+    let atom = |name| -> Outcome<u32> { Ok(connection.intern_atom(false, name)?.reply()?.atom) };
+    let (kind, desktop) = (
+        atom(b"_NET_WM_WINDOW_TYPE")?,
+        atom(b"_NET_WM_WINDOW_TYPE_DESKTOP")?,
+    );
+    let found = connection
+        .get_property(false, window, kind, AtomEnum::ATOM, 0, 8)?
+        .reply()?;
+    Ok(found
+        .value32()
+        .into_iter()
+        .flatten()
+        .any(|it| it == desktop))
 }
 
 /// The window that the window manager calls the active one.

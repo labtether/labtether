@@ -11,6 +11,8 @@ inputs:
     required: true
   desktop_sha256:
     required: true
+  agent_app_sha256:
+    required: true
   apple_certificate:
     required: true
   apple_certificate_password:
@@ -43,6 +45,7 @@ runs:
         SCREEN_HELPER_SHA256: ${{ inputs.screen_helper_sha256 }}
         CLI_SHA256: ${{ inputs.cli_sha256 }}
         DESKTOP_SHA256: ${{ inputs.desktop_sha256 }}
+        AGENT_APP_SHA256: ${{ inputs.agent_app_sha256 }}
       run: |
         src="${RUNNER_TEMP}/mac-unsigned"
         check_sha() {
@@ -58,6 +61,7 @@ runs:
         check_sha "${src}/labtether-screen-helper" "${SCREEN_HELPER_SHA256}"
         check_sha "${src}/labtether-cli-rs" "${CLI_SHA256}"
         check_sha "${src}/labtether-desktop" "${DESKTOP_SHA256}"
+        check_sha "${src}/labtether-agent-app" "${AGENT_APP_SHA256}"
     - name: Load Apple Developer ID certificate and notary key
       shell: /bin/bash --noprofile --norc -euo pipefail {0}
       env:
@@ -142,7 +146,10 @@ runs:
         tar_tmp="${stage}/LabTether.app.tar"
         COPYFILE_DISABLE=1 tar -C "${stage}" -cf "${tar_tmp}" LabTether.app
         zstd -19 --long=26 -T0 --check -f "${tar_tmp}" -o "${out}/LabTether-${clean_ver}-darwin-universal.app.tar.zst"
-        rm -rf "${stage}"
+        # Around the agent and the screen helper that were signed above.
+        cp "${src}/labtether-agent-app" "${out}/"
+        IDENTITY="${identity}" "${GITHUB_WORKSPACE}/scripts/ci/agent-app-release.sh" pack-macos "${out}" "${out}"
+        rm -rf "${stage}" "${out}/labtether-agent-app"
     - name: Remove temporary keychain and notary key
       if: always()
       shell: bash

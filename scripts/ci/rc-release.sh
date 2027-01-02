@@ -57,7 +57,7 @@ cmd_compile_linux() {
       GITHUB_ARTIFACTS GITHUB_ARTIFACTS_LIST
     cargo build --locked --release \
       -p labtether-hub-rs -p labtether-agent-rs -p labtether-agent-screen \
-      -p labtether-cli-rs -p labtether-desktop
+      -p labtether-cli-rs -p labtether-desktop -p labtether-agent-app
   )
 }
 
@@ -75,7 +75,7 @@ cmd_build_linux() {
   mkdir -p "${out}" "${pkg_stage}"
   cp target/release/labtether-hub-rs target/release/labtether-agent-rs \
      target/release/labtether-screen-helper target/release/labtether-cli-rs \
-     target/release/labtether-desktop "${out}/"
+     target/release/labtether-desktop target/release/labtether-agent-app "${out}/"
   cargo xtask pack-linux --version "${VERSION}" --arch "${ARCH}" \
     --binary "${out}/labtether-desktop" --icon ../.github/logo.svg --out-dir "${pkg_stage}"
 
@@ -101,7 +101,10 @@ cmd_build_linux() {
   cargo xtask smoke-desktop --binary "${out}/labtether-desktop" \
     --bundle-dir "${out}" --platform linux --expected-version "${VERSION}" --exec-version
   rm -rf "${pkg_stage}" "${rpm_topdir}"
+  "${SCRIPT_DIR}/agent-app-release.sh" pack-linux "${out}" "${out}"
 }
+
+MAC_PROGRAMS=(labtether-agent-rs labtether-screen-helper labtether-cli-rs labtether-desktop labtether-agent-app)
 
 # Builds the programs for one processor type. TARGET names it.
 cmd_build_macos_arch() {
@@ -110,7 +113,8 @@ cmd_build_macos_arch() {
     unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STATE GITHUB_STEP_SUMMARY \
       GITHUB_ARTIFACTS GITHUB_ARTIFACTS_LIST
     cargo build --locked --release --target "${TARGET}" \
-      -p labtether-agent-rs -p labtether-agent-screen -p labtether-cli-rs -p labtether-desktop
+      -p labtether-agent-rs -p labtether-agent-screen -p labtether-cli-rs -p labtether-desktop \
+      -p labtether-agent-app
   )
   if [[ -n "${RUSTC_WRAPPER:-}" ]]; then
     "${RUSTC_WRAPPER}" --show-stats || true
@@ -118,14 +122,14 @@ cmd_build_macos_arch() {
   out="../dist/macos-${TARGET}"
   rm -rf "${out}"
   mkdir -p "${out}"
-  for bin in labtether-agent-rs labtether-screen-helper labtether-cli-rs labtether-desktop; do
+  for bin in "${MAC_PROGRAMS[@]}"; do
     cp "target/${TARGET}/release/${bin}" "${out}/"
   done
 }
 
 # Joins the programs of both processor types and packs the app.
 cmd_pack_macos() {
-  local out bin stage clean_ver tar_tmp agent_sha screen_helper_sha cli_sha desktop_sha
+  local out bin stage clean_ver tar_tmp agent_sha screen_helper_sha cli_sha desktop_sha agent_app_sha
   clean_ver="${VERSION#v}"
   if ! command -v zstd >/dev/null 2>&1; then
     brew install zstd
@@ -134,7 +138,7 @@ cmd_pack_macos() {
   stage="${RUNNER_TEMP}/mac-stage"
   rm -rf "${out}" "${stage}"
   mkdir -p "${out}" "${stage}"
-  for bin in labtether-agent-rs labtether-screen-helper labtether-cli-rs labtether-desktop; do
+  for bin in "${MAC_PROGRAMS[@]}"; do
     lipo -create "../dist/macos-aarch64-apple-darwin/${bin}" \
       "../dist/macos-x86_64-apple-darwin/${bin}" -output "${out}/${bin}"
     lipo "${out}/${bin}" -verify_arch arm64 x86_64
@@ -154,9 +158,13 @@ cmd_pack_macos() {
   screen_helper_sha="$(shasum -a 256 "${out}/labtether-screen-helper" | awk '{print $1}')"
   cli_sha="$(shasum -a 256 "${out}/labtether-cli-rs" | awk '{print $1}')"
   desktop_sha="$(shasum -a 256 "${out}/labtether-desktop" | awk '{print $1}')"
+  agent_app_sha="$(shasum -a 256 "${out}/labtether-agent-app" | awk '{print $1}')"
   rm -rf "${stage}"
+  # The signing job packs it once more, with the signed programs.
+  "${SCRIPT_DIR}/agent-app-release.sh" pack-macos "${out}" "${out}"
   if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
     {
+      echo "agent_app_sha256=${agent_app_sha}"
       echo "agent_sha256=${agent_sha}"
       echo "screen_helper_sha256=${screen_helper_sha}"
       echo "cli_sha256=${cli_sha}"
@@ -188,13 +196,13 @@ cmd_build_windows_desktop() {
   (
     unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STATE GITHUB_STEP_SUMMARY \
       GITHUB_ARTIFACTS GITHUB_ARTIFACTS_LIST
-    cargo build --locked --release -p labtether-desktop
+    cargo build --locked --release -p labtether-desktop -p labtether-agent-app
   )
   [[ -n "${RUSTC_WRAPPER:-}" ]] && "${RUSTC_WRAPPER}" --show-stats || true
   out="../dist/windows-desktop"
   rm -rf "${out}"
   mkdir -p "${out}"
-  cp target/release/labtether-desktop.exe "${out}/"
+  cp target/release/labtether-desktop.exe target/release/labtether-agent-app.exe "${out}/"
   cargo xtask pack-windows --version "${VERSION}" --bin-dir "${out}" --out-dir "${out}"
   if ! command -v makensis >/dev/null 2>&1; then
     [[ -x '/c/Program Files (x86)/NSIS/makensis.exe' ]] || choco install -y --no-progress nsis
@@ -206,6 +214,7 @@ cmd_build_windows_desktop() {
   if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
     {
       echo "desktop_sha256=$(sha256sum "${out}/labtether-desktop.exe" | awk '{print $1}')"
+      echo "agent_app_sha256=$(sha256sum "${out}/labtether-agent-app.exe" | awk '{print $1}')"
       echo "installer_sha256=$(sha256sum "${setup}" | awk '{print $1}')"
     } >> "${GITHUB_OUTPUT}"
   fi
@@ -345,6 +354,7 @@ cmd_smoke_desktop() {
     --bundle-dir dist/rust-windows-xwin-amd64 --platform windows
   xtask smoke-desktop --binary dist/rust-windows-xwin-amd64/labtether-cli-rs.exe \
     --bundle-dir dist/rust-windows-xwin-amd64 --platform windows
+  "${SCRIPT_DIR}/agent-app-release.sh" smoke dist
   test -d dist/rust-ios-xcframework/LabTetherCore.xcframework
   test -f dist/rust-ios-xcframework/swift/labtether_mobile_ffi.swift
   echo "PASS  all desktop, Windows agent/CLI, and iOS XCFramework artifact checks succeeded"
@@ -353,6 +363,8 @@ cmd_smoke_desktop() {
 cmd_seal_archives() {
   local repo dir name
   mkdir -p sealed-candidate
+  # The packages of the agent app are for people, so each can be downloaded alone.
+  cp dist/rust-linux-*/labtether-agent-app[_-]*.{deb,rpm} sealed-candidate/
   # A signed release has the same file names as an unsigned one, with the signed programs inside.
   if [[ "${SIGN:-false}" == "true" ]]; then
     rm -rf dist/rust-darwin-universal dist/rust-windows-xwin-amd64 dist/rust-windows-desktop
@@ -360,16 +372,18 @@ cmd_seal_archives() {
     mv dist/rust-windows-signed dist/rust-windows-amd64
   else
     mv dist/rust-windows-desktop dist/rust-windows-amd64
-    mv dist/rust-windows-xwin-amd64/* dist/rust-windows-amd64/
-    rmdir dist/rust-windows-xwin-amd64
+    mv dist/rust-windows-xwin-amd64/* dist/rust-windows-agent-app/* dist/rust-windows-amd64/
+    rmdir dist/rust-windows-xwin-amd64 dist/rust-windows-agent-app
   fi
+  cp dist/rust-darwin-universal/LabTether-Agent-*.dmg \
+    dist/rust-windows-amd64/LabTether-Agent-*-setup.exe sealed-candidate/
   for dir in dist/rust-*; do
     name="$(basename "${dir}")"
     tar -C "${dir}" -czf "sealed-candidate/${name}-${VERSION}.tar.gz" .
   done
   # What agents download when they update themselves, with its signature. The installers take
   # the same files.
-  cp dist/agent/labtether-agent-rs-* dist/agent/labtether-screen-helper-* \
+  cp dist/agent/labtether-agent-rs-* dist/agent/labtether-screen-helper-* dist/agent/labtether-agent-app-* \
     dist/agent/agent-manifest.json sealed-candidate/
   if [[ "${SIGN:-false}" == "true" ]]; then
     cp dist/agent/agent-manifest.json.sig sealed-candidate/

@@ -39,7 +39,7 @@ pub fn maybe_run(args: &[String], hub_env: &Environment) -> Option<ExitCode> {
     };
     // v3 mode runs no local API; its status file holds the connection.
     let result = if v3_mode::is_v3_requested(hub_env) {
-        v3_status::is_connected(&v3_status::path(hub_env))
+        v3_status::is_connected(hub_env)
     } else {
         probe(&cfg)
     };

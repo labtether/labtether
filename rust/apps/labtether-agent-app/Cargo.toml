@@ -28,5 +28,8 @@ wayland-client = "0.31.15"
 x11rb = { workspace = true, features = ["xinput"] }
 zbus = "6.12.0"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+labtether-agent-macos-sys = { workspace = true, features = ["tray"] }
+
 [lints]
 workspace = true

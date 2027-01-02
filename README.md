@@ -63,9 +63,13 @@ Each release has them for these platforms, with a `SHA256SUMS` file:
 
 | Platform | Binary |
 |---|---|
-| Linux (`amd64`, `arm64`) | `labtether-hub-rs`, `labtether-agent-rs`, `labtether-screen-helper`, `labtether-cli-rs` |
-| macOS (`universal`) | `labtether-agent-rs`, `labtether-screen-helper`, `labtether-cli-rs`, `labtether-desktop` |
-| Windows (`amd64`) | `labtether-agent-rs.exe`, `labtether-screen-helper.exe`, `labtether-cli-rs.exe`, `labtether-desktop.exe` |
+| Linux (`amd64`, `arm64`) | `labtether-hub-rs`, `labtether-agent-rs`, `labtether-screen-helper`, `labtether-agent-app`, `labtether-cli-rs` |
+| macOS (`universal`) | `labtether-agent-rs`, `labtether-screen-helper`, `LabTether Agent.app`, `labtether-cli-rs`, `labtether-desktop` |
+| Windows (`amd64`) | `labtether-agent-rs.exe`, `labtether-screen-helper.exe`, `labtether-agent-app.exe`, `labtether-cli-rs.exe`, `labtether-desktop.exe` |
+
+To set up the agent of one computer with a window instead of a script, get its
+package: `LabTether-Agent-*.dmg`, `LabTether-Agent-*-setup.exe`, or
+`labtether-agent-app` as `.deb` or `.rpm`.
 
 ## Companion repositories
 

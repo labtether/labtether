@@ -75,8 +75,8 @@ smoke-docker image="labtether-hub-rs:smoke":
 # Lint and test GPUI desktop crates (requires display headers on Linux or native macOS/Windows).
 smoke-desktop:
     cd rust && cargo xtask check-latest-gpui
-    cd rust && cargo clippy --locked --no-deps --all-targets -p labtether-ui-desktop -p labtether-desktop -- -D warnings
-    cd rust && cargo nextest run --locked --profile gate -p labtether-ui-desktop -p labtether-desktop
+    cd rust && cargo clippy --locked --no-deps --all-targets -p labtether-ui-desktop -p labtether-desktop -p labtether-agent-app -- -D warnings
+    cd rust && cargo nextest run --locked --profile gate -p labtether-ui-desktop -p labtether-desktop -p labtether-agent-app
 
 # Build LabTetherCore.xcframework and Swift bindings for iOS.
 build-ios-xcframework *args:

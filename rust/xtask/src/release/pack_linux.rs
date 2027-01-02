@@ -122,6 +122,8 @@ fn scan_forbidden(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<(), 
 }
 
 pub fn generate_deb_control(spec: &LinuxPackageSpec, installed_kb: u64) -> String {
+    // `-` starts the part after 3.0.0 for Debian, `~` the part before it.
+    let deb_ver = spec.version.replace('-', "~");
     format!(
         "Package: {}\n\
          Version: {}\n\
@@ -135,7 +137,7 @@ pub fn generate_deb_control(spec: &LinuxPackageSpec, installed_kb: u64) -> Strin
          Description: {}\n \
          Native Rust and GPUI desktop application for LabTether.\n",
         spec.package_name,
-        spec.version,
+        deb_ver,
         spec.arch,
         installed_kb.max(1),
         spec.maintainer,
@@ -365,7 +367,7 @@ mod tests {
         stage_deb_tree(&spec, &bin, &deb_stage).expect("stage deb");
         let control = fs::read_to_string(deb_stage.join("DEBIAN/control")).unwrap();
         assert!(control.contains("Architecture: amd64"));
-        assert!(control.contains("Version: 3.0.0-rc.1"));
+        assert!(control.contains("Version: 3.0.0~rc.1"));
         assert!(control.contains("Depends: libfontconfig1, libxkbcommon0, libxkbcommon-x11-0"));
 
         let args = deb_build_command_args(&deb_stage, &root.join("out.deb"));
