@@ -1,10 +1,10 @@
 //! The panel under the icon: this computer and nothing else.
 
 use gpui::{
-    App, ClickEvent, Context, Div, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Render, Role, Stateful, StatefulInteractiveElement, Styled,
-    Subscription, Text, Window, WindowBackgroundAppearance, WindowKind, WindowOptions, div,
-    prelude::FluentBuilder, px, size,
+    App, ClickEvent, Context, Div, ElementId, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, KeyDownEvent, ParentElement, Render, Role, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Subscription, Text, Window, WindowBackgroundAppearance,
+    WindowKind, WindowOptions, div, prelude::FluentBuilder, px, size,
 };
 use labtether_ui_kit::{
     ButtonKind, TextStyles, Tone, button, meter, small, solid, status_dot, theme, ui_font,
@@ -35,6 +35,11 @@ const CORNER: f32 = if cfg!(target_os = "windows") {
 
 /// How full something is before it is worth a colour.
 const WARN_PERCENT: f64 = 90.0;
+
+/// Text that a screen reader finds under the same name after it changed.
+pub fn named_text(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Text {
+    Text::new(id.into(), text.into())
+}
 
 pub struct Panel {
     focus: FocusHandle,
@@ -149,7 +154,12 @@ fn usage(label: &'static str, percent: Option<f64>) -> Div {
         .items_center()
         .gap(px(10.0))
         .h(px(22.0))
-        .child(div().w(px(64.0)).text_meta().child(Text::new(label, label)))
+        .child(
+            div()
+                .w(px(64.0))
+                .text_meta()
+                .child(named_text(label, label)),
+        )
         .child(meter(percent, full).flex_1())
         .child(
             div()
@@ -158,7 +168,7 @@ fn usage(label: &'static str, percent: Option<f64>) -> Div {
                 .whitespace_nowrap()
                 .text_color(solid(theme().text))
                 .text_right()
-                .child(Text::new((label, 1_usize), value)),
+                .child(named_text((label, 1_usize), value)),
         )
 }
 
@@ -172,18 +182,19 @@ pub fn row(row: &Row) -> Div {
         .justify_between()
         .gap(px(12.0))
         .py(px(3.0))
-        .child(
-            div()
-                .flex_none()
-                .text_meta()
-                .child(Text::new(format!("{}-label", row.label), row.label.clone())),
-        )
+        .child(div().flex_none().text_meta().child(named_text(
+            format!("{}-label", row.label),
+            row.label.clone(),
+        )))
         .child(
             div()
                 .text_meta()
                 .text_color(solid(text))
                 .truncate()
-                .child(Text::new(format!("{}-value", row.label), row.value.clone())),
+                .child(named_text(
+                    format!("{}-value", row.label),
+                    row.value.clone(),
+                )),
         )
 }
 
@@ -247,7 +258,7 @@ impl Render for Panel {
                         div()
                             .text_head()
                             .truncate()
-                            .child(Text::new("device", device)),
+                            .child(named_text("device", device)),
                     )
                     .child(
                         div()
@@ -256,7 +267,7 @@ impl Render for Panel {
                             .gap(px(8.0))
                             .mt(px(4.0))
                             .child(status_dot(tone(said.mood)))
-                            .child(div().text_body().child(Text::new("connection", said.word))),
+                            .child(div().text_body().child(named_text("connection", said.word))),
                     )
                     .when_some(said.detail, |it, detail| {
                         it.child(
@@ -264,7 +275,7 @@ impl Render for Panel {
                                 .ml(px(16.0))
                                 .text_meta()
                                 .line_clamp(DETAIL_LINES)
-                                .child(Text::new("detail", detail)),
+                                .child(named_text("detail", detail)),
                         )
                     })
                     .child(line())

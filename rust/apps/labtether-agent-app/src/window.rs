@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use gpui::{
     App, AppContext, Bounds, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement,
-    Render, StatefulInteractiveElement, Styled, Subscription, Text, TitlebarOptions, Window,
+    Render, StatefulInteractiveElement, Styled, Subscription, TitlebarOptions, Window,
     WindowAppearance, WindowBounds, WindowOptions, div, prelude::FluentBuilder, px, size,
 };
 use labtether_agent_platform::own_status::ScreenSetting;
@@ -16,6 +16,7 @@ use labtether_ui_kit::{
 use crate::core::{self, Core};
 use crate::form::{self, TokenFile};
 use crate::model::Agent;
+use crate::panel::named_text;
 use crate::system::{self, AdminError, Setup};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -213,7 +214,7 @@ impl MainWindow {
             .child(
                 div()
                     .text_head()
-                    .child(Text::new("title", "Connect this computer")),
+                    .child(named_text("title", "Connect this computer")),
             )
             .child(field_label("Hub address", self.hub.clone()))
             .child(field_label("Token from Add device", self.token.clone()))
@@ -235,7 +236,7 @@ impl MainWindow {
         let Agent::Known(status, _) = core.read(cx).agent.clone() else {
             return div()
                 .text_body()
-                .child(Text::new("no-agent", "No agent is installed here."));
+                .child(named_text("no-agent", "No agent is installed here."));
         };
         let choice =
             |id: &'static str, label, chosen, setting: &'static str, value: &'static str| {
@@ -286,13 +287,13 @@ impl MainWindow {
                 .items_center()
                 .justify_between()
                 .gap(px(12.0))
-                .child(div().text_body().child(Text::new(label, label)))
+                .child(div().text_body().child(named_text(label, label)))
                 .child(control)
         };
         let hub = div()
             .text_meta()
             .truncate()
-            .child(Text::new("hub", status.hub.clone()));
+            .child(named_text("hub", status.hub.clone()));
         div()
             .flex()
             .flex_col()
@@ -304,7 +305,7 @@ impl MainWindow {
                 "Version",
                 div()
                     .text_meta()
-                    .child(Text::new("version", status.version.clone()))
+                    .child(named_text("version", status.version.clone()))
                     .into_any_element(),
             ))
             .child(
@@ -352,7 +353,7 @@ impl MainWindow {
                         .children(
                             log.lines()
                                 .enumerate()
-                                .map(|(at, line)| div().child(Text::new(at, line.to_owned()))),
+                                .map(|(at, line)| div().child(named_text(at, line.to_owned()))),
                         ),
                 )
             })
@@ -369,7 +370,7 @@ impl MainWindow {
             div()
                 .text_meta()
                 .text_color(solid(color))
-                .child(Text::new("work", text)),
+                .child(named_text("work", text)),
         )
     }
 }
