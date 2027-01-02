@@ -123,6 +123,10 @@ pub struct State {
     pub obstacle: Option<Obstacle>,
     /// The system asks the person at the device each time, whatever the setting says.
     pub asks: bool,
+    /// Whether the system lets the viewer use mouse and keyboard. `None` where it does not say,
+    /// and from a helper that is older than this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control: Option<bool>,
 }
 
 /// Why the screen of this device cannot be shown.

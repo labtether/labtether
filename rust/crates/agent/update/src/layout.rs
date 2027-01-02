@@ -28,11 +28,38 @@ const NEW_HELPER: &str = if cfg!(windows) {
     "new-helper"
 };
 
+/// The app in the tray or the top bar. It is there only where somebody installed it.
+const APP: &str = if cfg!(windows) {
+    "labtether-agent-app.exe"
+} else {
+    "labtether-agent-app"
+};
+const PREVIOUS_APP: &str = if cfg!(windows) {
+    "previous-app.exe"
+} else {
+    "previous-app"
+};
+const NEW_APP: &str = if cfg!(windows) {
+    "new-app.exe"
+} else {
+    "new-app"
+};
+/// The app in the menu bar.
+const MAC_APP: &str = "/Applications/LabTether Agent.app";
+const OTHER_APP: &str = "other.app";
+
 /// The paths of one installed agent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layout {
     program: PathBuf,
     folder: PathBuf,
+    /// Where the app is, or would be, when it is a folder of macOS. Otherwise it is a program
+    /// beside the agent.
+    bundle: Option<PathBuf>,
+}
+
+fn bundle() -> Option<PathBuf> {
+    cfg!(target_os = "macos").then(|| PathBuf::from(MAC_APP))
 }
 
 impl Layout {
@@ -53,6 +80,7 @@ impl Layout {
         Ok(Self {
             folder: folder.join(FOLDER),
             program,
+            bundle: bundle(),
         })
     }
 
@@ -65,6 +93,7 @@ impl Layout {
             Self {
                 program: folder.with_file_name(name),
                 folder: folder.to_owned(),
+                bundle: bundle(),
             }
         })
     }
@@ -110,6 +139,48 @@ impl Layout {
 
     pub fn new_helper(&self) -> PathBuf {
         self.folder.join(NEW_HELPER)
+    }
+
+    /// Where the app is, or would be.
+    pub fn app(&self) -> PathBuf {
+        let beside = || self.program.with_file_name(APP);
+        self.bundle.clone().unwrap_or_else(beside)
+    }
+
+    pub fn app_is_bundle(&self) -> bool {
+        self.bundle.is_some()
+    }
+
+    /// Links do not count: somebody put them there, and not an installer.
+    pub fn has_app(&self) -> bool {
+        let is_there = |path: &Path| path.symlink_metadata();
+        match &self.bundle {
+            Some(app) => {
+                is_there(app).is_ok_and(|it| it.is_dir())
+                    && crate::bundle::program_in(app).is_file()
+            }
+            None => is_there(&self.app()).is_ok_and(|it| it.is_file()),
+        }
+    }
+
+    pub fn previous_app(&self) -> PathBuf {
+        self.folder.join(PREVIOUS_APP)
+    }
+
+    pub fn new_app(&self) -> PathBuf {
+        self.folder.join(NEW_APP)
+    }
+
+    /// The folder that changes places with the app of macOS.
+    pub fn other_app(&self) -> PathBuf {
+        self.folder.join(OTHER_APP)
+    }
+
+    /// An app like on macOS, in a folder of the test.
+    #[cfg(test)]
+    pub fn with_bundle(mut self, bundle: Option<PathBuf>) -> Self {
+        self.bundle = bundle;
+        self
     }
 
     /// The copy of `previous` that goes back, where `previous` itself has to stay.

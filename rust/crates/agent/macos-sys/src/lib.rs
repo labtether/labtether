@@ -6,7 +6,8 @@
 //! inside the App Sandbox without an entitlement: `sysctl`, the Mach
 //! `host_statistics` call, `getfsstat`, `getattrlist` and `gethostuuid`. No
 //! private framework is touched and no program is started. `screen` and
-//! `input` need permissions that the person gives in System Settings.
+//! `input` need permissions that the person gives in System Settings. `tray` is
+//! for the app of the agent, which has a window server; the agent does not use it.
 //!
 //! Rules for this crate (enforced by its lints): each `unsafe` block holds
 //! one unsafe operation and says in a `SAFETY` comment why it is sound.
@@ -29,6 +30,12 @@ pub mod screen;
 mod screen_meta;
 #[cfg(feature = "capture")]
 pub mod session;
+#[cfg(feature = "tray")]
+pub mod tray;
+#[cfg(feature = "tray")]
+mod tray_icon;
+#[cfg(feature = "tray")]
+mod tray_place;
 
 use std::ffi::{CString, c_int};
 use std::io;

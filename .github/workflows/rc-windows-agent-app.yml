@@ -1,0 +1,47 @@
+name: Pack the Windows Agent App
+
+# Called by rc.yml for a release without signatures. It joins the app, which Windows builds, and
+# the agent and the screen helper, which Linux builds, into one installer.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-windows-agent-app-${{ inputs.version }}
+  cancel-in-progress: false
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  pack:
+    name: Pack the installer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: rust-windows-*
+          path: programs
+          merge-multiple: true
+      - name: Pack the app with the agent and its installer
+        env:
+          VERSION: ${{ inputs.version }}
+        run: ./scripts/ci/agent-app-release.sh pack-windows programs dist/windows-agent-app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-windows-agent-app
+          path: dist/windows-agent-app
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2

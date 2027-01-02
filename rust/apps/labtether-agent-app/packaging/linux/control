@@ -1,0 +1,13 @@
+Package: labtether-agent-app
+Version: @VERSION@
+Section: net
+Priority: optional
+Architecture: @ARCH@
+Installed-Size: @KB@
+Depends: libfontconfig1, libxkbcommon0, libxkbcommon-x11-0
+Recommends: pkexec
+Maintainer: LabTether Maintainers <maintainers@example.com>
+Homepage: https://github.com/labtether/labtether
+Description: LabTether agent for this computer, with its app
+ Connects this computer to a LabTether Hub. The app shows the state of the
+ agent in the top bar and sets the agent up the first time.

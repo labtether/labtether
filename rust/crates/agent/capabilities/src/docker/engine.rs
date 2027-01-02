@@ -258,6 +258,14 @@ pub(crate) fn block_on_once<T>(future: impl Future<Output = T>) -> Result<T, Str
     run_blocking(future).map_err(|e| format!("failed to create runtime: {e}"))
 }
 
+/// How many containers run now, or `None` when Docker gives no answer within `limit`.
+pub(crate) fn running_containers(endpoint: &EngineEndpoint, limit: Duration) -> Option<u32> {
+    let list = async { tokio::time::timeout(limit, endpoint.get("/containers/json")).await };
+    let bytes = block_on_once(list).ok()?.ok()?.ok()?;
+    let running = raw::parse_list::<raw::Container>(&bytes).ok()?;
+    u32::try_from(running.len()).ok()
+}
+
 /// Go's `PingDockerEndpoint`: `GET /_ping` within `limit`.
 pub(crate) fn ping(endpoint: &EngineEndpoint, limit: Duration) -> bool {
     check_endpoint_with(endpoint, limit).is_ok()

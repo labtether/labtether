@@ -23,6 +23,7 @@ use labtether_agent_core::v3_loop::{
 };
 use labtether_agent_core::ws_transport::WsTransportConfig;
 use labtether_agent_platform::PLATFORM;
+use labtether_agent_platform::own_status::Screen;
 use labtether_protocol::{HeartbeatData, STACKS_CAPABILITY, canonical_enrollment_asset_id};
 use tokio::sync::{mpsc, watch};
 
@@ -318,11 +319,15 @@ pub async fn run_v3(
         .with_stacks(stacks.clone());
     let heartbeat = Arc::new(updates.heartbeat(heartbeat));
     let looking_for_stacks = stacks.map(|stacks| tokio::spawn(watch_stacks(stacks)));
-    let executor =
-        Arc::new(updates.commands(HostCommandExecutor::new(commands, actions, screen.clone())));
+    let executor = HostCommandExecutor::new(commands, actions, screen.clone());
+    let executor = Arc::new(updates.commands(executor.with_recount(status.recount())));
+    let shown = match &screen {
+        Some(screen) => screen.follow(),
+        None => watch::channel(Screen::default()).1,
+    };
     let looking = screen.map(|screen| tokio::spawn(screen.watch()));
     let (link, events) = mpsc::unbounded_channel();
-    let writer = tokio::spawn(status.follow(updates.follow(events)));
+    let writer = tokio::spawn(status.follow(updates.follow(events), shown));
     let loop_cfg = V3AgentLoopConfig {
         transport: cfg.transport,
         access: cfg.access,

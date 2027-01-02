@@ -23,6 +23,7 @@ mod tests;
 mod tests_actions;
 #[cfg(test)]
 mod tests_cross_os;
+mod updates;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -42,6 +43,7 @@ use crate::Commands;
 use labtether_agent_platform::tool_output::packages::Package;
 use labtether_agent_platform::tool_output::upgradable::Upgrade;
 use lists::{detect_backend, detect_manager, list_installed, list_upgradable};
+pub(crate) use updates::count_updates;
 
 /// Go's `MaxPackageInventoryPayloadBytes`: a larger reply is replaced by
 /// an error.
