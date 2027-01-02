@@ -9,11 +9,17 @@
 //! - `place(anchor, size, cx)` is where the panel opens.
 //! - `setup_command(setup)` is the installer that came with the app.
 //! - `only_one()` is false when the app runs already for this person; that one opens its panel.
+//!
+//! Linux has three more. Its desktops do not know panels: `as_panel(options, anchor, cx)` makes
+//! the window one, and `hold(window, cx)` gives it the keyboard. And `title_bar(window)` is the
+//! bar of the other window where the desktop draws none.
 
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::{Tray, admin, agent_program, only_one, place, setup_command};
+pub use linux::{
+    Tray, admin, agent_program, as_panel, hold, only_one, place, setup_command, title_bar,
+};
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
