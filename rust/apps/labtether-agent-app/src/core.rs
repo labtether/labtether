@@ -26,7 +26,8 @@ pub struct Core {
     pub agent: Agent,
     /// Only while the panel is open, and from the second reading on.
     pub sample: Option<Sample>,
-    sampler: Option<Sampler>,
+    /// With the time of its first reading.
+    sampler: Option<(Sampler, Instant)>,
     tray: Option<Tray>,
     shown: Option<(Look, String)>,
     panel: Option<WindowHandle<Panel>>,
@@ -85,8 +86,12 @@ impl Core {
         };
         let mut is_new = agent != self.agent;
         self.agent = agent;
-        if let Some(sampler) = &mut self.sampler {
-            self.sample = Some(sampler.collect(Instant::now()).0);
+        let now = Instant::now();
+        // The look of every two seconds may come just after the first reading.
+        if let Some((sampler, first)) = &mut self.sampler
+            && now.duration_since(*first) >= FIRST_SAMPLE_TIME
+        {
+            self.sample = Some(sampler.collect(now).0);
             is_new = true;
         }
         self.show_in_tray();
@@ -126,19 +131,19 @@ impl Core {
         }
     }
 
-    fn panel_is_open(&mut self, sampler: Option<Sampler>) {
-        self.sampler = sampler;
-        self.sample = None;
-        if let Some(sampler) = &mut self.sampler {
-            // Shares of time compare two readings, so the first one only begins.
-            sampler.collect(Instant::now());
-        }
+    /// Shares of time compare two readings, so the first one only begins.
+    fn start_measuring(&mut self, cx: &mut Context<Self>) {
+        let (mut sampler, first) = (Sampler::new(SysPaths::default()), Instant::now());
+        sampler.collect(first);
+        self.sampler = Some((sampler, first));
+        cx.notify();
     }
 
     pub fn panel_closed(&mut self) {
         self.panel = None;
         self.panel_closed = Some(Instant::now());
-        self.panel_is_open(None);
+        self.sampler = None;
+        self.sample = None;
     }
 
     pub fn window_closed(&mut self) {
@@ -165,9 +170,9 @@ pub fn toggle_panel(anchor: Option<Anchor>, cx: &mut App) {
     });
     cx.spawn(async move |cx| match opening.await {
         Ok(handle) => {
-            core.update(cx, |core, _| {
+            core.update(cx, |core, cx| {
                 core.panel = Some(handle);
-                core.panel_is_open(Some(Sampler::new(SysPaths::default())));
+                core.start_measuring(cx);
             });
             cx.background_executor().timer(FIRST_SAMPLE_TIME).await;
             core.update(cx, Core::look);
