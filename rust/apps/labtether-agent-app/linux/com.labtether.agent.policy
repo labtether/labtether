@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+  "http://www.freedesktop.org/software/polkit/policyconfig-1.dtd">
+<!-- What the desktop says when the LabTether Agent app asks for the password of an administrator.
+     It goes to /usr/share/polkit-1/actions/. The app works without it, with the words of pkexec. -->
+<policyconfig>
+  <vendor>LabTether</vendor>
+  <vendor_url>https://labtether.com</vendor_url>
+  <action id="com.labtether.agent.setup">
+    <description>Connect this computer to a Hub</description>
+    <message>LabTether needs administrator rights to connect this computer to a Hub.</message>
+    <icon_name>com.labtether.agent.app</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/labtether-agent/setup/install-agent.sh</annotate>
+  </action>
+  <action id="com.labtether.agent.change">
+    <description>Change the LabTether agent</description>
+    <message>LabTether needs administrator rights to change the agent on this computer.</message>
+    <icon_name>com.labtether.agent.app</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/bin/labtether-agent-rs</annotate>
+  </action>
+  <action id="com.labtether.agent.change-opt">
+    <description>Change the LabTether agent</description>
+    <message>LabTether needs administrator rights to change the agent on this computer.</message>
+    <icon_name>com.labtether.agent.app</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/opt/labtether/bin/labtether-agent-rs</annotate>
+  </action>
+  <action id="com.labtether.agent.change-package">
+    <description>Change the LabTether agent</description>
+    <message>LabTether needs administrator rights to change the agent on this computer.</message>
+    <icon_name>com.labtether.agent.app</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/labtether-agent-rs</annotate>
+  </action>
+</policyconfig>

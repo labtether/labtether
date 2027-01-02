@@ -45,7 +45,7 @@ pub fn options(anchor: Option<Anchor>, cx: &App) -> WindowOptions {
     let is_well = core.headline().mood == Mood::Good;
     let height = HEIGHT + ROW * rows + if is_well { 0.0 } else { REASON };
     let bounds = system::place(anchor, size(px(WIDTH), px(height)), cx);
-    WindowOptions {
+    let options = WindowOptions {
         window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
         titlebar: None,
         kind: WindowKind::PopUp,
@@ -55,13 +55,18 @@ pub fn options(anchor: Option<Anchor>, cx: &App) -> WindowOptions {
         window_background: WindowBackgroundAppearance::Transparent,
         app_id: Some("com.labtether.agent.app".to_owned()),
         ..WindowOptions::default()
-    }
+    };
+    #[cfg(target_os = "linux")]
+    let options = system::as_panel(options, anchor, cx);
+    options
 }
 
 impl Panel {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         use_light_theme(is_light(window));
         window.activate_window();
+        #[cfg(target_os = "linux")]
+        system::hold(window);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let core = core::core(cx);
