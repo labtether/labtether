@@ -180,7 +180,7 @@ LABTETHER_TLS_KEY=/etc/labtether/certs/hub.key
 LABTETHER_HEALTHCHECK_CA=/etc/labtether/certs/ca.crt
 ```
 
-The certificate must also name `localhost`, which the health check of the container uses.
+`LABTETHER_HEALTHCHECK_CA` is the CA that the Hub gives to agents and apps. Leave it out for a certificate from a public authority. The certificate needs only the names that browsers and agents use. Restart the Hub after you renew it: until then it uses the old one, and Docker calls it unhealthy.
 
 The Hub serves its CA at `/api/v1/ca.crt` and prints the SHA-256 fingerprint in its log at each start.
 

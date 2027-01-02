@@ -216,6 +216,7 @@ async fn a_2_0_hub_moves_with_its_people_devices_and_history() {
     let here = HealthcheckConfig {
         url: hub.base_url(),
         ca_cert_path: None,
+        own_cert_path: None,
         strict_pq: false,
         timeout: Duration::from_secs(5),
     };

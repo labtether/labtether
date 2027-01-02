@@ -7,11 +7,13 @@
 #[cfg(test)]
 mod tests;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use labtether_client_core::HubClient;
-use labtether_pq_crypto::{native_root_cert_store, root_cert_store_from_pem};
+use labtether_pq_crypto::{
+    load_pem_certs, native_root_cert_store, root_cert_store_from_pem, spki_sha256,
+};
 use rustls::RootCertStore;
 use tokio::time::timeout;
 
@@ -25,6 +27,9 @@ const MAX_TIMEOUT_SECS: u64 = 60;
 pub struct HealthcheckConfig {
     pub url: String,
     pub ca_cert_path: Option<PathBuf>,
+    /// The certificate that the Hub of this machine was told to use. Only this one is accepted,
+    /// whatever names it has: one from a public authority cannot name `127.0.0.1`.
+    pub own_cert_path: Option<PathBuf>,
     pub strict_pq: bool,
     pub timeout: Duration,
 }
@@ -103,8 +108,9 @@ where
             .map(|v| v.trim().to_owned())
             .filter(|v| !v.is_empty())
     };
-    let tls_from_env = (non_empty("LABTETHER_TLS_CERT").is_some()
-        && non_empty("LABTETHER_TLS_KEY").is_some())
+    let own_cert =
+        non_empty("LABTETHER_TLS_CERT").filter(|_| non_empty("LABTETHER_TLS_KEY").is_some());
+    let tls_from_env = own_cert.is_some()
         || non_empty("LABTETHER_TLS_MODE").is_some_and(|mode| {
             mode.eq_ignore_ascii_case("auto")
                 || mode.eq_ignore_ascii_case("acme")
@@ -112,7 +118,10 @@ where
                 || mode.eq_ignore_ascii_case("tailscale")
         });
 
-    if ca_cert_path.is_none() {
+    let own_cert_path = own_cert
+        .filter(|_| url.is_none() && ca_cert_path.is_none())
+        .map(PathBuf::from);
+    if ca_cert_path.is_none() && own_cert_path.is_none() {
         if let Some(ca_env) = non_empty("LABTETHER_HEALTHCHECK_CA") {
             ca_cert_path = Some(PathBuf::from(ca_env));
         } else if tls_from_env && let Some(share_dir) = non_empty("LABTETHER_CA_SHARE_DIR") {
@@ -144,6 +153,7 @@ where
     Ok(Some(HealthcheckConfig {
         url,
         ca_cert_path,
+        own_cert_path,
         strict_pq,
         timeout: Duration::from_secs(timeout_secs.unwrap_or(DEFAULT_TIMEOUT_SECS)),
     }))
@@ -199,7 +209,13 @@ pub async fn run_healthcheck(cfg: &HealthcheckConfig) -> Result<HealthcheckRepor
                 cfg.url
             )
         })?
-        .map_err(|err| format!("healthcheck request failed for {}: {err}", cfg.url))?;
+        .map_err(|err| {
+            let hint = match &cfg.own_cert_path {
+                Some(_) => ". If LABTETHER_TLS_CERT is new, restart the Hub.",
+                None => "",
+            };
+            format!("healthcheck request failed for {}: {err}{hint}", cfg.url)
+        })?;
     let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
 
     if !health.status.eq_ignore_ascii_case("ok") {
@@ -222,9 +238,23 @@ pub(crate) fn hub_client(
     cfg: &HealthcheckConfig,
     token: Option<String>,
 ) -> Result<HubClient, String> {
-    let roots = load_root_store(cfg, cfg.url.starts_with("https://"))?;
-    HubClient::with_root_certs(&cfg.url, token, roots, cfg.strict_pq)
-        .map_err(|err| format!("failed to build healthcheck client for {}: {err}", cfg.url))
+    let client = if let Some(path) = &cfg.own_cert_path {
+        HubClient::with_spki_pin(&cfg.url, token, own_key(path)?, cfg.strict_pq)
+    } else {
+        let roots = load_root_store(cfg, cfg.url.starts_with("https://"))?;
+        HubClient::with_root_certs(&cfg.url, token, roots, cfg.strict_pq)
+    };
+    client.map_err(|err| format!("failed to build healthcheck client for {}: {err}", cfg.url))
+}
+
+/// The SHA-256 of the public key in the certificate of this Hub, the first one in its file.
+fn own_key(path: &Path) -> Result<[u8; 32], String> {
+    let shown = path.display();
+    let pem = std::fs::read(path)
+        .map_err(|err| format!("failed to read LABTETHER_TLS_CERT '{shown}': {err}"))?;
+    load_pem_certs(&pem)
+        .and_then(|certs| spki_sha256(&certs[0]))
+        .map_err(|err| format!("invalid certificate in LABTETHER_TLS_CERT '{shown}': {err}"))
 }
 
 fn load_root_store(cfg: &HealthcheckConfig, is_https: bool) -> Result<RootCertStore, String> {

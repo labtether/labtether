@@ -43,20 +43,23 @@ impl Drop for TempDirGuard {
 
 struct TestPki {
     ca_pem: String,
+    server_pem: String,
     server_certs: Vec<CertificateDer<'static>>,
     server_key: PrivateKeyDer<'static>,
 }
 
 fn generate_test_pki() -> TestPki {
+    generate_test_pki_for(&["localhost", "127.0.0.1"])
+}
+
+fn generate_test_pki_for(names: &[&str]) -> TestPki {
     let mut ca_params = CertificateParams::new(Vec::<String>::new()).expect("CA cert params");
     ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     let ca_key = KeyPair::generate().expect("CA key pair");
     let ca = CertifiedIssuer::self_signed(ca_params, ca_key).expect("self-signed CA");
 
     let server_key = KeyPair::generate().expect("server key pair");
-    let server_params =
-        CertificateParams::new(vec!["localhost".to_owned(), "127.0.0.1".to_owned()])
-            .expect("server cert params");
+    let server_params = CertificateParams::new(args(names)).expect("server cert params");
     let server_cert = server_params
         .signed_by(&server_key, &ca)
         .expect("signed server cert");
@@ -68,6 +71,7 @@ fn generate_test_pki() -> TestPki {
 
     TestPki {
         ca_pem,
+        server_pem: server_cert.pem(),
         server_certs,
         server_key,
     }
@@ -100,6 +104,7 @@ fn parses_defaults_env_fallbacks_and_all_supported_flags() {
         Ok(Some(HealthcheckConfig {
             url: "http://127.0.0.1:8080".to_owned(),
             ca_cert_path: None,
+            own_cert_path: None,
             strict_pq: true,
             timeout: Duration::from_secs(5),
         }))
@@ -118,7 +123,8 @@ fn parses_defaults_env_fallbacks_and_all_supported_flags() {
         }),
         Ok(Some(HealthcheckConfig {
             url: "https://127.0.0.1:9443".to_owned(),
-            ca_cert_path: Some(PathBuf::from("/etc/demo/ca.pem")),
+            ca_cert_path: None,
+            own_cert_path: Some(PathBuf::from("/etc/demo/hub.crt")),
             strict_pq: false,
             timeout: Duration::from_secs(4),
         }))
@@ -129,6 +135,7 @@ fn parses_defaults_env_fallbacks_and_all_supported_flags() {
         Ok(Some(HealthcheckConfig {
             url: "https://127.0.0.1:8080".to_owned(),
             ca_cert_path: Some(PathBuf::from("/etc/demo/ca.pem")),
+            own_cert_path: None,
             strict_pq: true,
             timeout: Duration::from_secs(5),
         }))
@@ -147,6 +154,7 @@ fn parses_defaults_env_fallbacks_and_all_supported_flags() {
         Ok(Some(HealthcheckConfig {
             url: "https://[::1]:8443/healthz".to_owned(),
             ca_cert_path: Some(PathBuf::from("/etc/demo/ca.pem")),
+            own_cert_path: None,
             strict_pq: false,
             timeout: Duration::from_secs(15),
         }))
@@ -205,6 +213,7 @@ async fn probes_live_loopback_http_healthz() {
     let cfg = HealthcheckConfig {
         url: hub.base_url(),
         ca_cert_path: None,
+        own_cert_path: None,
         strict_pq: true,
         timeout: Duration::from_secs(5),
     };
@@ -237,6 +246,7 @@ async fn probes_live_strict_pq_https_and_rejects_untrusted_ca() {
     let ok_cfg = HealthcheckConfig {
         url: hub.base_url(),
         ca_cert_path: Some(trusted_ca),
+        own_cert_path: None,
         strict_pq: true,
         timeout: Duration::from_secs(5),
     };
@@ -250,6 +260,7 @@ async fn probes_live_strict_pq_https_and_rejects_untrusted_ca() {
     let untrusted_cfg = HealthcheckConfig {
         url: hub.base_url(),
         ca_cert_path: Some(untrusted_ca),
+        own_cert_path: None,
         strict_pq: true,
         timeout: Duration::from_secs(5),
     };
@@ -261,6 +272,7 @@ async fn probes_live_strict_pq_https_and_rejects_untrusted_ca() {
     let missing_ca_cfg = HealthcheckConfig {
         url: hub.base_url(),
         ca_cert_path: Some(temp.path.join("missing-ca.pem")),
+        own_cert_path: None,
         strict_pq: true,
         timeout: Duration::from_secs(5),
     };
@@ -268,4 +280,42 @@ async fn probes_live_strict_pq_https_and_rejects_untrusted_ca() {
         run_healthcheck(&missing_ca_cfg).await.is_err(),
         "healthcheck must fail closed when --ca-cert file is missing"
     );
+}
+
+/// Risk: with a certificate from a public authority, which cannot name `127.0.0.1`, Docker calls
+/// a Hub that works unhealthy and the installer stops. Or any other certificate is accepted.
+#[tokio::test]
+async fn accepts_the_certificate_that_the_hub_was_told_to_use_and_no_other() {
+    let temp = TempDirGuard::new("lt-healthcheck-own");
+    let own = generate_test_pki_for(&["hub01.example.test"]);
+    let own_cert = temp.write_file("hub.crt", own.server_pem.as_bytes());
+    let other = generate_test_pki();
+    let other_cert = temp.write_file("other.crt", other.server_pem.as_bytes());
+
+    let hub = TestHub::start_pq_tls_with_certs(
+        Arc::new(MemoryStore::new()),
+        "",
+        "",
+        own.server_certs,
+        own.server_key,
+        true,
+    )
+    .await;
+
+    let mut cfg = HealthcheckConfig {
+        url: hub.base_url(),
+        ca_cert_path: None,
+        own_cert_path: Some(own_cert),
+        strict_pq: true,
+        timeout: Duration::from_secs(5),
+    };
+    let report = run_healthcheck(&cfg).await.expect("own certificate");
+    assert!(report.strict_pq);
+
+    cfg.own_cert_path = Some(other_cert);
+    let refused = run_healthcheck(&cfg).await.expect_err("another one");
+    assert!(refused.contains("restart the Hub"), "{refused}");
+
+    cfg.own_cert_path = Some(temp.path.join("missing.crt"));
+    assert!(run_healthcheck(&cfg).await.is_err());
 }
