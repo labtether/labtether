@@ -203,10 +203,11 @@ fn an_archive_stays_in_its_folder() {
 
     let device = Device::new("archive");
     let (archive, app) = (device.root.join("archive"), device.root.join("app"));
-    let unpack = |tar: &[u8]| {
-        fs::write(&archive, packed(tar)).unwrap();
+    let unpack_file = |packed: &[u8]| {
+        fs::write(&archive, packed).unwrap();
         crate::unpack::app(&archive, &app)
     };
+    let unpack = |tar: &[u8]| unpack_file(&packed(tar));
     let inside = "LabTether Agent.app/Info.plist";
     for (name, kind) in [
         ("LabTether Agent.app/../outside", b'0'),
@@ -220,7 +221,8 @@ fn an_archive_stays_in_its_folder() {
         assert!(!device.root.join("outside").exists());
     }
     let whole = entry(inside, b'0', b"text");
-    assert!(unpack(&whole[..514]).is_err(), "half a file");
+    let half = packed(&whole);
+    assert!(unpack_file(&half[..half.len() / 2]).is_err(), "half a file");
     unpack(&whole).unwrap();
     assert_eq!(fs::read(app.join("Info.plist")).unwrap(), b"text");
     let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
