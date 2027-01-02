@@ -20,6 +20,7 @@
 compile_error!("the LabTether Rust agent supports Linux, macOS, and Windows");
 
 pub mod gotime;
+pub mod own_status;
 #[path = "linux/procps.rs"]
 pub mod procps;
 pub mod screen;

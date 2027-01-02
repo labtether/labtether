@@ -59,6 +59,7 @@ tmp/
 *.dmp
 core
 core.*
+!core.rs
 !rust/crates/agent/core/
 !rust/crates/agent/core/**
 

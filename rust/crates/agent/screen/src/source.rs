@@ -80,6 +80,14 @@ pub fn asks_by_itself() -> bool {
     system::asks_by_itself()
 }
 
+/// Whether the system lets this program use mouse and keyboard. Only macOS says it beforehand.
+pub fn may_control() -> Option<bool> {
+    #[cfg(target_os = "macos")]
+    return Some(system::may_control());
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
 /// Gets ready. Nothing is captured before the first [`Screen::read`].
 pub async fn open(control: bool) -> Result<Source, Stop> {
     system::open(control).await

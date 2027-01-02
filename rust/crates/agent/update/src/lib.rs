@@ -12,13 +12,14 @@
 //! 3. [`trial`]: the new program connects to the Hub in time and ends the update, or it writes
 //!    down why it could not and exits, so that step 2 goes back.
 //!
-//! Where the helper for Remote View is installed, it is replaced and put back together with the
-//! agent. It notices by itself that its program changed, and starts again.
+//! Where the helper for Remote View or the app is installed, it is replaced and put back together
+//! with the agent. Both notice by themselves that their program changed, and start again.
 //!
 //! Nothing here takes a path, a command or an address from the Hub.
 
 #![forbid(unsafe_code)]
 
+mod bundle;
 mod disk;
 pub mod fetch;
 mod folder;
@@ -31,10 +32,11 @@ mod stage;
 pub mod start;
 mod swap;
 pub mod trial;
+mod unpack;
 
 pub use layout::Layout;
 pub use policy::{MODE_VARIABLE, Mode, OLD_VARIABLE, Standing};
-pub use record::{HelperFiles, Outcome, Record};
+pub use record::{Checksums, Outcome, Record};
 pub use service::{SERVICE_VARIABLE, Service};
 pub use stage::{Chunks, Offer, Release, Wanted, abandon, accept_offer, stage};
 

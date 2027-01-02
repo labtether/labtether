@@ -11,6 +11,7 @@
 
 #[cfg(feature = "capture")]
 pub mod duplication;
+pub mod elevated;
 pub mod input;
 mod jobs;
 mod network;
@@ -20,6 +21,7 @@ pub mod service_host;
 mod services;
 pub mod session;
 mod system;
+pub mod tray;
 
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;

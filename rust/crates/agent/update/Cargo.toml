@@ -12,6 +12,7 @@ labtether-agent-core.workspace = true
 labtether-release-trust.workspace = true
 
 data-encoding.workspace = true
+flate2.workspace = true
 log.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -3757,6 +3757,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "labtether-agent-app"
+version = "3.0.0-rc.1"
+dependencies = [
+ "embed-resource",
+ "futures-util",
+ "gpui",
+ "gpui_platform",
+ "jiff",
+ "labtether-agent-macos-sys",
+ "labtether-agent-platform",
+ "labtether-agent-windows-sys",
+ "labtether-ui-kit",
+ "raw-window-handle",
+ "serde",
+ "tokio",
+ "url",
+ "wayland-client",
+ "x11rb 0.14.0",
+ "zbus 6.12.0",
+]
+
+[[package]]
 name = "labtether-agent-capabilities"
 version = "3.0.0-rc.1"
 dependencies = [
@@ -3914,6 +3936,7 @@ name = "labtether-agent-update"
 version = "3.0.0-rc.1"
 dependencies = [
  "data-encoding",
+ "flate2",
  "labtether-agent-core",
  "labtether-agent-windows-sys",
  "labtether-release-trust",

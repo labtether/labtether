@@ -10,10 +10,12 @@ Hub.
 A release holds, next to the archives for people:
 
 - the agent programs, such as `labtether-agent-rs-3.0.1-linux-amd64`, and the
-  helpers for Remote View, such as `labtether-screen-helper-3.0.1-linux-amd64`;
-  the installers download the same files
-- `agent-manifest.json`: the version and, for each program, its kind (`agent` or
-  `screen-helper`), system, processor, name, size and SHA-256
+  helpers for Remote View, such as `labtether-screen-helper-3.0.1-linux-amd64`,
+  and the apps, such as `labtether-agent-app-3.0.1-linux-amd64`; the installers
+  download the same files. The app of macOS is a folder, so it is packed:
+  `labtether-agent-app-3.0.1-macos-universal.tar.gz`
+- `agent-manifest.json`: the version and, for each program, its kind (`agent`,
+  `screen-helper` or `app`), system, processor, name, size and SHA-256
 - `agent-manifest.json.sig`: the signatures on that list, one per key
 
 An agent takes a program when all of these are true:
@@ -25,10 +27,17 @@ An agent takes a program when all of these are true:
 - the program is for its system and processor and has the size and SHA-256 from
   the list
 
-A device that has the helper takes both programs or none. The agent checks the
-helper in the same way, replaces it together with itself and puts it back
-together with itself. Without a helper for its system and processor in the list
-there is no update for that device. A device without the helper does not get it.
+A device that has the helper or the app takes all its programs or none. The agent
+checks them in the same way, replaces them together with itself and puts them back
+together with itself. Without a helper or an app for its system and processor in
+the list there is no update for a device that has one. A device without the helper
+or the app does not get it.
+
+The app is looked for in one place: beside the agent, and on macOS
+`/Applications/LabTether Agent.app`. Apple's signature covers that whole folder,
+so the agent never writes into it. It unpacks the new one in its own folder and
+lets the two change places in one step. Files of a Linux package stay as they are:
+the package starts the app beside the agent when there is one.
 
 The rules are in `rust/crates/release-trust` and `rust/crates/agent/update`.
 

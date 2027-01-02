@@ -1,0 +1,41 @@
+[package]
+name = "labtether-agent-app"
+description = "The app of the LabTether agent: the menu bar of macOS, the tray of Windows, the top bar of Linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "labtether-agent-app"
+path = "src/main.rs"
+
+[dependencies]
+gpui.workspace = true
+gpui_platform.workspace = true
+jiff.workspace = true
+labtether-agent-platform.workspace = true
+labtether-ui-kit = { workspace = true, features = ["gpui"] }
+tokio = { workspace = true, features = ["sync"] }
+url.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+futures-util.workspace = true
+raw-window-handle = "0.6.2"
+serde.workspace = true
+wayland-client = "0.31.15"
+x11rb = { workspace = true, features = ["xinput"] }
+zbus = "6.12.0"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+labtether-agent-macos-sys = { workspace = true, features = ["tray"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+labtether-agent-windows-sys.workspace = true
+
+[build-dependencies]
+embed-resource = "3.0.12"
+
+[lints]
+workspace = true

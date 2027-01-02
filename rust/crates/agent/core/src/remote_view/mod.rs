@@ -16,11 +16,12 @@ use std::time::Duration;
 use data_encoding::BASE64URL_NOPAD;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
-use labtether_agent_platform::screen::{Obstacle, Order};
+use labtether_agent_platform::own_status::{Screen, ScreenSetting};
+use labtether_agent_platform::screen::{Obstacle, Order, State};
 use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf};
 use tokio::net::TcpStream;
 use tokio::net::tcp::OwnedReadHalf;
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, watch};
 use tokio::time::{Instant, timeout};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
@@ -93,11 +94,39 @@ pub struct RemoteView {
     offer: Mutex<Offer>,
     server_answers: AtomicBool,
     screens: Arc<Semaphore>,
+    /// What the people at the device are told.
+    told: Arc<watch::Sender<Screen>>,
+}
+
+/// Somebody who sees the screen, for as long as this lives.
+struct Viewer(Arc<watch::Sender<Screen>>);
+
+impl Viewer {
+    fn of(screen: &Arc<watch::Sender<Screen>>) -> Self {
+        screen.send_modify(|screen| screen.viewers += 1);
+        Self(Arc::clone(screen))
+    }
+}
+
+impl Drop for Viewer {
+    fn drop(&mut self) {
+        self.0.send_modify(|screen| screen.viewers -= 1);
+    }
 }
 
 impl RemoteView {
     pub fn new(own: Option<OwnScreen>, server: Option<SocketAddr>, hub: WsTransportConfig) -> Self {
+        let setting = match own {
+            None => ScreenSetting::Off,
+            Some(OwnScreen::Ask) => ScreenSetting::Ask,
+            Some(OwnScreen::On) => ScreenSetting::On,
+        };
+        let told = Screen {
+            setting,
+            ..Screen::default()
+        };
         Self {
+            told: Arc::new(watch::Sender::new(told)),
             own,
             server,
             hub,
@@ -127,6 +156,23 @@ impl RemoteView {
         MAX_SCREENS - self.screens.available_permits()
     }
 
+    /// Follows what the people at the device are told.
+    pub fn follow(&self) -> watch::Receiver<Screen> {
+        self.told.subscribe()
+    }
+
+    fn tell(&self, helper: Result<State, Obstacle>) {
+        let (obstacle, control) = match helper {
+            Ok(state) => (state.obstacle, state.control),
+            Err(obstacle) => (Some(obstacle), None),
+        };
+        self.told.send_if_modified(|screen| {
+            let is_new = (screen.obstacle, screen.control) != (obstacle, control);
+            (screen.obstacle, screen.control) = (obstacle, control);
+            is_new
+        });
+    }
+
     fn offer(&self) -> Offer {
         *self.offer.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -153,7 +199,11 @@ impl RemoteView {
                 self.look_at_server(server, &mut greeted).await;
             }
             let helper = match self.own {
-                Some(_) => helper::state().await,
+                Some(_) => {
+                    let state = helper::state().await;
+                    self.tell(state);
+                    state.and_then(|state| state.obstacle.map_or(Ok(state.asks), Err))
+                }
                 None => Err(Obstacle::NoHelper),
             };
             self.set_offer(self.choose(helper));
@@ -226,15 +276,16 @@ impl RemoteView {
                 "The device could not open a connection to the Hub for its screen.".to_owned()
             })?;
         log::info!("Remote View opened");
+        let told = Arc::clone(&self.told);
         tokio::spawn(async move {
             match source {
                 Source::Own(helper) => {
                     let (from, to) = tokio::io::split(helper);
-                    join(hub, Picture::Own(from), to).await;
+                    join(hub, Picture::Own(from), to, &told).await;
                 }
                 Source::Server(server) => {
                     let (from, to) = server.into_split();
-                    join(hub, Picture::Server(from), to).await;
+                    join(hub, Picture::Server(from), to, &told).await;
                 }
             }
             log::info!("Remote View closed");
@@ -289,6 +340,7 @@ async fn join(
     hub: WebSocketStream<HubStream>,
     picture: Picture,
     mut to_screen: impl AsyncWrite + Unpin,
+    told: &Arc<watch::Sender<Screen>>,
 ) {
     let (mut to_hub, mut from_hub) = hub.split();
     // The helper says why it closes the screen. A VNC server does not.
@@ -296,10 +348,11 @@ async fn join(
         reason = async {
             match picture {
                 Picture::Own(from) => {
-                    let reason = helper::pass_to_hub(from, &mut to_hub).await;
+                    let reason = helper::pass_to_hub(from, &mut to_hub, told).await;
                     reason.or_else(|| Some(HELPER_STOPPED.to_owned()))
                 }
                 Picture::Server(from) => {
+                    let _viewer = Viewer::of(told);
                     pass_to_hub(from, &mut to_hub).await;
                     None
                 }

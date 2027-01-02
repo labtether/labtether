@@ -22,10 +22,17 @@ Use this CA certificate file instead.
 Release to install.
 .PARAMETER DownloadUrl
 Folder with the release files. The default is GitHub.
+.PARAMETER From
+Take the programs and SHA256SUMS from this folder instead of a download.
+.PARAMETER WithApp
+Install the LabTether Agent app too, which shows the agent in the tray. This is the
+default when the release has it.
+.PARAMETER NoApp
+Install only the agent without its app.
 .PARAMETER DryRun
 Show what would be done, change nothing.
 .PARAMETER Uninstall
-Remove the program and its service, keep the settings.
+Remove the program, its app and its service, keep the settings.
 #>
 param(
     [string]$HubUrl = "",
@@ -36,7 +43,10 @@ param(
     [string]$Version = "v3.0.0-rc.1",
     [string]$DownloadUrl = "",
     [string]$InstallDir = "$env:ProgramFiles\LabTether",
+    [string]$From = "",
     [switch]$NoRemoteView,
+    [switch]$WithApp,
+    [switch]$NoApp,
     [switch]$DryRun,
     [switch]$Uninstall
 )
@@ -48,12 +58,18 @@ $ProgressPreference = "SilentlyContinue"
 $ServiceName = "LabTetherAgent"
 # The helper for Remote View starts with the session of each person who signs in.
 $ScreenTaskName = "LabTetherScreen"
+# So does the app, which shows the agent in the tray. Its own installer writes the same value.
+$RunKey = "HKLM:\Software\Microsoft\Windows\CurrentVersion\Run"
+$AppName = "LabTether Agent"
 $WaitSeconds = 30
 $ConfigDir = "$env:ProgramData\LabTether"
 $TokenDest = "$ConfigDir\agent-token"
 $CaDest = "$ConfigDir\ca.crt"
 $EnvFile = "$ConfigDir\agent.env"
-$StatusFile = "$ConfigDir\agent-status.json"
+# Every account may read the status in this folder, which the agent makes. An agent of
+# 3.0.0-rc.1 had it in the folder above.
+$PublicDir = "$ConfigDir\public"
+$StatusFiles = @("$PublicDir\agent-status.json", "$ConfigDir\agent-status.json")
 # The Hub gives each device its own credential when it joins with a token.
 $Credential = "$ConfigDir\device-credential.json"
 # The access of this device while a new token is tried. It is complete when it exists.
@@ -64,6 +80,7 @@ $BinaryName = "labtether-agent-rs.exe"
 $DestBinary = "$InstallDir\$BinaryName"
 $HelperName = "labtether-screen-helper.exe"
 $DestHelper = "$InstallDir\$HelperName"
+$DestApp = "$InstallDir\labtether-agent-app.exe"
 # The files of an update that the agent did itself.
 $UpdateDir = "$InstallDir\.labtether-update"
 $LogCommand = "Get-Content -Tail 50 '$LogFile'"
@@ -352,18 +369,76 @@ function Register-AgentService {
     }
 }
 
+function Stop-AgentApp {
+    Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $DestApp } |
+        ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue; $_.WaitForExit(5000) | Out-Null }
+}
+
+# Also removes the folder from which the app sets up a device, when nothing keeps it open.
+function Remove-AgentApp {
+    Remove-ItemProperty -Path $RunKey -Name $AppName -ErrorAction SilentlyContinue
+    Stop-AgentApp
+    Remove-IfThere $DestApp
+    Remove-Item -LiteralPath "$InstallDir\setup" -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# Puts a downloaded app in its place, and lets the one that is there start with each session.
+function Install-AgentApp([string]$NewApp) {
+    if ($NewApp) {
+        Stop-AgentApp
+        Copy-Item -LiteralPath $NewApp -Destination $DestApp -Force
+    }
+    if (-not (Test-Path -LiteralPath $DestApp)) { return }
+    Set-ItemProperty -Path $RunKey -Name $AppName -Value "`"$DestApp`" --background"
+    if ($NewApp -and (Get-Process -Id $PID).SessionId -ne 0) {
+        # Explorer starts it with the rights of the person, and not with the ones of this script.
+        & "$env:SystemRoot\explorer.exe" $DestApp
+    }
+}
+
+# Whether the first version is higher. 3.0.0-rc.1 comes before 3.0.0.
+function Test-Newer([string]$One, [string]$Other) {
+    $keys = foreach ($version in @($One, $Other)) {
+        if ($version -notmatch '-') { $version += "~" }
+        [regex]::Replace($version, '\d+', { param($number) $number.Value.PadLeft(8, "0") })
+    }
+    return [string]::CompareOrdinal($keys[0], $keys[1]) -gt 0
+}
+
+function Get-ProgramVersion([string]$Path) { return "v" + ("$(& $Path --version)" -split " ")[-1] }
+
+function Remove-IfThere([string[]]$Paths) {
+    foreach ($path in $Paths) {
+        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
+    }
+}
+
+# Brings one file of the release to the temporary folder and checks it there.
+function Get-ReleaseFile([string]$Name) {
+    $path = "$tmpDir\$Name"
+    if ($Name -ne "SHA256SUMS") { $expected = Get-ExpectedHash "$tmpDir\SHA256SUMS" $Name }
+    if ($From) {
+        Copy-Item -LiteralPath (Join-Path $From $Name) -Destination $path
+    } else {
+        Invoke-WebRequest -Uri "$DownloadUrl/$Name" -OutFile $path -UseBasicParsing
+    }
+    if ($Name -ne "SHA256SUMS" -and (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $expected) {
+        throw "The checksum of $Name does not match. Nothing was installed."
+    }
+    return $path
+}
+
 if (-not [IO.Path]::IsPathRooted($InstallDir) -or $InstallDir -match '["%&|<>^\r\n]') { throw "-InstallDir must be a full path." }
 
 if ($Uninstall) {
     if ($DryRun) {
-        Write-Output "Would remove $DestBinary, the $ServiceName service and the $ScreenTaskName task, and keep $ConfigDir."
+        Write-Output "Would remove $DestBinary, the app $DestApp, the $ServiceName service and the $ScreenTaskName task, and keep $ConfigDir."
         return
     }
     Assert-Administrator
     Remove-AgentService
-    foreach ($path in @($DestBinary, $DestHelper, $StatusFile, $UpdateDir)) {
-        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
-    }
+    Remove-AgentApp
+    Remove-IfThere (@($DestBinary, $DestHelper, $UpdateDir, $PublicDir) + $StatusFiles + ($StatusFiles | ForEach-Object { "$_.lock" }))
     if ((Test-Path -LiteralPath $InstallDir) -and -not (Get-ChildItem -LiteralPath $InstallDir -Force)) {
         Remove-Item -LiteralPath $InstallDir -Force
     }
@@ -383,15 +458,29 @@ if ($env:PROCESSOR_ARCHITECTURE -ne "AMD64") { throw "There is no agent for Wind
 # The same file that an agent downloads when it updates itself.
 $program = "labtether-agent-rs-$($Version.Substring(1))-windows-amd64.exe"
 $helperProgram = "labtether-screen-helper-$($Version.Substring(1))-windows-amd64.exe"
+$appProgram = "labtether-agent-app-$($Version.Substring(1))-windows-amd64.exe"
+$source = $DownloadUrl
+$get = "download"
+if ($From) {
+    if (-not (Test-Path -LiteralPath $From -PathType Container)) { throw "There is no folder $From." }
+    $source = $From
+    $get = "check"
+    $program = $BinaryName
+    $helperProgram = $HelperName
+    if (-not (Test-Path -LiteralPath (Join-Path $From $HelperName))) { $NoRemoteView = $true }
+}
 if ($CaCertPath -and $CaFingerprint) { throw "Use -CaCertPath or -CaFingerprint, not both." }
 if ($CaCertPath -and (Get-Content -LiteralPath $CaCertPath -Raw) -notmatch '-----BEGIN CERTIFICATE-----') {
     throw "$CaCertPath is not a PEM certificate."
 }
 
 if ($DryRun) {
-    Write-Output "Would download $DownloadUrl/$program, install it as $DestBinary and connect it to $HubUrl."
+    Write-Output "Would $get $source/$program, install it as $DestBinary and connect it to $HubUrl."
     if (-not $NoRemoteView) {
-        Write-Output "Would also download $DownloadUrl/$helperProgram and install it as $DestHelper."
+        Write-Output "Would also $get $source/$helperProgram and install it as $DestHelper."
+    }
+    if (-not $From -and -not $NoApp) {
+        Write-Output "Would also download $source/$appProgram, install it as $DestApp and start it with each session."
     }
     return
 }
@@ -414,21 +503,14 @@ New-Item -ItemType Directory -Path $tmpDir | Out-Null
 $switching = $false
 try {
     Set-AdminOnlyAccess $tmpDir
-    Invoke-WebRequest -Uri "$DownloadUrl/SHA256SUMS" -OutFile "$tmpDir\SHA256SUMS" -UseBasicParsing
-    Invoke-WebRequest -Uri "$DownloadUrl/$program" -OutFile "$tmpDir\$program" -UseBasicParsing
-    $expected = Get-ExpectedHash "$tmpDir\SHA256SUMS" $program
-    if ((Get-FileHash -LiteralPath "$tmpDir\$program" -Algorithm SHA256).Hash -ne $expected) {
-        throw "The checksum of $program does not match. Nothing was installed."
+    $sums = Get-ReleaseFile "SHA256SUMS"
+    $newBinary = Get-ReleaseFile $program
+    if (-not $NoRemoteView) { $newHelper = Get-ReleaseFile $helperProgram }
+    $newApp = ""
+    if (-not $From -and -not $NoApp -and ($WithApp -or (Select-String -LiteralPath $sums -SimpleMatch $appProgram -Quiet))) {
+        $newApp = Get-ReleaseFile $appProgram
     }
-    $newHelper = "$tmpDir\$helperProgram"
-    if (-not $NoRemoteView) {
-        Invoke-WebRequest -Uri "$DownloadUrl/$helperProgram" -OutFile $newHelper -UseBasicParsing
-        $expectedHelper = Get-ExpectedHash "$tmpDir\SHA256SUMS" $helperProgram
-        if ((Get-FileHash -LiteralPath $newHelper -Algorithm SHA256).Hash -ne $expectedHelper) {
-            throw "The checksum of $helperProgram does not match. Nothing was installed."
-        }
-    }
-    $newBinary = "$tmpDir\$program"
+    if ($From) { $Version = Get-ProgramVersion $newBinary }
     & $newBinary help status | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Agent $Version is too old for this script. Give a newer -Version." }
 
@@ -445,6 +527,12 @@ try {
     Assert-OnlyAdminsCanChange $InstallDir
     # Once more, because another account could make a missing folder in the meantime.
     Assert-OnlyAdminsCanMove $InstallDir
+    if ($From -and (Test-Path -LiteralPath $DestBinary) -and (Test-Newer (Get-ProgramVersion $DestBinary) $Version)) {
+        # The agent updated itself since the folder came, so its programs stay.
+        $Version = Get-ProgramVersion $DestBinary
+        Copy-Item -LiteralPath $DestBinary -Destination $newBinary -Force
+        if (-not $NoRemoteView -and (Test-Path -LiteralPath $DestHelper)) { Copy-Item -LiteralPath $DestHelper -Destination $newHelper -Force }
+    }
     if (Test-Path -LiteralPath $ConfigDir) {
         Assert-AdminOwned $ConfigDir $AdminOwners
     } else {
@@ -468,16 +556,17 @@ try {
     if ($hasCa) { [IO.File]::WriteAllText($CaDest, [IO.File]::ReadAllText($newCa)) }
     Write-EnvFile $hasCa
 
-    if (Test-Path -LiteralPath $StatusFile) { Remove-Item -LiteralPath $StatusFile -Force }
+    Remove-IfThere $StatusFiles
     # An update that was still open is over: its earlier program must not come back.
-    if (Test-Path -LiteralPath $UpdateDir) { Remove-Item -LiteralPath $UpdateDir -Recurse -Force }
+    Remove-IfThere $UpdateDir
     Copy-Item -LiteralPath $newBinary -Destination $DestBinary -Force
     if (-not $NoRemoteView) {
         Copy-Item -LiteralPath $newHelper -Destination $DestHelper -Force
-    } elseif (Test-Path -LiteralPath $DestHelper) {
-        Remove-Item -LiteralPath $DestHelper -Force
+    } else {
+        Remove-IfThere $DestHelper
     }
     Register-AgentService
+    if ($NoApp) { Remove-AgentApp } else { Install-AgentApp $newApp }
 
     Write-Output "Installed agent $Version. Connecting to $HubUrl"
     & $DestBinary status --wait $WaitSeconds
@@ -497,7 +586,7 @@ try {
         } else {
             Write-Output "This device has its new access. The agent keeps trying. Log: $LogCommand"
         }
-        if (Test-Path -LiteralPath $StatusFile) { Remove-Item -LiteralPath $StatusFile -Force }
+        Remove-IfThere $StatusFiles
         if (Test-Path -LiteralPath $DestBinary) { Register-AgentService }
     }
     Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue

@@ -132,29 +132,29 @@ The installer checks the SHA-256 of the download, starts the agent and waits for
 nas01 connected to https://192.0.2.10:8443
 ```
 
+On macOS, on Windows and on a Linux with a desktop it also installs the [LabTether Agent app](agent-app.md), when the release has it. Leave it out with `--no-app` or `-NoApp`.
+
 ## 6. Check it
 
 The device is listed on the Devices page with the status Online. On the device itself:
 
 ```bash
-sudo labtether-agent-rs status
+labtether-agent-rs status
 ```
 
 ## See the screen of a device
 
 Remote View uses the companion `labtether-screen-helper` binary so servers stay headless. On Linux, pass `--with-remote-view` to `install-agent.sh` to install it. On macOS and Windows, the installer includes it by default (pass `--no-remote-view` or `-NoRemoteView` to skip it).
 
-Remote View stays off until you turn it on in the settings of the device:
+Remote View stays off until you turn it on, in the [LabTether Agent app](agent-app.md) or with this command. On Windows, use PowerShell as an administrator and leave `sudo` out:
 
-```text
-LABTETHER_REMOTE_VIEW=ask
+```bash
+sudo labtether-agent-rs configure LABTETHER_REMOTE_VIEW=ask
 ```
 
 With `ask`, the person at the device allows it each time. With `on`, the screen opens without a question. Either way a notice on the screen says who is watching, with a button that ends it.
 
-- Linux: `/etc/labtether/agent.env`, then `sudo systemctl restart labtether-agent-rs`
-- macOS: `/etc/labtether/agent.env`, then `sudo launchctl kickstart -k system/com.labtether.agent`
-- Windows: `C:\ProgramData\LabTether\agent.env`, then `Restart-Service LabTetherAgent`
+The command writes the line to `agent.env` and starts the agent again. All settings of the agent are in that file, in `/etc/labtether` or in `C:\ProgramData\LabTether`. After a change by hand, run `sudo labtether-agent-rs restart`.
 
 The device then has a Remote View button, for the roles operator and admin.
 

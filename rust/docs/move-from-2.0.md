@@ -166,7 +166,7 @@ curl -fsSL https://raw.githubusercontent.com/labtether/labtether/main/rust/deplo
 
 ### macOS
 
-Quit the LabTether 2 app and remove it from the login items. Then give the new agent the ID, and install it with the same command as on Linux:
+Quit the LabTether 2 app and remove it from the login items. The [LabTether Agent app](agent-app.md) takes its place in the menu bar. Then give the new agent the ID, and install it with the same command as on Linux:
 
 ```bash
 sudo install -d -m 0700 /etc/labtether
@@ -175,7 +175,7 @@ echo 'LABTETHER_ASSET_ID=mac01' | sudo tee /etc/labtether/agent.env
 
 ### Windows
 
-In PowerShell as an administrator. Quit the LabTether 2 tray app first if you use it. The installer of the v3 agent removes the service of the 2.0 agent.
+In PowerShell as an administrator. Quit the LabTether 2 tray app first if you use it. The [LabTether Agent app](agent-app.md) takes its place. The installer of the v3 agent removes the service of the 2.0 agent.
 
 ```powershell
 Stop-Service LabTetherAgent -ErrorAction SilentlyContinue

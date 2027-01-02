@@ -128,6 +128,11 @@ impl AgentUpdates {
         matches!(self.shared.standing, Standing::Ready(..)).then(|| CAPABILITY.to_owned())
     }
 
+    /// Whether nobody has to ask for an update.
+    pub fn updates_itself(&self) -> bool {
+        matches!(self.shared.standing, Standing::Ready(Mode::On, _))
+    }
+
     /// Passes the changes of the connection on, and follows them while a new agent is on trial.
     pub fn follow(
         &self,

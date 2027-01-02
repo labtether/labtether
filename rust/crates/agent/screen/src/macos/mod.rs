@@ -22,6 +22,11 @@ pub fn obstacle() -> Option<Obstacle> {
     Some(Obstacle::NoPermission)
 }
 
+/// Only looks. macOS asks the person when somebody wants to control the screen.
+pub fn may_control() -> bool {
+    session::may_control()
+}
+
 pub fn asks_by_itself() -> bool {
     false
 }
