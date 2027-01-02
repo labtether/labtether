@@ -1,0 +1,24 @@
+[package]
+name = "labtether-agent-app"
+description = "The app of the LabTether agent: the menu bar of macOS, the tray of Windows, the top bar of Linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "labtether-agent-app"
+path = "src/main.rs"
+
+[dependencies]
+gpui.workspace = true
+gpui_platform.workspace = true
+jiff.workspace = true
+labtether-agent-platform.workspace = true
+labtether-ui-kit = { workspace = true, features = ["gpui"] }
+tokio = { workspace = true, features = ["sync"] }
+url.workspace = true
+
+[lints]
+workspace = true

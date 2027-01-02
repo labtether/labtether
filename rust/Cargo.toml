@@ -30,6 +30,7 @@ members = [
   "crates/ui-kit",
   "crates/ui-desktop",
   "apps/labtether-agent",
+  "apps/labtether-agent-app",
   "apps/labtether-cli",
   "apps/labtether-hub",
   "apps/labtether-desktop",

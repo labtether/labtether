@@ -3757,6 +3757,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "labtether-agent-app"
+version = "3.0.0-rc.1"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "jiff",
+ "labtether-agent-platform",
+ "labtether-ui-kit",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "labtether-agent-capabilities"
 version = "3.0.0-rc.1"
 dependencies = [
