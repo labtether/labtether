@@ -24,6 +24,7 @@ mod files;
 #[cfg(target_os = "linux")]
 mod logs;
 mod network;
+mod own_counts;
 mod packages;
 mod power;
 mod process_stop;
@@ -58,6 +59,7 @@ use labtether_agent_core::v3_loop::{V3FileService, V3LogReader, V3StackService, 
 pub use commands::Commands;
 pub use device_command::DeviceCommands;
 pub use docker::test_endpoint as test_docker_endpoint;
+pub use own_counts::OwnCounts;
 
 /// One registration function per page that needs no command rules.
 pub const PAGES: &[fn(&mut Features, &Settings)] = &[
