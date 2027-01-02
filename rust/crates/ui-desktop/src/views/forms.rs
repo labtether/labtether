@@ -12,6 +12,7 @@ use labtether_ui_kit::{
     TextStyles, dialog, dialog_footer, field_label, note, primary_button, quiet_button,
     secondary_button, segment, segments, solid, theme,
 };
+use labtether_ui_state::forms::account::AccountForm;
 use labtether_ui_state::forms::sign_in::SignInForm;
 use labtether_ui_state::forms::{
     Field, FieldSpec, Form, GroupForm, KeyAccess, KeyForm, KeyLife, OpenForm, Role, SILENCE_HOURS,
@@ -67,6 +68,7 @@ pub(super) fn render(ui: &Ui, open: &OpenForm, cx: &Context<DesktopShell>) -> Di
         Form::Group(form) => fields(ui, open).child(members(ui, form, cx)),
         Form::Record(form) => record_forms::render(ui, open, form, cx),
         Form::SignIn(form) => sign_in_forms::render(ui, open, form, cx),
+        Form::Account(form) => account(ui, open, form, cx),
         Form::Channel(form) => channel_form::render(ui, open, form, cx),
         Form::Silence { hours, .. } => column().child(durations(*hours, cx)),
         Form::Recording(form) => recordings::settings(form, cx),
@@ -210,11 +212,18 @@ pub(super) fn choices(
     field_label(name, div().flex().child(segments().children(options)))
 }
 
+fn account(ui: &Ui, open: &OpenForm, form: &AccountForm, cx: &Context<DesktopShell>) -> Div {
+    match form {
+        AccountForm::RoleOf { role, .. } => column().child(roles(*role, cx)),
+        _ => fields(ui, open).child(meaning(form.effect())),
+    }
+}
+
 fn roles(chosen: Role, cx: &Context<DesktopShell>) -> Div {
     let options = Role::ALL.map(|role| {
         let id = format!("role-{}", role.slug());
         let choose: fn(&mut Form, usize) = |form, index| {
-            if let Form::User(role) = form {
+            if let Form::User(role) | Form::Account(AccountForm::RoleOf { role, .. }) = form {
                 *role = Role::ALL[index];
             }
         };

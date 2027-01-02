@@ -3,6 +3,7 @@
 use labtether_client_core::{ClientError, HubClient};
 use labtether_ui_state::SignInAction;
 use labtether_ui_state::forms::FormAnswer;
+use labtether_ui_state::forms::account::AccountRequest;
 use labtether_ui_state::forms::sign_in::{SignInAnswer, SignInRequest};
 
 pub(crate) async fn send(client: &HubClient, action: &SignInAction) -> Result<(), ClientError> {
@@ -41,4 +42,19 @@ pub(crate) async fn submit(
         }
     };
     Ok(FormAnswer::SignIn(answer))
+}
+
+pub(crate) async fn change_account(
+    client: &HubClient,
+    request: AccountRequest,
+) -> Result<(), ClientError> {
+    match request {
+        AccountRequest::ChangePassword { current, new } => {
+            client.change_password(&current, &new).await
+        }
+        AccountRequest::SetPassword { user, new } => client.set_user_password(&user.id, &new).await,
+        AccountRequest::SetRole { user, role } => {
+            client.set_user_role(&user.id, role.slug()).await.map(drop)
+        }
+    }
 }

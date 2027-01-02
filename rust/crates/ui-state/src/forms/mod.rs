@@ -3,6 +3,7 @@
 //! The text lives in the text fields of the desktop app and goes when the dialog closes, so a
 //! password never becomes part of the state. Everything else about a form is here.
 
+pub mod account;
 mod add_device;
 mod api_key;
 mod channel;
@@ -21,6 +22,7 @@ pub use recording::{RecordingForm, size_label};
 pub use request::{FormAnswer, FormRequest, device_address};
 pub use tailscale::TailscaleForm;
 
+use account::AccountForm;
 use records::{RecordForm, Slot};
 use sign_in::{SignInField, SignInForm};
 
@@ -35,6 +37,8 @@ pub enum Field {
     Username,
     Password,
     PasswordAgain,
+    /// The one that a new password replaces.
+    CurrentPassword,
     Address,
     CaCertificate,
     ClientCertificate,
@@ -99,6 +103,7 @@ impl Field {
             self,
             Self::Password
                 | Self::PasswordAgain
+                | Self::CurrentPassword
                 | Self::ClientKey
                 | Self::Secret
                 | Self::Token
@@ -222,6 +227,7 @@ pub enum Form {
     Group(GroupForm),
     Record(Box<RecordForm>),
     SignIn(SignInForm),
+    Account(AccountForm),
     Channel(Box<ChannelForm>),
     Silence {
         subject: SilenceSubject,
@@ -249,6 +255,7 @@ impl Form {
             },
             Self::Record(form) => form.title(),
             Self::SignIn(form) => form.title().to_owned(),
+            Self::Account(form) => form.title(),
             Self::Channel(form) => form.title(),
             Self::Silence { subject, .. } => match subject {
                 SilenceSubject::Device(target)
@@ -314,6 +321,7 @@ impl Form {
                 fields
             }
             Self::SignIn(form) => form.fields(),
+            Self::Account(form) => form.fields(),
             Self::Group(_) => vec![
                 spec(Field::Name, "Name", "Storage"),
                 spec(Field::Description, "Description", ""),
@@ -328,6 +336,7 @@ impl Form {
         match self {
             Self::Record(form) => form.submit_label(),
             Self::SignIn(form) => form.submit_label(),
+            Self::Account(form) => Some(form.submit_label()),
             Self::Owner => Some("Create owner"),
             Self::AddDevice(form) if form.token.is_none() => Some("Show command"),
             Self::ApiKey(form) if form.created.is_none() => Some("Create"),

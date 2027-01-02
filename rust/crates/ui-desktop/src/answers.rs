@@ -3,8 +3,9 @@
 use gpui::Context;
 use labtether_client_core::docker_hosts::DockerHostTest;
 use labtether_client_core::people::SignedIn;
+use labtether_ui_state::forms::account::AccountForm;
 use labtether_ui_state::forms::{Form, FormAnswer, FormError};
-use labtether_ui_state::{HubAction, HubFailure, RunStatus, ToastLevel};
+use labtether_ui_state::{Dialog, HubAction, HubFailure, RunStatus, ToastLevel};
 
 use crate::connection_form::test_words;
 use crate::live::ActionAnswer;
@@ -118,6 +119,10 @@ impl DesktopShell {
         self.leave_screen(cx);
         self.terminals.close_all();
         self.state.clear_hub_data();
+        if matches!(self.state.dialog, Some(Dialog::Form(_))) {
+            self.state.dialog = None;
+        }
+        self.form_inputs = None;
         self.state.settings.has_token = false;
         if let Some(mut config) = self.session_config.take() {
             config.api_token = None;
@@ -156,14 +161,21 @@ impl DesktopShell {
             self.catch_up_record(cx);
         }
         if let Some(open) = self.form_with_id(id) {
+            let is_empty_again = matches!(open.form, Form::Account(_));
             let place = match (&open.form, &failure) {
                 (Form::Record(form), HubFailure::Refused { field, .. }) => form.place_of(field),
+                (Form::Account(_), HubFailure::Refused { field, .. }) => {
+                    AccountForm::place_of(field)
+                }
                 _ => None,
             };
             open.fail(place.map_or_else(
                 || FormError::of_form(message.clone()),
                 |field| FormError::at(field, message.clone()),
             ));
+            if is_empty_again {
+                self.next_dialog = Some(NextDialog::NextField);
+            }
         }
     }
 

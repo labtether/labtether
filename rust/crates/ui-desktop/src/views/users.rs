@@ -4,6 +4,7 @@ use gpui::{
     Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::FluentBuilder, px,
 };
 use labtether_ui_kit::{empty_state, primary_button, tall_row, two_lines};
+use labtether_ui_state::forms::account::AccountForm;
 use labtether_ui_state::forms::{Form, Role};
 use labtether_ui_state::{HubAction, SignInAction, Target, UserItem, title_case};
 
@@ -55,6 +56,18 @@ fn row(ui: &Ui, user: &UserItem, cx: &Context<DesktopShell>) -> impl IntoElement
     let id = &user.id;
     let target = || Target::new(&**id, &*user.username);
     let menu = ActionMenu::new(ui, format!("user-menu-{id}"), &user.username, cx)
+        .when(ui.state.may_change_role_of(user), |menu| {
+            let form = AccountForm::role_of(user);
+            menu.item("Change role", move |shell, window, cx| {
+                shell.open_form(Form::Account(form.clone()), window, cx);
+            })
+        })
+        .when(ui.state.may_set_password_of(user), |menu| {
+            let form = AccountForm::password_of(user);
+            menu.item("Set password", move |shell, window, cx| {
+                shell.open_form(Form::Account(form.clone()), window, cx);
+            })
+        })
         .when(!user.disabled && !user.no_password, |menu| {
             menu.hub(HubAction::SignIn(SignInAction::EndAllOf(target())))
         })
@@ -75,7 +88,8 @@ fn row(ui: &Ui, user: &UserItem, cx: &Context<DesktopShell>) -> impl IntoElement
         .children(state.map(row_end))
         .map(|row| match menu.build() {
             Some(menu) => row.child(menu),
-            // Nobody can change their own row. The words still end where they do in the others.
+            // Nobody can change their own row: the Security page has a person's own account. The
+            // words still end where they do in the others.
             None => row.child(div().flex_none().w(px(28.0))),
         })
 }

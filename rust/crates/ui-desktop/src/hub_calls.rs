@@ -221,6 +221,7 @@ pub(crate) async fn submit(
             return saved.map(FormAnswer::Saved);
         }
         FormRequest::SignIn(request) => return sign_in_calls::submit(client, request).await,
+        FormRequest::Account(request) => sign_in_calls::change_account(client, request).await?,
         FormRequest::TestChannel { id, draft } => {
             let test = client.test_channel_draft(id.as_deref(), &draft).await;
             return test.map(FormAnswer::ChannelTest);

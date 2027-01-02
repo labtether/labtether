@@ -61,6 +61,13 @@ impl FormInputs {
             }));
         self.fields.push((field, input));
     }
+
+    /// Empties the fields that hold a password, a key or a token.
+    pub(crate) fn forget_secrets(&self, cx: &mut Context<DesktopShell>) {
+        for (_, input) in self.fields.iter().filter(|(field, _)| field.is_secret()) {
+            input.update(cx, |input, cx| input.set_text("", cx));
+        }
+    }
 }
 
 fn field_id(field: Field) -> SharedString {
@@ -71,6 +78,7 @@ fn field_id(field: Field) -> SharedString {
         Field::Username => "form-username",
         Field::Password => "form-password",
         Field::PasswordAgain => "form-password-again",
+        Field::CurrentPassword => "form-current-password",
         Field::Address => "form-address",
         Field::CaCertificate => "form-ca-certificate",
         Field::ClientCertificate => "form-client-certificate",
@@ -271,7 +279,12 @@ impl DesktopShell {
             (Ok(request), Some(session)) => {
                 open.sending = true;
                 self.sent_form = Some((open.id, request.done_message()));
+                let is_account = matches!(open.form, Form::Account(_));
                 session.services.submit(open.id, request);
+                // Nobody needs these passwords twice, not even after a refusal.
+                if is_account && let Some(inputs) = &self.form_inputs {
+                    inputs.forget_secrets(cx);
+                }
             }
         }
         cx.notify();

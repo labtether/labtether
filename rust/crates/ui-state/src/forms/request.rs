@@ -13,6 +13,7 @@ use labtether_client_core::recordings::RecordingSettings;
 use labtether_client_core::tailscale::{TailscaleServeMode, TailscaleServeUpdate};
 use labtether_client_core::v3_mutations::CreateAlertSilencePayload;
 
+use super::account::AccountRequest;
 use super::add_device::check_device_address;
 use super::records::Typed;
 use super::sign_in::{SignInAnswer, SignInRequest};
@@ -75,6 +76,7 @@ pub enum FormRequest {
         window: NewGroupWindow,
     },
     SignIn(SignInRequest),
+    Account(AccountRequest),
     ChangeRecording {
         now: RecordingSettings,
         wanted: RecordingSettings,
@@ -177,6 +179,7 @@ impl Form {
             }
             Self::Record(form) => return form.request(Typed(&typed)),
             Self::SignIn(form) => FormRequest::SignIn(form.request(&typed)?),
+            Self::Account(form) => FormRequest::Account(form.request(&typed)?),
             Self::Channel(form) => form.request(&typed)?,
             Self::Silence { subject, hours } => silence(subject, hours * HOUR, now_unix),
             Self::Recording(form) => FormRequest::ChangeRecording {
@@ -188,7 +191,7 @@ impl Form {
     }
 }
 
-fn password(typed: impl Fn(Field) -> String) -> Result<String, FormError> {
+pub(super) fn password(typed: impl Fn(Field) -> String) -> Result<String, FormError> {
     let password = typed(Field::Password);
     if password.chars().count() < MIN_PASSWORD {
         let message = format!("Use {MIN_PASSWORD} characters or more.");
@@ -275,6 +278,7 @@ impl FormRequest {
             | Self::TestConsole { .. }
             | Self::TestChannel { .. } => String::new(),
             Self::SignIn(request) => request.done_message(),
+            Self::Account(request) => request.done_message(),
             Self::AddUser(user) => format!("Added {}.", user.username),
             Self::AddDockerHost(host) => format!("Added {}.", host.name),
             Self::AddGroup(group) => format!("Created {}.", group.name),

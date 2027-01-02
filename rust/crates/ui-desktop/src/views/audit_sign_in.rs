@@ -33,7 +33,13 @@ pub(super) fn sentence(entry: &AuditLogItem, who: &str) -> Option<String> {
         "auth.user.sessions_revoked" if worked && why == who => {
             Some(format!("{who} ended their other sign-ins"))
         }
-        // "anna is now operator, as at the provider."
+        // "anna is now operator." with the admin who did it, or "anna is now operator, as at
+        // the provider."
+        "auth.user.role_changed" if worked && !why.ends_with("as at the provider.") => {
+            let (name, role) = why.trim_end_matches('.').rsplit_once(" is now ")?;
+            let article = if role == "viewer" { "a" } else { "an" };
+            Some(format!("{who} made {name} {article} {role}"))
+        }
         "auth.user.role_changed" if !why.is_empty() => Some(why.trim_end_matches('.').to_owned()),
         _ => None,
     }
@@ -41,6 +47,12 @@ pub(super) fn sentence(entry: &AuditLogItem, who: &str) -> Option<String> {
 
 pub(super) fn words(event: &str) -> Option<Words> {
     Some(match event {
+        "auth.password.changed" => say("changed their password", "change their password", ""),
+        "auth.user.password_reset" => say(
+            "set a new password for {}",
+            "set a new password for {}",
+            "a user",
+        ),
         "auth.2fa.enabled" => say(
             "turned on two-factor sign-in",
             "turn on two-factor sign-in",
@@ -71,7 +83,10 @@ pub(super) fn words(event: &str) -> Option<Words> {
 
 /// Whether the summary of the event is the name of the person it is about.
 pub(super) fn names_its_user(event: &str) -> bool {
-    matches!(event, "auth.2fa.reset" | "auth.user.sessions_revoked")
+    matches!(
+        event,
+        "auth.2fa.reset" | "auth.user.sessions_revoked" | "auth.user.password_reset"
+    )
 }
 
 #[cfg(test)]
@@ -121,6 +136,19 @@ mod tests {
                 yes,
                 "anna",
                 "anna got an account through single sign-on",
+            ),
+            // An admin did it, and the log says who.
+            (
+                "auth.user.role_changed",
+                yes,
+                "vera is now operator.",
+                "anna made vera an operator",
+            ),
+            (
+                "auth.user.role_changed",
+                yes,
+                "anna is now viewer, as at the provider.",
+                "anna is now viewer, as at the provider",
             ),
         ] {
             assert_eq!(line(event, outcome, summary).as_deref(), Some(expected));

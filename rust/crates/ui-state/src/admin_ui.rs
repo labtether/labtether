@@ -30,6 +30,14 @@ impl UserItem {
     fn is_working_admin(&self) -> bool {
         self.role == "admin" && !self.disabled && !self.no_password
     }
+
+    /// Their password and role are at the sign-in provider.
+    pub fn uses_sso(&self) -> bool {
+        matches!(
+            self.sign_in.trim().to_ascii_lowercase().as_str(),
+            "oidc" | "sso"
+        )
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
