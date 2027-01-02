@@ -2,6 +2,7 @@
 //! manager looks after a window like the panel, so without this it would not hear Escape and
 //! would stay open when somebody clicks beside it.
 
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use x11rb::connection::Connection as _;
@@ -133,6 +134,27 @@ pub fn pointer() -> Option<Anchor> {
     })
 }
 
+/// Who has the keyboard, and which window is the active one.
+#[derive(Debug, Clone, Copy)]
+struct Keyboard {
+    focus: Window,
+    active: Window,
+}
+
+static BEFORE: Mutex<Option<Keyboard>> = Mutex::new(None);
+
+/// Call this before the panel opens: the window manager takes the keyboard from the others as
+/// soon as the panel asks for it.
+pub fn remember_keyboard() {
+    let found = || -> Outcome<Keyboard> {
+        let (connection, root, _) = connect()?;
+        let focus = connection.get_input_focus()?.reply()?.focus;
+        let active = active_window(&connection, root)?;
+        Ok(Keyboard { focus, active })
+    };
+    *BEFORE.lock().unwrap_or_else(PoisonError::into_inner) = found().ok();
+}
+
 /// Gives the panel the keyboard until somebody presses a button beside it, and then gives the
 /// keyboard back. The panel closes itself when it loses the keyboard.
 pub fn hold(panel: Window) -> Outcome<()> {
@@ -148,8 +170,6 @@ pub fn hold(panel: Window) -> Outcome<()> {
         }
         std::thread::sleep(LOOK_AGAIN);
     }
-    let before = connection.get_input_focus()?.reply()?.focus;
-    let active = active_window(&connection, root)?;
     connection
         .xinput_xi_query_version(INPUT_VERSION.0, INPUT_VERSION.1)?
         .reply()?;
@@ -173,11 +193,14 @@ pub fn hold(panel: Window) -> Outcome<()> {
     }
     // The window manager first moves the keyboard to a place of its own.
     std::thread::sleep(SETTLED);
+    let Some(before) = *BEFORE.lock().unwrap_or_else(PoisonError::into_inner) else {
+        return Ok(());
+    };
     let now = active_window(&connection, root)?;
     // Whoever took the keyboard meanwhile keeps it.
-    if now == NONE || now == active {
+    if now == NONE || now == before.active {
         connection
-            .set_input_focus(InputFocus::PARENT, before, CURRENT_TIME)?
+            .set_input_focus(InputFocus::PARENT, before.focus, CURRENT_TIME)?
             .ignore_error();
         connection.flush()?;
     }

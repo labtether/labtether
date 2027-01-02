@@ -5,6 +5,7 @@
 //! GNOME with the AppIndicator extension, which Ubuntu has on from the start.
 
 pub mod admin;
+mod backdrop;
 mod bus;
 mod icon;
 mod item;

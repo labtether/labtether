@@ -1,12 +1,12 @@
 //! Where the panel opens, and what makes it behave like a panel on X11 and on Wayland.
 
 use gpui::layer_shell::{Anchor as Edge, KeyboardInteractivity, Layer, LayerShellOptions};
-use gpui::{App, Bounds, Pixels, Size, Window, WindowKind, WindowOptions, point, px};
+use gpui::{App, Bounds, Context, Pixels, Size, Window, WindowKind, WindowOptions, point, px};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use super::super::Anchor;
-use super::wayland;
 use super::x11::{self, Area};
+use super::{backdrop, wayland};
 
 const WAYLAND: &str = "Wayland";
 const X11: &str = "X11";
@@ -54,6 +54,7 @@ fn beside(click: (f32, f32), panel: (f32, f32), area: Area, gap: f32) -> (f32, f
 /// layers. Otherwise it is a window that the compositor places.
 pub fn as_panel(mut options: WindowOptions, anchor: Option<Anchor>, cx: &App) -> WindowOptions {
     if cx.compositor_name() != WAYLAND {
+        x11::remember_keyboard();
         return options;
     }
     if !wayland::has_layers() {
@@ -72,24 +73,29 @@ pub fn as_panel(mut options: WindowOptions, anchor: Option<Anchor>, cx: &App) ->
     let gap = px(GAP);
     options.kind = WindowKind::LayerShell(LayerShellOptions {
         namespace: "labtether-agent".to_owned(),
-        layer: Layer::Top,
+        layer: Layer::Overlay,
         anchor: edge | Edge::RIGHT,
         margin: Some((gap, gap, gap, gap)),
-        keyboard_interactivity: KeyboardInteractivity::OnDemand,
+        // sway takes the keyboard away at once from a layer that only may have it.
+        keyboard_interactivity: KeyboardInteractivity::Exclusive,
         ..LayerShellOptions::default()
     });
     options
 }
 
-/// Gives the open panel the keyboard on X11, until somebody clicks beside it.
-pub fn hold(window: &Window) {
+/// Gives the open panel the keyboard until somebody clicks beside it.
+pub fn hold<T: 'static>(window: &Window, cx: &mut Context<T>) {
     let Ok(handle) = HasWindowHandle::window_handle(window) else {
         return;
     };
-    let RawWindowHandle::Xcb(handle) = handle.as_raw() else {
-        return;
-    };
-    let panel = handle.window.get();
+    match handle.as_raw() {
+        RawWindowHandle::Xcb(handle) => hold_on_x11(handle.window.get()),
+        RawWindowHandle::Wayland(_) if wayland::has_layers() => backdrop::put(window, cx),
+        _ => {}
+    }
+}
+
+fn hold_on_x11(panel: u32) {
     let thread = std::thread::Builder::new().name("panel-keyboard".to_owned());
     let started = thread.spawn(move || {
         if let Err(error) = x11::hold(panel) {

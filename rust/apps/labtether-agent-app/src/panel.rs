@@ -66,7 +66,7 @@ impl Panel {
         use_light_theme(is_light(window));
         window.activate_window();
         #[cfg(target_os = "linux")]
-        system::hold(window);
+        system::hold(window, cx);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let core = core::core(cx);
