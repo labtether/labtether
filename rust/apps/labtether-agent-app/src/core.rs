@@ -13,6 +13,8 @@ use crate::panel::{self, Panel};
 use crate::system::{Anchor, Look, Tray};
 use crate::window::{self, MainWindow, Page};
 
+/// The use of the processor needs a while to compare; at once it would be 0% or 100%.
+const FIRST_SAMPLE_TIME: Duration = Duration::from_millis(300);
 /// How often the file of the agent is read. The app is there for days, so it does little.
 const LOOK_TIME: Duration = Duration::from_secs(2);
 /// A click on the icon takes the keyboard away from the panel and closes it, and must not open
@@ -162,11 +164,14 @@ pub fn toggle_panel(anchor: Option<Anchor>, cx: &mut App) {
         cx.new(|cx| Panel::new(window, cx))
     });
     cx.spawn(async move |cx| match opening.await {
-        Ok(handle) => core.update(cx, |core, cx| {
-            core.panel = Some(handle);
-            core.panel_is_open(Some(Sampler::new(SysPaths::default())));
-            core.look(cx);
-        }),
+        Ok(handle) => {
+            core.update(cx, |core, _| {
+                core.panel = Some(handle);
+                core.panel_is_open(Some(Sampler::new(SysPaths::default())));
+            });
+            cx.background_executor().timer(FIRST_SAMPLE_TIME).await;
+            core.update(cx, Core::look);
+        }
         Err(error) => eprintln!("cannot open the panel: {error}"),
     })
     .detach();

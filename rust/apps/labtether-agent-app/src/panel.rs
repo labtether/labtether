@@ -275,6 +275,7 @@ impl Render for Panel {
                                 .ml(px(16.0))
                                 .text_meta()
                                 .line_clamp(DETAIL_LINES)
+                                .text_ellipsis()
                                 .child(named_text("detail", detail)),
                         )
                     })

@@ -3,9 +3,10 @@
 use std::path::PathBuf;
 
 use gpui::{
-    App, AppContext, Bounds, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement,
-    Render, StatefulInteractiveElement, Styled, Subscription, TitlebarOptions, Window,
-    WindowAppearance, WindowBounds, WindowOptions, div, prelude::FluentBuilder, px, size,
+    App, AppContext, Bounds, Context, Div, Entity, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, Render, ScrollHandle, StatefulInteractiveElement, Styled, Subscription,
+    TitlebarOptions, Window, WindowAppearance, WindowBounds, WindowOptions, div,
+    prelude::FluentBuilder, px, size,
 };
 use labtether_agent_platform::own_status::ScreenSetting;
 use labtether_ui_kit::{
@@ -41,6 +42,7 @@ pub struct MainWindow {
     fingerprint: Entity<TextInput>,
     work: Work,
     log: Option<String>,
+    log_scroll: ScrollHandle,
     _watching: [Subscription; 3],
 }
 
@@ -106,6 +108,7 @@ impl MainWindow {
             fingerprint,
             work: Work::None,
             log: None,
+            log_scroll: ScrollHandle::new(),
             _watching: watching,
         };
         view.turn_to(page, cx);
@@ -187,22 +190,37 @@ impl MainWindow {
     }
 
     /// Runs the installed agent with the rights of an administrator.
-    fn tell_agent(&mut self, busy: &'static str, args: Vec<String>, cx: &mut Context<Self>) {
+    fn tell_agent(
+        &mut self,
+        busy: &'static str,
+        ended: &'static str,
+        args: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
         let run = move || {
             let program: PathBuf = system::agent_program()
                 .ok_or_else(|| AdminError::Failed("The agent is not installed.".to_owned()))?;
             system::admin::run(&program, &args)
         };
-        self.start(busy, run, |view, _, _| view.work = Work::Done("Saved"), cx);
+        self.start(
+            busy,
+            run,
+            move |view, _, _| view.work = Work::Done(ended),
+            cx,
+        );
     }
 
     fn set(&mut self, setting: &str, value: &str, cx: &mut Context<Self>) {
         let args = vec!["configure".to_owned(), format!("{setting}={value}")];
-        self.tell_agent("Saving", args, cx);
+        self.tell_agent("Saving", "Saved", args, cx);
     }
 
     fn load_log(&mut self, cx: &mut Context<Self>) {
-        let done = |view: &mut Self, log: Option<String>, _: &mut Context<Self>| view.log = log;
+        let done = |view: &mut Self, log: Option<String>, _: &mut Context<Self>| {
+            view.log = log;
+            // The newest lines are the last ones.
+            view.log_scroll.scroll_to_bottom();
+        };
         self.start("Opening the log", system::admin::log, done, cx);
     }
 
@@ -316,7 +334,12 @@ impl MainWindow {
                     .child(
                         secondary_button("restart", "Restart agent").on_click(cx.listener(
                             |view, _, _, cx| {
-                                view.tell_agent("Restarting", vec!["restart".to_owned()], cx)
+                                view.tell_agent(
+                                    "Restarting",
+                                    "Restarted",
+                                    vec!["restart".to_owned()],
+                                    cx,
+                                )
                             },
                         )),
                     )
@@ -346,6 +369,7 @@ impl MainWindow {
                         .flex_1()
                         .min_h(px(0.0))
                         .overflow_y_scroll()
+                        .track_scroll(&self.log_scroll)
                         .p(px(10.0))
                         .rounded(px(8.0))
                         .bg(solid(theme().sunk))
@@ -400,6 +424,16 @@ impl Render for MainWindow {
         #[cfg(target_os = "linux")]
         let view = view.children(system::title_bar(_window));
         view.size_full()
+            .on_key_down(|event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key != "tab" {
+                    return;
+                }
+                if event.keystroke.modifiers.shift {
+                    window.focus_prev(cx);
+                } else {
+                    window.focus_next(cx);
+                }
+            })
             .flex()
             .flex_col()
             .gap(px(16.0))
