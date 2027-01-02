@@ -53,7 +53,9 @@ fn ask(admin: &str, why: &str, program: &Path, args: &[String]) -> Result<String
         .output()
         .map_err(|error| AdminError::Failed(error.to_string()))?;
     if ended.status.success() {
-        Ok(String::from_utf8_lossy(&ended.stdout).into_owned())
+        let said = String::from_utf8_lossy(&ended.stdout);
+        // `osascript` ends with a line break of its own.
+        Ok(said.strip_suffix('\n').unwrap_or(&said).to_owned())
     } else {
         Err(reason(&String::from_utf8_lossy(&ended.stderr)))
     }
