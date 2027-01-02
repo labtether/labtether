@@ -60,7 +60,8 @@ async fn all_ops_endpoints_require_bearer_auth_before_body_parsing() {
 /// blocking Wake-on-LAN or failing to record attempts breaks recovery and audit trails.
 #[tokio::test]
 async fn power_actions_respect_maintenance_windows_and_allow_wake_with_valid_mac() {
-    let server = OpsTestServer::start(OpsControlState::with_token("api-token")).await;
+    let state = OpsControlState::with_token("api-token").with_hub_that_can_wake(true);
+    let server = OpsTestServer::start(state).await;
     let auth = Some("Bearer api-token");
     let now = unix_now();
 

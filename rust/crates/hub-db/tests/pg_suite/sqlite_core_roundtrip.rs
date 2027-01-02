@@ -288,6 +288,7 @@ async fn sqlite_secrets_connections_credentials_docker_and_cli_backup_round_trip
         last_seen_unix: now,
         device_type: Some("server".to_owned()),
         source: Some("agent".to_owned()),
+        mac_address: None,
     };
     hub_store.upsert_asset(asset).await.expect("upsert asset");
     hub_store

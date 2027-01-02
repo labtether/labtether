@@ -324,6 +324,17 @@ pub fn host_metadata(hostname: &str, source: &str, search_path: &str) -> BTreeMa
     }
 }
 
+/// The MAC address of the interface this device uses, or an empty value.
+pub fn primary_mac() -> String {
+    #[cfg(target_os = "windows")]
+    let rows = interfaces::interface_rows().unwrap_or_default();
+    #[cfg(not(target_os = "windows"))]
+    let rows = Vec::new();
+    finish_meta(BTreeMap::new(), &rows, false)
+        .remove("mac_address")
+        .unwrap_or_default()
+}
+
 fn root_avail(disks: &[WindowsDiskMetric], root: &Path) -> String {
     disk_for_root(disks, root)
         .filter(|d| d.total_bytes > 0)

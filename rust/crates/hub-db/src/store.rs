@@ -51,6 +51,10 @@ pub struct StoredAsset {
     /// What reports it: `agent`, or a connector such as `docker`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// The MAC address its agent reported last, such as `aa:bb:cc:dd:ee:ff`. A write without
+    /// one keeps the known one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mac_address: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -120,12 +124,17 @@ impl MemoryStore {
 }
 
 impl HubStore for MemoryStore {
-    fn upsert_asset(&self, asset: StoredAsset) -> StoreFuture<'_, ()> {
+    fn upsert_asset(&self, mut asset: StoredAsset) -> StoreFuture<'_, ()> {
         Box::pin(async move {
             let mut guard = self.state.write().map_err(|_| StoreError::LockPoisoned)?;
             let state = &mut *guard;
             if let Some(alert) = state.alerts.get_mut(&asset.asset_id) {
                 alert.asset_name.clone_from(&asset.name);
+            }
+            if asset.mac_address.is_none()
+                && let Some(known) = state.assets.get(&asset.asset_id)
+            {
+                asset.mac_address.clone_from(&known.mac_address);
             }
             state.assets.insert(asset.asset_id.clone(), asset);
             Ok(())

@@ -14,7 +14,7 @@ use crate::system::{Anchor, Look, Tray};
 use crate::window::{self, MainWindow, Page};
 
 /// The use of the processor needs a while to compare; at once it would be 0% or 100%.
-const FIRST_SAMPLE_TIME: Duration = Duration::from_millis(300);
+const SAMPLE_TIME: Duration = Duration::from_millis(300);
 /// How often the file of the agent is read. The app is there for days, so it does little.
 const LOOK_TIME: Duration = Duration::from_secs(2);
 /// A click on the icon takes the keyboard away from the panel and closes it, and must not open
@@ -26,13 +26,37 @@ pub struct Core {
     pub agent: Agent,
     /// Only while the panel is open, and from the second reading on.
     pub sample: Option<Sample>,
-    /// With the time of its first reading.
-    sampler: Option<(Sampler, Instant)>,
+    meter: Option<Meter>,
     tray: Option<Tray>,
     shown: Option<(Look, String)>,
     panel: Option<WindowHandle<Panel>>,
     panel_closed: Option<Instant>,
     window: Option<WindowHandle<MainWindow>>,
+}
+
+/// Measures this computer while the panel is open.
+struct Meter {
+    sampler: Sampler,
+    last: Instant,
+}
+
+impl Meter {
+    /// Shares of time compare two readings, so the first one only begins.
+    fn start(now: Instant) -> Self {
+        let mut sampler = Sampler::new(SysPaths::default());
+        sampler.collect(now);
+        Self { sampler, last: now }
+    }
+
+    /// Nothing when the last reading is too near. While a slow computer draws the panel, both
+    /// timers that look become due, and then they come at once.
+    fn read(&mut self, now: Instant) -> Option<Sample> {
+        if now.duration_since(self.last) < SAMPLE_TIME {
+            return None;
+        }
+        self.last = now;
+        Some(self.sampler.collect(now).0)
+    }
 }
 
 struct TheCore(Entity<Core>);
@@ -63,7 +87,7 @@ impl Core {
                 file: file.map_or_else(own_status::default_path, PathBuf::from),
                 agent: Agent::Missing,
                 sample: None,
-                sampler: None,
+                meter: None,
                 tray,
                 shown: None,
                 panel: None,
@@ -91,12 +115,8 @@ impl Core {
         };
         let mut is_new = agent != self.agent;
         self.agent = agent;
-        let now = Instant::now();
-        // The look of every two seconds may come just after the first reading.
-        if let Some((sampler, first)) = &mut self.sampler
-            && now.duration_since(*first) >= FIRST_SAMPLE_TIME
-        {
-            self.sample = Some(sampler.collect(now).0);
+        if let Some(sample) = self.meter.as_mut().and_then(|it| it.read(Instant::now())) {
+            self.sample = Some(sample);
             is_new = true;
         }
         self.show_in_tray();
@@ -136,18 +156,15 @@ impl Core {
         }
     }
 
-    /// Shares of time compare two readings, so the first one only begins.
     fn start_measuring(&mut self, cx: &mut Context<Self>) {
-        let (mut sampler, first) = (Sampler::new(SysPaths::default()), Instant::now());
-        sampler.collect(first);
-        self.sampler = Some((sampler, first));
+        self.meter = Some(Meter::start(Instant::now()));
         cx.notify();
     }
 
     pub fn panel_closed(&mut self) {
         self.panel = None;
         self.panel_closed = Some(Instant::now());
-        self.sampler = None;
+        self.meter = None;
         self.sample = None;
     }
 
@@ -179,7 +196,7 @@ pub fn toggle_panel(anchor: Option<Anchor>, cx: &mut App) {
                 core.panel = Some(handle);
                 core.start_measuring(cx);
             });
-            cx.background_executor().timer(FIRST_SAMPLE_TIME).await;
+            cx.background_executor().timer(SAMPLE_TIME).await;
             core.update(cx, Core::look);
             // Once, with two displays, the panel seemed to open without the keyboard.
             if cfg!(target_os = "macos") {
@@ -230,5 +247,22 @@ pub fn open_hub(cx: &mut App) {
     let hub = core(cx).read(cx).hub().map(str::to_owned);
     if let Some(hub) = hub {
         cx.open_url(&hub);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Risk: two looks at once compare two readings of the same moment, and the panel says that a
+    // busy computer uses 0% of its processor.
+    #[test]
+    fn a_second_look_at_once_does_not_measure() {
+        let start = Instant::now();
+        let mut meter = Meter::start(start);
+        assert!(meter.read(start + SAMPLE_TIME / 2).is_none());
+        assert!(meter.read(start + SAMPLE_TIME * 7).is_some());
+        assert!(meter.read(start + SAMPLE_TIME * 7).is_none());
+        assert!(meter.read(start + SAMPLE_TIME * 8).is_some());
     }
 }

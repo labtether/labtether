@@ -1,8 +1,8 @@
 //! Wake-on-LAN: `wol.send`, ported from Go's `internal/wol/wol.go` and
 //! `internal/agentcore/system/wol.go`.
 //!
-//! Pure UDP with no subprocesses; registered on Linux and advertised as
-//! `cap_wol=send`.
+//! Pure UDP with no subprocesses. A LabTether 2 Hub is told `cap_wol=send` on
+//! Linux; a v3 Hub may ask every platform with `sysop.power.wake`.
 
 use std::net::{ToSocketAddrs, UdpSocket};
 

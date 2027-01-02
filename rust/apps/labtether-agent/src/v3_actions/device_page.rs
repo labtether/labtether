@@ -4,7 +4,7 @@
 use labtether_agent_core::Features;
 use labtether_protocol::{
     MSG_CRON_LIST, MSG_DISK_LIST, MSG_JOURNAL_QUERY, MSG_NETWORK_LIST, MSG_PROCESS_KILL,
-    MSG_PROCESS_LIST,
+    MSG_PROCESS_LIST, MSG_WOL_SEND,
 };
 use serde_json::{Value, json};
 
@@ -15,13 +15,14 @@ const PROCESS_ROWS: u32 = 200;
 const LOG_LINES: u32 = 200;
 
 /// What this device announces besides power, services and packages.
-pub(super) const WORDS: [(&str, &str); 6] = [
+pub(super) const WORDS: [(&str, &str); 7] = [
     (MSG_PROCESS_LIST, "processes"),
     (MSG_PROCESS_KILL, "process.stop"),
     (MSG_JOURNAL_QUERY, "service.logs"),
     (MSG_DISK_LIST, "disks"),
     (MSG_NETWORK_LIST, "network"),
     (MSG_CRON_LIST, "cron"),
+    (MSG_WOL_SEND, "wake"),
 ];
 
 pub(super) fn parse(verb: &str, argument: Option<&str>) -> Option<Request> {
@@ -29,6 +30,9 @@ pub(super) fn parse(verb: &str, argument: Option<&str>) -> Option<Request> {
         ("sysop.processes", None) => Some(processes("cpu")),
         ("sysop.processes", Some(sort @ ("cpu" | "memory"))) => Some(processes(sort)),
         ("sysop.process.kill", Some(argument)) => stop(argument),
+        ("sysop.power.wake", Some(mac)) if is_mac(mac) => {
+            Some(Request::action(MSG_WOL_SEND, json!({ "mac": mac })))
+        }
         ("sysop.service.logs", Some(unit)) if is_name(unit) => Some(Request {
             kind: MSG_JOURNAL_QUERY,
             payload: json!({ "unit": unit, "limit": LOG_LINES }),
@@ -44,6 +48,15 @@ fn processes(sort: &str) -> Request {
         payload: json!({ "sort_by": sort, "limit": PROCESS_ROWS }),
         echo: None,
     }
+}
+
+/// `aa:bb:cc:dd:ee:ff`. The packet always goes to this device's own network.
+fn is_mac(text: &str) -> bool {
+    text.len() == 17
+        && text.split(':').count() == 6
+        && text
+            .split(':')
+            .all(|part| part.len() == 2 && part.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// `<pid>:<term|kill>:<name>`. The name is only compared with the one of the process.
@@ -85,6 +98,20 @@ pub(super) fn words(features: &Features) -> impl Iterator<Item = &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Risk: the agent does not know the request of the Hub to wake another device, or it takes
+    /// something that is no MAC address.
+    #[test]
+    fn a_wake_request_needs_a_mac_address() {
+        let wake = super::super::parse("sysop.power.wake:02:00:5e:00:53:01").unwrap();
+        assert_eq!(wake.kind, MSG_WOL_SEND);
+        assert_eq!(wake.payload, json!({ "mac": "02:00:5e:00:53:01" }));
+        for bad in ["", "02:00:5e:00:53", "02:00:5e:00:53:0g", "nas01", "--help"] {
+            let command = format!("sysop.power.wake:{bad}");
+            assert_eq!(super::super::parse(&command), None, "{command}");
+        }
+        assert_eq!(super::super::parse("sysop.power.wake"), None);
+    }
 
     /// Risk: a request without the name of the process, or with a second command in it, stops
     /// something that nobody chose.

@@ -91,6 +91,12 @@ pub fn host_metadata(hostname: &str, source: &str, search_path: &str) -> BTreeMa
     metadata
 }
 
+/// The MAC address of the interface this device uses, or an empty value.
+pub fn primary_mac() -> String {
+    let nics = netlink::interfaces().unwrap_or_default();
+    netid::primary_mac(&nics, netid::default_route_ip())
+}
+
 fn root_bytes() -> (u64, u64) {
     disk::capacity(Path::new("/")).map_or((0, 0), |c| c.bytes())
 }

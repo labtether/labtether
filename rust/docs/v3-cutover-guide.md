@@ -144,6 +144,7 @@ docker build -f rust/deploy/Dockerfile.agent -t labtether-agent-rs:local rust
 | `LABTETHER_TLS_CERT` and `LABTETHER_TLS_KEY` | Uses your certificate. These win over `LABTETHER_TLS_MODE`. |
 | `LABTETHER_TLS_MODE=disabled` | Serves plain HTTP. Only for a proxy on the same machine that handles HTTPS. Set `LABTETHER_EXTERNAL_URL` to the `https://` address of the proxy, or nobody can sign in with a browser. |
 | `LABTETHER_TRUSTED_PROXIES` | Comma-separated proxy IP addresses or CIDRs (for example `127.0.0.1,172.16.0.0/12`). When empty, forwarded headers are ignored. Set it behind a reverse proxy so sign-in rate limits count per client address. |
+| `LABTETHER_WOL_HUB_BROADCAST` | `true` lets a Hub in Docker send Wake-on-LAN packets itself. Use it only when the container has its own address in your network (macvlan or host networking). Without it, other devices with an agent send them. |
 
 Let's Encrypt checks the name on port 80, which must reach the Hub from the internet. Set `LABTETHER_TLS_MODE=acme` and the public name in `LABTETHER_EXTERNAL_URL`, download [`docker-compose.acme.yml`](../deploy/docker-compose.acme.yml) beside `compose.yml`, and start with:
 

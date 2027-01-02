@@ -248,6 +248,7 @@ fn build_asset(
         last_seen_unix,
         device_type: device_type(platform).map(str::to_owned),
         source: Some(platform.to_owned()),
+        mac_address: None,
     }
 }
 

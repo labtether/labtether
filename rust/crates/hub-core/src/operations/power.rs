@@ -50,6 +50,13 @@ pub fn parse_mac_address(raw: &str) -> Result<[u8; 6], OperationsError> {
     Ok(mac)
 }
 
+/// The MAC address of a real network card in the usual form. `None` for anything else.
+pub fn wakeable_mac(raw: &str) -> Option<String> {
+    let mac = parse_mac_address(raw).ok()?;
+    let for_a_group = mac[0] & 1 == 1;
+    (!for_a_group && mac != [0; 6]).then(|| format_mac_address(mac))
+}
+
 /// Formats a 48-bit MAC address as lowercase colon-separated hex.
 pub fn format_mac_address(mac: [u8; 6]) -> String {
     format!(
