@@ -8,20 +8,25 @@ use std::ptr::NonNull;
 
 use block2::RcBlock;
 use objc2::rc::{Retained, Weak};
-use objc2::runtime::{AnyObject, NSObject};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
+use objc2::{
+    ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel,
+};
 use objc2_app_kit::{
-    NSAccessibility, NSApplication, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType,
-    NSMenu, NSMenuItem, NSPanel, NSScreen, NSSquareStatusItemLength, NSStatusBar,
-    NSStatusBarButton, NSStatusItem,
+    NSAccessibility, NSApplication, NSApplicationDidBecomeActiveNotification, NSEvent, NSEventMask,
+    NSEventModifierFlags, NSEventTrackingRunLoopMode, NSEventType, NSMenu, NSMenuItem, NSPanel,
+    NSScreen, NSSquareStatusItemLength, NSStatusBar, NSStatusBarButton, NSStatusItem,
 };
 use objc2_foundation::{
-    NSDistributedNotificationCenter, NSNotification, NSNotificationSuspensionBehavior, NSPoint,
-    NSRect, NSString,
+    NSDate, NSDistributedNotificationCenter, NSNotification, NSNotificationCenter,
+    NSNotificationSuspensionBehavior, NSPoint, NSRect, NSString,
 };
 
 pub use crate::tray_icon::Icon;
 use crate::tray_icon::picture;
+
+/// How many seconds the menu waits for the end of a Ctrl-click.
+const LONGEST_CLICK: f64 = 1.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Place {
@@ -90,6 +95,11 @@ define_class!(
             }
         }
 
+        #[unsafe(method(active:))]
+        fn active(&self, _: &NSNotification) {
+            give_keyboard_to_window(self.mtm());
+        }
+
         #[unsafe(method(called:))]
         fn called(&self, _: &NSNotification) {
             (self.ivars().act)(Act::Called);
@@ -115,6 +125,10 @@ impl Target {
         );
         if kind == Some(NSEventType::RightMouseDown) || (is_mouse && with_control) {
             close_panel();
+            if kind == Some(NSEventType::LeftMouseDown) {
+                // The end of this click would close the menu that it opens.
+                wait_for_release(mtm);
+            }
             // macOS opens the menu of an icon at its place, and only from a click.
             inside.item.setMenu(Some(&inside.menu));
             // SAFETY: the button takes any sender, and `None` is one.
@@ -139,6 +153,32 @@ impl Target {
             None => place,
         };
         (inside.act)(Act::Pressed(place));
+    }
+}
+
+fn wait_for_release(mtm: MainThreadMarker) {
+    // SAFETY: a constant of AppKit that is there as long as the program.
+    let mode = unsafe { NSEventTrackingRunLoopMode };
+    let at_last = NSDate::dateWithTimeIntervalSinceNow(LONGEST_CLICK);
+    NSApplication::sharedApplication(mtm).nextEventMatchingMask_untilDate_inMode_dequeue(
+        NSEventMask::LeftMouseUp,
+        Some(&at_last),
+        mode,
+        true,
+    );
+}
+
+/// A window that opens while this app is not in front yet stays without the keyboard, also when
+/// the app is in front a moment later.
+fn give_keyboard_to_window(mtm: MainThreadMarker) {
+    let windows = NSApplication::sharedApplication(mtm).windows();
+    let window = windows.iter().find(|window| {
+        window.isVisible()
+            && window.canBecomeMainWindow()
+            && !window.isKindOfClass(NSPanel::class())
+    });
+    if let Some(window) = window.filter(|window| !window.isKeyWindow()) {
+        window.makeKeyAndOrderFront(None);
     }
 }
 
@@ -190,6 +230,13 @@ impl Tray {
                 // Otherwise an app that is not in front hears of it later.
                 NSNotificationSuspensionBehavior::DeliverImmediately,
             );
+        }
+        let center = NSNotificationCenter::defaultCenter();
+        // SAFETY: a constant of AppKit that is there as long as the program.
+        let active = unsafe { NSApplicationDidBecomeActiveNotification };
+        // SAFETY: `active:` takes a notification. The center forgets an observer that is gone.
+        unsafe {
+            center.addObserver_selector_name_object(&target, sel!(active:), Some(active), None);
         }
         let presses =
             NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;

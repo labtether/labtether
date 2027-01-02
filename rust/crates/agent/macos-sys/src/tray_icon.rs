@@ -75,8 +75,8 @@ fn draw(icon: Icon) {
     edge.setLineWidth(LINE);
     edge.stroke();
     if icon == Icon::Dots {
-        for x in [4.7, 8.1, 11.5] {
-            add_bar(&marks, x, 6.5, 1.8, 1.8);
+        for x in [4.4, 7.9, 11.4] {
+            add_bar(&marks, x, 6.2, 2.2, 2.2);
         }
     } else {
         let face = NSBezierPath::bezierPath();

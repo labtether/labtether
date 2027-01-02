@@ -2,7 +2,7 @@
 
 use gpui::{
     App, ClickEvent, Context, Div, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Render, Stateful, StatefulInteractiveElement, Styled,
+    KeyDownEvent, ParentElement, Render, Role, Stateful, StatefulInteractiveElement, Styled,
     Subscription, Window, WindowBackgroundAppearance, WindowKind, WindowOptions, div,
     prelude::FluentBuilder, px, size,
 };
@@ -240,6 +240,8 @@ impl Render for Panel {
                         match settings_page(it) {
                             Some(page) => row(it)
                                 .id(it.label.clone())
+                                .role(Role::Button)
+                                .aria_label(format!("{}: {}", it.label, it.value))
                                 .cursor_pointer()
                                 .on_click(Self::act(move |cx| cx.open_url(page)))
                                 .into_any_element(),
