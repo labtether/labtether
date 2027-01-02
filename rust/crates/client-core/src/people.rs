@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::admin::UserSummary;
+use crate::endpoints::validate_path_segment;
 use crate::{ClientError, HubClient};
 
 /// Name and password of a person who signs in.
@@ -86,6 +87,36 @@ impl HubClient {
 
     pub async fn create_user(&self, user: &NewUser) -> Result<UserSummary, ClientError> {
         self.send_json(Method::POST, "api/v2/users", Some(user))
+            .await
+    }
+
+    /// Changes the password of this client's person. Their other sessions end.
+    pub async fn change_password(&self, current: &str, new: &str) -> Result<(), ClientError> {
+        let body = json!({"current_password": current, "new_password": new});
+        let _: Value = self
+            .send_json(Method::POST, "api/v2/auth/password", Some(&body))
+            .await?;
+        Ok(())
+    }
+
+    /// Gives another person a new password. All their sessions end.
+    pub async fn set_user_password(&self, user_id: &str, new: &str) -> Result<(), ClientError> {
+        let id = validate_path_segment(user_id, "user id")?;
+        let path = format!("api/v2/users/{id}/password");
+        let body = json!({"password": new});
+        let _: Value = self.send_json(Method::PUT, &path, Some(&body)).await?;
+        Ok(())
+    }
+
+    /// `role` is `viewer`, `operator` or `admin`.
+    pub async fn set_user_role(
+        &self,
+        user_id: &str,
+        role: &str,
+    ) -> Result<UserSummary, ClientError> {
+        let id = validate_path_segment(user_id, "user id")?;
+        let path = format!("api/v2/users/{id}/role");
+        self.send_json(Method::PUT, &path, Some(&json!({"role": role})))
             .await
     }
 }

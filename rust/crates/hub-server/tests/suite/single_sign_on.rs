@@ -93,6 +93,22 @@ async fn people_are_known_by_subject_and_follow_their_role_at_the_provider() {
     let changes = audit(&hub, "auth.user.role_changed").await;
     assert_eq!(changes[0].2, "anna is now operator, as at the provider.");
 
+    // Their password and role are at the provider, so nobody sets them here.
+    let id = first["user_id"].as_str().expect("id");
+    for (what, body) in [
+        ("password", json!({"password": "battery staple 43"})),
+        ("role", json!({"role": "admin"})),
+    ] {
+        let path = format!("/api/v2/users/{id}/{what}");
+        let (status, refused) = call(&hub, HUB_TOKEN, Method::PUT, &path, Some(body)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    }
+    let body = json!({"current_password": "", "new_password": "battery staple 43"});
+    let (status, refused) = post(&hub, token, "/api/v2/auth/password", body).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    let (_, mine) = call(&hub, token, Method::GET, "/api/v2/auth/2fa", None).await;
+    assert_eq!(mine["has_password"], false);
+
     let path = format!(
         "/api/v2/users/{}/disable",
         first["user_id"].as_str().expect("id")

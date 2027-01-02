@@ -1,10 +1,10 @@
 //! Creator ownership tracking and automatic disabling for schedules and webhooks.
 //!
-//! When an account is disabled or an API key is revoked, any schedule or webhook it
-//! created is stopped both proactively on the disable/revoke action and defensively
-//! before unattended execution or event delivery.
+//! When an account is disabled or becomes a viewer, or an API key is revoked, any schedule
+//! or webhook it created is stopped both proactively on that action and defensively before
+//! unattended execution or event delivery.
 
-use labtether_hub_core::auth::HUB_KEY_OWNER_ID;
+use labtether_hub_core::auth::{HUB_KEY_OWNER_ID, UserRecord};
 use labtether_hub_db::unix_now;
 
 use crate::access;
@@ -13,6 +13,8 @@ use crate::routes_auth::AuthKind;
 
 use super::runs::SUCCEEDED;
 use super::{FleetApiState, pg_sync};
+
+const NOW_VIEWER: &str = "account is now a viewer";
 
 /// Returns `(owner_user_id, created_by_key_id)` for the current HTTP caller.
 pub(super) fn caller_ownership() -> (Option<String>, Option<String>) {
@@ -30,8 +32,8 @@ pub(super) fn caller_ownership() -> (Option<String>, Option<String>) {
 }
 
 impl FleetApiState {
-    /// Returns a short reason when the creator account is disabled or the creating API key
-    /// was revoked/removed. Returns `None` when no accounts service is wired or the creator
+    /// Returns a short reason when the creator account is disabled or a viewer, or the creating
+    /// API key was revoked/removed. Returns `None` when no accounts service is wired or the creator
     /// still holds active access.
     pub(super) fn creator_revoked(
         &self,
@@ -45,6 +47,13 @@ impl FleetApiState {
         {
             return Some("account disabled");
         }
+        if let Some(user_id) = owner_user_id
+            && auth
+                .user(user_id)
+                .is_ok_and(|user| !user.role.can_operate())
+        {
+            return Some(NOW_VIEWER);
+        }
         if let Some(key_id) = created_by_key_id
             && !auth.is_api_key_active(key_id)
         {
@@ -57,6 +66,14 @@ impl FleetApiState {
     pub(crate) async fn disable_for_user(&self, user_id: &str, actor: &str) {
         self.disable_matching(actor, "account disabled", |owner, _| owner == Some(user_id))
             .await;
+    }
+
+    /// Stops what `user` has running when their new role no longer lets them run anything.
+    pub(crate) async fn follow_role(&self, user: &UserRecord, actor: &str) {
+        if !user.role.can_operate() {
+            self.disable_matching(actor, NOW_VIEWER, |owner, _| owner == Some(&user.id))
+                .await;
+        }
     }
 
     /// Disables every active schedule and webhook created by `key_id` and records audit entries.

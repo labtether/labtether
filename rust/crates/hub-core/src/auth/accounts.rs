@@ -5,8 +5,8 @@ use labtether_hub_db::unix_now;
 
 use super::service::{AuthState, StoredUser, generate_prefixed_id, normalize_username};
 use super::{
-    ApiKeyRecord, AuthError, AuthService, MIN_PASSWORD_CHARS, PasswordHash, Role, SessionRecord,
-    UserRecord,
+    ApiKeyRecord, AuthError, AuthService, PasswordHash, Role, SessionRecord, UserRecord,
+    hash_new_password,
 };
 
 /// Builds an account record and hashes its password. This is slow, so call it outside the lock.
@@ -21,10 +21,7 @@ pub(super) fn new_stored_user(
         "" => username.clone(),
         name => name.to_owned(),
     };
-    if !password.is_empty() && password.chars().count() < MIN_PASSWORD_CHARS {
-        return Err(AuthError::InvalidPassword("use at least 8 characters"));
-    }
-    let password_hash = PasswordHash::hash_password(password)?;
+    let password_hash = hash_new_password(password)?;
     let now = unix_now();
     Ok(StoredUser {
         record: UserRecord {

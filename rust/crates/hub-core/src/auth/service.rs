@@ -79,8 +79,8 @@ impl AuthService {
         if ttl_secs <= 0 {
             return Err(AuthError::InvalidDuration);
         }
-        let user = self.verify_password(username, password)?;
-        self.issue_session(&user.id, ttl_secs)
+        let known = self.verify_password(username, password)?;
+        self.issue_session(&known.user.id, ttl_secs)
     }
 
     /// Validates a plaintext session token against the current wall-clock time.

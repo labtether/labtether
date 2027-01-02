@@ -300,6 +300,9 @@ impl DesktopShell {
             if !ended {
                 self.state.dialog = None;
                 self.form_inputs = None;
+            } else if let Some(inputs) = &self.form_inputs {
+                // The rest of the form waits for the same person.
+                inputs.forget_secrets(cx);
             }
             let gate = Gate::SignIn { ended };
             self.web.gate = gate;

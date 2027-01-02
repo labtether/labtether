@@ -112,7 +112,7 @@ No command encrypts the saved secrets again with another key. If somebody else g
 | `LABTETHER_API_TOKEN` | Change it in `.env`, then `docker compose up -d`. Programs that use it need the new one. |
 | `LABTETHER_AGENT_TOKEN` | Change it in `.env`, then `docker compose up -d`. Devices that joined with it need the new one in their token file. Devices with their own credential go on. |
 | `POSTGRES_PASSWORD` (PostgreSQL only) | Change it in the database first: `docker compose -f compose.yml -f docker-compose.postgres.yml exec postgres psql -U labtether -c '\password'`. Then change it in `.env` and run `docker compose -f compose.yml -f docker-compose.postgres.yml up -d`. A change in `.env` alone locks the Hub out, because PostgreSQL reads it only when it makes the database. |
-| Password of a user | In the app. `LABTETHER_ADMIN_PASSWORD` never changes an existing one. |
+| Password of a user | Your own: on the Security page. Of another person: an admin, on the Users page. An only admin who forgot it connects with `LABTETHER_API_TOKEN` and sets it on the Users page. `LABTETHER_ADMIN_PASSWORD` never changes an existing one. |
 
 ### Upgrading from PostgreSQL 18 to PostgreSQL 19
 

@@ -5,6 +5,57 @@ All notable changes to LabTether are documented in this file.
 This changelog starts on 2026-03-09, when work on the first public release
 began. Hub v1.2.0 was the first public release.
 
+## [3.0.0]
+
+The Hub, the agent, the command line program and the desktop app are written
+new, in Rust.
+
+### Upgrade notes
+
+- **3.0 is a new Hub beside the old one, not an update in place.** It reads the
+  database of 2.0 and fills its own. The old Hub stays as it is. Follow
+  [Move from LabTether 2.0 to v3](rust/docs/move-from-2.0.md), which also lists
+  what does not move.
+- **Every device needs the 3.0 agent.** Agents of 2.0 cannot connect.
+- **Older browsers cannot connect.** The Hub takes only TLS 1.3 with
+  `X25519MLKEM768`: Chrome and Edge from version 131, Firefox from 132, Safari
+  on macOS 26 and iOS 26.
+- **Read [Known issues and limits](KNOWN_ISSUES.md) first**, above all when you
+  use the iPhone app.
+
+### Hub
+
+- SQLite is the default database, so the Hub runs as one container. PostgreSQL
+  19 is the other choice.
+- The Hub makes its own certificates and listens on port 8443. It can also use
+  yours, get them from Let's Encrypt, or use Tailscale.
+- Backup and restore are commands of the Hub.
+
+### Apps
+
+- One app for the browser, macOS and Windows, with the same pages.
+- Connections to Proxmox VE, Proxmox Backup Server, TrueNAS, Unraid, Portainer
+  and Docker.
+- Two-factor sign-in with recovery codes, and single sign-on with OpenID
+  Connect.
+- People change their own password. Admins set a new one for somebody who forgot
+  it, and change roles.
+- Remote View can record sessions for admins.
+
+### Agents
+
+- One agent for Linux, macOS and Windows, with an app for its settings and its
+  state.
+- Each device has its own credential, and a list of the commands that it
+  allows.
+- Updates of the agent are signed. One that fails goes back to the version
+  before.
+
+### Removed
+
+- FreeBSD, devices read over SSH or WinRM, and the Home Assistant add-on. The
+  Home Assistant integration stays.
+
 ## [2.0.1]
 
 Changes since v2.0.0. There is no database migration and no new or removed

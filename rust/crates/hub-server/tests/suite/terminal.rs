@@ -278,6 +278,26 @@ async fn a_shell_ends_with_its_window_its_access_and_its_agent() {
     assert_eq!(Value::from(reasons), expected);
 }
 
+/// Risk: somebody who became a viewer goes on typing in the shell they had open.
+#[tokio::test]
+async fn a_shell_ends_when_its_person_becomes_a_viewer() {
+    let hub = TestHub::start(HUB_TOKEN, AGENT_TOKEN).await;
+    let mut agent = Agent::connect(&hub, "nas01", &["terminal"]).await;
+    let (guest_id, guest) = operator(&hub, "guest").await;
+    let shell = agent.shell(&hub, &guest).await;
+    let mut screen = open(&hub, &guest, &socket_path(&shell)).await;
+    let path = format!("/api/v2/users/{guest_id}/role");
+    let body = Some(json!({"role": "viewer"}));
+    let (status, _) = call(&hub, HUB_TOKEN, Method::PUT, &path, body).await;
+    assert_eq!(status, StatusCode::OK);
+    let _ = screen.send(Message::binary(b"whoami\r".to_vec())).await;
+    assert_eq!(read_to_close(&mut screen).await.0, Some(1008));
+    match agent.hear().await {
+        BrokerFrame::TerminalClose { session_id, .. } => assert_eq!(session_id, shell),
+        other => panic!("expected a close, got {other:?}"),
+    }
+}
+
 /// Risk: a viewer gets a shell, a person opens shells without end, or the app cannot say
 /// why there is none.
 #[tokio::test]

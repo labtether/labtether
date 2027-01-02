@@ -6,14 +6,33 @@ use labtether_hub_db::pg_sign_in::PgTwoFactorRow;
 use labtether_hub_db::unix_now;
 
 use super::password::{MAX_PASSWORD_LEN, verify_dummy_password};
-use super::service::{StoredUser, generate_prefixed_id, hash_secret_hex, normalize_username};
-use super::{AuthError, AuthService, Role, SessionRecord, UserRecord};
+use super::service::{
+    AuthState, StoredUser, generate_prefixed_id, hash_secret_hex, normalize_username,
+};
+use super::{AuthError, AuthService, PasswordHash, Role, SessionRecord, UserRecord};
 
 const SESSION_TOKEN_BYTES: usize = 32;
 
+impl AuthState {
+    fn end_sessions(&mut self, user_id: &str, keep: Option<&str>) {
+        for session in self.sessions.values_mut() {
+            if session.user_id == user_id && Some(session.token_hash.as_str()) != keep {
+                session.revoked = true;
+            }
+        }
+    }
+}
+
+/// Somebody whose password was right, and the hash it was checked against.
+#[derive(Debug, Clone)]
+pub struct Verified {
+    pub user: UserRecord,
+    hash: PasswordHash,
+}
+
 impl AuthService {
     /// Checks a name and password. It does not sign the person in.
-    pub fn verify_password(&self, username: &str, password: &str) -> Result<UserRecord, AuthError> {
+    pub fn verify_password(&self, username: &str, password: &str) -> Result<Verified, AuthError> {
         // No password has such a length, so say so before the name can make a difference.
         if password.is_empty() || password.len() > MAX_PASSWORD_LEN {
             return Err(AuthError::InvalidCredentials);
@@ -36,7 +55,39 @@ impl AuthService {
         if user.disabled {
             return Err(AuthError::UserDisabled);
         }
-        Ok(user)
+        Ok(Verified {
+            user,
+            hash: password_hash,
+        })
+    }
+
+    /// Whether the password that was checked is still the password of this account. Checking
+    /// one takes a while, and somebody can change it in that time.
+    pub fn is_still_password(&self, known: &Verified) -> bool {
+        self.inner.read().is_ok_and(|guard| {
+            let user = guard.users.get(&known.user.id);
+            user.and_then(|user| user.password_hash.as_ref()) == Some(&known.hash)
+        })
+    }
+
+    /// Gives an account another password and ends its sessions, except the one with the hash
+    /// `keep`. Two-factor sign-in stays as it is.
+    pub fn set_password(
+        &self,
+        user_id: &str,
+        hash: PasswordHash,
+        keep: Option<&str>,
+        now: i64,
+    ) -> Result<(), AuthError> {
+        let mut guard = self.inner.write().map_err(|_| AuthError::LockPoisoned)?;
+        let user = guard
+            .users
+            .get_mut(user_id)
+            .ok_or_else(|| AuthError::UserNotFound(user_id.to_owned()))?;
+        user.password_hash = Some(hash);
+        user.record.updated_unix = now;
+        guard.end_sessions(user_id, keep);
+        Ok(())
     }
 
     /// Signs a person in who passed every step.
@@ -97,11 +148,7 @@ impl AuthService {
     /// Ends all sessions of a user, except the one with the hash `keep`.
     pub fn revoke_user_sessions(&self, user_id: &str, keep: Option<&str>) -> Result<(), AuthError> {
         let mut guard = self.inner.write().map_err(|_| AuthError::LockPoisoned)?;
-        for session in guard.sessions.values_mut() {
-            if session.user_id == user_id && Some(session.token_hash.as_str()) != keep {
-                session.revoked = true;
-            }
-        }
+        guard.end_sessions(user_id, keep);
         Ok(())
     }
 

@@ -34,4 +34,12 @@ On the device, in `/etc/labtether/agent.env`:
 LABTETHER_LOG_STREAM_ENABLED=false
 ```
 
-Then `sudo systemctl restart labtether-agent-rs`. Lines that the Hub has already stay until they are as old as the retention time in Settings, 30 days by default.
+Then `sudo systemctl restart labtether-agent-rs`. Lines that the Hub has already stay until they are as old as the retention time, 30 days by default.
+
+The app has no field for the retention time. An admin sets it through the API, from 1 to 3650 days:
+
+```bash
+curl --cacert ca.crt -X PATCH https://192.0.2.10:8443/api/v2/settings/storage.retention_days \
+  -H "Authorization: Bearer $LABTETHER_API_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"value": {"type": "integer", "value": 14}}'
+```

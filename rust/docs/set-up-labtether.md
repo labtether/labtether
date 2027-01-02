@@ -221,7 +221,7 @@ The agent's log:
 
 ## Next
 
-- [Two-factor sign-in and single sign-on](sign-in.md)
+- [Passwords, two-factor sign-in and single sign-on](sign-in.md)
 - [What the Logs page collects, and how to turn it off](device-logs.md)
 - [Get alerts by email, ntfy, Gotify, Slack or on an iPhone](v3-cutover-guide.md#notifications)
 - [Use your own certificates, a proxy or the CLI, back up, and update](v3-cutover-guide.md)

@@ -1,4 +1,17 @@
-# Two-factor sign-in and single sign-on
+# Passwords, two-factor sign-in and single sign-on
+
+## Passwords and roles
+
+On the Security page, choose **Change password** and enter the current one first. Your other sign-ins end. The one you use goes on.
+
+An admin does this for other people, from the menu of a person on the Users page:
+
+- **Set password**, when somebody forgot theirs. All their sign-ins end. Two-factor sign-in stays on, and has its own reset.
+- **Change role**. It counts at once, also for open pages, terminals and API keys. The schedules and webhooks of a person who becomes a viewer stop.
+
+The last active admin keeps the admin role. An only admin who forgot the password connects with `LABTETHER_API_TOKEN` and sets a new one on the Users page.
+
+The password and the role of a person with single sign-on come from the provider. LabTether does not change them. The Audit Log records every change, without the password.
 
 ## Two-factor sign-in
 
@@ -69,6 +82,9 @@ The Hub's own page sends `X-LabTether-Browser: 1`. The Hub then puts the session
 
 | Request | What it does |
 | --- | --- |
+| `POST /api/v2/auth/password` | `current_password` and `new_password`. Changes your own password and ends your other sign-ins. Needs a session: API keys and the Hub's token are refused. |
+| `PUT /api/v2/users/{id}/password` | `password`. An admin sets it for another person and ends all their sign-ins. |
+| `PUT /api/v2/users/{id}/role` | `role`: `viewer`, `operator` or `admin`. |
 | `GET /api/v2/auth/2fa` | Whether it is on, since when, and how many recovery codes are left. |
 | `POST /api/v2/auth/2fa/setup` | `password`. A new key: `secret` and `uri` for the QR code. |
 | `POST /api/v2/auth/2fa/verify` | `code`. Turns it on and returns `recovery_codes`. |

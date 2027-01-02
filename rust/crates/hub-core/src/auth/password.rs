@@ -8,7 +8,7 @@ use std::sync::atomic::{Ordering, compiler_fence};
 use aws_lc_rs::{constant_time, digest, pbkdf2, rand};
 use data_encoding::BASE64URL_NOPAD;
 
-use super::{AuthError, old_password};
+use super::{AuthError, MIN_PASSWORD_CHARS, old_password};
 
 /// Minimum PBKDF2-HMAC-SHA256 iteration count (OWASP recommendation).
 pub const PBKDF2_ITERATIONS: u32 = 210_000;
@@ -117,6 +117,22 @@ impl PasswordHash {
         wipe_bytes(&mut derived);
         ok
     }
+}
+
+/// Hashes the password of a new account, or a new password of an existing one, when it
+/// follows the rules. This is slow.
+pub fn hash_new_password(password: &str) -> Result<PasswordHash, AuthError> {
+    check_new_password(password)?;
+    PasswordHash::hash_password(password)
+}
+
+/// The rules for a password that somebody chooses.
+pub fn check_new_password(password: &str) -> Result<(), AuthError> {
+    validate_password_input(password)?;
+    if password.chars().count() < MIN_PASSWORD_CHARS {
+        return Err(AuthError::InvalidPassword("use at least 8 characters"));
+    }
+    Ok(())
 }
 
 /// Runs one full PBKDF2-HMAC-SHA256 comparison and always returns `false`.

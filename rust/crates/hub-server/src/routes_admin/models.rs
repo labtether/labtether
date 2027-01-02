@@ -66,6 +66,13 @@ impl fmt::Debug for CreateUserRequest {
     }
 }
 
+/// Body of `PUT /api/v2/users/{id}/role`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct ChangeRoleRequest {
+    pub role: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ApiKeyRecord {

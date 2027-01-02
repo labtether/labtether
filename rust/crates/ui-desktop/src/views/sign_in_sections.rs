@@ -8,6 +8,7 @@ use labtether_ui_kit::{
     tall_row, two_lines,
 };
 use labtether_ui_state::forms::Form;
+use labtether_ui_state::forms::account::AccountForm;
 use labtether_ui_state::forms::sign_in::SignInForm;
 use labtether_ui_state::{HubAction, SignInAction, Target, title_case};
 
@@ -23,11 +24,27 @@ pub(super) fn own(ui: &Ui, cx: &Context<DesktopShell>) -> Vec<Div> {
     let Some(status) = &admin.two_factor else {
         return Vec::new();
     };
-    let mut parts = vec![two_factor(ui, status, cx)];
+    let mut parts = Vec::new();
+    parts.extend(status.has_password.then(|| password(ui, cx)));
+    parts.push(two_factor(ui, status, cx));
     if !admin.sessions.is_empty() {
         parts.push(sessions(ui, &admin.sessions, cx));
     }
     parts
+}
+
+fn password(ui: &Ui, cx: &Context<DesktopShell>) -> Div {
+    let name = ui.state.settings.username.clone().unwrap_or_default();
+    let change = form_button(
+        small(secondary_button("change-password", "Change password")),
+        || Form::Account(AccountForm::OwnPassword),
+        cx,
+    );
+    let row = tall_row("own-account-row").child(two_lines(name, "You sign in with a password"));
+    section(
+        section_title("Your account"),
+        sheet().child(row.child(change)),
+    )
 }
 
 fn two_factor(ui: &Ui, status: &TwoFactorStatus, cx: &Context<DesktopShell>) -> Div {

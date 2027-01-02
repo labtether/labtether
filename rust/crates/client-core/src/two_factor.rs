@@ -48,6 +48,8 @@ pub struct TwoFactorStatus {
     pub recovery_codes_left: usize,
     /// The account signs in with a provider, which has its own second step.
     pub single_sign_on: bool,
+    /// The account has a password that this Hub can change. An older Hub leaves it out.
+    pub has_password: bool,
 }
 
 /// A new key for an authenticator app. It counts only after a right code.

@@ -4,6 +4,7 @@
 mod account;
 mod enrollment;
 mod models;
+mod passwords;
 mod pg_sync;
 mod sessions;
 mod setup;
@@ -20,7 +21,7 @@ use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use data_encoding::HEXLOWER;
 use labtether_client_core::two_factor::CodeNeeded;
 use labtether_hub_core::TokenRegistry;
@@ -237,6 +238,7 @@ pub fn auth_router(state: AuthApiState) -> Router {
         .route("/api/v2/auth/login/2fa", post(two_factor::end_sign_in))
         .route("/api/v2/auth/logout", post(logout))
         .route("/api/v2/auth/account", delete(account::delete_own))
+        .route("/api/v2/auth/password", post(passwords::change_mine))
         .route(
             "/api/v2/auth/2fa",
             get(two_factor::state_of_mine).delete(two_factor::turn_off),
@@ -253,6 +255,7 @@ pub fn auth_router(state: AuthApiState) -> Router {
         )
         .route("/api/v2/auth/sessions/{id}", delete(sessions::end_mine))
         .route("/api/v2/users/{id}/2fa", delete(two_factor::reset_for_user))
+        .route("/api/v2/users/{id}/password", put(passwords::set_for_user))
         .route(
             "/api/v2/users/{id}/sessions",
             delete(sessions::end_for_user),
@@ -304,14 +307,19 @@ async fn login(
     })
     .await
     .map_err(|_| auth_err(ApiError::internal("authentication worker failed")))?;
-    let user = match result {
-        Ok(user) => user,
+    let known = match result {
+        Ok(known) => known,
         Err(refused) => {
             state.limit.wrong_password(tried, &username).await;
             return Err(refused);
         }
     };
     tried.right();
+    let _changes = state.accounts.hold_changes().await;
+    if !state.accounts.service().is_still_password(&known) {
+        return Err(map_login_error(AuthError::InvalidCredentials));
+    }
+    let user = known.user;
     // Only now, so nobody learns from the first step whether an account has a second one.
     if state.accounts.service().uses_two_factor(&user.id) {
         let needed: CodeNeeded = state.two_factor.challenge(&user.id)?;
@@ -321,7 +329,7 @@ async fn login(
 }
 
 /// Signs a person in who passed every step, and answers with their token. `detail` says in
-/// the audit log how they signed in.
+/// the audit log how they signed in. Callers hold [`Accounts::hold_changes`].
 async fn start_session(
     state: &AuthApiState,
     user_id: &str,
