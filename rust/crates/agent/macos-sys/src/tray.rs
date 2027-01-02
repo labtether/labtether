@@ -16,11 +16,11 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSAccessibility, NSApplication, NSApplicationDidBecomeActiveNotification, NSEvent, NSEventMask,
-    NSEventModifierFlags, NSEventTrackingRunLoopMode, NSEventType, NSMenu, NSMenuItem, NSPanel,
-    NSSquareStatusItemLength, NSStatusBar, NSStatusBarButton, NSStatusItem,
+    NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem, NSPanel, NSSquareStatusItemLength,
+    NSStatusBar, NSStatusBarButton, NSStatusItem,
 };
 use objc2_foundation::{
-    NSDate, NSDistributedNotificationCenter, NSNotification, NSNotificationCenter,
+    NSDistributedNotificationCenter, NSNotification, NSNotificationCenter,
     NSNotificationSuspensionBehavior, NSPoint, NSRect, NSString,
 };
 
@@ -29,8 +29,9 @@ use crate::tray_icon::picture;
 pub use crate::tray_place::{Place, Screen, screens};
 use crate::tray_place::{from_top, on_screen_of};
 
-/// How many seconds the menu waits for the end of the click that opens it.
-const LONGEST_CLICK: f64 = 1.0;
+/// How long the menu waits for the end of the click that opens it, and how often it looks.
+const LONGEST_CLICK: Duration = Duration::from_secs(1);
+const CLICK_STEP: f64 = 0.03;
 /// How many seconds an entry of the menu waits for the app to be in front.
 const LONGEST_WAY_TO_FRONT: f64 = 0.5;
 /// A new icon is somewhere else until macOS has put it between the others. It is at home when it
@@ -67,6 +68,8 @@ struct Inside {
     open_windows: Vec<bool>,
     /// An entry that waits for the app to be in front.
     waiting: Cell<Option<usize>>,
+    /// The click that opens the menu.
+    pressed_at: Cell<Option<Instant>>,
     since: Instant,
     /// Where the icon was at the last look, and how often in a row.
     seen: Cell<(Option<Place>, u8)>,
@@ -109,6 +112,11 @@ define_class!(
             self.look_at_icon();
         }
 
+        #[unsafe(method(menu))]
+        fn menu(&self) {
+            self.open_menu();
+        }
+
         #[unsafe(method(look))]
         fn look(&self) {
             self.look_at_icon();
@@ -129,6 +137,35 @@ impl Target {
         unsafe {
             msg_send![self, performSelector: sel!(late), withObject: nothing, afterDelay: LONGEST_WAY_TO_FRONT]
         }
+    }
+
+    /// The menu opens when the click is over. Inside of the click, macOS never hears of its end
+    /// and loses the next one.
+    fn open_menu_soon(&self) {
+        let nothing = None::<&AnyObject>;
+        // SAFETY: `menu` is a method above, and the run loop keeps this object until then.
+        unsafe {
+            msg_send![self, performSelector: sel!(menu), withObject: nothing, afterDelay: CLICK_STEP]
+        }
+    }
+
+    fn open_menu(&self) {
+        let (inside, mtm) = (self.ivars(), self.mtm());
+        let Some(pressed_at) = inside.pressed_at.get() else {
+            return;
+        };
+        if NSEvent::pressedMouseButtons() != 0 && pressed_at.elapsed() < LONGEST_CLICK {
+            return self.open_menu_soon();
+        }
+        inside.pressed_at.set(None);
+        let Some(button) = inside.item.button(mtm) else {
+            return;
+        };
+        button.highlight(true);
+        let under = NSPoint::new(0.0, button.bounds().size.height + MENU_GAP);
+        let menu = &inside.menu;
+        menu.popUpMenuPositioningItem_atLocation_inView(None, under, Some(&button));
+        button.highlight(false);
     }
 
     fn look_at_icon(&self) {
@@ -174,15 +211,8 @@ impl Target {
         );
         if kind == Some(NSEventType::RightMouseDown) || (is_mouse && with_control) {
             close_panel();
-            // The end of this click would close the menu that it opens.
-            wait_for_release(mtm);
-            // As the menu of the icon itself, macOS loses the next click after it is closed.
-            button.highlight(true);
-            let under = NSPoint::new(0.0, button.bounds().size.height + MENU_GAP);
-            let menu = &inside.menu;
-            menu.popUpMenuPositioningItem_atLocation_inView(None, under, Some(&button));
-            button.highlight(false);
-            return;
+            self.ivars().pressed_at.set(Some(Instant::now()));
+            return self.open_menu_soon();
         }
         let Some(place) = place_of(&button, mtm) else {
             return;
@@ -216,18 +246,6 @@ pub fn come_back() {
             to_front(mtm);
         }
     });
-}
-
-fn wait_for_release(mtm: MainThreadMarker) {
-    // SAFETY: a constant of AppKit that is there as long as the program.
-    let mode = unsafe { NSEventTrackingRunLoopMode };
-    let at_last = NSDate::dateWithTimeIntervalSinceNow(LONGEST_CLICK);
-    NSApplication::sharedApplication(mtm).nextEventMatchingMask_untilDate_inMode_dequeue(
-        NSEventMask::LeftMouseUp | NSEventMask::RightMouseUp,
-        Some(&at_last),
-        mode,
-        true,
-    );
 }
 
 /// A window that opens while this app is not in front yet stays without the keyboard, also when
@@ -268,6 +286,7 @@ impl Tray {
             menu: NSMenu::new(mtm),
             open_windows: entries.iter().map(|entry| entry.opens_window).collect(),
             waiting: Cell::new(None),
+            pressed_at: Cell::new(None),
             since: Instant::now(),
             seen: Cell::new((None, 0)),
         };
