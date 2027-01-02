@@ -77,6 +77,9 @@ fn start(is_quiet: bool, cx: &mut App) {
     } else if !has_tray {
         core::open_window(Page::Settings, cx);
     } else if !is_quiet {
+        #[cfg(target_os = "macos")]
+        system::open_panel();
+        #[cfg(not(target_os = "macos"))]
         core::toggle_panel(None, cx);
     }
 }

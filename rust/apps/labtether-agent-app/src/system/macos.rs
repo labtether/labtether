@@ -90,13 +90,18 @@ pub fn only_one() -> bool {
     match file.try_lock() {
         Err(std::fs::TryLockError::WouldBlock) => {
             if !std::env::args().any(|arg| arg == crate::IN_BACKGROUND) {
-                tray::call(OPEN_PANEL);
+                open_panel();
             }
             false
         }
         // The lock is gone with the process, whatever ends it.
         _ => LOCK.set(file).is_ok(),
     }
+}
+
+/// Opens the panel of the app that has the icon, once the icon is at its place.
+pub fn open_panel() {
+    tray::call(OPEN_PANEL);
 }
 
 fn lock_file() -> Option<File> {

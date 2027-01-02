@@ -5,6 +5,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
+use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
@@ -26,10 +27,15 @@ use objc2_foundation::{
 pub use crate::tray_icon::Icon;
 use crate::tray_icon::picture;
 
-/// How many seconds the menu waits for the end of a Ctrl-click.
+/// How many seconds the menu waits for the end of the click that opens it.
 const LONGEST_CLICK: f64 = 1.0;
 /// How many seconds an entry of the menu waits for the app to be in front.
 const LONGEST_WAY_TO_FRONT: f64 = 0.5;
+/// A new icon is somewhere else until macOS has put it between the others. It is at home when it
+/// was at the same place for so many looks, or after the longest time.
+const LOOKS: u8 = 4;
+const BETWEEN_LOOKS: f64 = 0.1;
+const LONGEST_WAY_HOME: Duration = Duration::from_secs(3);
 /// Points between the icon and its menu.
 const MENU_GAP: f64 = 5.0;
 
@@ -64,7 +70,7 @@ pub enum Act {
     Pressed(Place),
     /// An entry of the menu, counted from 0.
     Chosen(usize),
-    /// Another start of this app asked for the one that runs.
+    /// A start of this app asked for the one that has the icon, which is at its place.
     Called,
 }
 
@@ -84,6 +90,9 @@ struct Inside {
     open_windows: Vec<bool>,
     /// An entry that waits for the app to be in front.
     waiting: Cell<Option<usize>>,
+    since: Instant,
+    /// Where the icon was at the last look, and how often in a row.
+    seen: Cell<(Option<Place>, u8)>,
 }
 
 define_class!(
@@ -119,7 +128,13 @@ define_class!(
 
         #[unsafe(method(called:))]
         fn called(&self, _: &NSNotification) {
-            (self.ivars().act)(Act::Called);
+            self.ivars().seen.set((None, 0));
+            self.look_at_icon();
+        }
+
+        #[unsafe(method(look))]
+        fn look(&self) {
+            self.look_at_icon();
         }
     }
 );
@@ -136,6 +151,26 @@ impl Target {
         // SAFETY: `late` is a method above, and the run loop keeps this object until then.
         unsafe {
             msg_send![self, performSelector: sel!(late), withObject: nothing, afterDelay: LONGEST_WAY_TO_FRONT]
+        }
+    }
+
+    fn look_at_icon(&self) {
+        let inside = self.ivars();
+        let (last, times) = inside.seen.get();
+        let now = icon_place();
+        let times = if now.is_some() && now == last {
+            times + 1
+        } else {
+            1
+        };
+        if times >= LOOKS || inside.since.elapsed() > LONGEST_WAY_HOME {
+            return (inside.act)(Act::Called);
+        }
+        inside.seen.set((now, times));
+        let nothing = None::<&AnyObject>;
+        // SAFETY: `look` is a method above, and the run loop keeps this object until then.
+        unsafe {
+            msg_send![self, performSelector: sel!(look), withObject: nothing, afterDelay: BETWEEN_LOOKS]
         }
     }
 
@@ -162,21 +197,14 @@ impl Target {
         );
         if kind == Some(NSEventType::RightMouseDown) || (is_mouse && with_control) {
             close_panel();
-            if kind == Some(NSEventType::LeftMouseDown) {
-                // The end of this click would close the menu that it opens.
-                wait_for_release(mtm);
-                button.highlight(true);
-                let under = NSPoint::new(0.0, button.bounds().size.height + MENU_GAP);
-                let menu = &inside.menu;
-                menu.popUpMenuPositioningItem_atLocation_inView(None, under, Some(&button));
-                button.highlight(false);
-                return;
-            }
-            // macOS opens the menu of an icon at its place, and only from a click.
-            inside.item.setMenu(Some(&inside.menu));
-            // SAFETY: the button takes any sender, and `None` is one.
-            unsafe { button.performClick(None) };
-            inside.item.setMenu(None);
+            // The end of this click would close the menu that it opens.
+            wait_for_release(mtm);
+            // As the menu of the icon itself, macOS loses the next click after it is closed.
+            button.highlight(true);
+            let under = NSPoint::new(0.0, button.bounds().size.height + MENU_GAP);
+            let menu = &inside.menu;
+            menu.popUpMenuPositioningItem_atLocation_inView(None, under, Some(&button));
+            button.highlight(false);
             return;
         }
         let Some(place) = place_of(&button, mtm) else {
@@ -218,7 +246,7 @@ fn wait_for_release(mtm: MainThreadMarker) {
     let mode = unsafe { NSEventTrackingRunLoopMode };
     let at_last = NSDate::dateWithTimeIntervalSinceNow(LONGEST_CLICK);
     NSApplication::sharedApplication(mtm).nextEventMatchingMask_untilDate_inMode_dequeue(
-        NSEventMask::LeftMouseUp,
+        NSEventMask::LeftMouseUp | NSEventMask::RightMouseUp,
         Some(&at_last),
         mode,
         true,
@@ -263,6 +291,8 @@ impl Tray {
             menu: NSMenu::new(mtm),
             open_windows: entries.iter().map(|entry| entry.opens_window).collect(),
             waiting: Cell::new(None),
+            since: Instant::now(),
+            seen: Cell::new((None, 0)),
         };
         let target = Target::alloc(mtm).set_ivars(inside);
         // SAFETY: `init` of `NSObject` takes nothing and gives this object back.
