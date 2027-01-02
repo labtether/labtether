@@ -219,7 +219,7 @@ fn generate_self_signed_tls(certs_dir: &Path) -> Result<(), String> {
         "ec_paramgen_curve:prime256v1",
         "-nodes",
         "-subj",
-        "/CN=localhost",
+        "/CN=hub01.example.test",
         "-keyout",
         &leaf_key.to_string_lossy(),
         "-out",
@@ -228,7 +228,7 @@ fn generate_self_signed_tls(certs_dir: &Path) -> Result<(), String> {
 
     fs::write(
         &ext_file,
-        "basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1,DNS:localhost\n",
+        "basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:hub01.example.test\n",
     )
     .map_err(|e| format!("write leaf ext: {e}"))?;
 
