@@ -40,15 +40,19 @@ fn main() {
         return;
     }
     let is_quiet = args.iter().any(|arg| arg == IN_BACKGROUND);
-    gpui_platform::application()
+    let app = gpui_platform::application()
         .with_assets(IconAssets)
-        .with_quit_mode(QuitMode::Explicit)
-        .run(move |cx: &mut App| start(is_quiet, cx));
+        .with_quit_mode(QuitMode::Explicit);
+    // macOS: a second click on the app in the Finder starts nothing.
+    app.on_reopen(|cx| core::toggle_panel(None, cx));
+    app.run(move |cx: &mut App| start(is_quiet, cx));
 }
 
 fn start(is_quiet: bool, cx: &mut App) {
     cx.set_activation_policy(ActivationPolicy::Accessory);
     bind_text_input_keys(cx);
+    #[cfg(target_os = "macos")]
+    system::bind_keys(cx);
     let (sender, mut events) = mpsc::unbounded_channel();
     let tray = match Tray::new(sender) {
         Ok(tray) => Some(tray),
