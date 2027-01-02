@@ -2,13 +2,14 @@
 //! the connection to the Hub does not wait for it. Without the app nobody reads them, so a server
 //! does not count.
 
-use std::path::Path;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
 use labtether_agent_capabilities::OwnCounts;
 use labtether_agent_platform::own_status::Packages;
 use tokio::sync::watch;
+
+use crate::v3_app::is_installed;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Counts {
@@ -48,7 +49,7 @@ impl Counted {
                 packages: packages.then(|| own.packages()).flatten(),
                 containers_running: own.containers_running(),
             };
-            keep(&asked, &tell, FIRST_PACKAGES, has_app, count);
+            keep(&asked, &tell, FIRST_PACKAGES, is_installed, count);
         };
         let thread = std::thread::Builder::new().name("labtether-counts".to_owned());
         if let Err(error) = thread.spawn(work) {
@@ -106,16 +107,6 @@ fn keep(
             Err(RecvTimeoutError::Disconnected) => return,
         }
     }
-}
-
-/// Whether the agent app is installed here.
-fn has_app() -> bool {
-    if cfg!(target_os = "macos") {
-        return Path::new("/Applications/LabTether Agent.app").is_dir();
-    }
-    let name = format!("labtether-agent-app{}", std::env::consts::EXE_SUFFIX);
-    let beside = std::env::current_exe().is_ok_and(|agent| agent.with_file_name(&name).is_file());
-    beside || (cfg!(target_os = "linux") && Path::new("/usr/bin").join(&name).is_file())
 }
 
 #[cfg(test)]

@@ -10,6 +10,7 @@ mod healthcheck;
 mod logger;
 mod parent;
 mod v3_actions;
+mod v3_app;
 mod v3_configure;
 mod v3_exec;
 mod v3_metrics;
@@ -158,6 +159,8 @@ fn main() -> ExitCode {
     }
     let hub_env = v3_setup::load_environment(!cli_args.is_empty());
     match cli_args.first().map(String::as_str) {
+        #[cfg(unix)]
+        Some("app") => return v3_app::run(&cli_args[1..]),
         Some("status") => return v3_status::run(&cli_args[1..], &hub_env),
         Some("trust-hub") => {
             let strict_pq = !matches!(hub_env.get("LABTETHER_TLS_STRICT_PQ"), Some("false" | "0"));

@@ -62,6 +62,19 @@ Usage:
   labtether-agent-rs restart
 ";
 
+#[cfg(unix)]
+const APP_HELP: &str = "\
+Install or remove the LabTether Agent app of this device. Needs administrator rights.
+install-agent.sh uses it.
+
+Usage:
+  labtether-agent-rs app install <file>   Put the app of a release in its place, and
+                                          start it with the session of each person
+  labtether-agent-rs app keep             Only start the app that is there already
+  labtether-agent-rs app remove           Remove the app
+  labtether-agent-rs app wanted           Exit 0 when this device has a desktop or the app
+";
+
 const HEALTHCHECK_HELP: &str = "\
 Exit 0 when the agent is healthy, 1 when not. Used by the container image.
 With a v3 Hub it checks the connection, otherwise the local /healthz address.
@@ -169,6 +182,11 @@ pub(crate) fn print_subcommand_help<W: Write>(
         }
         "configure" => {
             let _ = out.write_all(CONFIGURE_HELP.as_bytes());
+            0
+        }
+        #[cfg(unix)]
+        "app" => {
+            let _ = out.write_all(APP_HELP.as_bytes());
             0
         }
         "restart" => {
