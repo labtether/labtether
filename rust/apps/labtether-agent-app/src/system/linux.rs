@@ -11,6 +11,7 @@ mod icon;
 mod item;
 mod menu;
 mod place;
+mod title_bar;
 mod wayland;
 mod x11;
 
@@ -18,6 +19,7 @@ use std::path::{Path, PathBuf};
 
 pub use bus::{Tray, only_one};
 pub use place::{as_panel, hold, place};
+pub use title_bar::title_bar;
 
 use super::{Command, Setup};
 

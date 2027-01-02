@@ -10,8 +10,8 @@ use x11rb::protocol::Event;
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::xinput::{ConnectionExt as _, EventMask as InputMask, XIEventMask};
 use x11rb::protocol::xproto::{
-    AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, EventMask, InputFocus, MapState,
-    Window,
+    AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConnectionExt as _, EventMask,
+    InputFocus, MapState, Window,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::{CURRENT_TIME, NONE};
@@ -23,6 +23,8 @@ type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 /// The device number that means every mouse and keyboard that the person sees as one.
 const ALL_MASTERS: u16 = 1;
 const INPUT_VERSION: (u16, u16) = (2, 2);
+/// Says to the window manager that a person wants this, not a program.
+const BY_THE_PERSON: u32 = 2;
 const DRAWN_WITHIN: Duration = Duration::from_secs(3);
 const SETTLED: Duration = Duration::from_millis(40);
 const LOOK_AGAIN: Duration = Duration::from_millis(8);
@@ -198,12 +200,25 @@ pub fn hold(panel: Window) -> Outcome<()> {
     };
     let now = active_window(&connection, root)?;
     // Whoever took the keyboard meanwhile keeps it.
-    if now == NONE || now == before.active {
+    if now != NONE && now != before.active {
+        return Ok(());
+    }
+    if before.active == NONE {
         connection
             .set_input_focus(InputFocus::PARENT, before.focus, CURRENT_TIME)?
             .ignore_error();
-        connection.flush()?;
+    } else {
+        // Window managers take the keyboard back from a window that they did not choose.
+        let data = [BY_THE_PERSON, CURRENT_TIME, NONE, 0, 0];
+        let name = connection
+            .intern_atom(false, b"_NET_ACTIVE_WINDOW")?
+            .reply()?
+            .atom;
+        let wish = ClientMessageEvent::new(32, before.active, name, data);
+        let to = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+        connection.send_event(false, root, to, wish)?.check()?;
     }
+    connection.flush()?;
     Ok(())
 }
 

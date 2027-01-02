@@ -377,8 +377,10 @@ impl Render for MainWindow {
             Page::Settings => self.settings_page(cx),
             Page::Log => self.log_page(cx),
         };
-        div()
-            .size_full()
+        let view = div();
+        #[cfg(target_os = "linux")]
+        let view = view.children(system::title_bar(_window));
+        view.size_full()
             .flex()
             .flex_col()
             .gap(px(16.0))
