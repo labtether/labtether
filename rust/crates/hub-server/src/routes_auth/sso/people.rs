@@ -4,7 +4,6 @@ use labtether_hub_core::auth::UserRecord;
 use labtether_hub_core::auth::sso::Identity;
 use labtether_hub_db::pg_auth::PgUserRow;
 use labtether_hub_db::pg_sign_in::{PgSsoIdentityRow, PgSsoSettings};
-use labtether_hub_db::unix_now;
 
 use super::super::AuthApiState;
 use super::super::two_factor::{not_saved, unavailable};
