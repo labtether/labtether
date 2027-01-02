@@ -32,6 +32,7 @@ async fn postgres_migrations_alerts_and_backup_restore_round_trip() {
         platform: "linux".to_owned(),
         capabilities: vec!["terminal".to_owned()],
         last_seen_unix: 1_700_000_001,
+        mac_address: Some("02:00:5e:00:53:01".to_owned()),
         ..StoredAsset::default()
     };
     store
@@ -63,6 +64,11 @@ async fn postgres_migrations_alerts_and_backup_restore_round_trip() {
         .expect("update nas01");
     store.upsert_asset(pve.clone()).await.expect("insert pve01");
 
+    // A write without a MAC address keeps the known one, which is needed to wake the device.
+    let nas_updated = StoredAsset {
+        mac_address: Some("02:00:5e:00:53:01".to_owned()),
+        ..nas_updated
+    };
     let assets = store.list_assets().await.expect("list assets");
     assert_eq!(assets, vec![nas_updated.clone(), pve.clone()]);
 

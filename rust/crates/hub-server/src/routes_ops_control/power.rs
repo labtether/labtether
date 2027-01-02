@@ -1,30 +1,24 @@
 //! Restart, shut down and wake devices.
 
-use std::io;
-use std::net::Ipv4Addr;
-
 use axum::Json;
 use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use labtether_hub_core::operations::{
     POWER_CAPABILITY, PowerAction, PowerRequest, PowerRequestStatus, PowerTarget,
-    build_magic_packet, parse_mac_address,
 };
 use labtether_hub_db::unix_now;
-use tokio::net::UdpSocket;
 
 use crate::access;
 use crate::devices::DeviceError;
 use crate::http_util::finish_or_continue;
 
 use super::models::{MAX_MAC_BYTES, MAX_REASON_BYTES, MAX_REQUEST_BYTES, PowerActionRequest};
+use super::wake::{self, WakeError};
 use super::{
     ApiError, MAINTENANCE_BLOCK_MESSAGE, OpsControlState, map_operations_error, read_json_body,
     read_lock, require_asset_id, require_bearer, write_lock,
 };
-
-const WAKE_PORT: u16 = 9;
 
 pub(super) async fn submit_power_action(
     State(state): State<OpsControlState>,
@@ -53,10 +47,16 @@ pub(super) async fn submit_power_action(
         .is_in_maintenance(&canonical_asset, now)
         .block_power_actions;
     let blocked = in_maintenance && !req.force && action != PowerAction::Wake;
+    let mac_address = match req.mac_address {
+        Some(given) => Some(given),
+        None if action == PowerAction::Wake => wake::known_mac(&state, &canonical_asset).await,
+        None => None,
+    };
+    let mac_is_known = mac_address.is_some();
     let target = PowerTarget {
         block_power_actions: blocked,
         capabilities: power_capabilities(&state, &canonical_asset),
-        mac_address: req.mac_address,
+        mac_address,
         asset_id: canonical_asset,
     };
     let request = write_lock(&state.power)
@@ -67,12 +67,16 @@ pub(super) async fn submit_power_action(
         save(&state, &request).await?;
         return Err(if blocked {
             ApiError::conflict(MAINTENANCE_BLOCK_MESSAGE)
-        } else if action == PowerAction::Wake {
+        } else if action == PowerAction::Wake && mac_is_known {
             ApiError::bad_request("Enter a MAC address such as aa:bb:cc:dd:ee:ff.")
         } else {
             let found = state.devices.find(&request.asset_id).await;
             let name = found.map_or(request.asset_id, |asset| asset.name);
-            DeviceError::Refused(name).into()
+            if action == PowerAction::Wake {
+                WakeError::UnknownMac(name).into()
+            } else {
+                DeviceError::Refused(name).into()
+            }
         });
     }
     finish_or_continue(carry_out(state, request))
@@ -92,26 +96,31 @@ async fn carry_out(
 ) -> Result<PowerRequest, ApiError> {
     let asset_id = &request.asset_id;
     let sent = match request.action {
-        PowerAction::Wake => wake(request.mac_address.as_deref().unwrap_or_default())
-            .await
-            .map_err(|_| ApiError::bad_gateway("The Hub could not send the wake-up packet.")),
+        PowerAction::Wake => {
+            let mac = request.mac_address.as_deref().unwrap_or_default();
+            wake::send(&state, asset_id, mac)
+                .await
+                .map_err(ApiError::from)
+        }
         PowerAction::Reboot => state
             .devices
             .run(asset_id, "restart", "sysop.power.reboot")
             .await
-            .map(|_| ())
+            .map(|_| String::new())
             .map_err(ApiError::from),
         PowerAction::Shutdown => state
             .devices
             .run(asset_id, "shut down", "sysop.power.shutdown")
             .await
-            .map(|_| ())
+            .map(|_| String::new())
             .map_err(ApiError::from),
     };
     let (status, reason) = match &sent {
         // Nothing answers a wake-up packet, so it is only known to be sent.
-        Ok(()) if request.action == PowerAction::Wake => (PowerRequestStatus::Dispatched, ""),
-        Ok(()) => (PowerRequestStatus::Succeeded, ""),
+        Ok(by) if request.action == PowerAction::Wake => {
+            (PowerRequestStatus::Dispatched, by.as_str())
+        }
+        Ok(_) => (PowerRequestStatus::Succeeded, ""),
         Err(err) => (PowerRequestStatus::Failed, err.message()),
     };
     let done = write_lock(&state.power)
@@ -119,7 +128,7 @@ async fn carry_out(
         .cloned()
         .map_err(map_operations_error)?;
     save(&state, &done).await?;
-    sent.map(|()| done)
+    sent.map(|_| done)
 }
 
 async fn save(state: &OpsControlState, request: &PowerRequest) -> Result<(), ApiError> {
@@ -161,14 +170,4 @@ fn power_capabilities(state: &OpsControlState, asset_id: &str) -> Vec<String> {
     let agents = state.agents.list_connected_agents();
     let agent = agents.into_iter().find(|info| info.asset_id == asset_id);
     agent.map_or_else(|| vec![POWER_CAPABILITY.to_owned()], |a| a.capabilities)
-}
-
-/// Sends a Wake-on-LAN packet to the Hub's own network.
-async fn wake(mac_address: &str) -> io::Result<()> {
-    let mac = parse_mac_address(mac_address).map_err(io::Error::other)?;
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await?;
-    socket.set_broadcast(true)?;
-    let to = (Ipv4Addr::BROADCAST, WAKE_PORT);
-    socket.send_to(&build_magic_packet(mac), to).await?;
-    Ok(())
 }

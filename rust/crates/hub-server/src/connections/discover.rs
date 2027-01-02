@@ -121,6 +121,7 @@ impl Place<'_> {
             },
             device_type: Some(what.device_type.to_owned()),
             source: Some(platform.to_owned()),
+            mac_address: None,
         }
     }
 }

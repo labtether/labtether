@@ -47,7 +47,6 @@ mod users;
 pub mod windows_caps;
 #[cfg(target_os = "windows")]
 mod windows_pages;
-#[cfg(target_os = "linux")]
 mod wol;
 
 use std::sync::Arc;
@@ -132,7 +131,7 @@ pub fn hub_terminals(commands: &Commands) -> Option<Arc<dyn V3Terminals>> {
 }
 
 /// The pages behind the commands a v3 Hub sends: the device lists, process
-/// stop, services, packages, and power.
+/// stop, services, packages, power, and waking another device.
 pub fn hub_commands(settings: &Settings, commands: &Commands) -> Features {
     let mut features = Features::new();
     disks::register(&mut features, settings);
@@ -144,6 +143,7 @@ pub fn hub_commands(settings: &Settings, commands: &Commands) -> Features {
     process_stop::register(&mut features, settings, commands);
     packages::register(&mut features, settings, commands);
     power::register(&mut features, settings, commands);
+    wol::register(&mut features, settings);
     #[cfg(target_os = "macos")]
     services_macos::register(&mut features, settings, commands);
     #[cfg(target_os = "linux")]

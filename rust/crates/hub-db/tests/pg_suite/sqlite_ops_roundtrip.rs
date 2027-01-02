@@ -30,6 +30,7 @@ async fn sqlite_incidents_recordings_and_telemetry_ops_round_trip() {
                 last_seen_unix: now,
                 device_type: Some("server".to_owned()),
                 source: Some("agent".to_owned()),
+                mac_address: None,
             })
             .await
             .expect("seed asset");

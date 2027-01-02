@@ -31,7 +31,7 @@ pub mod scoped_fs;
 mod scoped_stat;
 
 pub use lookpath::{LookPathError, command_exists, look_path};
-pub use metadata::{heartbeat_disk_available, host_metadata, host_name};
+pub use metadata::{heartbeat_disk_available, host_metadata, host_name, primary_mac};
 pub use sampler::{Sample, Sampler, SysPaths, TemperatureError};
 
 /// Host uptime in whole seconds from `sysctl kern.boottime`.
